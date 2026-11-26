@@ -15,6 +15,13 @@ from payments.models import Quotation
 from .models import Appointment, AppointmentEvent, ServiceRequest, ServiceRequestAssignment
 
 
+def _require_admin(user):
+    if not user or not user.is_authenticated or not user.is_staff or not (
+        user.is_superuser or user.role == 'admin'
+    ):
+        raise ValidationError('Only an administrator can perform this action.')
+
+
 def service_payment_readiness(service_request):
     """Require paid labour and, when issued, accepted and paid material quotations."""
     quotes = list(service_request.quotations.exclude(
@@ -48,6 +55,7 @@ def _notify(user, notification_type, title, message, url):
 
 @transaction.atomic
 def forward_request(service_request, admin_user):
+    _require_admin(admin_user)
     service_request = ServiceRequest.objects.select_for_update().select_related(
         'chosen_handyman'
     ).get(pk=service_request.pk)
@@ -132,6 +140,7 @@ def _slot_start(appointment):
 
 @transaction.atomic
 def create_appointment_proposal(*, service_request, handyman, appointment_type, day, slot, notes, actor):
+    _require_admin(actor)
     service_request = ServiceRequest.objects.select_for_update().select_related('customer').get(
         pk=service_request.pk
     )
@@ -175,6 +184,7 @@ def create_appointment_proposal(*, service_request, handyman, appointment_type, 
 
 @transaction.atomic
 def propose_reschedule(appointment, *, day, slot, notes, actor):
+    _require_admin(actor)
     appointment = Appointment.objects.select_for_update().select_related(
         'service_request', 'handyman', 'service_request__customer'
     ).get(pk=appointment.pk)
@@ -247,6 +257,7 @@ def respond_to_appointment(appointment, customer, accept):
 
 @transaction.atomic
 def confirm_appointment(appointment, admin_user):
+    _require_admin(admin_user)
     appointment = Appointment.objects.select_for_update().select_related(
         'service_request', 'service_request__customer', 'handyman'
     ).get(pk=appointment.pk)
@@ -298,6 +309,7 @@ def confirm_appointment(appointment, admin_user):
 
 @transaction.atomic
 def cancel_appointment(appointment, admin_user, reason):
+    _require_admin(admin_user)
     appointment = Appointment.objects.select_for_update().select_related(
         'service_request', 'service_request__customer', 'handyman'
     ).get(pk=appointment.pk)

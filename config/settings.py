@@ -39,6 +39,7 @@ INSTALLED_APPS = [
     'django.contrib.messages',
     'django.contrib.staticfiles',
     'accounts',
+    'services',
     'bookings',
     'payments',
     'dashboard',
@@ -47,7 +48,12 @@ INSTALLED_APPS = [
     'notifications',
     'reports',
     'reviews',
+    'customer_portal',
+]
 
+AUTHENTICATION_BACKENDS = [
+    'accounts.backends.EmailBackend',          # created in Stage 5
+    'django.contrib.auth.backends.ModelBackend',
 ]
 
 AUTH_USER_MODEL = 'accounts.User'
@@ -74,6 +80,7 @@ TEMPLATES = [
                 'django.template.context_processors.request',
                 'django.contrib.auth.context_processors.auth',
                 'django.contrib.messages.context_processors.messages',
+                'customer_portal.context.unread',
             ],
         },
     },
@@ -138,7 +145,6 @@ MAILERS = {
         'BACKEND': 'django.core.mail.backends.console.EmailBackend',
     },
 }
-
 
 STATICFILES_DIRS = [BASE_DIR / 'static']
 MEDIA_URL = '/media/'

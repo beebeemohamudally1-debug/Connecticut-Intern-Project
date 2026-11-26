@@ -1,6 +1,6 @@
 ﻿# Admin pages (frontend)
 
-This file lists the admin pages built so far. **The admin frontend is still in progress:** more sections (for example Services, Skills and Payments) are still to be built.
+This file lists the admin pages built so far. **The admin frontend is still in progress:** some sections still require backend integration, including Manage Services, Manage Skills and Payments.
 
 There are two kinds of pages:
 - **Sample-data pages** (the table under "Pages"): only the two Registration Verification pages are left. Their views send **sample data** and their buttons only show a demo message, because the backend has no handyman verification yet.
@@ -29,13 +29,14 @@ It creates:
 - inspection and service appointments in every status (pending, confirmed, completed, cancelled), with one pending appointment that clashes with a confirmed one
 - service requests in every stage: awaiting review with a chosen handyman, forwarded (no answer), accepted/rejected by the handyman, and cancelled
 - phone numbers, two suspended accounts, and approved / pending / rejected skill and service changes for the handymen
+- once the services app is there: 15 skills (3 inactive), handyman profiles with skills and areas, and skill requests to add, change and remove (`--reset` also deletes the demo skills, including the names used by the older version)
 
 At the end it prints the links to open. To delete the demo data and create it again:
 ```
 python manage.py seed_demo --reset
 ```
 Notes:
-- Log in as `demo_admin` (or give your own account `role = 'admin'` and staff status) to open the pages.
+- Log in on the login page (`/login`) as `demo_admin@example.com` with the password `demo12345` (or give your own account `role = 'admin'` and staff status) to open the pages.
 - The ids change after `--reset`, so use the printed links or open the pages from the lists.
 - Only for local testing. Every demo user starts with `demo_`, and nothing else in the database is changed. The command is in `payments/management/commands/seed_demo.py`.
 
@@ -61,9 +62,9 @@ The full list of names is in the comment at the top of each template. The connec
 **Pages connected to the backend**
 
 - **Notifications** – `notifications` (list of `Notification`: id, title, message, notification_type, is_read, created_at, newest first) and `unread_count`. Mark as read already posts to `notifications:mark_as_read` and `notifications:mark_all_as_read`. A notification with a `url` has its title as a link, so the admin can open the page it is about (it is marked as read on the way).
-- **Logout** (profile menu in `base_admin.html`) posts to `accounts:logout`, like the other pages. That view is still a stub that only goes to the login page; the session is cleared once the auth backend is in.
+- **Logout** (profile menu in `base_admin.html`) posts to `accounts:logout`, which logs the admin out and opens the login page.
 - **Manage Users** – `page.stats` (total, customers, handymen, pending) and `page.users` (name, initials, role, email, status, url). `url` is the user's Customer Details or Handyman Profile page.
-- **Customer Details** – `customer`: name, initials, id, registered, email, phone, address, status (`Active` or `Suspended`), counts (submitted, completed, pending, cancelled), requests (id, title, status, state).
+- **Customer Details** – `customer`: name, initials, id, registered, email, phone, address, status (`Active` or `Suspended`), counts (submitted, completed, pending, cancelled), requests (id, title, status, state, url).
 - **Handyman Profile** – `handyman`: name, initials, id, email, phone, areas, availability, status, verified, registered, completed, assigned, skills, services, reports_url.
 - **Admin Profile** – `admin`: name, initials, email, role, status, from the logged-in user. Saving is not connected yet (no update view).
 - **Labour estimates tab** – `estimates` (`LabourEstimate` list). The Review pop-up posts to the payments approve and revision views.
@@ -120,8 +121,7 @@ CSS and JS are in `static/payments/`. The sidebar link **Service Quotations** po
 6. **Type filter** in `quotation_list`, so material quotations get their own list.
 7. **Links and routes:** **Schedule Appointment** now opens the Appointments schedule page. Still missing: routes for `admin_dashboard`, `admin_record_payment` and `admin_issue_invoice`.
 8. **Notifications** for estimates and customer answers (only complaints create notifications now), and `notify_admins` should include `role = 'admin'` users who are not staff.
-9. **Login redirect:** `LOGIN_URL = 'login'` is missing in settings.
-10. **Payment for both quotations:** `ready_for_payment` and `payment_record` allow paying the labour quotation alone, and an appointment can be confirmed with only one paid quotation. Both should need the labour **and** material quotations accepted (and paid, for the appointment). The pages already follow this, but the backend still allows it through the URLs.
+9. **Payment for both quotations:** `ready_for_payment` and `payment_record` allow paying the labour quotation alone, and an appointment can be confirmed with only one paid quotation. Both should need the labour **and** material quotations accepted (and paid, for the appointment). The pages already follow this, but the backend still allows it through the URLs.
 
 ## Material Quotations (connected to the backend)
 Built on the existing `payments` pages (same layout and pieces as Service Quotations). Needs an account with `role = 'admin'`.
@@ -162,7 +162,7 @@ There are only two quotations per request: the service (labour) quotation and th
 2. **Attached documents** on a purchase request, and a **message to the customer** when the quotation is sent.
 3. **Send a material request back to the handyman** when the customer asks for changes, so the handyman can update the materials and costs (like `LabourEstimate.resubmit`). Then the **Ask Handyman to Update** button can be enabled.
 4. **Notify the handyman** when the customer approves the material quotation, so they know they can buy the materials (the payments app sends no notifications yet).
-5. **Payment status page (payments team):** see "Payment status page" under Integration. Once it exists, add a **View Payment Status** button to the Receipts pop-up.
+5. Receipts are now reviewed on **Payment Status** (the Receipts pop-up has a **View Payment Status** button).
 
 ## Private Feedback (connected to the backend)
 Built on the existing `reviews` app: real views, URLs and the `Review` model. Needs an account with `role = 'admin'` **and staff status** (the reviews views check both).
@@ -263,16 +263,16 @@ The admin pages stay in the admin portal (the jobs app's own `job_list.html` and
 | Handyman Profile | `/admin-portal/users/handyman/<id>/` | `accounts/admin_handyman_profile.html` |
 
 - The views in `accounts/admin_views.py` read `accounts.User` (every customer and handyman, newest first). Only admins can open them.
-- Status is `Active` or `Suspended`, from `is_active`. The suspended sample pages were removed: the same templates show both.
-- Customer Details: the counts and recent requests come from `bookings.ServiceRequest`; completed jobs from `jobs.Job`. The user has no address field, so the address is the one on the latest service request.
-- Handyman Profile: completed and assigned jobs come from `jobs.Job`. Skills and services are worked out from the handyman's **approved** `bookings.HandymanProfileRequest` changes (add, modify, remove, oldest first). **View Daily Work Report** opens the reports of the handyman's latest job.
+- Status: `Suspended` (`is_suspended` or not `is_active`), else for a handyman `Pending` or `Rejected` from `HandymanProfile.status`, else `Active`. **Pending Approval** counts the handymen waiting for approval.
+- Customer Details: the address is `user.address` (or the latest service request's address when it is empty). The counts and recent requests come from `bookings.ServiceRequest` (each request id opens Service Request Details); completed jobs from `jobs.Job`.
+- Handyman Profile: skills, services and service areas come from `accounts.HandymanProfile` (areas fall back to `user.region`); **Verified** when the profile is approved. A handyman without a profile falls back to the approved `bookings.HandymanProfileRequest` changes. Completed and assigned jobs come from `jobs.Job`; **View Daily Work Report** opens the reports of the latest job.
 
 **Still needed from the backend**
 1. **Suspend, Reactivate and Delete** (`accounts/_user_modals.html`): no views yet, so the buttons only show a demo message.
-2. **Handyman registration verification:** no model for the documents, the verified state or approve / reject. So **Pending Approval** shows 0, no user is `Pending`, the profile shows no Verified badge, and **View documents** still opens the sample verification page.
-3. **Service areas and availability:** no fields, so the profile shows "Not recorded".
+2. **Registration documents and approve / reject:** the registration is still a stub, so no documents are stored and there is no view that approves or rejects a `HandymanProfile`. **Review registration** (pending handymen) and **View documents** still open the sample verification pages.
+3. **Availability:** no field, so the profile shows "Not recorded".
 4. **Job history:** no page for one handyman's jobs, so the button links to `#`.
-5. **Service request page:** no admin page for one request, so the request ids on Customer Details are not links.
+5. **Approved skill and service requests:** approving a `HandymanProfileRequest` should also update `HandymanProfile.skills` / `.services`, so the profile shows the change.
 
 ## Appointments (connected to the backend)
 Built from the low-fi and high-fi, with the same pieces as Service Quotations. Only admins can open the admin pages.
