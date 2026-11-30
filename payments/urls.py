@@ -1,7 +1,7 @@
 from django.urls import path
 from .payout_urls import urlpatterns as payout_urlpatterns
 from .subscription_urls import urlpatterns as subscription_urlpatterns
-from . import views
+from . import alert_views, views
 
 app_name = 'payments'
 
@@ -17,6 +17,7 @@ urlpatterns = [
     path('quotations/<int:pk>/send/', views.quotation_send, name='quotation_send'),
     path('quotations/<int:pk>/cancel/', views.quotation_cancel, name='quotation_cancel'),
     path('quotations/<int:quotation_id>/pay/', views.payment_record, name='payment_record'),
+    path('quotations/<int:pk>/notify-handyman/', alert_views.quotation_notify_handyman, name='quotation_notify_handyman'),
     # administrator: materials
     path('materials/', views.admin_materials, name='admin_materials'),
     path('materials/quotations/', views.material_quotation_list, name='material_quotation_list'),
