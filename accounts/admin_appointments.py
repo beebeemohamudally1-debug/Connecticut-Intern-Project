@@ -1,6 +1,7 @@
 """Admin appointment pages and actions backed by bookings.Appointment."""
 import calendar
 from datetime import date, timedelta
+from urllib.parse import urlencode
 
 from django.contrib import messages
 from django.core.exceptions import ValidationError
@@ -15,7 +16,8 @@ from bookings.services import (
     propose_reschedule, service_payment_readiness,
 )
 from dashboard.permissions import role_required
-from payments.models import Quotation
+from jobs.models import Job
+from payments.models import Invoice, Quotation, inspection_fee
 
 from .admin_views import _initials, _person_name
 
@@ -182,6 +184,32 @@ def _history(a):
     return steps
 
 
+def _inspection_fee(sr, back):
+    """The inspection fee invoice (payments team) of a request: one check row plus the buttons.
+    back = the page the invoice pages return to after saving (?next=)."""
+    fee = inspection_fee()
+    inv = (Invoice.objects.filter(request=sr, invoice_type=Invoice.INSPECTION).exclude(status=Invoice.CANCELLED)
+           .select_related('receipt').order_by('-pk').first()) if sr else None
+    nxt = '?' + urlencode({'next': back})
+    row = {'label': f'Inspection fee (MUR {fee:,.2f})', 'ok': False, 'value': 'No invoice yet'}
+    out = {'row': row, 'issue_url': '', 'pay_url': ''}
+    if not inv:
+        out['issue_url'] = reverse('payments:inspection_invoice_issue', args=[sr.pk]) + nxt if sr else ''
+    elif inv.status == Invoice.PAID:
+        receipt = getattr(inv, 'receipt', None)
+        row.update(ok=True, value=f'Paid · {receipt.number}' if receipt else 'Paid')
+    else:
+        row['value'] = f'{inv.number} issued · due {inv.due_date:%d %b %Y}'
+        out['pay_url'] = reverse('payments:invoice_record_payment', args=[inv.pk]) + nxt
+    return out
+
+
+def _fee_paid(a):
+    """An inspection is confirmed only once its fee invoice is paid (payments team's rule: "Your appointment
+    is set once the administrator records your payment as cleared")."""
+    return a.appointment_type != Appointment.TYPE_INSPECTION or _inspection_fee(a.service_request, '')['row']['ok']
+
+
 @role_required('admin')
 def appointment_detail(request, pk):
     """Appointment Details, with the Confirm, Reschedule and Cancel pop-ups."""
@@ -189,6 +217,11 @@ def appointment_detail(request, pk):
     sr = a.service_request
     conflict = _conflict(a.handyman, a.appointment_date, a.time_slot, exclude=a)
     checks = _payment_checks(sr) if a.appointment_type == Appointment.TYPE_SERVICE else None
+    fee = _inspection_fee(sr, request.get_full_path()) if a.appointment_type == Appointment.TYPE_INSPECTION else None
+    # Confirmed or completed service appointment: its job on Work Progress
+    job = (Job.objects.filter(service_request=sr).order_by('-pk').first()
+           if a.appointment_type == Appointment.TYPE_SERVICE
+           and a.status in (Appointment.STATUS_CONFIRMED, Appointment.STATUS_COMPLETED) else None)
     page = {
         **_row(a),
         'service_address': sr.service_address or '-', 'notes': a.notes,
@@ -198,6 +231,8 @@ def appointment_detail(request, pk):
         'preferred': f'{sr.preferred_date:%d %b %Y} · {sr.get_preferred_slot_display()}' if sr.preferred_date else '-',
         'when': _when(a), 'slot_time': SLOT_TIMES.get(a.time_slot, ''),
         'checks': checks,
+        'fee': fee,
+        'job_url': reverse('accounts_admin:work_progress_job', args=[job.pk]) if job else '',
         'customer_response': a.customer_response,
         'customer_response_label': a.get_customer_response_display(),
         'cancellation_reason': a.cancellation_reason,
@@ -207,7 +242,8 @@ def appointment_detail(request, pk):
         'can_change': a.status in (Appointment.STATUS_PENDING, Appointment.STATUS_CONFIRMED),
         'can_confirm': (a.status == Appointment.STATUS_PENDING
                         and a.customer_response == Appointment.CUSTOMER_ACCEPTED
-                        and not conflict and (not checks or checks['ready'])),
+                        and not conflict and (not checks or checks['ready'])
+                        and (not fee or fee['row']['ok'])),
         'show_confirmed': request.GET.get('confirmed') == '1' and a.status == Appointment.STATUS_CONFIRMED,
         'confirm_url': reverse('accounts_admin:appointment_confirm', args=[a.pk]),
         'cancel_url': reverse('accounts_admin:appointment_cancel', args=[a.pk]),
@@ -268,6 +304,9 @@ def appointment_schedule(request, kind):
     checks = _payment_checks(sr) if sr and kind == Appointment.TYPE_SERVICE else None
     existing = _scheduled(kind).get(sr.pk) if sr else None
     blocked = bool(checks and not checks['ready'])
+    # Inspection: the visit can be proposed now; it is confirmed once the fee invoice is paid (payments team's rule)
+    fee = _inspection_fee(sr, request.get_full_path()) if sr and kind == Appointment.TYPE_INSPECTION else None
+    fee_due = bool(fee and not fee['row']['ok'])
     form = {'handyman': '', 'date': '', 'slot': '', 'notes': ''}
     conflict = None
 
@@ -316,6 +355,7 @@ def appointment_schedule(request, kind):
         'existing': {'ref': _ref(existing), 'status': existing.get_status_display(),
                      'url': reverse('accounts_admin:appointment_detail', args=[existing.pk])} if existing else None,
         'checks': checks, 'blocked': blocked and not existing, 'locked': blocked or bool(existing), 'form': form, 'conflict': conflict,
+        'fee': fee, 'fee_due': fee_due,
         'slots': [(k, f'{k.title()} ({v})') for k, v in SLOT_TIMES.items()],
         'today': timezone.localdate().isoformat(),
         'list_url': reverse('accounts_admin:appointments'),
@@ -373,6 +413,9 @@ def appointment_reschedule(request, pk):
 @require_POST
 def appointment_confirm(request, pk):
     appointment = get_object_or_404(Appointment, pk=pk)
+    if not _fee_paid(appointment):
+        messages.error(request, 'The inspection fee must be paid before the inspection is confirmed.')
+        return redirect('accounts_admin:appointment_detail', pk=pk)
     try:
         confirm_appointment(appointment, request.user)
         messages.success(request, 'Appointment confirmed.')
