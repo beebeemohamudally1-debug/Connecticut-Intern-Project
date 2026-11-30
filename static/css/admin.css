@@ -213,6 +213,11 @@
   padding: 12px 0 28px;
 }
 
+/* A little less space under it, so all 16 links fit on a laptop screen (830px) */
+.sb.portal .sb-foot {
+  padding-bottom: 20px;
+}
+
 .sb-help {
   font-size: 12px;
   color: var(--border);
@@ -257,6 +262,9 @@ body[data-page="labour-quotes"] .sb [data-nav="labour-quotes"],
 body[data-page="material-quotes"] .sb [data-nav="material-quotes"],
 body[data-page="appointments"] .sb [data-nav="appointments"],
 body[data-page="payments"] .sb [data-nav="payments"],
+body[data-page="invoices"] .sb [data-nav="payments"],
+body[data-page="fees"] .sb [data-nav="fees"],
+body[data-page="payouts"] .sb [data-nav="payouts"],
 body[data-page="complaints"] .sb [data-nav="complaints"],
 body[data-page="reports"] .sb [data-nav="reports"],
 body[data-page="notifications"] .sb [data-nav="notifications"],

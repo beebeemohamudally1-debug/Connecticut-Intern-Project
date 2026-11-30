@@ -18,6 +18,7 @@ from dashboard.permissions import role_required
 from jobs.models import Job
 from notifications.models import Notification
 from payments.models import Invoice
+from payments.payouts import HandymanPayout
 from payments.subscriptions import ACTIVE, CANCELLING, LAPSED, NEW, STATE_LABELS, HandymanSubscription
 
 User = get_user_model()
@@ -401,8 +402,25 @@ def job_progress(request, pk):
         'reports_url': reverse('accounts_admin:work_progress_reports', args=[j.pk]),
         # ?from=job so the Evidence page's back link returns here
         'evidence_url': reverse('accounts_admin:work_progress_evidence', args=[j.pk]) + '?from=job',
+        'payout': _payout_step(j),
     }
     return render(request, 'jobs/admin_job_progress.html', {'job': job})
+
+
+def _payout_step(j):
+    """Completed job: the next step, paying the handyman (payments team's payouts). None before completion."""
+    if j.status != Job.COMPLETED:
+        return None
+    payout = HandymanPayout.objects.filter(job=j).first()
+    if payout:
+        return {'state': payout.status, 'title': f'Payout {payout.number} · MUR {payout.amount:,.2f}',
+                'text': payout.get_status_display(), 'label': 'View Payout',
+                'url': reverse('payments:payout_detail', args=[payout.pk])}
+    _invoice, blocker = HandymanPayout.blocker(j)
+    if blocker:   # usually: the customer's job invoice is not paid yet
+        return {'state': 'waiting', 'title': 'Handyman payout', 'text': blocker, 'label': '', 'url': ''}
+    return {'state': 'ready', 'title': 'Ready to pay the handyman', 'text': "The customer's payment is cleared.",
+            'label': 'Record Payout', 'url': reverse('payments:payout_record', args=[j.pk])}
 
 
 @role_required('admin')

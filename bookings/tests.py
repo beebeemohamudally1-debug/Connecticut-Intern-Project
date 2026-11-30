@@ -1,3 +1,261 @@
-from django.test import TestCase
+from datetime import date, timedelta
+from decimal import Decimal
 
-# Create your tests here.
+from django.core.exceptions import ValidationError
+from django.test import TestCase, override_settings
+from django.urls import reverse
+from django.utils import timezone
+
+from accounts.models import User
+from jobs.models import Job
+from notifications.models import Notification
+from payments.models import Payment, Quotation
+
+from .models import Appointment, AppointmentEvent, ServiceRequest, ServiceRequestAssignment
+from .services import (
+    cancel_appointment, confirm_appointment, create_appointment_proposal,
+    forward_request, propose_reschedule, respond_to_appointment,
+    respond_to_assignment, service_payment_readiness,
+)
+
+
+@override_settings(PASSWORD_HASHERS=['django.contrib.auth.hashers.MD5PasswordHasher'])
+class BookingWorkflowTests(TestCase):
+    def setUp(self):
+        self.customer = User.objects.create_user('customer', password='pw', role='customer', email='customer@example.com')
+        self.other_customer = User.objects.create_user('other', password='pw', role='customer')
+        self.handyman = User.objects.create_user('handyman', password='pw', role='handyman')
+        self.other_handyman = User.objects.create_user('handyman2', password='pw', role='handyman')
+        self.admin = User.objects.create_user('admin', password='pw', role='admin', is_staff=True)
+        self.request = self.make_request()
+
+    def make_request(self, **overrides):
+        values = {
+            'customer': self.customer,
+            'chosen_handyman': self.handyman,
+            'service_category': 'Plumbing',
+            'problem_description': 'Repair a leaking sink',
+            'service_address': '1 Main Street',
+            'contact_name': 'Customer',
+            'contact_phone': '555-0100',
+            'contact_email': 'customer@example.com',
+            'status': ServiceRequest.STATUS_SUBMITTED,
+        }
+        values.update(overrides)
+        return ServiceRequest.objects.create(**values)
+
+    def accepted_assignment(self, service_request=None, handyman=None):
+        return ServiceRequestAssignment.objects.create(
+            service_request=service_request or self.request,
+            handyman=handyman or self.handyman,
+            status=ServiceRequestAssignment.STATUS_ACCEPTED,
+            sent_by=self.admin,
+        )
+
+    def paid_labour_quote(self, service_request=None):
+        sr = service_request or self.request
+        quote = Quotation.objects.create(
+            request=sr, quotation_type=Quotation.LABOUR,
+            work_description='Labour', total_amount=Decimal('100.00'),
+            status=Quotation.ACCEPTED, created_by=self.admin,
+        )
+        Payment.objects.create(
+            quotation=quote, amount=quote.total_amount,
+            date_received=timezone.localdate(), method='cash', recorded_by=self.admin,
+        )
+        return quote
+
+    def test_customer_can_submit_and_only_see_own_requests(self):
+        self.client.force_login(self.customer)
+        response = self.client.post(reverse('bookings:create_request'), {
+            'service_category': 'Electrical',
+            'problem_description': 'A socket is broken',
+            'service_address': '2 Main Street',
+            'contact_name': 'Customer',
+            'contact_phone': '555-0100',
+            'contact_email': 'customer@example.com',
+            'chosen_handyman': self.handyman.pk,
+        })
+        created = ServiceRequest.objects.get(service_category='Electrical')
+        self.assertRedirects(response, reverse('bookings:my_request_detail', args=[created.pk]))
+        self.assertEqual(created.customer, self.customer)
+        self.assertTrue(created.reference.startswith('SR-'))
+        self.assertEqual(created.status, ServiceRequest.STATUS_SUBMITTED)
+
+        private_request = self.make_request(customer=self.other_customer)
+        self.assertEqual(self.client.get(reverse('bookings:my_request_detail', args=[private_request.pk])).status_code, 404)
+
+    def test_roles_are_required_for_customer_and_handyman_pages(self):
+        self.client.force_login(self.handyman)
+        self.assertEqual(self.client.get(reverse('bookings:my_requests')).status_code, 403)
+        self.assertEqual(self.client.get(reverse('bookings:my_appointments')).status_code, 403)
+        self.client.force_login(self.customer)
+        self.assertEqual(self.client.get(reverse('bookings:handyman_requests')).status_code, 403)
+
+    def test_forward_and_handyman_response_update_request_and_notify(self):
+        assignment = forward_request(self.request, self.admin)
+        self.request.refresh_from_db()
+        self.assertEqual(self.request.status, ServiceRequest.STATUS_ASSIGNED)
+        self.assertEqual(assignment.status, ServiceRequestAssignment.STATUS_SENT)
+        self.assertTrue(Notification.objects.filter(recipient=self.handyman, notification_type='service_request').exists())
+
+        respond_to_assignment(assignment, self.handyman, True, 'I can take this job')
+        self.request.refresh_from_db()
+        assignment.refresh_from_db()
+        self.assertEqual(assignment.status, ServiceRequestAssignment.STATUS_ACCEPTED)
+        self.assertEqual(assignment.response_note, 'I can take this job')
+        self.assertEqual(self.request.status, ServiceRequest.STATUS_ASSIGNED)
+        self.assertTrue(Notification.objects.filter(recipient=self.customer, title__contains='accepted').exists())
+        with self.assertRaises(ValidationError):
+            respond_to_assignment(assignment, self.handyman, False)
+
+    def test_decline_allows_customer_to_choose_a_different_handyman(self):
+        assignment = forward_request(self.request, self.admin)
+        respond_to_assignment(assignment, self.handyman, False, 'Unavailable')
+        self.client.force_login(self.customer)
+        response = self.client.post(reverse('bookings:choose_handyman', args=[self.request.pk]), {
+            'handyman': self.other_handyman.pk,
+        })
+        self.assertRedirects(response, reverse('bookings:my_request_detail', args=[self.request.pk]))
+        self.request.refresh_from_db()
+        self.assertEqual(self.request.chosen_handyman, self.other_handyman)
+        self.assertEqual(self.request.status, ServiceRequest.STATUS_REVIEWING)
+        assignment = forward_request(self.request, self.admin)
+        self.assertEqual(assignment.handyman, self.other_handyman)
+
+    def test_only_admin_can_forward_and_duplicate_forward_is_rejected(self):
+        with self.assertRaises(ValidationError):
+            forward_request(self.request, self.customer)
+        assignment = forward_request(self.request, self.admin)
+        with self.assertRaises(ValidationError):
+            forward_request(self.request, self.admin)
+        self.assertEqual(ServiceRequestAssignment.objects.filter(service_request=self.request).count(), 1)
+
+    def test_appointment_proposal_requires_accepted_handyman_and_paid_quotes_for_service(self):
+        tomorrow = timezone.localdate() + timedelta(days=1)
+        with self.assertRaises(ValidationError):
+            create_appointment_proposal(service_request=self.request, handyman=self.handyman,
+                appointment_type=Appointment.TYPE_INSPECTION, day=tomorrow, slot='morning', notes='', actor=self.admin)
+        self.accepted_assignment()
+        with self.assertRaises(ValidationError):
+            create_appointment_proposal(service_request=self.request, handyman=self.handyman,
+                appointment_type=Appointment.TYPE_SERVICE, day=tomorrow, slot='morning', notes='', actor=self.admin)
+
+        inspection = create_appointment_proposal(service_request=self.request, handyman=self.handyman,
+            appointment_type=Appointment.TYPE_INSPECTION, day=tomorrow, slot='morning', notes='', actor=self.admin)
+        self.assertEqual(inspection.status, Appointment.STATUS_PENDING)
+        self.assertTrue(inspection.events.filter(event_type=AppointmentEvent.CREATED).exists())
+        self.paid_labour_quote()
+        self.assertTrue(service_payment_readiness(self.request)['ready'])
+        service = create_appointment_proposal(service_request=self.request, handyman=self.handyman,
+            appointment_type=Appointment.TYPE_SERVICE, day=tomorrow + timedelta(days=1), slot='afternoon', notes='', actor=self.admin)
+        self.assertEqual(service.status, Appointment.STATUS_PENDING)
+
+    def test_customer_response_is_owner_scoped_and_confirmation_creates_job(self):
+        self.accepted_assignment()
+        self.paid_labour_quote()
+        appointment = create_appointment_proposal(service_request=self.request, handyman=self.handyman,
+            appointment_type=Appointment.TYPE_SERVICE, day=timezone.localdate() + timedelta(days=2),
+            slot='morning', notes='Bring parts', actor=self.admin)
+        with self.assertRaises(ValidationError):
+            respond_to_appointment(appointment, self.other_customer, True)
+        respond_to_appointment(appointment, self.customer, True)
+        confirm_appointment(appointment, self.admin)
+        appointment.refresh_from_db()
+        self.request.refresh_from_db()
+        self.assertEqual(appointment.status, Appointment.STATUS_CONFIRMED)
+        self.assertEqual(self.request.status, ServiceRequest.STATUS_BOOKED)
+        job = Job.objects.get(service_request=self.request)
+        self.assertEqual(job.customer, self.customer)
+        self.assertEqual(job.handyman, self.handyman)
+        self.assertEqual(job.due_date, appointment.appointment_date)
+        self.assertTrue(appointment.events.filter(event_type=AppointmentEvent.CONFIRMED).exists())
+
+    def test_admin_schedule_customer_accept_admin_confirm_routes(self):
+        self.accepted_assignment()
+        self.client.force_login(self.admin)
+        response = self.client.post(
+            reverse('accounts_admin:appointment_schedule', args=[Appointment.TYPE_INSPECTION]),
+            {
+                'request': self.request.pk,
+                'handyman': self.handyman.pk,
+                'date': (timezone.localdate() + timedelta(days=2)).isoformat(),
+                'slot': 'morning',
+                'notes': 'Inspect the leak',
+            },
+        )
+        appointment = Appointment.objects.get(service_request=self.request)
+        self.assertRedirects(response, reverse('accounts_admin:appointment_detail', args=[appointment.pk]))
+
+        self.client.force_login(self.customer)
+        response = self.client.post(reverse('bookings:appointment_respond', args=[appointment.pk]), {'action': 'accept'})
+        self.assertRedirects(response, reverse('bookings:my_appointments'))
+
+        self.client.force_login(self.admin)
+        response = self.client.post(reverse('accounts_admin:appointment_confirm', args=[appointment.pk]))
+        self.assertRedirects(response, reverse('accounts_admin:appointment_detail', args=[appointment.pk]) + '?confirmed=1')
+        appointment.refresh_from_db()
+        self.assertEqual(appointment.status, Appointment.STATUS_CONFIRMED)
+
+    def test_service_confirmation_requires_paid_labour_and_material_quotes(self):
+        self.accepted_assignment()
+        quote = Quotation.objects.create(
+            request=self.request, quotation_type=Quotation.LABOUR,
+            work_description='Labour', total_amount=Decimal('100.00'),
+            status=Quotation.ACCEPTED, created_by=self.admin,
+        )
+        appointment = Appointment.objects.create(
+            service_request=self.request, handyman=self.handyman, appointment_type=Appointment.TYPE_SERVICE,
+            appointment_date=timezone.localdate() + timedelta(days=2), time_slot='morning',
+            customer_response=Appointment.CUSTOMER_ACCEPTED,
+        )
+        with self.assertRaises(ValidationError):
+            confirm_appointment(appointment, self.admin)
+        Payment.objects.create(quotation=quote, amount=quote.total_amount,
+            date_received=timezone.localdate(), method='cash', recorded_by=self.admin)
+        material = Quotation.objects.create(
+            request=self.request, quotation_type=Quotation.MATERIAL,
+            work_description='Materials', total_amount=Decimal('50.00'),
+            status=Quotation.ACCEPTED, created_by=self.admin,
+        )
+        with self.assertRaises(ValidationError):
+            confirm_appointment(appointment, self.admin)
+        Payment.objects.create(quotation=material, amount=material.total_amount,
+            date_received=timezone.localdate(), method='cash', recorded_by=self.admin)
+        confirm_appointment(appointment, self.admin)
+
+    def test_confirm_rejects_unaccepted_customer_response_and_slot_conflict(self):
+        self.accepted_assignment()
+        day = timezone.localdate() + timedelta(days=3)
+        first = create_appointment_proposal(service_request=self.request, handyman=self.handyman,
+            appointment_type=Appointment.TYPE_INSPECTION, day=day, slot='morning', notes='', actor=self.admin)
+        with self.assertRaises(ValidationError):
+            confirm_appointment(first, self.admin)
+        respond_to_appointment(first, self.customer, True)
+        confirm_appointment(first, self.admin)
+
+        second_request = self.make_request(customer=self.other_customer, chosen_handyman=self.handyman)
+        self.accepted_assignment(second_request)
+        second = create_appointment_proposal(service_request=second_request, handyman=self.handyman,
+            appointment_type=Appointment.TYPE_INSPECTION, day=day, slot='morning', notes='', actor=self.admin)
+        respond_to_appointment(second, self.other_customer, True)
+        with self.assertRaises(ValidationError):
+            confirm_appointment(second, self.admin)
+
+    def test_cancellation_requires_reason_and_reschedule_requires_future_slot(self):
+        self.accepted_assignment()
+        appointment = create_appointment_proposal(service_request=self.request, handyman=self.handyman,
+            appointment_type=Appointment.TYPE_INSPECTION, day=timezone.localdate() + timedelta(days=4),
+            slot='morning', notes='', actor=self.admin)
+        with self.assertRaises(ValidationError):
+            cancel_appointment(appointment, self.admin, '')
+        cancelled = cancel_appointment(appointment, self.admin, 'Customer requested cancellation')
+        self.assertEqual(cancelled.status, Appointment.STATUS_CANCELLED)
+        self.assertEqual(cancelled.cancellation_reason, 'Customer requested cancellation')
+
+        replacement = create_appointment_proposal(service_request=self.request, handyman=self.handyman,
+            appointment_type=Appointment.TYPE_INSPECTION, day=timezone.localdate() + timedelta(days=5),
+            slot='afternoon', notes='', actor=self.admin)
+        with self.assertRaises(ValidationError):
+            propose_reschedule(replacement, day=timezone.localdate() - timedelta(days=1),
+                slot='morning', notes='', actor=self.admin)

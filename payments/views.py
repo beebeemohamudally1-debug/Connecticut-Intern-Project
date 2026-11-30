@@ -49,6 +49,7 @@ def _form_page(request, form, *, title, subtitle='', base, nav, button='Save', b
     return render(request, 'payments/form_page.html', {
         'form': form, 'title': title, 'subtitle': subtitle, 'base_template': base,
         'nav_page': nav, 'button': button, 'back_url': back, 'extra': extra,
+        'role': request.user.role,
     })
 
 
@@ -126,7 +127,7 @@ def quotation_create(request, request_id):
             _form_error(form, error)
         else:
             messages.success(request, 'Quotation sent to the customer.' if 'send' in request.POST else 'Quotation saved as a draft.')
-            return redirect('payments:quotation_detail_admin', pk=quotation.pk)
+            return redirect('payments:quotation_list')
     return render(request, 'payments/quotation_form.html', {'form': form, 'service_request': service_request, 'estimate': estimate})
 
 
@@ -363,15 +364,7 @@ def payment_history(request):
 @role_required('admin')
 def invoice_list(request):
     invoices = Invoice.objects.select_related('request', 'request__customer', 'invoice_payment', 'receipt')
-    # Requests whose labour quotation the customer accepted but that have no live job invoice yet.
-    # This is how the admin reaches "Issue invoice", which needs a request.
-    already_invoiced = Invoice.objects.filter(invoice_type=Invoice.JOB,
-                                              status__in=[Invoice.ISSUED, Invoice.PAID]).values('request')
-    ready = (ServiceRequest.objects
-             .filter(quotations__quotation_type=Quotation.LABOUR, quotations__status=Quotation.ACCEPTED)
-             .exclude(pk__in=already_invoiced).exclude(status='cancelled')
-             .select_related('customer').distinct())
-    return render(request, 'payments/admin_invoice_list.html', {'invoices': invoices, 'ready': ready})
+    return render(request, 'payments/admin_invoice_list.html', {'invoices': invoices})
 
 
 @role_required('admin')
