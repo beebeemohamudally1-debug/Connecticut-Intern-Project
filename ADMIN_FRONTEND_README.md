@@ -303,13 +303,17 @@ Built from the low-fi and high-fi, with the same pieces as Service Quotations. O
 - Appointment event records provide status history. Confirmed handyman slots and duplicate active request/type appointments are protected by database constraints.
 - Appointment ids are shown as `APT-1000 + id`. Slots are Morning (08:00 - 12:00) and Afternoon (13:00 - 17:00).
 - A confirmed service job completing also marks its appointment and service request completed.
+- **Inspection fee (payments team, connected):** Schedule Inspection and Appointment Details show the request's inspection fee invoice (none / issued / paid with receipt), with **Issue Inspection Invoice** or **Record Payment** while the visit is pending (`_inspection_fee` in `accounts/admin_appointments.py`; the links add `?next=<this page>`). An inspection can be proposed before the fee is paid, but it is confirmed only once the fee is paid (the payments team's rule: "Your appointment is set once the administrator records your payment as cleared"): Confirm shows "Inspection fee not paid", and the confirm view refuses it too.
+- **View Job Progress** on a confirmed or completed service appointment opens its job on Work Progress.
 
 **Still open**
-1. The inspection-fee amount and payment workflow are not specified; inspections can be proposed without a fee record.
+1. **Back to the appointment (payments):** `inspection_invoice_issue` and `invoice_record_payment` in `payments/views.py` go to the invoice list after saving. Changing their `return redirect('payments:invoice_list')` to `return redirect(request.GET.get('next') or 'payments:invoice_list')` returns to the page they came from (the sidebar Invoices links have no `next`, so they still go to the list).
 2. Handyman working hours and days off are not modeled; conflict checks cover confirmed appointments only.
 3. Exact-time scheduling is not modeled; only Morning and Afternoon slots exist.
 4. The separate read-only payment status page remains a payments-team integration item.
-5. The team has not decided whether service scheduling must require a completed inspection.
+5. Inspections are optional: a service can be scheduled once its quotations are paid, with or without an inspection.
+6. Customer side: after accepting an inspection, the customer is not told that it is confirmed only once the inspection fee is paid (customer portal).
+7. Payment wording differs between the admin pages ("not paid", "No invoice yet") and the payments pages ("cleared"); to align once the payments team settles the terms.
 ## Service Requests (connected to the backend)
 Built from the low-fi (FR-A-4) and high-fi (screens 15 to 20), in the `bookings` app.
 
@@ -321,6 +325,13 @@ Built from the low-fi (FR-A-4) and high-fi (screens 15 to 20), in the `bookings`
 - Admin views read `ServiceRequest` and `ServiceRequestAssignment`; separate customer and handyman routes handle submission and responses.
 - Customer submission is at `/bookings/my/requests/new/`; customers can list and view their own requests under `/bookings/my/requests/`.
 - Customers choose an active handyman. Admin Forward Request creates a sent assignment, updates the request state, and notifies the handyman. Handymen review and respond at `/bookings/handyman/requests/`.
+- **Forward Request is locked** (with a note) when the chosen handyman is not approved, is suspended, or has no paid subscription (with a **View Subscriptions** link); the forward view refuses it too (`_forward_block` in `bookings/views.py`). Still open: the customer's handyman list (`bookings/forms.py`) should only offer approved handymen with a paid subscription.
+- **Next Action** after the handyman accepts follows where the request stands (`_quotation_step`):
+  - No estimate yet: **Schedule Inspection**, or **View Inspection** once it is scheduled.
+  - Estimate: **Review Estimate** / **View Estimate** (opens that estimate's pop-up, `#est-<id>`). Rejected: wait for a new estimate or forward the request to another handyman.
+  - Estimate approved: **Prepare Quotation**. Then **View Quotation** with what to do next (draft: send it; sent: waiting for the customer; changes asked; declined).
+  - Quotation accepted: **Check Payment Status** until it is paid, then **Schedule Service**, then **View Appointment**.
+- The list shows the stage of **Accepted** requests under the status (for example "Estimate to review", "Quote sent", "Awaiting payment", "Ready to schedule").
 - A handyman acceptance advances to estimates/quotations. A rejection notifies the admin; the admin can notify the customer, who may then choose another active handyman.
 - The admin page's status is derived from the persisted request and latest handyman assignment. Booked, completed, and cancelled states come from the request.
 - Service category remains free text. Preferred time uses Morning/Afternoon. Request attachments are not stored yet.

@@ -7,7 +7,8 @@
     ref, service, state, label, customer, customer_url, handyman (the chosen/forwarded handyman),
     preferred (date · Morning / Afternoon), address, phone, contact, email, description,
     response: label, tone (ok, bad, wait), details, on (answered on),
-    handyman_pk (posted by the Forward pop-up),
+    handyman_pk (posted by the Forward pop-up), handyman_block ('approval' / 'subscription' when the
+    chosen handyman cannot receive new requests), subscriptions_url,
     quotation_step (accepted only: text, button label, url - where the labour estimate / service
     quotation stands), appointment_url, job_url, show_response, list_url.
   The next action depends on the state:
@@ -74,7 +75,9 @@
   <div>
     <h2>Next Action</h2>
     <p class="mut">
-      {% if page.state == 'review' %}Forward the request to the selected handyman.
+      {% if page.state == 'review' and page.handyman_block == 'subscription' %}{{ page.handyman }}'s subscription is not active, so they cannot take new requests. Forward it once they have paid, or the customer chooses another handyman. <a href="{{ page.subscriptions_url }}">View Subscriptions</a>
+      {% elif page.state == 'review' and page.handyman_block == 'approval' %}{{ page.handyman }} is not an approved handyman, so the request cannot be forwarded. The customer chooses another handyman.
+      {% elif page.state == 'review' %}Forward the request to the selected handyman.
       {% elif page.state == 'forwarded' %}Waiting for {{ page.handyman }} to accept or reject the request.
       {% elif page.state == 'accepted' %}{{ page.quotation_step.0 }}
       {% elif page.state == 'rejected' %}Notify the customer: they can choose another handyman and resubmit.
@@ -84,7 +87,8 @@
     </p>
   </div>
   <div class="sr-actions">
-    {% if page.state == 'review' and page.handyman_pk %}<button class="btn o sr-main" type="button" data-open="modal-forward">Forward Request</button>
+    {% if page.state == 'review' and page.handyman_block == 'subscription' or page.state == 'review' and page.handyman_block == 'approval' %}<button class="btn o sr-main" type="button" disabled title="{% if page.handyman_block == 'subscription' %}{{ page.handyman }}'s subscription is not active{% else %}{{ page.handyman }} is not approved{% endif %}">Forward Request</button>
+    {% elif page.state == 'review' and page.handyman_pk %}<button class="btn o sr-main" type="button" data-open="modal-forward">Forward Request</button>
     {% elif page.state == 'review' %}<button class="btn o sr-main" type="button" disabled title="The customer must choose a handyman first">Forward Request</button>
     {% elif page.state == 'accepted' and page.quotation_step.2 %}<a class="btn o sr-main" href="{{ page.quotation_step.2 }}">{{ page.quotation_step.1 }}</a>
     {% elif page.state == 'rejected' %}<button class="btn o sr-main" type="button" data-open="modal-notify">Notify Customer</button>
