@@ -258,6 +258,7 @@ class DashboardTests(TestCase):
         Appointment.objects.create(
             service_request=service_request,
             handyman=self.handyman,
+            appointment_type=Appointment.TYPE_INSPECTION,
             appointment_date=timezone.localdate() + timedelta(days=2),
             time_slot='morning',
             status=Appointment.STATUS_CONFIRMED
@@ -266,6 +267,7 @@ class DashboardTests(TestCase):
         Appointment.objects.create(
             service_request=service_request,
             handyman=self.handyman,
+            appointment_type=Appointment.TYPE_SERVICE,
             appointment_date=timezone.localdate() + timedelta(days=3),
             time_slot='afternoon',
             status=Appointment.STATUS_PENDING

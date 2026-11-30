@@ -1,18 +1,22 @@
 """Admin portal - Manage Services."""
 
+from django.core.exceptions import ValidationError
+from django.contrib import messages
+from django.db import transaction
 from django.db.models import Count
 from django.shortcuts import get_object_or_404, render, redirect
-from django.contrib import messages
-from .admin_service_forms import ServiceForm
+from django.urls import reverse
+from django.utils import timezone
 from django.views.decorators.http import require_POST
+
+from accounts.models import HandymanProfile
 from bookings.models import HandymanProfileRequest
 from dashboard.permissions import role_required
+from notifications.services import notify_user
 from services.models import Service, ServiceCategory
-from django.db import transaction
-from django.utils import timezone
-from django.core.exceptions import ValidationError
-from accounts.models import HandymanProfile
+
 from .admin_views import _person_name, _initials, _account_status
+from .admin_service_forms import ServiceForm
 
 @role_required('admin')
 def manage_services(request):
@@ -337,6 +341,18 @@ def review_service_request(request, request_id):
                     'reviewed_by',
                     'reviewed_at',
                 ])
+
+            decision_label = service_request.get_status_display().lower()
+            note_text = f' Administrator note: {note}' if note else ''
+            notify_user(
+                service_request.handyman,
+                'service_request',
+                f'Service change request {decision_label}',
+                f'Your request to {service_request.get_action_display().lower()} '
+                f'{service_request.requested_value or service_request.current_value} was {decision_label}.'
+                f'{note_text}',
+                reverse('dashboard:handyman_profile'),
+            )
 
             messages.success(
                 request,

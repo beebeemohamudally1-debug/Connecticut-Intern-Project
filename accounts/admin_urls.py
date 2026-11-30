@@ -1,14 +1,13 @@
 from django.urls import path
 from . import admin_appointments as appointments
 from . import admin_payments as payments
+from . import admin_services as services
 from . import admin_skills as skills
 from . import admin_views as views
 from . import admin_actions as actions
 from . import admin_verification as verification
 from django.views.generic import TemplateView
 from dashboard.permissions import role_required
-from . import admin_services as services
-
 app_name = 'accounts_admin'
 
 urlpatterns = [
@@ -32,8 +31,6 @@ urlpatterns = [
     path('work-progress/<int:pk>/evidence/<int:report_pk>/', views.work_evidence, name='work_progress_report_evidence'),
     path('complaints/', views.complaint_queue, name='complaints'),
 
-    # TODO: BACKEND INTEGRATION
-    # Temporary admin-only frontend routes.
     path('services/', services.manage_services, name='manage_services'),
     path('services/add/', services.add_service, name='add_service'),
     path('services/<int:service_id>/edit/', services.edit_service, name='edit_service'),
@@ -51,6 +48,8 @@ urlpatterns = [
     path('appointments/<int:pk>/', appointments.appointment_detail, name='appointment_detail'),
     path('appointments/<int:pk>/reschedule/', appointments.appointment_reschedule, name='appointment_reschedule'),
     path('payments/<int:request_id>/', payments.payment_status, name='payment_status'),
+    path('appointments/<int:pk>/confirm/', appointments.appointment_confirm, name='appointment_confirm'),
+    path('appointments/<int:pk>/cancel/', appointments.appointment_cancel, name='appointment_cancel'),
     path('skills/', skills.skills, name='skills'),
     path('skills/add/', skills.skill_form, name='skill_add'),
     path('skills/<int:pk>/', skills.skill_detail, name='skill_detail'),
@@ -58,4 +57,3 @@ urlpatterns = [
     path('skills/requests/', skills.skill_requests, name='skill_requests'),
     path('skills/requests/<int:pk>/', skills.skill_request_detail, name='skill_request_detail'),
 ]
-
