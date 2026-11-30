@@ -5,7 +5,9 @@
   Context `page`: the appointment row (ref, request_ref, service, type, type_label, customer, handyman,
   date, slot, status, status_label) plus service_address, notes, customer_email, customer_phone,
   preferred (the customer's preferred date and slot), when, slot_time, history (label, when, done),
-  checks (service appointments only: rows of label / value / ok, and ready), conflict (another
+  checks (service appointments only: rows of label / value / ok, and ready), fee (inspection only:
+  the inspection fee invoice row with issue_url / pay_url; Confirm waits until it is paid),
+  job_url (confirmed service appointment: its Work Progress page), conflict (another
   confirmed booking of the handyman in this slot, or None), can_change, and the
   reschedule_url / list_url links.
   Confirm and cancel are persisted. Customers respond through /bookings/my/appointments/.
@@ -27,13 +29,14 @@
   </div>
   {% if messages %}<div class="ql-msg" role="status">{% include "payments/_messages.html" %}</div>{% endif %}
   <div class="ap-actions">
+    {% if page.job_url %}<a class="btn o" href="{{ page.job_url }}">View Job Progress</a>{% endif %}
     {% if page.can_change %}
     <button class="btn soft-red" type="button" data-open="modal-cancel">Cancel</button>
     <a class="btn o" href="{{ page.reschedule_url }}">Reschedule</a>
     {% endif %}
     {% if page.status == 'pending' %}
       {% if page.customer_response != 'accepted' %}<button class="btn o ap-main" type="button" disabled>Waiting for customer response</button>
-      {% elif not page.can_confirm %}<button class="btn o ap-main" type="button" disabled>{% if page.conflict %}Reschedule: slot conflict{% else %}Payment requirements not met{% endif %}</button>
+      {% elif not page.can_confirm %}<button class="btn o ap-main" type="button" disabled>{% if page.conflict %}Reschedule: slot conflict{% elif page.fee %}Inspection fee not paid{% else %}Payment requirements not met{% endif %}</button>
       {% else %}<button class="btn o ap-main" type="button" data-open="modal-confirm">Confirm Appointment</button>{% endif %}
     {% endif %}
   </div>
@@ -84,9 +87,15 @@
     {% else %}
     <ul class="ap-checks">
       <li class="ok"><span>Service quotation</span><strong>Not needed before an inspection</strong></li>
-      <li class="no"><span>Inspection fee</span><strong>Not recorded in the system</strong></li>
+      {% if page.fee %}<li class="{% if page.fee.row.ok %}ok{% else %}no{% endif %}"><span>{{ page.fee.row.label }}</span><strong>{{ page.fee.row.value }}</strong></li>{% endif %}
     </ul>
-    <p class="mut ap-small">The backend has no inspection fee yet, so it cannot be checked here.</p>
+    {# Inspection fee (payments team): issue and record it here while the visit is pending #}
+    {% if page.status == 'pending' %}{% if page.fee.issue_url or page.fee.pay_url %}
+    <div class="ap-fee">
+      {% if page.fee.issue_url %}<a class="btn o ap-main" href="{{ page.fee.issue_url }}">Issue Inspection Invoice</a>{% endif %}
+      {% if page.fee.pay_url %}<a class="btn o ap-main" href="{{ page.fee.pay_url }}">Record Payment</a>{% endif %}
+    </div>
+    {% endif %}{% endif %}
     {% endif %}
   </section>
 

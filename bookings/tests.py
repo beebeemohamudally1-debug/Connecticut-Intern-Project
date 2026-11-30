@@ -9,7 +9,7 @@ from django.utils import timezone
 from accounts.models import User
 from jobs.models import Job
 from notifications.models import Notification
-from payments.models import Payment, Quotation
+from payments.models import Invoice, Payment, Quotation
 
 from .models import Appointment, AppointmentEvent, ServiceRequest, ServiceRequestAssignment
 from .services import (
@@ -191,6 +191,9 @@ class BookingWorkflowTests(TestCase):
         response = self.client.post(reverse('bookings:appointment_respond', args=[appointment.pk]), {'action': 'accept'})
         self.assertRedirects(response, reverse('bookings:my_appointments'))
 
+        # An inspection is confirmed only once its fee is paid (payments team's rule)
+        fee = Invoice.issue_inspection(self.admin, self.request, timezone.localdate(), 'Site visit')
+        fee.record_payment(self.admin, amount=fee.total_amount, date_received=timezone.localdate(), method='cash', clear=True)
         self.client.force_login(self.admin)
         response = self.client.post(reverse('accounts_admin:appointment_confirm', args=[appointment.pk]))
         self.assertRedirects(response, reverse('accounts_admin:appointment_detail', args=[appointment.pk]) + '?confirmed=1')
