@@ -312,6 +312,8 @@ Built from the low-fi and high-fi, with the same pieces as Service Quotations. O
 3. Exact-time scheduling is not modeled; only Morning and Afternoon slots exist.
 4. The separate read-only payment status page remains a payments-team integration item.
 5. The team has not decided whether service scheduling must require a completed inspection.
+6. Customer side: after accepting an inspection, the customer is not told that it is confirmed only once the inspection fee is paid (customer portal).
+7. Payment wording differs between the admin pages ("not paid", "No invoice yet") and the payments pages ("cleared"); to align once the payments team settles the terms.
 ## Service Requests (connected to the backend)
 Built from the low-fi (FR-A-4) and high-fi (screens 15 to 20), in the `bookings` app.
 
