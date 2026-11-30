@@ -323,7 +323,7 @@ Built from the low-fi (FR-A-4) and high-fi (screens 15 to 20), in the `bookings`
 - Customers choose an active handyman. Admin Forward Request creates a sent assignment, updates the request state, and notifies the handyman. Handymen review and respond at `/bookings/handyman/requests/`.
 - A handyman acceptance advances to estimates/quotations. A rejection notifies the admin; the admin can notify the customer, who may then choose another active handyman.
 - The admin page's status is derived from the persisted request and latest handyman assignment. Booked, completed, and cancelled states come from the request.
-- Service category remains free text. Preferred time uses Morning/Afternoon. Request attachments are not stored yet.
+- Service category remains free text. Preferred time uses Morning/Afternoon. Request attachments are stored (ServicerquestAttachment) and shown under attachments on service request details.
 - Notifications are stored and available to the signed-in user's own `/notifications/mine/` endpoints.
 ## Navbar search (connected to the backend)
 - The search box at the top of every admin page (`templates/base_admin.html`) opens `/admin-portal/search/?q=` (`accounts_admin:search`, view `search` in `accounts/admin_views.py`, template `accounts/admin_search.html`). Read only, admins only.

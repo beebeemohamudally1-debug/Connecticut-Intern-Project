@@ -33,7 +33,7 @@ Existing routes used: `dashboard:customer_dashboard`, `payments:*`, `reviews:my_
 
 ## Backend to-dos the design implies (nothing here blocks rendering)
 - **Dashboard context**: `first_name, active_count, quote_ready_count, upcoming_count, next_visit, completed_count, feedback_count, recent_requests, updates, next_appointment, unread_count`. Add `unread_count` to a context processor and the sidebar and bell badges work on every page.
-- **New request form** posts fields that have no column yet: `title`, `service_type`, `access_notes`, `attachments`. The rest map to `ServiceRequest` (`service_category`, `problem_description`, `service_address`, `contact_name`, `contact_phone`, `preferred_date`, `preferred_slot`).
+- **New request form** posts fields that have no column yet: `title`, `service_type`, `access_notes`. The rest map to `ServiceRequest` (`service_category`, `problem_description`, `service_address`, `contact_name`, `contact_phone`, `preferred_date`, `preferred_slot`). "attachments: up to 5 JPG/PNG photos, 10 MB each, stored in bookings.serviceRequestAttachments."
 - **Complaint form**: the design also shows category, incident date, preferred outcome and a confirm checkbox. They render automatically if `ComplaintForm` gains fields named `category`, `incident_date`, `preferred_outcome`, `confirm`.
 - **Quotation detail extras** (line items, professional, appointment, other quotations) show when the context provides them; the model currently has only one fixed total.
 - **Penalties**: no model/view yet; page shows an empty state until `penalties` is supplied.
@@ -54,4 +54,4 @@ Rendered through a throwaway Django harness (not included) at 1440, 820 and 390 
 - `services/views.py` + `services/urls.py`: public `results/` page from approved `HandymanProfile`s.
 - `dashboard/views.py`: `customer_dashboard` now supplies counts, recent requests, updates, next appointment.
 - No models added, so no migration is needed for this app.
-- Not stored yet: photo uploads on the new-request form, penalties, quotation line items; notification preferences live in the session only.
+photo uploads on the new-request form.

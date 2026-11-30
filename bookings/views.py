@@ -4,7 +4,7 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError, PermissionDenied
 from django.db import transaction
 from django.db.models import Prefetch
-from django.http import JsonResponse
+from django.http import FileResponse, Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -18,7 +18,7 @@ from payments.models import LabourEstimate, Quotation
 from services.models import Service
 
 from .forms import ServiceRequestForm
-from .models import Appointment, HandymanProfileRequest, ServiceRequest, ServiceRequestAssignment
+from .models import (Appointment, HandymanProfileRequest, ServiceRequest, ServiceRequestAssignment, ServiceRequestAttachment)
 from .services import (
     cancel_appointment, confirm_appointment, create_appointment_proposal,
     forward_request, notify_customer_rejection, propose_reschedule,
@@ -147,6 +147,7 @@ def admin_request_detail(request, pk):
     appointment = sr.appointments.exclude(status=Appointment.STATUS_CANCELLED).order_by('-appointment_date').first()
     job = Job.objects.filter(service_request=sr).first()
     page = {
+        'photos': sr.attachments.all(),
         'pk': sr.pk, 'ref': sr.reference, 'service': sr.service_category or 'Service request',
         'state': state, 'label': STATES[state],
         'customer': _name(sr.customer),
@@ -451,3 +452,25 @@ def appointment_respond(request, pk):
         except ValidationError as error:
             messages.error(request, ' '.join(error.messages))
     return redirect('bookings:my_appointments')
+
+@login_required
+def attachment_file(request, pk):
+    """A photo attached to a service request. Only the customer who sent it, an administrator,
+    or a handyman who was sent the request may open it. Everyone else gets a 404."""
+    attachment = get_object_or_404(ServiceRequestAttachment.objects.select_related('service_request'), pk=pk)
+    sr, user = attachment.service_request, request.user
+    is_admin = user.is_staff and (user.is_superuser or user.role == 'admin')
+    allowed = (
+        is_admin
+        or (user.role == 'customer' and sr.customer_id == user.pk)
+        or (user.role == 'handyman' and sr.handyman_responses.filter(handyman=user).exists())
+    )
+    if not allowed:
+        raise Http404
+    try:
+        response = FileResponse(attachment.image.open('rb'))
+    except (FileNotFoundError, ValueError):
+        raise Http404
+    response['X-Content-Type-Options'] = 'nosniff'
+    response['Cache-Control'] = 'private, no-store'
+    return response

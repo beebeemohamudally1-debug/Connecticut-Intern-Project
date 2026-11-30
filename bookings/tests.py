@@ -259,3 +259,5 @@ class BookingWorkflowTests(TestCase):
         with self.assertRaises(ValidationError):
             propose_reschedule(replacement, day=timezone.localdate() - timedelta(days=1),
                 slot='morning', notes='', actor=self.admin)
+
+
