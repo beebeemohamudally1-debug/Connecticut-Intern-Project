@@ -26,6 +26,7 @@
                        Built from job.created_at, the first TimeLog, each
                        ProgressReport, a missed due date, completed_at and
                        the flag. Only the latest 4 are sent so it fits.
+    payout          -> completed job only: state (ready / waiting / paid / confirmed), title, text, label, url
     is_flagged, flag_reason -> job.is_flagged and job.flag_reason (the
                        snapshot shows the reason; the button removes the flag)
     reports_url / evidence_url -> the Daily Work Reports and Work Evidence pages
@@ -40,7 +41,7 @@
 {% block crumb %}Work Progress{% endblock %}
 
 {% block content %}
-<link rel="stylesheet" href="{% static 'jobs/css/admin_job_progress.css' %}">
+<link rel="stylesheet" href="{% static 'jobs/css/admin_job_progress.css' %}?v=2">
 {% url 'accounts_admin:work_progress' as overview_url %}
 
 <a class="jd-back" href="{{ overview_url|default:'#' }}">&larr; Work Progress Overview</a>
@@ -100,6 +101,16 @@
     </div>
     {% endif %}
     {% if job.last_report %}<p class="mut jd-last">Last report: {{ job.last_report|date:"d M Y · H:i" }}</p>{% endif %}
+    {% if job.payout %}
+    {# Completed job: the next step is paying the handyman (Payouts, payments team) #}
+    <div class="jd-pay is-{{ job.payout.state }}">
+      <div>
+        <p class="jd-pay-title">{{ job.payout.title }}</p>
+        <p class="jd-pay-text">{{ job.payout.text }}</p>
+      </div>
+      {% if job.payout.url %}<a class="jd-pay-btn" href="{{ job.payout.url }}">{{ job.payout.label }}</a>{% endif %}
+    </div>
+    {% endif %}
   </section>
 </div>
 

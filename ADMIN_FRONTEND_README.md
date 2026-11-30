@@ -251,6 +251,10 @@ The admin pages stay in the admin portal (the jobs app's own `job_list.html` and
 
 **Subscriptions (payments team, connected)**
 - Handymen are listed and receive new requests only while their subscription is paid (`payments/subscriptions.py`). The **Subscriptions** page in the sidebar is the payments team's (`payments:subscription_list`).
+- **Sidebar order** follows the areas: Dashboard; Services, Users, Skills; Work Progress, Service Requests, Service Quotations, Material Quotations, Appointments; Payments, Subscriptions, Payouts; Complaints, Reviews; Reports, Notifications.
+- **View Website** in the profile menu opens the visitor homepage in a new tab.
+- **Payouts** (payments team, `payments:payout_list`): paying the handyman after a completed job whose job invoice is paid. It is in the sidebar under Subscriptions; its pages highlight it (`data-page="payouts"`), and the invoice pages highlight **Payments**.
+- **Work Progress, job details:** a completed job shows its payout step under the progress bar (`_payout_step` in `accounts/admin_views.py`): **Record Payout** once the customer's job invoice is paid, **View Payout** once recorded (waiting for the handyman's confirmation, or confirmed), otherwise why it cannot be paid yet.
 - **Handyman Profile:** a **Subscription** row in Job Summary (plan and paid-until date, "Lapsed since …", "Awaiting payment" or "Not subscribed"), opening the Subscriptions page.
 - **Manage Users:** an approved handyman without a paid subscription shows "Not subscribed", "Awaiting payment" or "Lapsed" under the status.
 - **Registration Verification:** the decision card says the handyman pays a subscription before being listed; once approved, a **Next step** note links to Subscriptions.
