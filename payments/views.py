@@ -271,7 +271,7 @@ def estimate_submit(request, request_id):
         messages.success(request, 'Estimate sent to the administrator.')
         return redirect('payments:my_estimates')
     return _form_page(request, form, title='Labour estimate', subtitle=f'Request {service_request.reference}',
-                      base='jobs/base_user.html', nav='requests', button='Send estimate', back='payments:my_estimates')
+                      base='dashboard/handyman_base.html', nav='requests', button='Send estimate', back='payments:my_estimates')
 
 
 @role_required('handyman')
@@ -284,7 +284,7 @@ def estimate_resubmit(request, pk):
             return redirect('payments:my_estimates')
     extra = f"Administrator's note: {estimate.admin_note}" if estimate.admin_note else ''
     return _form_page(request, form, title='Revise estimate', subtitle=f'Request {estimate.request.reference}',
-                      base='jobs/base_user.html', nav='requests', button='Send revised estimate', back='payments:my_estimates', extra=extra)
+                      base='dashboard/handyman_base.html', nav='requests', button='Send revised estimate', back='payments:my_estimates', extra=extra)
 
 
 @role_required('handyman')
@@ -307,7 +307,7 @@ def material_request_submit(request, request_id):
         messages.success(request, 'Purchase request sent to the administrator.')
         return redirect('payments:my_materials')
     return _form_page(request, form, title='Material purchase request', subtitle=f'Request {service_request.reference}',
-                      base='jobs/base_user.html', nav='materials', button='Send request', back='payments:my_materials')
+                      base='dashboard/handyman_base.html', nav='materials', button='Send request', back='payments:my_materials')
 
 
 @role_required('handyman')
@@ -326,7 +326,7 @@ def receipt_upload(request, pk):
             messages.success(request, 'Receipt uploaded for review.')
             return redirect('payments:my_materials')
     return _form_page(request, form, title='Upload receipt', subtitle=f'Request {purchase.request.reference}',
-                      base='jobs/base_user.html', nav='materials', button='Upload receipt', back='payments:my_materials')
+                      base='dashboard/handyman_base.html', nav='materials', button='Upload receipt', back='payments:my_materials')
 
 
 # ================================================================== customer
