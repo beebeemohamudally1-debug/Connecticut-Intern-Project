@@ -6,7 +6,7 @@
     service_category*   -> ServiceRequest.service_category      service_type -> (new column or folded into the description)
     title*              -> (new column or first line of problem_description)
     problem_description* -> ServiceRequest.problem_description
-    attachments (multiple files, jpg/png/pdf <= 10 MB, optional)
+    attachments (up to 5 photos, jpg/png <= 10 MB each, optional)
     service_address*    -> service_address      contact_name* -> contact_name      contact_phone* -> contact_phone
     preferred_date*     -> preferred_date (YYYY-MM-DD)   preferred_slot* -> preferred_slot  ('morning' | 'afternoon')
     access_notes        -> (new column)
@@ -45,7 +45,7 @@
       <div class="cp-field"><label for="f-title">Request title <span class="cp-req" aria-hidden="true">*</span></label><input class="cp-input" id="f-title" name="title" value="{{ values.title }}" placeholder="Kitchen sink leak repair" maxlength="120" required data-step="1"{% if errors.title %} aria-invalid="true"{% endif %}>{% if errors.title %}<p class="cp-error">{{ errors.title }}</p>{% endif %}</div>
       <div class="cp-field"><label for="f-desc">Describe the issue <span class="cp-req" aria-hidden="true">*</span></label><textarea class="cp-textarea" id="f-desc" name="problem_description" rows="5" maxlength="1500" required data-step="1" data-cp-count="f-desc-n" placeholder="What’s happening, when did it start, and anything we should know?"{% if errors.problem_description %} aria-invalid="true"{% endif %}>{{ values.problem_description }}</textarea><span class="cp-count" id="f-desc-n"></span>{% if errors.problem_description %}<p class="cp-error">{{ errors.problem_description }}</p>{% endif %}</div>
       <div class="cp-field"><span class="cp-label">Photos</span>
-        <label class="cp-upload" data-cp-upload data-max-mb="10"><svg class="cp-ic" aria-hidden="true"><use href="#i-image"/></svg><span>Add photos · JPG, PNG or PDF up to 10 MB</span><span class="cp-upload-names"></span><input type="file" name="attachments" accept=".jpg,.jpeg,.png,.pdf" multiple></label>
+        <label class="cp-upload" data-cp-upload data-max-mb="10"><svg class="cp-ic" aria-hidden="true"><use href="#i-image"/></svg><span>Add photos · JPG or PNG, up to 5, 10 MB each</span><span class="cp-upload-names"></span><input type="file" name="attachments" accept=".jpg,.jpeg,.png" multiple></label>
         {% if errors.attachments %}<p class="cp-error">{{ errors.attachments }}</p>{% endif %}</div>
     </section>
     <section class="cp-panel" aria-labelledby="cp-s2"><h2 id="cp-s2">Where and when?</h2>

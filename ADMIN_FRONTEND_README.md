@@ -334,7 +334,7 @@ Built from the low-fi (FR-A-4) and high-fi (screens 15 to 20), in the `bookings`
 - The list shows the stage of **Accepted** requests under the status (for example "Estimate to review", "Quote sent", "Awaiting payment", "Ready to schedule").
 - A handyman acceptance advances to estimates/quotations. A rejection notifies the admin; the admin can notify the customer, who may then choose another active handyman.
 - The admin page's status is derived from the persisted request and latest handyman assignment. Booked, completed, and cancelled states come from the request.
-- Service category remains free text. Preferred time uses Morning/Afternoon. Request attachments are not stored yet.
+- Service category remains free text. Preferred time uses Morning/Afternoon. Request attachments are stored (ServicerquestAttachment) and shown under attachments on service request details.
 - Notifications are stored and available to the signed-in user's own `/notifications/mine/` endpoints.
 ## Navbar search (connected to the backend)
 - The search box at the top of every admin page (`templates/base_admin.html`) opens `/admin-portal/search/?q=` (`accounts_admin:search`, view `search` in `accounts/admin_views.py`, template `accounts/admin_search.html`). Read only, admins only.

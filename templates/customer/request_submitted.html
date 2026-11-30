@@ -20,7 +20,7 @@
       {% if req.category %}<div class="cp-detail"><dt>Category</dt><dd>{{ req.category }}</dd></div>{% endif %}
       {% if req.address %}<div class="cp-detail"><dt>Address</dt><dd>{{ req.address }}</dd></div>{% endif %}
       {% if req.preferred_visit %}<div class="cp-detail"><dt>Preferred visit</dt><dd>{{ req.preferred_visit }}</dd></div>{% endif %}
-      {% if req.attachment %}<div class="cp-detail"><dt>Attached file</dt><dd>{{ req.attachment }}</dd></div>{% endif %}
+      {% if req.photos %}<div class="cp-detail"><dt>Photos</dt><dd>{% include "bookings/_request_photos.html" with photos=req.photos %}</dd></div>{% endif %}
       {% if req.access_notes %}<div class="cp-detail"><dt>Access instructions</dt><dd>{{ req.access_notes }}</dd></div>{% endif %}
     </dl></section>
   <section class="cp-panel"><h2>What happens next?</h2>

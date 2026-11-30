@@ -12,6 +12,7 @@ urlpatterns = [
     path('my/requests/<int:pk>/choose-handyman/', views.choose_another_handyman, name='choose_handyman'),
     path('my/appointments/', views.my_appointments, name='my_appointments'),
     path('my/appointments/<int:pk>/respond/', views.appointment_respond, name='appointment_respond'),
+    path('attachments/<int:pk>/', views.attachment_file, name='attachment_file'),
     # Handyman request inbox
     path('handyman/requests/', views.handyman_requests, name='handyman_requests'),
     path('handyman/requests/<int:pk>/respond/', views.handyman_respond, name='handyman_respond'),

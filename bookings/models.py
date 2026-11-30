@@ -5,6 +5,7 @@ from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import Q
 from django.utils import timezone
+from django.urls import reverse
 
 class ServiceRequest(models.Model):
     SLOT_MORNING = 'morning'
@@ -339,3 +340,21 @@ class HandymanProfileRequest(models.Model):
             raise ValidationError({'requested_value': 'Enter the requested service or skill.'})
         if self.action in (self.ACTION_MODIFY, self.ACTION_REMOVE) and not self.current_value.strip():
             raise ValidationError({'current_value': 'Enter the current service or skill.'})
+
+
+class ServiceRequestAttachment(models.Model):
+    """A photo the customer attached to a service request. Private: opened only through
+    bookings.views.attachment_file, never from a public address."""
+    service_request = models.ForeignKey(ServiceRequest, on_delete=models.CASCADE, related_name='attachments')
+    image = models.ImageField(upload_to='service_request_photos/%Y/%m/')
+    original_name = models.CharField(max_length=255, blank=True)
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['uploaded_at', 'pk']
+
+    def __str__(self):
+        return f'{self.service_request.reference} photo {self.pk}'
+
+    def get_absolute_url(self):
+        return reverse('bookings:attachment_file', args=[self.pk])

@@ -55,8 +55,7 @@
       <div><dt>Service address</dt><dd>{{ page.address }}</dd></div>
       <div><dt>Contact</dt><dd>{{ page.contact }} &middot; {{ page.phone }}</dd></div>
       <div class="sr-wide"><dt>Problem description</dt><dd class="sr-text">{{ page.description }}</dd></div>
-      {# BACKEND: no photos or files on a service request yet #}
-      <div class="sr-wide"><dt>Attachments</dt><dd><span class="mut">No attachments</span></dd></div>
+      <div class="sr-wide"><dt>Attachments</dt><dd>{% if page.photos %}{% include "bookings/_request_photos.html" with photos=page.photos %}{% else %}<span class="mut">No attachments</span>{% endif %}</dd></div>
     </dl>
   </section>
 
