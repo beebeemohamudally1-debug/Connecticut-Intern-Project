@@ -23,6 +23,7 @@ from django.core.exceptions import ValidationError
 from django.core.mail import send_mail
 from django.db import models, transaction
 from django.shortcuts import redirect
+from django.urls import reverse
 from django.utils import timezone
 
 MONTHLY, YEARLY = 'monthly', 'yearly'
@@ -230,6 +231,8 @@ class HandymanSubscription(models.Model):
         end = add_months(start, PLAN_MONTHS[plan]) - timedelta(days=1)
         self.expires_on, self.plan = end, plan
         self.save()
+        _notify(self, f"paid:{end}", "Your subscription is active",
+                f"Your payment was cleared. You are listed in search and can take new requests until {end:%d/%m/%Y}.")
         return start, end
 
     def admin_extend(self, by, days):
@@ -263,15 +266,24 @@ class SubscriptionReminder(models.Model):
         return f"{self.subscription.handyman}: {self.subject}"
 
 
-def _notify(subscription, kind, subject, message):
-    """Record the message (shown on the handyman's subscription page) and email it. Sent once per kind.
+def _bell(user, title, message, url=''):
+    """Show a message in the user's bell menu (the notifications app). Long messages are shortened to the
+    first paragraph; the full text, with the payment instructions, stays on the My Subscription page."""
+    from notifications.services import notify_user
+    return notify_user(user, 'other', title[:150], message.split('\n\n')[0],
+                       url=url or reverse('payments:my_subscription'))
 
-    To also show it in the bell menu, create the project's Notification object here
-    (see the `notifications` app) and keep the rest as it is."""
+
+def _notify(subscription, kind, subject, message):
+    """Send a message once per kind: save it (shown on My Subscription), show it in the handyman's bell and
+    email it."""
     reminder, created = SubscriptionReminder.objects.get_or_create(
         subscription=subscription, kind=kind, defaults={'subject': subject, 'message': message})
-    if created and subscription.handyman.email:
-        send_mail(subject, message, None, [subscription.handyman.email], fail_silently=True)
+    if created:
+        _bell(subscription.handyman, subject, message)
+        email = subscription.handyman.email
+        if email:           # only after the surrounding database transaction has really been saved
+            transaction.on_commit(lambda: send_mail(subject, message, None, [email], fail_silently=True))
     return created
 
 

@@ -14,6 +14,7 @@ from .forms import (InspectionInvoiceForm, InvoiceIssueForm, InvoicePaymentForm,
                     MaterialReceiptForm, MaterialRequestForm, NoteForm, PaymentForm, QuotationForm)
 from .models import (Invoice, LabourEstimate, MaterialPurchaseRequest, MaterialReceipt, Payment, Quotation, Receipt,
                      inspection_fee, invoice_quotations, request_payment_state)
+from .alerts import handyman_notified_on
 
 
 def role_required(role):
@@ -100,6 +101,7 @@ def quotation_detail_admin(request, pk):
         'quotation': quotation, 'other': other, 'request_payment': request_payment_state(quotation.request),
         'receipts': receipts, 'receipts_approved': approved,
         'receipts_difference': quotation.total_amount - approved if receipts else None,
+        'handyman_notified_on': handyman_notified_on(quotation) if purchase else None,
     })
 
 

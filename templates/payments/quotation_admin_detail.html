@@ -150,7 +150,7 @@
 {# ---------- views the answer (remembered in this browser only), and from "View response". ---------- #}
 {% if q.status == 'accepted' or q.status == 'revision_requested' or q.status == 'declined' %}
 <dialog class="qd-modal qd-response is-{{ q.status }}" id="modal-response" aria-labelledby="rs-title"
-        data-response-key="hc-response-{{ q.pk }}-{{ q.status }}-{{ q.responded_at|date:'U' }}"{% if not q.is_paid %} data-auto{% endif %}>
+        data-response-key="hc-response-{{ q.pk }}-{{ q.status }}-{{ q.responded_at|date:'U' }}-{% now 'U' %}" data-auto>
   <div class="qd-rs">
     <span class="qd-rs-icon" aria-hidden="true">
       {% if q.status == 'accepted' %}<svg viewBox="0 0 24 24"><path d="m6 12 4 4 8-8"/></svg>
@@ -181,8 +181,8 @@
     <div class="qd-btns">
       {% if q.status == 'declined' %}
         <button class="btn o" type="button" data-close>Close</button>
-        {# BACKEND: enable once the handyman can be notified (no notification for quotations yet) #}
-        <button class="btn soft-blue" type="button" disabled title="Not in the backend yet">Notify Handyman</button>
+        {# Notify Handyman: sends a notification to the handyman (payments:quotation_notify_handyman) #}
+        {% include "payments/_notify_handyman.html" %}
         <button class="btn soft-red" type="button" data-close data-seen>Mark as Closed</button>
       {% else %}
         <button class="btn o" type="button" data-close>Later</button>
@@ -191,12 +191,12 @@
           {% if q.quotation_type == 'material' %}
             {# No receipts yet: wait for the handyman. Then it opens this request's receipts pop-up #}
             {% if receipts %}<a class="btn soft-blue" href="{% url 'payments:admin_materials' %}#rc-{{ q.purchase_request.pk }}" data-seen>View Receipts</a>
-            {# BACKEND: enable once the handyman can be notified (no notification for quotations yet) #}
-            {% else %}<button class="btn soft-blue" type="button" disabled title="Not in the backend yet">Notify Handyman</button>{% endif %}
+            {# Notify Handyman: sends a notification to the handyman (payments:quotation_notify_handyman) #}
+            {% else %}{% include "payments/_notify_handyman.html" %}{% endif %}
           {% elif other %}<a class="btn soft-blue" href="{% url 'payments:quotation_detail_admin' other.pk %}" data-seen>Go to Material Quotation</a>
           {% elif mats.state == 'requested' %}<a class="btn soft-blue" href="{% url 'payments:admin_materials' %}#mr-{{ mats.purchase_id }}" data-seen>Review Material Request</a>
-          {# BACKEND: enable once the handyman can be notified (no notification for quotations yet) #}
-          {% elif mats.state == 'waiting' %}<button class="btn soft-blue" type="button" disabled title="Not in the backend yet">Notify Handyman</button>{% endif %}
+          {# Notify Handyman: sends a notification to the handyman (payments:quotation_notify_handyman) #}
+          {% elif mats.state == 'waiting' %}{% include "payments/_notify_handyman.html" %}{% endif %}
           {% if q.ready_for_payment and other.status == 'accepted' or q.ready_for_payment and q.quotation_type == 'labour' and mats.state == 'none' %}<a class="btn soft-green" href="{% url 'accounts_admin:payment_status' q.request.pk %}" data-seen>Check Payment Status</a>{% endif %}
         {% else %}
           {# BACKEND: enable both once the estimate can be sent back to the handyman and comes back updated #}
