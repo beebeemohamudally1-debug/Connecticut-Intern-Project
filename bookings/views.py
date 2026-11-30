@@ -4,18 +4,21 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError, PermissionDenied
 from django.db import transaction
 from django.db.models import Prefetch
+from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_http_methods, require_POST
 
-from accounts.models import User
+from accounts.models import HandymanProfile, User
 from dashboard.permissions import role_required
 from jobs.models import Job
+from notifications.services import notify_admins
 from payments.models import LabourEstimate, Quotation
+from services.models import Service
 
 from .forms import ServiceRequestForm
-from .models import Appointment, ServiceRequest, ServiceRequestAssignment
+from .models import Appointment, HandymanProfileRequest, ServiceRequest, ServiceRequestAssignment
 from .services import (
     cancel_appointment, confirm_appointment, create_appointment_proposal,
     forward_request, notify_customer_rejection, propose_reschedule,
@@ -275,6 +278,133 @@ def handyman_requests(request):
         handyman=request.user,
     ).select_related('service_request', 'service_request__customer').order_by('-sent_at')
     return render(request, 'bookings/handyman_requests.html', {'assignments': assignments})
+
+
+@require_http_methods(['GET', 'POST'])
+@login_required
+@transaction.atomic
+def handyman_service_change_requests(request):
+    """Read the signed-in handyman's services/requests or submit a service change.
+
+    Values may be service names or primary keys. The request model stores names, so
+    reject ambiguous names instead of creating a request the admin cannot apply safely.
+    """
+    if request.user.role != 'handyman':
+        raise PermissionDenied
+
+    profile = HandymanProfile.objects.filter(user=request.user).first()
+    if profile is None:
+        return JsonResponse({'error': 'A handyman profile is required.'}, status=400)
+
+    if request.method == 'GET':
+        changes = HandymanProfileRequest.objects.filter(
+            handyman=request.user,
+            request_type=HandymanProfileRequest.TYPE_SERVICE,
+        ).order_by('-submitted_at')
+        return JsonResponse({
+            'services': [
+                {'id': service.pk, 'name': service.name, 'category': service.category.name}
+                for service in profile.services.select_related('category').order_by('name')
+            ],
+            'available_services': [
+                {'id': service.pk, 'name': service.name, 'category': service.category.name}
+                for service in Service.objects.active().select_related('category').order_by('name')
+            ],
+            'requests': [{
+                'id': change.pk,
+                'action': change.action,
+                'current_service': change.current_value,
+                'requested_service': change.requested_value,
+                'reason': change.reason,
+                'status': change.status,
+                'admin_note': change.admin_note,
+                'submitted_at': change.submitted_at.isoformat(),
+                'reviewed_at': change.reviewed_at.isoformat() if change.reviewed_at else None,
+            } for change in changes],
+        })
+
+    action = (request.POST.get('action') or '').strip().lower()
+    allowed_actions = {value for value, _label in HandymanProfileRequest.ACTION_CHOICES}
+    if action not in allowed_actions:
+        return JsonResponse({'error': 'Choose add, modify, or remove.'}, status=400)
+
+    def resolve_service(raw_value, queryset, label):
+        raw_value = (raw_value or '').strip()
+        if not raw_value:
+            return None, f'Choose the {label} service.'
+        matches = queryset.filter(pk=raw_value) if raw_value.isdecimal() else queryset.filter(name__iexact=raw_value)
+        services = list(matches[:2])
+        if len(services) != 1:
+            return None, f'The {label} service is missing or ambiguous. Choose it by ID.'
+        if queryset.filter(name__iexact=services[0].name).count() != 1:
+            return None, f'The {label} service name is ambiguous in the catalog.'
+        return services[0], ''
+
+    current = None
+    requested = None
+    current_value = ''
+    requested_value = ''
+    if action in (HandymanProfileRequest.ACTION_MODIFY, HandymanProfileRequest.ACTION_REMOVE):
+        current, error = resolve_service(
+            request.POST.get('current_service'), profile.services.all(), 'current'
+        )
+        if error:
+            return JsonResponse({'error': error}, status=400)
+        current_value = current.name
+
+    if action in (HandymanProfileRequest.ACTION_ADD, HandymanProfileRequest.ACTION_MODIFY):
+        requested, error = resolve_service(
+            request.POST.get('requested_service'), Service.objects.active(), 'requested'
+        )
+        if error:
+            return JsonResponse({'error': error}, status=400)
+        requested_value = requested.name
+        if profile.services.filter(pk=requested.pk).exists():
+            return JsonResponse({'error': 'That service is already on your profile.'}, status=400)
+
+    reason = (request.POST.get('reason') or '').strip()
+    if not reason:
+        return JsonResponse({'error': 'Explain why you are requesting this change.'}, status=400)
+    if len(reason) > 1000:
+        return JsonResponse({'error': 'Keep the reason under 1000 characters.'}, status=400)
+
+    pending = HandymanProfileRequest.objects.filter(
+        handyman=request.user,
+        request_type=HandymanProfileRequest.TYPE_SERVICE,
+        action=action,
+        current_value=current_value,
+        requested_value=requested_value,
+        status=HandymanProfileRequest.STATUS_PENDING,
+    ).exists()
+    if pending:
+        return JsonResponse({'error': 'You already have a matching request awaiting review.'}, status=409)
+
+    change = HandymanProfileRequest(
+        handyman=request.user,
+        request_type=HandymanProfileRequest.TYPE_SERVICE,
+        action=action,
+        current_value=current_value,
+        requested_value=requested_value,
+        reason=reason,
+    )
+    try:
+        change.full_clean()
+        change.save()
+    except ValidationError as error:
+        return JsonResponse({'error': ' '.join(error.messages)}, status=400)
+
+    notify_admins(
+        'service_request',
+        'Handyman service change request',
+        f'{request.user.get_full_name() or request.user.username} requested to {action} {requested_value or current_value}.',
+        reverse('accounts_admin:handyman_requests'),
+    )
+    return JsonResponse({
+        'success': True,
+        'id': change.pk,
+        'status': change.status,
+        'message': 'Your service change request was sent for administrator review.',
+    }, status=201)
 
 
 @require_POST
