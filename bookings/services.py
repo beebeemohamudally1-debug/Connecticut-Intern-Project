@@ -98,6 +98,8 @@ def respond_to_assignment(assignment, handyman, accept, note=''):
         raise ValidationError('You can only respond to a request sent to you.')
     if assignment.status != ServiceRequestAssignment.STATUS_SENT:
         raise ValidationError('This request has already been answered.')
+    if assignment.service_request.status == ServiceRequest.STATUS_CANCELLED:
+        raise ValidationError('This request was cancelled.')
     assignment.status = (ServiceRequestAssignment.STATUS_ACCEPTED if accept
                          else ServiceRequestAssignment.STATUS_REJECTED)
     assignment.responded_at = timezone.now()
@@ -131,6 +133,31 @@ def notify_customer_rejection(service_request):
         f'The handyman declined {service_request.reference}. Please choose another handyman.',
         reverse('bookings:my_request_detail', args=[service_request.pk]),
     )
+
+
+@transaction.atomic
+def decline_request(service_request, admin_user, reason=''):
+    """The admin declines a request before a handyman has it (spam, duplicate, service not offered...).
+    Any assignment still waiting for an answer is withdrawn, so no handyman can accept the declined request."""
+    _require_admin(admin_user)
+    sr = ServiceRequest.objects.select_for_update().select_related('customer').get(pk=service_request.pk)
+    latest = sr.handyman_responses.order_by('-sent_at', '-pk').first()
+    if sr.status in (ServiceRequest.STATUS_CANCELLED, ServiceRequest.STATUS_COMPLETED, ServiceRequest.STATUS_BOOKED) \
+            or sr.handyman_responses.filter(status=ServiceRequestAssignment.STATUS_ACCEPTED).exists() \
+            or (latest and latest.status == ServiceRequestAssignment.STATUS_SENT
+                and latest.handyman_id == sr.chosen_handyman_id):
+        raise ValidationError('This request can only be declined before a handyman has it.')
+    sr.handyman_responses.filter(status=ServiceRequestAssignment.STATUS_SENT).update(
+        status=ServiceRequestAssignment.STATUS_WITHDRAWN)
+    sr.status = ServiceRequest.STATUS_CANCELLED
+    sr.save(update_fields=['status', 'updated_at'])
+    reason = (reason or '').strip()[:300]
+    _notify(
+        sr.customer, 'service_request', 'Request declined',
+        f'{sr.reference} was declined by the administrator.' + (f' Reason: {reason}' if reason else ''),
+        reverse('bookings:my_request_detail', args=[sr.pk]),
+    )
+    return sr
 
 
 def _slot_start(appointment):

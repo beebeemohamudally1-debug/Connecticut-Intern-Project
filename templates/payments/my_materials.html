@@ -15,9 +15,19 @@
           <th scope="row">{{ p.request.reference }}</th>
           <td>{{ p.items|truncatechars:50 }}</td>
           <td>{{ p.estimated_cost|floatformat:"2g" }}</td>
-          <td><span class="pill {{ p.status }}">{{ p.get_status_display }}</span>{% if p.quotation %} <span class="muted small">· Quotation {{ p.quotation.get_status_display|lower }}</span>{% endif %}</td>
-          <td>{{ p.receipts.all|length }}</td>
-          <td>{% if p.status == 'revision_requested' %}<a class="btn s" href="{% url 'payments:material_request_resubmit' p.pk %}">Revise request</a>{% elif p.quotation and p.quotation.status == 'accepted' %}<a class="btn s" href="{% url 'payments:receipt_upload' p.pk %}">Upload receipt</a>{% endif %}</td>
+          <td>
+            <span class="pill {{ p.status }}">{{ p.get_status_display }}</span>{% if p.quotation %} <span class="muted small">· Quotation {{ p.quotation.get_status_display|lower }}</span>{% endif %}
+            {% if p.admin_note and p.status == 'revision_requested' or p.admin_note and p.status == 'rejected' %}<div class="muted small">Admin: {{ p.admin_note }}</div>{% endif %}
+          </td>
+          <td>
+            {% for r in p.receipts.all %}
+              <div class="small">MUR {{ r.amount_spent|floatformat:"2g" }} <span class="pill {{ r.status }}">{{ r.get_status_display }}</span>{% if r.admin_note %}<div class="muted">Admin: {{ r.admin_note }}</div>{% endif %}</div>
+            {% empty %}<span class="muted small">None</span>{% endfor %}
+          </td>
+          <td>
+            {% if p.status == 'revision_requested' %}<a class="btn s" href="{% url 'payments:material_request_resubmit' p.pk %}">Revise request</a>{% endif %}
+            {% if p.quotation and p.quotation.status == 'accepted' %}<a class="btn s" href="{% url 'payments:receipt_upload' p.pk %}">Upload receipt</a>{% endif %}
+          </td>
         </tr>
       {% empty %}
         <tr><td colspan="6" class="empty">No material requests yet.</td></tr>

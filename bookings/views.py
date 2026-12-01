@@ -22,7 +22,7 @@ from .forms import ServiceRequestForm
 from .models import (Appointment, HandymanProfileRequest, ServiceRequest, ServiceRequestAssignment, ServiceRequestAttachment)
 from .services import (
     cancel_appointment, confirm_appointment, create_appointment_proposal,
-    forward_request, notify_customer_rejection, propose_reschedule,
+    decline_request, forward_request, notify_customer_rejection, propose_reschedule,
     respond_to_appointment, respond_to_assignment,
 )
 
@@ -184,6 +184,7 @@ def admin_request_detail(request, pk):
         'forwarded': "Waiting for the handyman's answer.",
         'accepted': 'Accepted the request.',
         'rejected': 'No reason given.',
+        'cancelled': 'The request was cancelled.',
     }
     appointment = sr.appointments.exclude(status=Appointment.STATUS_CANCELLED).order_by('-appointment_date').first()
     job = Job.objects.filter(service_request=sr).first()
@@ -199,11 +200,13 @@ def admin_request_detail(request, pk):
         'contact': sr.contact_name or _name(sr.customer), 'email': sr.contact_email or sr.customer.email,
         'description': sr.problem_description or 'No description given.',
         'response': {
-            'label': {'review': 'Not yet forwarded', 'forwarded': 'Waiting for answer'}.get(state)
+            'label': {'review': 'Not yet forwarded', 'forwarded': 'Waiting for answer', 'cancelled': 'Cancelled'}.get(state)
                      or (latest.get_status_display() if latest else 'Not yet forwarded'),
-            'tone': {'accepted': 'ok', 'rejected': 'bad'}.get(latest.status if latest else '', 'wait'),
-            'details': (latest.response_note if latest and latest.response_note else details.get(state, '')),
-            'on': f'{timezone.localtime(latest.responded_at):%d %b %Y}' if latest and latest.responded_at else '',
+            'tone': 'bad' if state == 'cancelled' else {'accepted': 'ok', 'rejected': 'bad'}.get(latest.status if latest else '', 'wait'),
+            # A cancelled request shows that instead of the handyman's last answer
+            'details': details['cancelled'] if state == 'cancelled' else (
+                latest.response_note if latest and latest.response_note else details.get(state, '')),
+            'on': f'{timezone.localtime(latest.responded_at):%d %b %Y}' if latest and latest.responded_at and state != 'cancelled' else '',
         },
         'handyman_pk': handyman.pk if handyman else '',
         # Only an approved, active handyman with a paid subscription can receive the request
@@ -211,6 +214,8 @@ def admin_request_detail(request, pk):
         'subscriptions_url': reverse('payments:subscription_list'),
         'forward_url': reverse('bookings:admin_forward_request', args=[sr.pk]),
         'notify_url': reverse('bookings:admin_notify_rejection', args=[sr.pk]),
+        # Decline: only before a handyman has the request (needs review, or the handyman rejected it)
+        'decline_url': reverse('bookings:admin_decline_request', args=[sr.pk]) if state in ('review', 'rejected') else '',
         # Accepted: the next step is the labour estimate / service quotation
         'quotation_step': _quotation_step(sr) if state == 'accepted' else None,
         'appointment_url': reverse('accounts_admin:appointment_detail', args=[appointment.pk]) if appointment else '',
@@ -233,6 +238,18 @@ def admin_forward_request(request, pk):
     try:
         forward_request(sr, request.user)
         messages.success(request, f'{sr.reference} was forwarded to the selected handyman.')
+    except ValidationError as error:
+        messages.error(request, ' '.join(error.messages))
+    return redirect('bookings:admin_request_detail', pk=pk)
+
+
+@require_POST
+@role_required('admin')
+def admin_decline_request(request, pk):
+    sr = get_object_or_404(ServiceRequest, pk=pk)
+    try:
+        decline_request(sr, request.user, request.POST.get('reason', ''))
+        messages.success(request, f'{sr.reference} was declined. The customer has been notified.')
     except ValidationError as error:
         messages.error(request, ' '.join(error.messages))
     return redirect('bookings:admin_request_detail', pk=pk)

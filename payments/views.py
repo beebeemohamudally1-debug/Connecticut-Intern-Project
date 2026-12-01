@@ -330,6 +330,13 @@ def material_request_action(request, pk):
         _run(request, lambda: purchase.forward(request.user, total), 'Material quotation sent to the customer.')
     elif action == 'reject':
         _run(request, lambda: purchase.reject(request.user, note), 'Purchase request rejected.')
+    elif action == 'revision':
+        if _run(request, lambda: purchase.request_revision(request.user, note), 'Sent back to the handyman for changes.'):
+            notify_user(
+                purchase.handyman, 'quotation', 'Material request update requested',
+                f'The administrator asked you to revise the material request for '
+                f'{purchase.request.reference}: {note.strip()}', reverse('payments:my_materials'),
+            )
     return redirect('payments:admin_materials')
 
 
@@ -384,10 +391,15 @@ def estimate_resubmit(request, pk):
                 if revision_quotation else reverse('payments:estimate_list'),
             )
             return redirect('payments:my_estimates')
-    extra = f"Administrator's note: {estimate.admin_note}" if estimate.admin_note else ''
+    customer_q = next((q for q in estimate.quotations.order_by('-created_at') if q.customer_note), None)
+    notes = []
+    if estimate.admin_note:
+        notes.append(f"Administrator's note: {estimate.admin_note}")
+    if customer_q:
+        notes.append(f"Customer's note: {customer_q.customer_note}")
+    extra = ' '.join(notes)
     return _form_page(request, form, title='Revise estimate', subtitle=f'Request {estimate.request.reference}',
-                      base='dashboard/handyman_base.html', nav='requests', button='Send revised estimate', back='payments:my_estimates', extra=extra)
-
+                        base='dashboard/handyman_base.html', nav='requests', button='Send revised estimate', back='payments:my_estimates', extra=extra)
 
 @role_required('handyman')
 def my_materials(request):
@@ -411,7 +423,6 @@ def material_request_submit(request, request_id):
     return _form_page(request, form, title='Material purchase request', subtitle=f'Request {service_request.reference}',
                       base='dashboard/handyman_base.html', nav='materials', button='Send request', back='payments:my_materials')
 
-
 @role_required('handyman')
 def material_request_resubmit(request, pk):
     purchase = get_object_or_404(
@@ -428,11 +439,13 @@ def material_request_resubmit(request, pk):
         except ValidationError as error:
             _form_error(form, error)
         else:
+            destination = (reverse('payments:quotation_detail_admin', args=[purchase.quotation_id])
+                           if purchase.quotation_id else reverse('payments:admin_materials'))
             notify_admins(
                 'quotation', 'Revised material request received',
                 f'{request.user.get_full_name() or request.user.username} resubmitted materials '
                 f'for {purchase.request.reference}.',
-                reverse('payments:quotation_detail_admin', args=[purchase.quotation_id]),
+                destination,
             )
             messages.success(request, 'Revised material request sent to the administrator.')
             return redirect('payments:my_materials')

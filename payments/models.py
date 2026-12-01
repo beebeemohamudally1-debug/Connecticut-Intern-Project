@@ -320,10 +320,11 @@ class MaterialPurchaseRequest(models.Model):
 
     def request_revision(self, by, note):
         _require_role(by, 'admin', "Only an administrator can review a purchase request.")
-        if self.status != self.FORWARDED or not self.quotation_id:
-            raise ValidationError("Only a forwarded material request can be sent back for revision.")
-        if self.quotation.status != Quotation.REVISION_REQUESTED:
-            raise ValidationError("The customer must request changes before this material request can be revised.")
+        is_unquoted_request = self.status == self.SUBMITTED and not self.quotation_id
+        is_customer_revision = (self.status == self.FORWARDED and self.quotation_id
+                                and self.quotation.status == Quotation.REVISION_REQUESTED)
+        if not (is_unquoted_request or is_customer_revision):
+            raise ValidationError("Only a submitted request or a customer-requested quotation revision can be sent back.")
         if not (note or '').strip():
             raise ValidationError("Please give the handyman a revision note.")
         self.status, self.admin_note = self.REVISION_REQUESTED, note.strip()
@@ -332,13 +333,12 @@ class MaterialPurchaseRequest(models.Model):
 
     def resubmit(self, by, items, estimated_cost):
         if by != self.handyman:
-            raise ValidationError("Only the handyman who submitted this request can revise it.")
+            raise ValidationError("Only the handyman who made this request can revise it.")
         if self.status != self.REVISION_REQUESTED:
             raise ValidationError("Only a material request with a revision request can be resubmitted.")
         self.items, self.estimated_cost = items, estimated_cost
         self.status = self.SUBMITTED
         self.save()
-
     def complete_revision(self, by):
         _require_role(by, 'admin', "Only an administrator can review a purchase request.")
         if self.status != self.SUBMITTED or not self.quotation_id:
@@ -346,7 +346,6 @@ class MaterialPurchaseRequest(models.Model):
         self.status = self.FORWARDED
         self.reviewed_by, self.reviewed_at = by, timezone.now()
         self.save()
-
 
 class MaterialReceipt(models.Model):
     """A receipt for materials the handyman bought, reviewed by the administrator."""

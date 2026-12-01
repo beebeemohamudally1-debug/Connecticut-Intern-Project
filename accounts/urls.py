@@ -17,8 +17,9 @@ urlpatterns = [
     path("forgot-password/done", v.reset_done, name="reset_done"),
     path("provider/status", views.provider_status, name="provider_status"),
     # Admin sign-in lives under admin-portal/ because Django's own admin already owns admin/.
-    path("admin-portal/login/mfa", v.admin_mfa, name="admin_mfa"),
-    path("admin-portal/first-login", v.admin_first_login, name="admin_first_login"),
+    path("admin-portal/login", views.admin_login, name="admin_login"),
+    path("admin-portal/login/verify", views.admin_first_verify, name="admin_first_verify"),
+    path("admin-portal/first-login", views.admin_first_new, name="admin_first_login"),
     # Registration (S02 to S11)
     path("register", views.register_role, name="register"),
     path("register/email", views.register_email, name="register_email"),

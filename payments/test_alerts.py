@@ -147,3 +147,52 @@ class BackgroundSendTests(TestCase):
         after = self.client.get(page)
         self.assertContains(after, 'Handyman notified')
         self.assertNotContains(after, 'data-notify-handyman')
+
+class MaterialResubmitTests(TestCase):
+    """The handyman revises a material request the admin sent back."""
+
+    def setUp(self):
+        self.admin = make_user('adm', 'admin')
+        self.customer = make_user('cust', 'customer')
+        self.handyman = make_user('kevin', 'handyman')
+        self.other = make_user('other', 'handyman')
+        self.req = make_service_request(self.customer)
+        self.purchase = MaterialPurchaseRequest.objects.create(
+            request=self.req, handyman=self.handyman, items='Cement', estimated_cost=Decimal('500.00'))
+        self.url = reverse('payments:material_request_resubmit', args=[self.purchase.pk])
+
+    def send_back(self):
+        self.purchase.request_revision(self.admin, 'Add the price of sand')
+
+    def test_admin_must_give_a_reason(self):
+        with self.assertRaises(ValidationError):
+            self.purchase.request_revision(self.admin, '   ')
+
+    def test_owner_can_resubmit(self):
+        self.send_back()
+        self.client.login(username='kevin', password=PASSWORD)
+        response = self.client.post(self.url, {'items': 'Cement, sand', 'estimated_cost': '650.00'})
+        self.assertRedirects(response, reverse('payments:my_materials'), fetch_redirect_response=False)
+        self.purchase.refresh_from_db()
+        self.assertEqual(self.purchase.status, MaterialPurchaseRequest.SUBMITTED)
+        self.assertEqual(self.purchase.items, 'Cement, sand')
+        self.assertEqual(self.purchase.estimated_cost, Decimal('650.00'))
+
+    def test_another_handyman_gets_a_404(self):
+        self.send_back()
+        self.client.login(username='other', password=PASSWORD)
+        self.assertEqual(self.client.get(self.url).status_code, 404)
+        self.assertEqual(self.client.post(self.url, {'items': 'x', 'estimated_cost': '1'}).status_code, 404)
+
+    def test_wrong_status_is_rejected(self):
+        self.client.login(username='kevin', password=PASSWORD)       # still 'submitted'
+        response = self.client.post(self.url, {'items': 'Changed', 'estimated_cost': '1'})
+        self.assertRedirects(response, reverse('payments:my_materials'), fetch_redirect_response=False)
+        self.purchase.refresh_from_db()
+        self.assertEqual(self.purchase.items, 'Cement')
+
+    def test_my_materials_shows_the_revise_button_only_when_asked(self):
+        self.client.login(username='kevin', password=PASSWORD)
+        self.assertNotContains(self.client.get(reverse('payments:my_materials')), self.url)
+        self.send_back()
+        self.assertContains(self.client.get(reverse('payments:my_materials')), self.url)
