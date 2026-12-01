@@ -5,12 +5,13 @@
 
   Data comes from the view as `page`:
     page.stats   -> total, customers, handymen, pending
-    page.users   -> name, initials, role, email, status, url
+    page.users   -> name, initials, role, email, status, url, sub_note (approved handyman without a paid subscription)
   Connected: accounts/admin_views.py users (every customer and handyman,
-  newest first). status is 'Active' or 'Suspended' (user.is_active); url is the
+  newest first). status is 'Suspended' (user.is_suspended or not is_active), else
+  for a handyman 'Pending' or 'Rejected' from accounts.HandymanProfile.status, else
+  'Active'. stats.pending counts the handymen waiting for approval. url is the
   Customer Details or Handyman Profile page.
-  Not in the backend yet: registration verification, so stats.pending is 0 and
-  no user is 'Pending'.
+  Registration approve / reject is on Registration Verification (admin_verification.py).
   Search, role, status filters and the page buttons work in the browser on the
   rows sent (5 per page).
 {% endcomment %}
@@ -20,7 +21,7 @@
 {% block crumb %}Users{% endblock %}
 
 {% block content %}
-<link rel="stylesheet" href="{% static 'accounts/css/admin_users.css' %}">
+<link rel="stylesheet" href="{% static 'accounts/css/admin_users.css' %}?v=2">
 
 <div class="bar">
   <div>
@@ -76,6 +77,7 @@
         <option value="">All Statuses</option>
         <option value="active">Active</option>
         <option value="pending">Pending</option>
+        <option value="rejected">Rejected</option>
         <option value="suspended">Suspended</option>
       </select>
     </label>
@@ -102,7 +104,7 @@
         <td data-label="Role">{{ u.role }}</td>
         <td data-label="Email" class="um-email">{{ u.email }}</td>
         <td data-label="Status">
-          <span class="b {% if u.status == 'Active' %}gr{% elif u.status == 'Suspended' %}re{% elif u.status == 'Pending' %}ye{% endif %}">{{ u.status }}</span>
+          <span class="b {% if u.status == 'Active' %}gr{% elif u.status == 'Suspended' or u.status == 'Rejected' %}re{% elif u.status == 'Pending' %}ye{% endif %}">{{ u.status }}</span>{% if u.status == 'Active' and u.sub_note %}<span class="u-sub">{{ u.sub_note }}</span>{% endif %}
         </td>
         <td data-label="Actions">
           <a class="btn o s" href="{{ u.url|default:'#' }}">{% if u.status == 'Pending' %}Verify{% else %}View{% endif %}<span class="sr-only"> {{ u.name }}</span></a>

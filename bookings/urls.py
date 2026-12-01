@@ -12,12 +12,15 @@ urlpatterns = [
     path('my/requests/<int:pk>/choose-handyman/', views.choose_another_handyman, name='choose_handyman'),
     path('my/appointments/', views.my_appointments, name='my_appointments'),
     path('my/appointments/<int:pk>/respond/', views.appointment_respond, name='appointment_respond'),
+    path('attachments/<int:pk>/', views.attachment_file, name='attachment_file'),
     # Handyman request inbox
     path('handyman/requests/', views.handyman_requests, name='handyman_requests'),
     path('handyman/requests/<int:pk>/respond/', views.handyman_respond, name='handyman_respond'),
+    path('handyman/profile/service-requests/', views.handyman_service_change_requests, name='handyman_service_change_requests'),
     # Admin portal - Manage Service Requests
     path('admin/requests/', views.admin_requests, name='admin_requests'),
     path('admin/requests/<int:pk>/', views.admin_request_detail, name='admin_request_detail'),
     path('admin/requests/<int:pk>/forward/', views.admin_forward_request, name='admin_forward_request'),
+    path('admin/requests/<int:pk>/decline/', views.admin_decline_request, name='admin_decline_request'),
     path('admin/requests/<int:pk>/notify-rejection/', views.admin_notify_rejection, name='admin_notify_rejection'),
 ]

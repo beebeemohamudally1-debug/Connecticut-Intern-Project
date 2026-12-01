@@ -21,11 +21,30 @@ from bookings.models import Appointment, HandymanProfileRequest, ServiceRequest,
 from complaints.models import Complaint, ComplaintEvidence, ComplaintLog, ComplaintMessage
 from jobs.models import Job, ProgressReport, TimeLog, WorkEvidence
 from reviews.models import Review
-from payments.models import LabourEstimate, MaterialPurchaseRequest, MaterialReceipt, Payment, Quotation
+from payments.models import (Invoice, InvoicePayment, LabourEstimate, MaterialPurchaseRequest, MaterialReceipt,
+                             Payment, Quotation, Receipt)
 
 User = get_user_model()
 BASE = 'http://127.0.0.1:8000'
 
+
+# Demo skills for Manage Skills: name, category (a trade), active. Skills are what a handyman can do;
+# the bookable tasks are the services of the services app, so the names differ from those.
+DEMO_SKILLS = [
+    ('Pipe fitting', 'Plumbing', True), ('Water heater maintenance', 'Plumbing', True),
+    ('Leak detection', 'Plumbing', True), ('Drain inspection', 'Plumbing', True),
+    ('Circuit testing', 'Electrical', True), ('House wiring', 'Electrical', True),
+    ('Fault finding', 'Electrical', True), ('Lock fitting', 'Carpentry', True),
+    ('Wood joinery', 'Carpentry', True), ('Spray painting', 'Painting', True),
+    ('Wall preparation', 'Painting', False), ('Plant care', 'Gardening', True),
+    ('Refrigerant handling', 'Air conditioning', True),
+    ('Appliance diagnostics', 'Appliance repair', False), ('Roof waterproofing', None, False),
+]
+# Names used by an older version of this command, deleted by --reset
+OLD_DEMO_SKILLS = ['Pipe installation', 'Water heater repair', 'Bathroom plumbing', 'Drain cleaning',
+                   'Electrical repair', 'Electrical wiring', 'Light fitting', 'Door fitting',
+                   'Furniture assembly', 'Painting', 'Wall plastering', 'Lawn care',
+                   'Air conditioner servicing', 'Washing machine repair', 'Roof repair']
 
 class Command(BaseCommand):
     help = 'Create demo data for the admin pages (local testing only).'
@@ -59,6 +78,18 @@ class Command(BaseCommand):
 
     def reset(self):
         demo = {'request__customer__username__startswith': 'demo_'}
+        # Handyman subscriptions (payments team): their invoices have no service request
+        from payments.subscriptions import HandymanSubscription, SubscriptionReminder
+        subs = HandymanSubscription.objects.filter(handyman__username__startswith='demo_')
+        Receipt.objects.filter(invoice__subscription__in=subs).delete()
+        InvoicePayment.objects.filter(invoice__subscription__in=subs).delete()
+        Invoice.objects.filter(subscription__in=subs).delete()
+        SubscriptionReminder.objects.filter(subscription__in=subs).delete()
+        subs.delete()
+        # Invoices (payments team) point to the quotations, so they go first: receipt, payment, invoice
+        Receipt.objects.filter(invoice__request__customer__username__startswith='demo_').delete()
+        InvoicePayment.objects.filter(invoice__request__customer__username__startswith='demo_').delete()
+        Invoice.objects.filter(**demo).delete()
         Payment.objects.filter(quotation__request__customer__username__startswith='demo_').delete()
         MaterialReceipt.objects.filter(purchase_request__request__customer__username__startswith='demo_').delete()
         MaterialPurchaseRequest.objects.filter(**demo).delete()
@@ -76,6 +107,11 @@ class Command(BaseCommand):
         HandymanProfileRequest.objects.filter(handyman__username__startswith='demo_').delete()
         ServiceRequest.objects.filter(customer__username__startswith='demo_').delete()
         User.objects.filter(username__startswith='demo_').delete()
+        try:   # demo skills (Manage Skills), including the names used by older versions of this command
+            from services.models import Skill
+            Skill.objects.filter(name__in=[n for n, _, _ in DEMO_SKILLS] + OLD_DEMO_SKILLS).delete()
+        except ImportError:
+            pass
         self.stdout.write('Old demo data deleted.')
 
     # ------------------------------------------------------------------- create
@@ -91,6 +127,8 @@ class Command(BaseCommand):
         self.user('demo_daniel', 'customer', 'Daniel', 'Brooks', '5 412 7788', active=False)
         self.user('demo_jean', 'handyman', 'Jean', 'Laval', '5 220 4810', active=False)
         self.profile_requests(admin, handymen)
+        self.skills(handymen)
+        self.subscriptions(admin, handymen)
 
         # (key, service, customer, handyman, labour, breakdown, estimate status, quotation status)
         rows = [
@@ -107,8 +145,14 @@ class Command(BaseCommand):
             ('changes_requested_2', 'Deck staining', 0, 0, '4800', 'Sand the deck\nApply two coats of stain', 'approved', 'revision_requested'),
             ('changes_requested_3', 'Bathroom fan install', 3, 1, '2200', 'Cut vent\nInstall fan\nConnect wiring', 'approved', 'revision_requested'),
             ('accepted', 'Garden fence repair', 2, 0, '3000', 'Replace panels\nLevel posts\nPaint section', 'approved', 'accepted'),
+            ('labour_only', 'Light switch replacement', 2, 1, '900', 'Replace two light switches\nTest the circuit', 'approved', 'accepted'),
+            ('no_request', 'Curtain rail fitting', 1, 1, '800', 'Fit two curtain rails\nCheck the wall plugs', 'approved', 'accepted'),
+            ('ready_invoice', 'Bathroom tap replacement', 1, 0, '1600', 'Remove old taps\nFit new mixer tap\nTest for leaks', 'approved', 'accepted'),
             ('accepted_waiting', 'Gate repair', 0, 0, '2800', 'Fix hinges\nRealign gate\nOil lock', 'approved', 'accepted'),
             ('paid', 'Water heater service', 3, 1, '2400', 'Drain tank\nReplace element\nTest', 'approved', 'paid'),
+            ('paid_2', 'Kitchen sink unblocking', 0, 0, '1400', 'Clear the drain\nReplace the trap\nTest the flow', 'approved', 'paid'),
+            ('paid_3', 'Bedroom door rehang', 2, 1, '1700', 'Remove the door\nFit new hinges\nRehang and adjust', 'approved', 'paid'),
+            ('paid_4', 'Outdoor light fitting', 1, 0, '1100', 'Fit the outdoor light\nConnect to the switch\nTest', 'approved', 'paid'),
             ('declined', 'Roof gutter cleaning', 3, 0, '5700', 'Clear gutters\nFlush downpipes', 'approved', 'declined'),
             ('cancelled', 'Shower installation', 0, 1, '4200', 'Remove old unit\nInstall shower\nSeal and test', 'approved', 'cancelled'),
         ]
@@ -155,9 +199,25 @@ class Command(BaseCommand):
         # One receipt approved, one waiting for review.
         self.material(admin, handymen[0], 'accepted', '4 fence panels\n2 posts\n1 tin of wood paint', '3200', paid=False,
                       receipts=[('1850', 'approved'), ('1250', 'submitted')])
+        # Light switch: the handyman says no materials are needed (material request with cost 0): labour only.
+        MaterialPurchaseRequest.objects.create(
+            request_id=self.ids['labour_only']['request'], handyman=handymen[1],
+            items='No materials needed', estimated_cost=Decimal('0'))
+        # Curtain rail: labour accepted, no material request yet (the admin pages wait for it).
+        # Bathroom tap: both accepted, receipts match the material quotation (ready to invoice on Payment Status).
+        self.material(admin, handymen[0], 'ready_invoice', '1 mixer tap\n2 flexible hoses', '1300', paid=False,
+                      receipts=[('950', 'approved'), ('350', 'submitted')])
         # Water heater: both accepted and both paid (whole request paid, appointment can be scheduled).
         self.material(admin, handymen[1], 'paid', '1 heating element\n1 thermostat', '1900', paid=True,
                       receipts=[('1150', 'approved'), ('690', 'approved')])
+        # More paid requests for service appointments: sink and outdoor light with materials, door labour only.
+        self.material(admin, handymen[0], 'paid_2', '1 sink trap\n1 drain cleaner', '450', paid=True,
+                      receipts=[('430', 'approved')])
+        MaterialPurchaseRequest.objects.create(
+            request_id=self.ids['paid_3']['request'], handyman=handymen[1],
+            items='No materials needed', estimated_cost=Decimal('0'))
+        self.material(admin, handymen[0], 'paid_4', '1 outdoor wall light\n3 m outdoor cable', '1250', paid=True,
+                      receipts=[('1240', 'approved')])
         # Material Quotations: one request in every other stage
         MaterialPurchaseRequest.objects.create(
             request_id=self.ids['changes_requested']['request'], handyman=handymen[1],
@@ -204,7 +264,8 @@ class Command(BaseCommand):
         for key, status, h, days in [('paid', Job.COMPLETED, 1, 6), ('accepted', Job.ASSIGNED, 0, -3),
                                      ('accepted_waiting', Job.ASSIGNED, 0, -5),
                                      ('changes_requested', Job.IN_PROGRESS, 1, -1),
-                                     ('cancelled', Job.CANCELLED, 1, 2)]:
+                                     ('cancelled', Job.CANCELLED, 1, 2),
+                                     ('paid_3', Job.COMPLETED, 1, 4), ('paid_4', Job.ASSIGNED, 0, -6)]:
             req = ServiceRequest.objects.get(pk=self.ids[key]['request'])
             job = Job.objects.create(
                 service_request=req, customer=req.customer, handyman=handymen[h],
@@ -228,6 +289,9 @@ class Command(BaseCommand):
              'Leaking tap and damaged pipe connection beneath the bathroom sink.'),
             ('Tap replacement', 0, None, 'reviewing', None, '', 28, 'afternoon', 'Rose Hill',
              'Kitchen mixer tap is loose and drips constantly.'),
+            # Sent to Alex, then withdrawn; his subscription has lapsed since, so it cannot be forwarded to him again
+            ('Garden tap fitting', 2, 1, 'reviewing', 'withdrawn', '', 30, 'morning', 'Moka',
+             'Fit an outdoor tap on the garden wall.'),
             ('Electrical repair', 1, 0, 'assigned', 'sent', '', 29, 'morning', 'Curepipe',
              'Two sockets in the living room stopped working.'),
             ('Carpentry', 2, 1, 'assigned', 'rejected', 'Unavailable on the requested date.', 26, 'afternoon', 'Vacoas',
@@ -246,7 +310,7 @@ class Command(BaseCommand):
             if h is not None:
                 ServiceRequestAssignment.objects.create(
                     service_request=req, handyman=handymen[h], status=answer, sent_by=admin, response_note=note,
-                    responded_at=timezone.now() if answer != 'sent' else None)
+                    responded_at=timezone.now() if answer not in ('sent', 'withdrawn') else None)
 
     def complaints(self, admin, jobs):
         """Demo complaints in every status, with private messages, a photo and a status log."""
@@ -317,6 +381,10 @@ class Command(BaseCommand):
         rows = [
             # key, type, handyman, days from today, slot, status, note
             ('paid', A.TYPE_SERVICE, 1, 2, 'morning', A.STATUS_CONFIRMED, 'The handyman will call 30 minutes before arriving.'),
+            ('paid_2', A.TYPE_SERVICE, 0, 3, 'afternoon', A.STATUS_PENDING, ''),         # paid, waiting for the customer: Confirm works
+            ('paid_3', A.TYPE_SERVICE, 1, -4, 'morning', A.STATUS_COMPLETED, 'Door rehung and tested with the customer.'),
+            ('paid_4', A.TYPE_SERVICE, 0, 6, 'morning', A.STATUS_CONFIRMED, ''),
+            ('accepted', A.TYPE_SERVICE, 0, 4, 'morning', A.STATUS_PENDING, ''),         # not paid: Confirm and Reschedule stay locked
             ('needs_review_3', A.TYPE_INSPECTION, 1, 2, 'morning', A.STATUS_PENDING, ''),          # clashes with the one above
             ('needs_review', A.TYPE_INSPECTION, 0, 1, 'afternoon', A.STATUS_PENDING, ''),
             ('estimate_revision', A.TYPE_INSPECTION, 0, 5, 'morning', A.STATUS_CONFIRMED, ''),
@@ -333,32 +401,110 @@ class Command(BaseCommand):
                              appointment_date=today + timedelta(days=days), time_slot=slot, status=status, notes=note,
                              customer_response=A.CUSTOMER_ACCEPTED if done else A.CUSTOMER_PENDING,
                              confirmed_by=admin if done else None, confirmed_at=timezone.now() if done else None)
+            if done and kind == A.TYPE_INSPECTION:
+                # An inspection is confirmed only once its fee is paid: a paid fee invoice with its receipt
+                invoice = Invoice.issue_inspection(admin, ServiceRequest.objects.get(pk=self.ids[key]['request']),
+                                                   today, 'Site visit to check the work before the quotation.')
+                invoice.record_payment(admin, amount=invoice.total_amount, date_received=today, method='cash', clear=True)
+
+    def subscriptions(self, admin, handymen):
+        """Handyman subscriptions: Marcus paid monthly (listed), Alex lapsed a few days ago (cannot take new
+        requests until he pays). Jean (suspended) and Amir (pending approval) have none."""
+        from payments.subscriptions import HandymanSubscription
+        today = timezone.localdate()
+        for handyman, lapsed in [(handymen[0], False), (handymen[1], True)]:
+            sub = HandymanSubscription.for_handyman(handyman)
+            invoice = sub.subscribe('monthly', by=handyman)
+            invoice.record_payment(admin, amount=invoice.total_amount, date_received=today, method='bank_transfer',
+                                   reference='DEMO-SUB', clear=True)
+            if lapsed:   # last month's payment, which ran out 4 days ago
+                start, end = today - timedelta(days=34), today - timedelta(days=4)
+                Invoice.objects.filter(pk=invoice.pk).update(period_start=start, period_end=end)
+                HandymanSubscription.objects.filter(pk=sub.pk).update(expires_on=end)
 
     def profile_requests(self, admin, handymen):
         """Skills and services for the Handyman Profile (approved, pending and rejected changes)."""
         now = timezone.now()
         H = HandymanProfileRequest
         rows = [
-            (0, H.TYPE_SKILL, H.ACTION_ADD, '', 'Pipe installation', H.STATUS_APPROVED, 30),
-            (0, H.TYPE_SKILL, H.ACTION_ADD, '', 'Water heater repair', H.STATUS_APPROVED, 29),
-            (0, H.TYPE_SKILL, H.ACTION_ADD, '', 'Bathroom plumbing', H.STATUS_APPROVED, 28),
+            (0, H.TYPE_SKILL, H.ACTION_ADD, '', 'Pipe fitting', H.STATUS_APPROVED, 30),
+            (0, H.TYPE_SKILL, H.ACTION_ADD, '', 'Water heater maintenance', H.STATUS_APPROVED, 29),
+            (0, H.TYPE_SKILL, H.ACTION_ADD, '', 'Leak detection', H.STATUS_APPROVED, 28),
             (0, H.TYPE_SERVICE, H.ACTION_ADD, '', 'Pipe leak repair', H.STATUS_APPROVED, 28),
             (0, H.TYPE_SERVICE, H.ACTION_ADD, '', 'Tap replacement', H.STATUS_APPROVED, 27),
             (0, H.TYPE_SERVICE, H.ACTION_MODIFY, 'Tap replacement', 'Tap and mixer replacement', H.STATUS_APPROVED, 10),
             (0, H.TYPE_SERVICE, H.ACTION_ADD, '', 'Gate repair', H.STATUS_APPROVED, 8),
-            (0, H.TYPE_SKILL, H.ACTION_ADD, '', 'Roof repair', H.STATUS_PENDING, 2),
-            (1, H.TYPE_SKILL, H.ACTION_ADD, '', 'Electrical repair', H.STATUS_APPROVED, 25),
-            (1, H.TYPE_SKILL, H.ACTION_ADD, '', 'Painting', H.STATUS_APPROVED, 24),
+            (0, H.TYPE_SKILL, H.ACTION_ADD, '', 'Roof waterproofing', H.STATUS_PENDING, 2),
+            (1, H.TYPE_SKILL, H.ACTION_ADD, '', 'Circuit testing', H.STATUS_APPROVED, 25),
+            (1, H.TYPE_SKILL, H.ACTION_ADD, '', 'Spray painting', H.STATUS_APPROVED, 24),
             (1, H.TYPE_SERVICE, H.ACTION_ADD, '', 'Light fitting', H.STATUS_APPROVED, 24),
             (1, H.TYPE_SERVICE, H.ACTION_ADD, '', 'Wall painting', H.STATUS_APPROVED, 23),
             (1, H.TYPE_SERVICE, H.ACTION_ADD, '', 'Gas fitting', H.STATUS_REJECTED, 12),
         ]
         for h, kind, action, current, requested, status, days in rows:
             done = status != H.STATUS_PENDING
-            H.objects.create(handyman=handymen[h], request_type=kind, action=action, current_value=current,
-                             requested_value=requested, status=status,
-                             reviewed_by=admin if done else None,
-                             reviewed_at=now - timedelta(days=days - 1) if done else None)
+            r = H.objects.create(handyman=handymen[h], request_type=kind, action=action, current_value=current,
+                                 requested_value=requested, status=status,
+                                 reviewed_by=admin if done else None,
+                                 reviewed_at=now - timedelta(days=days - 1) if done else None)
+            H.objects.filter(pk=r.pk).update(submitted_at=now - timedelta(days=days))   # auto_now_add
+
+    def skills(self, handymen):
+        """Skill catalogue, handyman profiles and extra skill requests (Manage Skills pages).
+        Needs the services app and accounts.HandymanProfile (services PR); skipped without them."""
+        try:
+            from accounts.models import HandymanProfile
+            from services.models import Service, ServiceArea, ServiceCategory, Skill
+        except ImportError:
+            return
+        skill = {}
+        for name, cat, active in DEMO_SKILLS:
+            category = ServiceCategory.objects.filter(name=cat).first() if cat else None
+            obj, _ = Skill.objects.update_or_create(name=name, defaults={'category': category, 'is_active': active})
+            skill[name] = obj
+        jean = User.objects.get(username='demo_jean')
+        # A new handyman whose registration waits for approval (Pending on Manage Users)
+        amir = self.user('demo_amir', 'handyman', 'Amir', 'Patel', '5 418 2276')
+        profiles = [
+            (handymen[0], HandymanProfile.STATUS_ACTIVE, ['Pipe fitting', 'Water heater maintenance', 'Leak detection']),
+            (handymen[1], HandymanProfile.STATUS_ACTIVE, ['Circuit testing', 'Spray painting', 'Fault finding']),
+            (jean, HandymanProfile.STATUS_PENDING, ['Leak detection', 'House wiring']),
+            (amir, HandymanProfile.STATUS_PENDING, ['Pipe fitting', 'Drain inspection']),
+        ]
+        areas = {a.name: a for a in ServiceArea.objects.all()}
+        coverage = {handymen[0]: ['Port Louis', 'Moka'], handymen[1]: ['Plaines Wilhems'], jean: ['Flacq'], amir: ['Grand Port', 'Savanne']}
+        offered = {   # services (bookable tasks) each handyman offers, from the services catalogue
+            handymen[0]: ['Pipe leak repair', 'Tap replacement', 'Water heater installation'],
+            handymen[1]: ['Light fitting installation', 'Interior wall painting'],
+            jean: ['Drain unblocking'], amir: ['Pipe leak repair'],
+        }
+        for user, status, names in profiles:
+            profile = HandymanProfile.objects.create(user=user, status=status)
+            profile.skills.set([skill[n] for n in names])
+            chosen = list(Service.objects.filter(name__in=offered[user]))
+            profile.services.set(chosen)
+            profile.categories.set({s.category for s in chosen})
+            profile.service_areas.set([areas[a] for a in coverage[user] if a in areas])
+            User.objects.filter(pk=user.pk).update(region=areas.get(coverage[user][0]))
+
+        H = HandymanProfileRequest
+        now = timezone.now()
+        rows = [   # handyman, action, current, requested, status, days ago, reason, admin note
+            (handymen[1], H.ACTION_ADD, '', 'House wiring', H.STATUS_PENDING, 1,
+             'Five years of house wiring work and a valid electrician licence.', ''),
+            (handymen[0], H.ACTION_MODIFY, 'Water heater maintenance', 'Solar heater maintenance', H.STATUS_PENDING, 3,
+             'Most of my water heater jobs are now solar systems.', ''),
+            (handymen[1], H.ACTION_REMOVE, 'Spray painting', '', H.STATUS_PENDING, 4,
+             'I no longer do spray painting.', ''),
+            (handymen[0], H.ACTION_ADD, '', 'Drain inspection', H.STATUS_REJECTED, 15,
+             'I can inspect drains with a camera.', 'Please upload proof of drain inspection work first.'),
+        ]
+        for h, action, current, requested, status, days, reason, note in rows:
+            done = status != H.STATUS_PENDING
+            r = H.objects.create(handyman=h, request_type=H.TYPE_SKILL, action=action, current_value=current,
+                                 requested_value=requested, reason=reason, status=status, admin_note=note,
+                                 reviewed_at=now - timedelta(days=days - 1) if done else None)
+            H.objects.filter(pk=r.pk).update(submitted_at=now - timedelta(days=days))   # auto_now_add
 
     def work_progress(self, admin, customers, handymen, report_jobs):
         """Arrival times, daily reports and photos for Monitor Work Progress,
@@ -484,6 +630,8 @@ class Command(BaseCommand):
         for key, service in [('needs_quote', 'Pipe leak repair'), ('draft', 'Kitchen shelf install'),
                              ('sent', 'Ceiling fan installation'), ('changes_requested', 'Wall painting'),
                              ('accepted', 'Garden fence repair'), ('accepted_waiting', 'Gate repair'),
+                             ('labour_only', 'Light switch replacement'),
+                             ('no_request', 'Curtain rail fitting'),
                              ('paid', 'Water heater service'),
                              ('declined', 'Roof gutter cleaning'), ('cancelled', 'Shower installation')]:
             req = ServiceRequest.objects.filter(customer__username__startswith='demo_', service_category=service).first()
@@ -508,7 +656,8 @@ class Command(BaseCommand):
             out(f'  {BASE}/payments/quotations/new/{i["request"]}/?estimate={i["estimate"]}')
         out('\nQuotation details')
         for key, label in [('draft', 'Draft'), ('sent', 'Sent, awaiting customer'), ('changes_requested', 'Changes requested'),
-                           ('accepted_waiting', 'Accepted, no materials'), ('accepted', 'Both accepted, unpaid'),
+                           ('accepted_waiting', 'Accepted, material request waiting'),
+                           ('labour_only', 'Accepted, no materials'), ('no_request', 'Accepted, no material request yet'), ('accepted', 'Both accepted, unpaid'),
                            ('paid', 'Both paid'), ('declined', 'Declined'), ('cancelled', 'Cancelled')]:
             if key in ids and ids[key]['quotation']:
                 out(f'  {label + ":":26} {BASE}/payments/quotations/{ids[key]["quotation"]}/')

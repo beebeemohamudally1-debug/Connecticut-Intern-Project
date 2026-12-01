@@ -10,9 +10,19 @@
 {% block body %}
 <link rel="stylesheet" href="{% static 'accounts/css/auth.css' %}">
 {% include "accounts/_auth_icons.html" %}
-<div class="au-page au-split{% if panel == 'story' %} is-story{% endif %}">
+<div class="au-page au-split{% if panel == 'story' %} is-story{% elif panel == 'admin' %} is-admin{% endif %}">
   <aside class="au-panel">{% include "accounts/_auth_logo.html" %}
-  {% if panel == 'story' %}
+  {% if panel == 'admin' %}
+    <div class="au-adm-intro"><span class="au-adm-tag"><svg class="au-ic" aria-hidden="true"><use href="#au-i-shield"/></svg>Administrator portal</span>
+      <h2>Keep HandyConnect running smoothly.</h2>
+      <p class="au-lead">One secure place to look after customers, service providers, jobs and payments.</p></div>
+    <ul class="au-adm-list">
+      <li><span class="au-adm-ic"><svg class="au-ic" aria-hidden="true"><use href="#au-i-users"/></svg></span><div><b>People and verification</b><span>Review providers, manage accounts and suspensions.</span></div></li>
+      <li><span class="au-adm-ic"><svg class="au-ic" aria-hidden="true"><use href="#au-i-wrench"/></svg></span><div><b>Jobs and complaints</b><span>Follow work from request to resolution.</span></div></li>
+      <li><span class="au-adm-ic"><svg class="au-ic" aria-hidden="true"><use href="#au-i-chart"/></svg></span><div><b>Quotations and payments</b><span>Approve estimates and record offline payments.</span></div></li>
+    </ul>
+    <div class="au-trust"><svg class="au-ic" aria-hidden="true"><use href="#au-i-lock"/></svg>Restricted area. Sign-ins and password changes are verified.</div>
+  {% elif panel == 'story' %}
     <div><h2>A good home starts with good people.</h2><p class="au-lead">Trusted professionals. Clear pricing. A little less on your to-do list.</p></div>
     <img class="au-photo" src="{% static 'accounts/img/home-service.jpg' %}" alt="A friendly plumber fixing a kitchen sink while a homeowner looks on">
     <p class="au-copy">Clear quotations. Verified offline payments. Private support from request to resolution.</p>

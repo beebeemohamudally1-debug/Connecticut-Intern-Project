@@ -1,0 +1,301 @@
+
+{% extends "base_admin.html" %}
+{% load static %}
+
+{% block title %}Handyman Service Requests | HandyConnect{% endblock %}
+{% block page %}services{% endblock %}
+{% block crumb %}Handyman Service Requests{% endblock %}
+
+{% block content %}
+
+
+
+<div style="margin-bottom: 20px;">
+    <a href="{% url 'accounts_admin:manage_services' %}"
+       style="color: #2563eb; font-weight: 600; text-decoration: underline;">
+        &larr; Back to Manage Services
+    </a>
+</div>
+
+<div class="bar">
+    <div>
+        <h1>Handyman Service Requests</h1>
+        <p class="sub">
+            Review requests from handymen to add, change or remove services.
+        </p>
+    </div>
+</div>
+
+<section class="card handyman-requests-card">
+
+    <div class="request-filters">
+
+        <input type="search"
+               id="requestSearch"
+               placeholder="Search handyman or service..."
+               aria-label="Search requests">
+
+        <select id="changeFilter" aria-label="Filter by change type">
+            <option value="all">All Changes</option>
+            <option value="add">Add</option>
+            <option value="modify">Modify</option>
+            <option value="remove">Remove</option>
+        </select>
+
+        <select id="statusFilter" aria-label="Filter by status">
+            <option value="all">All Statuses</option>
+            <option value="pending">Pending</option>
+            <option value="approved">Approved</option>
+            <option value="rejected">Rejected</option>
+        </select>
+
+        <button type="button" class="btn o" id="clearFilters">
+            Clear Filters
+        </button>
+
+    </div>
+
+    <div class="table-wrap">
+        <table class="tb" id="requestsTable">
+            <thead>
+                <tr>
+                    <th>Request ID</th>
+                    <th>Handyman Name</th>
+                    <th>Change</th>
+                    <th>Service Name</th>
+                    <th>Submitted Date</th>
+                    <th>Status</th>
+                    <th>Action</th>
+                </tr>
+            </thead>
+
+            <tbody>
+                {% for service_request in service_requests %}
+                    <tr data-change="{{ service_request.action }}"
+                        data-status="{{ service_request.status }}">
+
+                        <td>SR-{{ service_request.pk|stringformat:"03d" }}</td>
+
+                        <td>
+                            {{ service_request.handyman.get_full_name|default:service_request.handyman.username }}
+                        </td>
+
+                        <td>
+                            {{ service_request.get_action_display }}
+                        </td>
+
+                        <td>
+                            {{ service_request.requested_value|default:service_request.current_value }}
+                        </td>
+
+                        <td>
+                            {{ service_request.submitted_at|date:"d M Y" }}
+                        </td>
+
+                        <td>
+                            <span class="request-status {{ service_request.status }}">
+                                {{ service_request.get_status_display }}
+                            </span>
+                        </td>
+
+                        <td>
+                            <a href="{% url 'accounts_admin:review_service_request' service_request.pk %}"
+                            class="btn o s">
+
+                                {% if service_request.status == 'pending' %}
+                                    Review
+                                {% else %}
+                                    View
+                                {% endif %}
+
+                            </a>
+                        </td>
+
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+
+    <p id="noRequests"
+       style="display: none; text-align: center; padding: 24px;">
+        No matching requests found.
+    </p>
+
+   <div class="request-pagination">
+        <span id="requestCount">Showing 0 requests</span>
+
+        <div>
+            <button type="button" class="btn o s" id="previousRequestPage">
+                Previous
+            </button>
+
+            <span id="requestPageInfo" style="align-self: center;">
+                1 / 1
+            </span>
+
+            <button type="button" class="btn o s" id="nextRequestPage">
+                Next
+            </button>
+        </div>
+    </div>
+
+</section>
+
+<style>
+    .handyman-requests-card {
+        padding: 24px;
+    }
+
+    .request-filters {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        margin-bottom: 24px;
+        align-items: center;
+    }
+
+    .request-filters input,
+    .request-filters select {
+        padding: 10px 12px;
+        border: 1px solid #cbd5e1;
+        border-radius: 8px;
+        background: white;
+        font-size: 14px;
+    }
+
+    .request-filters input {
+        flex: 1;
+        min-width: 220px;
+    }
+
+    .request-status {
+        display: inline-block;
+        padding: 5px 12px;
+        border-radius: 20px;
+        font-size: 12px;
+        font-weight: 600;
+    }
+
+    .request-status.pending {
+        background: #fef3c7;
+        color: #92400e;
+    }
+
+    .request-status.approved {
+        background: #dcfce7;
+        color: #166534;
+    }
+
+    .request-status.rejected {
+        background: #fee2e2;
+        color: #991b1b;
+    }
+
+    .request-pagination {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 12px;
+        margin-top: 24px;
+        color: #64748b;
+        font-size: 14px;
+    }
+
+    .request-pagination > div {
+        display: flex;
+        gap: 8px;
+    }
+
+    #requestsTable tr[hidden] {
+        display: none;
+    }
+</style>
+
+<script>
+    const requestSearch = document.getElementById('requestSearch');
+    const changeFilter = document.getElementById('changeFilter');
+    const statusFilter = document.getElementById('statusFilter');
+    const clearFilters = document.getElementById('clearFilters');
+
+    const requestRows = Array.from(
+        document.querySelectorAll('#requestsTable tbody tr')
+    );
+
+    const previousPage = document.getElementById('previousRequestPage');
+    const nextPage = document.getElementById('nextRequestPage');
+
+    const pageSize = 5;
+    let currentPage = 1;
+
+    function filterRequests() {
+        const search = requestSearch.value.toLowerCase().trim();
+        const change = changeFilter.value;
+        const status = statusFilter.value;
+
+        const filteredRows = requestRows.filter(row => {
+            return row.textContent.toLowerCase().includes(search)
+                && (change === 'all' || row.dataset.change === change)
+                && (status === 'all' || row.dataset.status === status);
+        });
+
+        const totalPages = Math.max(
+            1, Math.ceil(filteredRows.length / pageSize)
+        );
+
+        currentPage = Math.min(currentPage, totalPages);
+
+        const start = (currentPage - 1) * pageSize;
+        const end = start + pageSize;
+
+        requestRows.forEach(row => row.hidden = true);
+
+        filteredRows.slice(start, end).forEach(row => {
+            row.hidden = false;
+        });
+
+        document.getElementById('requestCount').textContent =
+            filteredRows.length
+                ? `Showing ${start + 1}-${Math.min(end, filteredRows.length)} of ${filteredRows.length} requests`
+                : 'Showing 0 requests';
+
+        document.getElementById('requestPageInfo').textContent =
+            `${currentPage} / ${totalPages}`;
+
+        document.getElementById('noRequests').style.display =
+            filteredRows.length ? 'none' : 'block';
+
+        previousPage.disabled = currentPage === 1;
+        nextPage.disabled = currentPage === totalPages;
+    }
+
+    function resetPage() {
+        currentPage = 1;
+        filterRequests();
+    }
+
+    requestSearch.addEventListener('input', resetPage);
+    changeFilter.addEventListener('change', resetPage);
+    statusFilter.addEventListener('change', resetPage);
+
+    clearFilters.addEventListener('click', () => {
+        requestSearch.value = '';
+        changeFilter.value = 'all';
+        statusFilter.value = 'all';
+        resetPage();
+    });
+
+    previousPage.addEventListener('click', () => {
+        currentPage--;
+        filterRequests();
+    });
+
+    nextPage.addEventListener('click', () => {
+        currentPage++;
+        filterRequests();
+    });
+
+    filterRequests();
+</script>
+{% endblock %}

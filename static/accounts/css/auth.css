@@ -63,6 +63,23 @@
 .au-trust { display: flex; gap: 8px; align-items: center; font-size: 12px; color: #C9D6E4; margin-top: auto; }
 .au-trust .au-ic { width: 16px; height: 16px; stroke: var(--au-orange); }
 
+/* ---------- Administrator portal variant (panel = "admin") ---------- */
+.is-admin { grid-template-columns: 520px 1fr; }
+.is-admin .au-panel { gap: 32px; padding: 40px 48px; background: linear-gradient(160deg, #0F2338 0%, var(--au-navy) 55%, #1B3B5E 100%); }
+.au-adm-tag { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; margin-bottom: 20px; border-radius: 999px; font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: #fff; background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.2); }
+.au-adm-tag .au-ic { width: 16px; height: 16px; stroke: var(--au-orange); }
+.is-admin .au-adm-intro { margin-top: auto; }
+.is-admin h2 { margin: 0 0 12px; font-size: 36px; line-height: 1.2; font-weight: 700; color: #fff; max-width: 420px; }
+.au-adm-list { list-style: none; margin: 0 0 auto; padding: 0; display: grid; gap: 16px; max-width: 440px; }
+.au-adm-list li { display: flex; gap: 14px; align-items: flex-start; padding: 14px 16px; border-radius: 12px; background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.1); }
+.au-adm-list b { display: block; font-size: 15px; color: #fff; }
+.au-adm-list span:not(.au-adm-ic) { display: block; font-size: 13px; color: #C9D6E4; }
+.au-adm-ic { width: 36px; height: 36px; flex: none; border-radius: 8px; display: grid; place-items: center; background: var(--au-orange); }
+.au-adm-ic .au-ic { width: 18px; height: 18px; stroke: var(--au-navy); }
+.is-admin .au-card { border-top: 4px solid var(--au-orange); box-shadow: 0 8px 32px rgba(20,45,72,.08); }
+.au-adm-badge { display: inline-flex; align-items: center; gap: 6px; margin-bottom: 12px; padding: 4px 12px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--au-light-blue); color: var(--au-navy); }
+.au-adm-badge .au-ic { width: 14px; height: 14px; }
+
 /* Small screens show a slim navy bar instead of the panel */
 .au-mbar { display: none; background: var(--au-navy); padding: 0 16px; height: 64px; align-items: center; }
 
@@ -134,7 +151,7 @@
 
 /* ---------- Responsive: mobile < 768, tablet 768-1023, desktop 1024+ ---------- */
 @media (max-width: 1023px) {
-  .au-split, .au-split.is-story { grid-template-columns: 1fr; }
+  .au-split, .au-split.is-story, .is-admin { grid-template-columns: 1fr; }
   .au-panel { display: none; }
   .au-mbar { display: flex; }
   .au-region { align-items: flex-start; padding: 24px 16px; }

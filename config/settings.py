@@ -39,6 +39,7 @@ INSTALLED_APPS = [
     'django.contrib.messages',
     'django.contrib.staticfiles',
     'accounts',
+    'services',
     'bookings',
     'payments',
     'dashboard',
@@ -47,7 +48,12 @@ INSTALLED_APPS = [
     'notifications',
     'reports',
     'reviews',
+    'customer_portal',
+]
 
+AUTHENTICATION_BACKENDS = [
+    'accounts.backends.EmailBackend',          # created in Stage 5
+    'django.contrib.auth.backends.ModelBackend',
 ]
 
 AUTH_USER_MODEL = 'accounts.User'
@@ -60,6 +66,7 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
+    'payments.middleware.SubscriptionOnboardingMiddleware'
 ]
 
 ROOT_URLCONF = 'config.urls'
@@ -74,6 +81,9 @@ TEMPLATES = [
                 'django.template.context_processors.request',
                 'django.contrib.auth.context_processors.auth',
                 'django.contrib.messages.context_processors.messages',
+                'customer_portal.context.unread',
+                'customer_portal.context.unread',
+                'payments.context.handyman_subscription',
             ],
         },
     },
@@ -139,8 +149,12 @@ MAILERS = {
     },
 }
 
-
 STATICFILES_DIRS = [BASE_DIR / 'static']
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
 LOGIN_URL = 'accounts:login'
+
+
+# Administrators who still use this password (or have must_change_password set) are forced to
+# choose a new one, confirmed by a one-time code, on their first sign-in at /admin-portal/login.
+ADMIN_DEFAULT_PASSWORD = 'demo12345'

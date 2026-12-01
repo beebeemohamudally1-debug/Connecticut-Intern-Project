@@ -51,7 +51,6 @@ NEW = {
     "rules": {"rules": RULES_UNMET, "errors": {"password": M.RESET_RULES_UNMET}},
     "mismatch": {"rules": RULES_MET, "errors": {"confirm": M.RESET_MISMATCH}},
 }
-MFA = {"default": {}, "wrong": {"error": M.ADMIN_CODE_WRONG}}
 STATUS = {
     "pending": {"account_status": "PENDING_APPROVAL"},
     "rejected": {"account_status": "REJECTED", "rejection_reason": REASON},
@@ -108,20 +107,6 @@ def reset_done(request):
     return render(request, "accounts/reset_done.html", {"panel": "story", "message": M.RESET_DONE})
 
 
-def admin_mfa(request):
-    # TODO(backend): verify the TOTP code (django-otp), then go to first-login or the admin dashboard.
-    if request.method == "POST":
-        return redirect("accounts:admin_first_login")  # stub
-    return render(request, "accounts/admin_mfa.html", {"panel": "login", **_pick(request, MFA)})
-
-
-def admin_first_login(request):
-    # TODO(backend): enforce must_change_password, validate rules + match, then continue to the admin dashboard.
-    if request.method == "POST":
-        return redirect("accounts:login")  # stub
-    return render(request, "accounts/admin_first_login.html", {"errors": {}, "panel": "login", **_pick(request, NEW)})
-
-
 def provider_status(request):
     # TODO(backend): login required + handyman role; show the real status and rejection_reason.
     return render(request, "accounts/provider_status.html", {**PERSON, **_pick(request, STATUS, "pending")})
@@ -134,8 +119,7 @@ def preview_index(request):
     groups = [
         ("S12 Login", "/login", LOGIN), ("S13 Forgot password", "/forgot-password", FORGOT),
         ("S14 Reset verification", "/forgot-password/verify", VERIFY), ("S15 New password", "/forgot-password/new", NEW),
-        ("S18 Application status", "/provider/status", STATUS), ("S21 Admin MFA", "/admin-portal/login/mfa", MFA),
-        ("S22 Admin first login", "/admin-portal/first-login", NEW),
+        ("S18 Application status", "/provider/status", STATUS),
     ]
     rows = [(t, [(s, f"{u}?state={s}") for s in tbl]) for t, u, tbl in PREVIEW_GROUPS + groups]
     rows.append(("Other", [("S01 Home", "/"), ("S02 to S08 flow (clickable)", "/register"), ("S15 Success", "/forgot-password/done")]))

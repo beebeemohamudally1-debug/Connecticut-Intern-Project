@@ -15,6 +15,13 @@ from payments.models import Quotation
 from .models import Appointment, AppointmentEvent, ServiceRequest, ServiceRequestAssignment
 
 
+def _require_admin(user):
+    if not user or not user.is_authenticated or not user.is_staff or not (
+        user.is_superuser or user.role == 'admin'
+    ):
+        raise ValidationError('Only an administrator can perform this action.')
+
+
 def service_payment_readiness(service_request):
     """Require paid labour and, when issued, accepted and paid material quotations."""
     quotes = list(service_request.quotations.exclude(
@@ -48,6 +55,7 @@ def _notify(user, notification_type, title, message, url):
 
 @transaction.atomic
 def forward_request(service_request, admin_user):
+    _require_admin(admin_user)
     service_request = ServiceRequest.objects.select_for_update().select_related(
         'chosen_handyman'
     ).get(pk=service_request.pk)
@@ -90,6 +98,8 @@ def respond_to_assignment(assignment, handyman, accept, note=''):
         raise ValidationError('You can only respond to a request sent to you.')
     if assignment.status != ServiceRequestAssignment.STATUS_SENT:
         raise ValidationError('This request has already been answered.')
+    if assignment.service_request.status == ServiceRequest.STATUS_CANCELLED:
+        raise ValidationError('This request was cancelled.')
     assignment.status = (ServiceRequestAssignment.STATUS_ACCEPTED if accept
                          else ServiceRequestAssignment.STATUS_REJECTED)
     assignment.responded_at = timezone.now()
@@ -125,6 +135,31 @@ def notify_customer_rejection(service_request):
     )
 
 
+@transaction.atomic
+def decline_request(service_request, admin_user, reason=''):
+    """The admin declines a request before a handyman has it (spam, duplicate, service not offered...).
+    Any assignment still waiting for an answer is withdrawn, so no handyman can accept the declined request."""
+    _require_admin(admin_user)
+    sr = ServiceRequest.objects.select_for_update().select_related('customer').get(pk=service_request.pk)
+    latest = sr.handyman_responses.order_by('-sent_at', '-pk').first()
+    if sr.status in (ServiceRequest.STATUS_CANCELLED, ServiceRequest.STATUS_COMPLETED, ServiceRequest.STATUS_BOOKED) \
+            or sr.handyman_responses.filter(status=ServiceRequestAssignment.STATUS_ACCEPTED).exists() \
+            or (latest and latest.status == ServiceRequestAssignment.STATUS_SENT
+                and latest.handyman_id == sr.chosen_handyman_id):
+        raise ValidationError('This request can only be declined before a handyman has it.')
+    sr.handyman_responses.filter(status=ServiceRequestAssignment.STATUS_SENT).update(
+        status=ServiceRequestAssignment.STATUS_WITHDRAWN)
+    sr.status = ServiceRequest.STATUS_CANCELLED
+    sr.save(update_fields=['status', 'updated_at'])
+    reason = (reason or '').strip()[:300]
+    _notify(
+        sr.customer, 'service_request', 'Request declined',
+        f'{sr.reference} was declined by the administrator.' + (f' Reason: {reason}' if reason else ''),
+        reverse('bookings:my_request_detail', args=[sr.pk]),
+    )
+    return sr
+
+
 def _slot_start(appointment):
     start = time(8, 0) if appointment.time_slot == ServiceRequest.SLOT_MORNING else time(13, 0)
     return timezone.make_aware(datetime.combine(appointment.appointment_date, start))
@@ -132,6 +167,7 @@ def _slot_start(appointment):
 
 @transaction.atomic
 def create_appointment_proposal(*, service_request, handyman, appointment_type, day, slot, notes, actor):
+    _require_admin(actor)
     service_request = ServiceRequest.objects.select_for_update().select_related('customer').get(
         pk=service_request.pk
     )
@@ -175,6 +211,7 @@ def create_appointment_proposal(*, service_request, handyman, appointment_type, 
 
 @transaction.atomic
 def propose_reschedule(appointment, *, day, slot, notes, actor):
+    _require_admin(actor)
     appointment = Appointment.objects.select_for_update().select_related(
         'service_request', 'handyman', 'service_request__customer'
     ).get(pk=appointment.pk)
@@ -247,6 +284,7 @@ def respond_to_appointment(appointment, customer, accept):
 
 @transaction.atomic
 def confirm_appointment(appointment, admin_user):
+    _require_admin(admin_user)
     appointment = Appointment.objects.select_for_update().select_related(
         'service_request', 'service_request__customer', 'handyman'
     ).get(pk=appointment.pk)
@@ -298,6 +336,7 @@ def confirm_appointment(appointment, admin_user):
 
 @transaction.atomic
 def cancel_appointment(appointment, admin_user, reason):
+    _require_admin(admin_user)
     appointment = Appointment.objects.select_for_update().select_related(
         'service_request', 'service_request__customer', 'handyman'
     ).get(pk=appointment.pk)

@@ -1,6 +1,7 @@
 from django.urls import path
-
-from . import views
+from .payout_urls import urlpatterns as payout_urlpatterns
+from .subscription_urls import urlpatterns as subscription_urlpatterns
+from . import alert_views, views
 
 app_name = 'payments'
 
@@ -16,11 +17,18 @@ urlpatterns = [
     path('quotations/<int:pk>/send/', views.quotation_send, name='quotation_send'),
     path('quotations/<int:pk>/cancel/', views.quotation_cancel, name='quotation_cancel'),
     path('quotations/<int:quotation_id>/pay/', views.payment_record, name='payment_record'),
+    path('quotations/<int:pk>/notify-handyman/', alert_views.quotation_notify_handyman, name='quotation_notify_handyman'),
     # administrator: materials
     path('materials/', views.admin_materials, name='admin_materials'),
     path('materials/quotations/', views.material_quotation_list, name='material_quotation_list'),
     path('materials/<int:pk>/action/', views.material_request_action, name='material_request_action'),
     path('receipts/<int:pk>/action/', views.receipt_action, name='receipt_action'),
+    # administrator: invoices and offline payments
+    path('invoices/', views.invoice_list, name='invoice_list'),
+    path('invoices/new/<int:request_id>/', views.invoice_issue, name='invoice_issue'),
+    path('invoices/inspection/new/<int:request_id>/', views.inspection_invoice_issue, name='inspection_invoice_issue'),
+    path('invoices/<int:pk>/pay/', views.invoice_record_payment, name='invoice_record_payment'),
+    path('invoices/<int:pk>/cancel/', views.invoice_cancel, name='invoice_cancel'),
     # handyman
     path('handyman/estimates/', views.my_estimates, name='my_estimates'),
     path('handyman/estimates/new/<int:request_id>/', views.estimate_submit, name='estimate_submit'),
@@ -28,8 +36,15 @@ urlpatterns = [
     path('handyman/materials/', views.my_materials, name='my_materials'),
     path('handyman/materials/new/<int:request_id>/', views.material_request_submit, name='material_request_submit'),
     path('handyman/materials/<int:pk>/receipt/', views.receipt_upload, name='receipt_upload'),
+    path('handyman/materials/<int:pk>/revise/', views.material_request_resubmit, name='material_request_resubmit'),
     # customer
     path('my/quotations/', views.my_quotations, name='my_quotations'),
     path('my/quotations/<int:pk>/', views.quotation_detail, name='quotation_detail'),
     path('my/payments/', views.payment_history, name='payment_history'),
+    path('my/invoices/', views.my_invoices, name='my_invoices'),
+    path('my/invoices/<int:pk>/', views.invoice_detail, name='invoice_detail'),
+    path('my/receipts/<int:pk>/', views.receipt_detail, name='receipt_detail'),
 ]
+
+urlpatterns += payout_urlpatterns
+urlpatterns += subscription_urlpatterns

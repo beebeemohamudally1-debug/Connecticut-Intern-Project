@@ -1,0 +1,310 @@
+
+{% extends "base_admin.html" %}
+{% load static %}
+
+{% block title %}View Service | HandyConnect{% endblock %}
+{% block page %}services{% endblock %}
+{% block crumb %}Service Details{% endblock %}
+
+{% block content %}
+{% if messages %}
+    {% for message in messages %}
+        <div class="card" role="alert"
+             style="padding: 15px; margin-bottom: 15px;
+                    background: #dcfce7; color: #166534;
+                    border: 1px solid #bbf7d0;">
+            {{ message }}
+        </div>
+    {% endfor %}
+{% endif %}
+
+<div style="margin-bottom: 20px;">
+    <a href="{% url 'accounts_admin:manage_services' %}"
+       style="color: #2563eb; font-weight: 600; text-decoration: underline;">
+        &larr; Back to Manage Services
+    </a>
+</div>
+
+<div class="bar">
+    <div>
+        <h1>Service Details</h1>
+        <p class="sub">View service information and handyman availability.</p>
+    </div>
+
+    <div class="view-service-actions">
+        {% if service.is_active %}
+            <button type="button" class="btn o"
+                    onclick="document.getElementById('deactivateModal').showModal()">
+                Deactivate
+            </button>
+        {% else %}
+            <button type="button" class="btn o" disabled>
+                Already Inactive
+            </button>
+        {% endif %}
+        <a href="{% url 'accounts_admin:edit_service' service.pk %}"
+           class="btn">
+            Edit
+        </a>
+    </div>
+</div>
+
+<div class="view-service-grid">
+
+    <section class="card view-service-profile">
+        <h2>Service Profile</h2>
+
+        <div class="service-image-placeholder">
+            {% if service.image %}
+                <img src="{{ service.image.url }}"
+                    alt="{{ service.name }}"
+                    style="width: 100%;
+                            height: 100%;
+                            object-fit: contain;
+                            border-radius: 10px;">
+            {% else %}
+                <span>No service image available</span>
+            {% endif %}
+        </div>
+
+        <dl class="service-details">
+            <div>
+                <dt>Service Name</dt>
+                <dd>{{ service.name }}</dd>
+            </div>
+            <div>
+                <dt>Category</dt>
+                <dd>{{ service.category.name }}</dd>
+            </div>
+            <div>
+                <dt>Availability</dt>
+                <dd>
+                    {% if service.is_active %}
+                        <span class="b green">Active</span>
+                    {% else %}
+                        <span class="b red">Inactive</span>
+                    {% endif %}
+                </dd>
+            </div>
+        </dl>
+
+        <h3>Description</h3>
+        <p>{{ service.description|default:"No description provided." }}</p>
+    </section>
+
+    <section class="card view-service-metrics">
+        <h2>Service Metrics</h2>
+
+        <dl class="service-details">
+            <div>
+                <dt>Handymen</dt>
+                <dd>{{ handymen_count }}</dd>
+            </div>
+            <div>
+                <dt>Created On</dt>
+                <dd>—</dd>
+            </div>
+            <div>
+                <dt>Last Updated On</dt>
+                <dd>—</dd>
+            </div>
+        </dl>
+    </section>
+
+</div>
+
+<section class="card service-handymen-card">
+    <h2>Handymen Offering This Service</h2>
+
+    <div class="table-wrap">
+        <table class="tb">
+            <thead>
+                <tr>
+                    <th>Name</th>
+                    <th>Location</th>
+                    <th>Status</th>
+                    <th>View Profile</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for handyman in handymen %}
+                    <tr>
+                        <td>
+                            {{ handyman.user.get_full_name|default:handyman.user.username }}
+                        </td>
+
+                        <td>
+                            {% for area in handyman.service_areas.all %}
+                                {{ area.name }}{% if not forloop.last %}, {% endif %}
+                            {% empty %}
+                                {{ handyman.user.region.name|default:"Not specified" }}
+                            {% endfor %}
+                        </td>
+
+                        <td>
+                            {% if handyman.status == 'ACTIVE' %}
+                                <span class="b green">Active</span>
+                            {% elif handyman.status == 'REJECTED' %}
+                                <span class="b red">Rejected</span>
+                            {% else %}
+                                <span class="b">Pending Approval</span>
+                            {% endif %}
+                        </td>
+
+                        <td>
+                            <a href="{% url 'accounts_admin:handyman_profile' handyman.user.pk %}"
+                            class="btn o s">
+                                View Profile
+                            </a>
+                        </td>
+                    </tr>
+                {% empty %}
+                    <tr>
+                        <td colspan="4" style="text-align: center;">
+                            No handymen associated with this service.
+                        </td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+
+<!-- TODO: BACKEND INTEGRATION
+Connect confirmation to the service deactivation endpoint.
+Validate administrator permissions on the server.
+-->
+
+<dialog id="deactivateModal"
+        style="border: none; border-radius: 12px;
+               padding: 28px; width: 420px;
+               max-width: 90%;">
+
+    <h2>Deactivate Service?</h2>
+
+    <p style="margin: 16px 0;">
+        Are you sure you want to deactivate this service?
+        Customers will no longer be able to request it.
+    </p>
+
+    <p><strong>Service Name:</strong> {{ service.name }}</p>
+
+    <div style="display: flex; justify-content: flex-end;
+                gap: 12px; margin-top: 24px;">
+
+        <button type="button" class="btn o"
+                onclick="document.getElementById('deactivateModal').close()">
+            Keep Active
+        </button>
+
+        <form method="POST"
+            action="{% url 'accounts_admin:deactivate_service' service.pk %}">
+
+            {% csrf_token %}
+
+            <button type="submit" class="btn"
+                    style="background: #dc2626; color: white;">
+                Deactivate
+            </button>
+
+        </form>
+
+    </div>
+
+</dialog>
+
+<style>
+    .view-service-actions {
+        display: flex;
+        gap: 12px;
+        flex-wrap: wrap;
+    }
+
+    .view-service-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 20px;
+        margin-bottom: 20px;
+    }
+
+    .view-service-profile,
+    .view-service-metrics,
+    .service-handymen-card {
+        padding: 24px;
+    }
+
+    .view-service-profile h2,
+    .view-service-metrics h2,
+    .service-handymen-card h2 {
+        margin-bottom: 20px;
+    }
+
+    .service-image-placeholder {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        height: 150px;
+        margin-bottom: 20px;
+        border: 1px dashed #cbd5e1;
+        border-radius: 10px;
+        background: #f8fafc;
+        color: #64748b;
+    }
+
+    .service-details {
+        margin: 0 0 20px;
+    }
+
+    .service-details > div {
+        display: flex;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 12px 0;
+        border-bottom: 1px solid #e2e8f0;
+    }
+
+    .service-details dt {
+        color: #64748b;
+    }
+
+    .service-details dd {
+        margin: 0;
+        font-weight: 600;
+        text-align: right;
+    }
+
+    .view-service-profile h3 {
+        margin-bottom: 10px;
+    }
+
+    .view-service-footer {
+        display: flex;
+        justify-content: flex-end;
+        margin-top: 20px;
+    }
+
+    @media (max-width: 768px) {
+        .view-service-grid {
+            grid-template-columns: 1fr;
+        }
+    }
+    .b.green {
+        background-color: #dcfce7;
+        color: #166534;
+    }
+
+    .b.red {
+        background-color: #fee2e2;
+        color: #991b1b;
+    }
+
+    .b.green::before {
+        background-color: #16a34a;
+    }
+
+    .b.red::before {
+        background-color: #dc2626;
+    }
+</style>
+
+{% endblock %}

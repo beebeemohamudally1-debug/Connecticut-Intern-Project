@@ -12,9 +12,8 @@
     activities   - the latest events: kind, text, time
     tasks        - things waiting for the admin: key, title, text, count, url
     tasks_total  - the sum of all task counts (shown on the tab)
-    Only `stats` (total_customers, total_handymen) comes from the real view so far;
-    anything missing shows 0 or an empty message instead of breaking.
-  BACKEND: replace the sample values with real counts and real activity.
+    All of them come from the real data (dashboard/services.py); anything missing
+    shows 0 or an empty message instead of breaking.
 {% endcomment %}
 
 {% block title %}Administrator Dashboard | HandyConnect{% endblock %}
@@ -222,13 +221,13 @@
               <td>{{ r.amount }}</td>
               <td>{{ r.issue }}</td>
               <td><span class="b {{ r.tone }}">{{ r.status }}</span></td>
-              <td><a class="btn o s" href="{{ payments_url|default:'/payments/admin-dashboard/' }}">{{ r.action }}</a></td>
+              <td><a class="btn o s" href="{% if payments_url %}{{ payments_url }}{% else %}{% url 'payments:invoice_list' %}{% endif %}">{{ r.action }}</a></td>
             </tr>
             {% endfor %}
           </tbody>
         </table>
       </div>
-      <p class="more"><a class="btn o s" href="{{ payments_url|default:'/payments/admin-dashboard/' }}">View all payments</a></p>
+      <p class="more"><a class="btn o s" href="{% if payments_url %}{{ payments_url }}{% else %}{% url 'payments:invoice_list' %}{% endif %}">View all payments</a></p>
     </div>
     {% else %}
     <p class="act-empty">Nothing is waiting for you right now.</p>
@@ -239,4 +238,4 @@
 </section>
 {% endblock %}
 
-{% block page_js %}<script src="{% static 'dashboard/js/admin_dashboard.js' %}" defer></script>{% endblock %}
+{% block page_js %}<script src="{% static 'dashboard/js/admin_dashboard.js' %}" defer></script>{% endblock %}

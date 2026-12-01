@@ -1,0 +1,304 @@
+
+{% extends "base_admin.html" %}
+{% load static %}
+
+{% block title %}Manage Services | HandyConnect{% endblock %}
+{% block page %}services{% endblock %}
+{% block crumb %}Services{% endblock %}
+
+{% block content %}
+{% if messages %}
+    {% for message in messages %}
+        <div class="card" role="alert"
+             style="padding: 15px; margin-bottom: 15px;
+                    background: #dcfce7; color: #166534;
+                    border: 1px solid #bbf7d0;">
+            {{ message }}
+        </div>
+    {% endfor %}
+{% endif %}
+
+
+<div class="bar">
+    <div>
+        <h1>Services</h1>
+        <p class="sub">
+            Manage available services and review handyman requests.
+        </p>
+    </div>
+
+    <div class="service-actions">
+        <a href="{% url 'accounts_admin:handyman_requests' %}"
+            class="btn o">
+            Handyman Requests ({{ pending_requests }})
+        </a>
+
+        <a href="{% url 'accounts_admin:add_service' %}" class="btn">
+            + Add Service
+        </a>
+    </div>
+</div>
+
+<section class="card">
+
+    <!-- Search and filters -->
+    <div class="service-filters">
+        <input
+            type="search"
+            id="service-search"
+            placeholder="Search services..."
+            aria-label="Search services"
+        >
+
+        <select id="category-filter" aria-label="Filter by category">
+            <option value="all">All categories</option>
+
+            {% for category in categories %}
+                <option value="{{ category.pk }}">
+                    {{ category.name }}
+                </option>
+            {% endfor %}
+        </select>
+
+        <select id="status-filter"
+                aria-label="Filter by status">
+            <option value="all">All statuses</option>
+            <option value="active">Active</option>
+            <option value="inactive">Inactive</option>
+        </select>
+
+        <button type="button" class="btn o s"
+                id="clear-service-filters">
+            Clear Filters
+        </button>
+    </div>
+
+    <!-- Services table -->
+    <div class="table-wrap">
+        <table class="tb" id="services-table">
+            <thead>
+                <tr>
+                    <th>Service</th>
+                    <th>Category</th>
+                    <th>Status</th>
+                    <th>Handymen</th>
+                    <th>Updated</th>
+                    <th>Action</th>
+                </tr>
+            </thead>
+
+            <tbody>
+                {% for service in services %}
+                    <tr data-category="{{ service.category_id }}"
+                        data-status="{% if service.is_active %}active{% else %}inactive{% endif %}">
+
+                        <td>{{ service.name }}</td>
+                        <td>{{ service.category.name }}</td>
+
+                        <td>
+                            {% if service.is_active %}
+                                <span class="b green">Active</span>
+                            {% else %}
+                                <span class="b red">Inactive</span>
+                            {% endif %}
+                        </td>
+
+                        <td>{{ service.handymen_count }}</td>
+                        <td>—</td>
+
+                        <td>
+                            <a href="{% url 'accounts_admin:view_service' service.pk %}"
+                            class="btn o s">
+                                View
+                            </a>
+
+                            <a href="{% url 'accounts_admin:edit_service' service.pk %}"
+                            class="btn o s">
+                                Edit
+                            </a>
+                        </td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+
+    <p id="services-empty" hidden>
+        No services match your search.
+    </p>
+
+    <div class="service-pagination">
+        <button type="button" class="btn o s"
+                id="previous-page" disabled>
+            Previous
+        </button>
+
+        <span id="page-info">Page 1 of 1</span>
+
+        <button type="button" class="btn o s"
+                id="next-page" disabled>
+            Next
+        </button>
+    </div>
+
+</section>
+
+<style>
+    .service-actions,
+    .service-filters,
+    .service-pagination {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 12px;
+    }
+
+    .service-filters {
+        margin-bottom: 20px;
+    }
+
+    .service-filters input,
+    .service-filters select {
+        padding: 10px 12px;
+        border: 1px solid #d1d5db;
+        border-radius: 8px;
+        background: #fff;
+        color: #111827;
+        font: inherit;
+    }
+
+    .service-filters input {
+        flex: 1 1 220px;
+        min-width: 160px;
+    }
+
+    .service-pagination {
+        justify-content: flex-end;
+        margin-top: 20px;
+    }
+
+    #services-empty {
+        padding: 20px;
+        text-align: center;
+    }
+    .b.green {
+        background-color: #dcfce7;
+        color: #166534;
+    }
+
+    .b.red {
+        background-color: #fee2e2;
+        color: #991b1b;
+    }
+
+    .b.green::before {
+        background-color: #16a34a;
+    }
+
+    .b.red::before {
+        background-color: #dc2626;
+    }
+</style>
+
+{% endblock %}
+
+{% block page_js %}
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    const search = document.getElementById("service-search");
+    const category = document.getElementById("category-filter");
+    const status = document.getElementById("status-filter");
+    const clear = document.getElementById("clear-service-filters");
+    const rows = Array.from(
+        document.querySelectorAll("#services-table tbody tr")
+    );
+    const empty = document.getElementById("services-empty");
+
+    const previous = document.getElementById("previous-page");
+    const next = document.getElementById("next-page");
+    const pageInfo = document.getElementById("page-info");
+
+    const rowsPerPage = 5;
+    let currentPage = 1;
+    let totalPages = 1;
+
+    function filterServices() {
+        const query = search.value.trim().toLowerCase();
+
+        const filteredRows = rows.filter(function (row) {
+            const matchesSearch =
+                row.textContent.toLowerCase().includes(query);
+
+            const matchesCategory =
+                category.value === "all" ||
+                row.dataset.category === category.value;
+
+            const matchesStatus =
+                status.value === "all" ||
+                row.dataset.status === status.value;
+
+            return matchesSearch &&
+                   matchesCategory &&
+                   matchesStatus;
+        });
+
+        totalPages = Math.max(
+            1, Math.ceil(filteredRows.length / rowsPerPage)
+        );
+
+        currentPage = Math.min(currentPage, totalPages);
+
+        const start = (currentPage - 1) * rowsPerPage;
+        const end = start + rowsPerPage;
+
+        rows.forEach(function (row) {
+            row.hidden = true;
+        });
+
+        filteredRows.slice(start, end).forEach(function (row) {
+            row.hidden = false;
+        });
+
+        empty.hidden = filteredRows.length !== 0;
+
+        pageInfo.textContent =
+            `Page ${currentPage} of ${totalPages}`;
+
+        previous.disabled = currentPage === 1;
+        next.disabled = currentPage === totalPages;
+    }
+
+    function resetPage() {
+        currentPage = 1;
+        filterServices();
+    }
+
+    search.addEventListener("input", resetPage);
+    category.addEventListener("change", resetPage);
+    status.addEventListener("change", resetPage);
+
+    clear.addEventListener("click", function () {
+        search.value = "";
+        category.value = "all";
+        status.value = "all";
+        resetPage();
+    });
+
+    previous.addEventListener("click", function () {
+        if (currentPage > 1) {
+            currentPage--;
+            filterServices();
+        }
+    });
+
+    next.addEventListener("click", function () {
+        if (currentPage < totalPages) {
+            currentPage++;
+            filterServices();
+        }
+    });
+
+    filterServices();
+});
+</script>
+{% endblock %}

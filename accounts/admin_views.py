@@ -3,28 +3,55 @@ from datetime import datetime, time, timedelta
 
 from django.contrib.auth import get_user_model
 from django.db.models import Q
+from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.template.defaultfilters import filesizeformat
 from django.urls import reverse
 from django.utils import timezone
 
+from accounts.models import HandymanProfile
 from bookings.models import HandymanProfileRequest, ServiceRequest
 from complaints.models import Complaint, ComplaintMessage
 from dashboard.permissions import role_required
 from jobs.models import Job
 from notifications.models import Notification
+from payments.models import Invoice
+from payments.payouts import HandymanPayout
+from payments.subscriptions import ACTIVE, CANCELLING, LAPSED, NEW, STATE_LABELS, HandymanSubscription
 
 User = get_user_model()
 
 @role_required('admin')
 def profile(request):
-    """Admin Profile: the logged-in administrator.
-
-    Saving is not connected yet: the accounts app has no profile update view
-    (the form keeps data-demo until one exists).
-    """
+    """Admin Profile: the logged-in administrator. A POST saves the full name and email."""
     u = request.user
+    errors = {}
+    values = {'full_name': _person_name(u), 'email': u.email}
+    if request.method == 'POST':
+        full_name = ' '.join(request.POST.get('full_name', '').split())
+        email = request.POST.get('email', '').strip().lower()
+        values = {'full_name': full_name, 'email': email}
+        if not full_name:
+            errors['full_name'] = 'Enter your full name.'
+        elif len(full_name) > 150:
+            errors['full_name'] = 'The full name is too long.'
+        if not email:
+            errors['email'] = 'Enter your email address.'
+        else:
+            try:
+                validate_email(email)
+            except ValidationError:
+                errors['email'] = 'Enter a valid email address.'
+            else:
+                if User.objects.filter(email__iexact=email).exclude(pk=u.pk).exists():
+                    errors['email'] = 'That email address is already used by another account.'
+        if not errors:
+            u.first_name, _, u.last_name = full_name.partition(' ')
+            u.email = email
+            u.save(update_fields=['first_name', 'last_name', 'email'])
+            return redirect(reverse('accounts_admin:profile') + '?saved=1')
     admin = {
         'name': _person_name(u),
         'initials': _initials(u),
@@ -32,21 +59,45 @@ def profile(request):
         'role': 'Administrator',
         'status': 'Active' if u.is_active else 'Inactive',
     }
-    return render(request, 'accounts/admin_profile.html', {'admin': admin})
+    return render(request, 'accounts/admin_profile.html', {
+        'admin': admin, 'values': values, 'errors': errors,
+        'saved': request.GET.get('saved') == '1'})
+# ---------- Manage Users (section 3): real accounts.User and accounts.HandymanProfile data ----------
+# Suspend / reactivate / delete are in admin_actions.py and registration verification in
+# admin_verification.py. Not in the backend yet: availability (shown as "Not recorded").
 
-# ---------- Manage Users (section 3): real accounts.User data ----------
-# Not in the backend yet: suspend / reactivate / delete views, handyman
-# registration verification and documents, verified flag, service areas and
-# availability. Those parts of the pages stay as before (demo buttons, "Not recorded").
+def _profile(u):
+    """The handyman's HandymanProfile, or None (customers, or a handyman without one)."""
+    try:
+        return u.handyman_profile
+    except HandymanProfile.DoesNotExist:
+        return None
+
 
 def _account_status(u):
-    return 'Active' if u.is_active else 'Suspended'
+    """Suspended (is_suspended or not is_active) comes first; then a handyman's profile approval."""
+    if u.is_suspended or not u.is_active:
+        return 'Suspended'
+    if u.role == 'handyman':
+        profile = _profile(u)
+        if profile and profile.status == HandymanProfile.STATUS_PENDING:
+            return 'Pending'
+        if profile and profile.status == HandymanProfile.STATUS_REJECTED:
+            return 'Rejected'
+    return 'Active'
 
 
 def _user_url(u):
     name = 'accounts_admin:handyman_profile' if u.role == 'handyman' else 'accounts_admin:customer_detail'
     return reverse(name, args=[u.pk])
 
+def _action_urls(u):
+    """Addresses of the Suspend / Reactivate / Delete actions for the pop-ups."""
+    return {
+        'suspend_url': reverse('accounts_admin:suspend_user', args=[u.pk]),
+        'reactivate_url': reverse('accounts_admin:reactivate_user', args=[u.pk]),
+        'delete_url': reverse('accounts_admin:delete_user', args=[u.pk]),
+    }
 
 def _local_date(dt):
     return timezone.localtime(dt).strftime('%d %B %Y') if dt else '-'
@@ -100,19 +151,42 @@ def search(request):
     return render(request, 'accounts/admin_search.html', {'page': page})
 
 
+def _subscription_states():
+    """Each handyman's subscription state (payments team): active, awaiting, lapsed, ... Handymen without one are 'new'."""
+    waiting = set(Invoice.objects.filter(invoice_type=Invoice.SUBSCRIPTION, status=Invoice.ISSUED)
+                  .values_list('subscription_id', flat=True))
+    return {s.handyman_id: HandymanSubscription.compute_state(s.expires_on, s.auto_renew, s.pk in waiting)
+            for s in HandymanSubscription.objects.all()}
+
+
+def _subscription(u):
+    """Handyman Profile: the subscription row (state, plan and the last paid day)."""
+    sub = HandymanSubscription.objects.filter(handyman=u).first()
+    state = sub.state if sub else NEW
+    until = f'{sub.expires_on:%d %b %Y}' if sub and sub.expires_on else ''
+    text = {ACTIVE: f'{sub.get_plan_display()} · until {until}' if sub else '',
+            CANCELLING: f'Ends {until}', LAPSED: f'Lapsed since {until}'}.get(state, STATE_LABELS[state])
+    return {'state': state, 'text': text, 'tone': 'ok' if state in (ACTIVE, CANCELLING) else 'bad' if state == LAPSED else '',
+            'url': reverse('payments:subscription_list')}
+
+
 @role_required('admin')
 def users(request):
     """Manage Users: every customer and handyman, newest first."""
-    accounts = User.objects.filter(role__in=['customer', 'handyman']).order_by('-date_joined')
+    accounts = (User.objects.filter(role__in=['customer', 'handyman'])
+                .select_related('handyman_profile').order_by('-date_joined'))
+    subs = _subscription_states()
     rows = [{
         'name': _person_name(u), 'initials': _initials(u), 'role': u.get_role_display(),
         'email': u.email, 'status': _account_status(u), 'url': _user_url(u),
+        # an approved handyman who cannot take new requests: no paid subscription
+        'sub_note': STATE_LABELS[subs.get(u.pk, NEW)] if u.role == 'handyman' and subs.get(u.pk, NEW) not in (ACTIVE, CANCELLING) else '',
     } for u in accounts]
     stats = {
         'total': len(rows),
         'customers': sum(1 for u in accounts if u.role == 'customer'),
         'handymen': sum(1 for u in accounts if u.role == 'handyman'),
-        'pending': 0,   # no registration verification in the backend yet
+        'pending': sum(1 for r in rows if r['status'] == 'Pending'),   # handymen waiting for approval
     }
     return render(request, 'accounts/admin_users.html', {'page': {'stats': stats, 'users': rows}})
 
@@ -124,11 +198,12 @@ def customer_detail(request, pk):
     reqs = list(ServiceRequest.objects.filter(customer=u).order_by('-created_at'))
     done, cancelled = ServiceRequest.STATUS_COMPLETED, ServiceRequest.STATUS_CANCELLED
     customer = {
+                **_action_urls(u),
         'kind': 'customer', 'name': _person_name(u), 'initials': _initials(u),
         'id': f'USR-{u.pk:04d}', 'registered': _local_date(u.date_joined),
         'email': u.email or '-', 'phone': u.phone or '-',
-        # No address on the user: the address of the latest service request
-        'address': reqs[0].service_address if reqs else '-',
+        # The user's address; if empty, the address of the latest service request
+        'address': u.address or (reqs[0].service_address if reqs else '-'),
         'status': _account_status(u),
         'counts': {
             'submitted': len(reqs),
@@ -138,6 +213,7 @@ def customer_detail(request, pk):
         },
         'requests': [{
             'id': r.reference, 'title': r.service_category, 'status': r.get_status_display(),
+            'url': reverse('bookings:admin_request_detail', args=[r.pk]),   # Service Request Details
             'state': 'done' if r.status == done else 'cancel' if r.status == cancelled else 'wait',
         } for r in reqs],
     }
@@ -161,70 +237,46 @@ def _approved_values(u, kind):
 
 @role_required('admin')
 def handyman_profile(request, pk):
-    """Handyman Profile: account, jobs, and skills / services from approved profile requests."""
-    u = get_object_or_404(User, pk=pk, role='handyman')
-    jobs = list(Job.objects.filter(handyman=u))
+    """Handyman Profile: account, jobs, and the skills, services and areas of the HandymanProfile."""
+    u = get_object_or_404(User.objects.select_related('region'), pk=pk, role='handyman')
+    jobs = list(Job.objects.filter(handyman=u).select_related('customer'))
     latest = jobs[0] if jobs else None          # newest first
+    profile = _profile(u)
+    if profile:
+        skills = [s.name for s in profile.skills.order_by('name')]
+        services = [s.name for s in profile.services.order_by('name')]
+        areas = ', '.join(a.name for a in profile.service_areas.order_by('name'))
+        verified = profile.status == HandymanProfile.STATUS_ACTIVE   # approved by an administrator
+    else:
+        # No profile yet (older accounts): fall back to the approved profile change requests
+        skills = _approved_values(u, HandymanProfileRequest.TYPE_SKILL)
+        services = _approved_values(u, HandymanProfileRequest.TYPE_SERVICE)
+        areas, verified = '', None
     handyman = {
+                'pk': u.pk,
+                **_action_urls(u),
         'kind': 'handyman', 'name': _person_name(u), 'initials': _initials(u),
-        'id': f'USR-{u.pk:04d}', 'verified': None,   # no verification in the backend yet
+        'id': f'USR-{u.pk:04d}', 'verified': verified,
         'status': _account_status(u), 'email': u.email or '-', 'phone': u.phone or '-',
-        'areas': 'Not recorded', 'availability': 'Not recorded',
+        'areas': areas or (u.region.name if u.region else 'Not recorded'),
+        'availability': 'Not recorded',   # no availability field in the backend yet
         'registered': _local_date(u.date_joined),
+        'subscription': _subscription(u),
         'completed': sum(1 for j in jobs if j.status == Job.COMPLETED),
         'assigned': sum(1 for j in jobs if j.is_open),
-        'skills': _approved_values(u, HandymanProfileRequest.TYPE_SKILL),
-        'services': _approved_values(u, HandymanProfileRequest.TYPE_SERVICE),
+        'skills': skills,
+        'services': services,
         'reports_url': reverse('accounts_admin:work_progress_reports', args=[latest.pk]) if latest else '',
+        # Job history pop-up: the newest jobs, each opening its Job Progress page (Work Progress)
+        'history': [{
+            'ref': j.reference, 'service': j.service_name, 'customer': _person_name(j.customer),
+            'status': j.status, 'status_label': j.get_status_display(),
+            'date': timezone.localtime(j.completed_at or j.scheduled_start or j.created_at).strftime('%d %b %Y'),
+            'url': reverse('accounts_admin:work_progress_job', args=[j.pk]),
+        } for j in jobs[:6]],
+        'history_more': max(len(jobs) - 6, 0),
     }
     return render(request, 'accounts/admin_handyman_profile.html', {'handyman': handyman})
-
-
-# Sample data for the Registration Verification page (no verification or documents in the backend yet)
-APPLICANT = {
-    'id': 'HND-0184',
-    'name': 'Amir Patel',
-    'email': 'amir.patel@email.com',
-    'submitted': '03 Nov 2026',
-    'status': 'Pending',
-    'documents': [
-        {'title': 'National Identity Card', 'file': 'identity-card.pdf', 'action': 'View document'},
-        {'title': 'Trade qualification', 'file': 'plumbing-certificate.pdf', 'action': 'View document'},
-        {'title': 'Proof of address', 'file': 'proof-of-address.pdf', 'action': 'View document'},
-        {'title': 'Profile photograph', 'file': 'handyman-photo.jpg', 'action': 'View image'},
-        {'title': 'Police character certificate', 'file': 'police-certificate.pdf', 'action': 'View document'},
-        {'title': 'Reference letter', 'file': 'reference-letter.pdf', 'action': 'View document'},
-    ],
-}
-
-
-# The same page for a handyman who was already approved (opened from the profile)
-APPROVED_APPLICANT = {
-    'id': 'USR-0874',
-    'name': 'Marcus Reed',
-    'email': 'marcus.reed@email.com',
-    'submitted': '10 May 2026',
-    'status': 'Approved',
-    'decided': '13 May 2026',
-    'notes': 'All documents checked and valid.',
-    'documents': APPLICANT['documents'],
-}
-
-
-@role_required('admin')
-def handyman_verify(request):
-    """Handyman Registration Verification."""
-    return render(request, 'accounts/admin_handyman_verify.html', {'applicant': APPLICANT})
-
-
-@role_required('admin')
-def handyman_documents(request):
-    """Registration documents of an already approved handyman (read only)."""
-    return render(request, 'accounts/admin_handyman_verify.html', {'applicant': APPROVED_APPLICANT})
-
-
-
-
 
 @role_required('admin')
 def notifications(request):
@@ -349,8 +401,25 @@ def job_progress(request, pk):
         'reports_url': reverse('accounts_admin:work_progress_reports', args=[j.pk]),
         # ?from=job so the Evidence page's back link returns here
         'evidence_url': reverse('accounts_admin:work_progress_evidence', args=[j.pk]) + '?from=job',
+        'payout': _payout_step(j),
     }
     return render(request, 'jobs/admin_job_progress.html', {'job': job})
+
+
+def _payout_step(j):
+    """Completed job: the next step, paying the handyman (payments team's payouts). None before completion."""
+    if j.status != Job.COMPLETED:
+        return None
+    payout = HandymanPayout.objects.filter(job=j).first()
+    if payout:
+        return {'state': payout.status, 'title': f'Payout {payout.number} · MUR {payout.amount:,.2f}',
+                'text': payout.get_status_display(), 'label': 'View Payout',
+                'url': reverse('payments:payout_detail', args=[payout.pk])}
+    _invoice, blocker = HandymanPayout.blocker(j)
+    if blocker:   # usually: the customer's job invoice is not paid yet
+        return {'state': 'waiting', 'title': 'Handyman payout', 'text': blocker, 'label': '', 'url': ''}
+    return {'state': 'ready', 'title': 'Ready to pay the handyman', 'text': "The customer's payment is cleared.",
+            'label': 'Record Payout', 'url': reverse('payments:payout_record', args=[j.pk])}
 
 
 @role_required('admin')

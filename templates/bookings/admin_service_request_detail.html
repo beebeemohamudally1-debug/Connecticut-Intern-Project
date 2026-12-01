@@ -7,9 +7,11 @@
     ref, service, state, label, customer, customer_url, handyman (the chosen/forwarded handyman),
     preferred (date · Morning / Afternoon), address, phone, contact, email, description,
     response: label, tone (ok, bad, wait), details, on (answered on),
-    handyman_pk (posted by the Forward pop-up),
+    handyman_pk (posted by the Forward pop-up), handyman_block ('approval' / 'subscription' when the
+    chosen handyman cannot receive new requests), subscriptions_url,
     quotation_step (accepted only: text, button label, url - where the labour estimate / service
-    quotation stands), appointment_url, job_url, show_response, list_url.
+    quotation stands), appointment_url, job_url, show_response, list_url,
+    decline_url (review / rejected only: Decline Request pop-up, optional reason, request becomes Cancelled).
   The next action depends on the state:
     review    -> Forward Request (pop-up)
     forwarded -> wait for the handyman's answer
@@ -54,8 +56,7 @@
       <div><dt>Service address</dt><dd>{{ page.address }}</dd></div>
       <div><dt>Contact</dt><dd>{{ page.contact }} &middot; {{ page.phone }}</dd></div>
       <div class="sr-wide"><dt>Problem description</dt><dd class="sr-text">{{ page.description }}</dd></div>
-      {# BACKEND: no photos or files on a service request yet #}
-      <div class="sr-wide"><dt>Attachments</dt><dd><span class="mut">No attachments</span></dd></div>
+      <div class="sr-wide"><dt>Attachments</dt><dd>{% if page.photos %}{% include "bookings/_request_photos.html" with photos=page.photos %}{% else %}<span class="mut">No attachments</span>{% endif %}</dd></div>
     </dl>
   </section>
 
@@ -74,7 +75,9 @@
   <div>
     <h2>Next Action</h2>
     <p class="mut">
-      {% if page.state == 'review' %}Forward the request to the selected handyman.
+      {% if page.state == 'review' and page.handyman_block == 'subscription' %}{{ page.handyman }}'s subscription is not active, so they cannot take new requests. Forward it once they have paid, or the customer chooses another handyman. <a href="{{ page.subscriptions_url }}">View Subscriptions</a>
+      {% elif page.state == 'review' and page.handyman_block == 'approval' %}{{ page.handyman }} is not an approved handyman, so the request cannot be forwarded. The customer chooses another handyman.
+      {% elif page.state == 'review' %}Forward the request to the selected handyman.
       {% elif page.state == 'forwarded' %}Waiting for {{ page.handyman }} to accept or reject the request.
       {% elif page.state == 'accepted' %}{{ page.quotation_step.0 }}
       {% elif page.state == 'rejected' %}Notify the customer: they can choose another handyman and resubmit.
@@ -84,7 +87,9 @@
     </p>
   </div>
   <div class="sr-actions">
-    {% if page.state == 'review' and page.handyman_pk %}<button class="btn o sr-main" type="button" data-open="modal-forward">Forward Request</button>
+    {% if page.decline_url %}<button class="btn soft-red" type="button" data-open="modal-decline">Decline Request</button>{% endif %}
+    {% if page.state == 'review' and page.handyman_block == 'subscription' or page.state == 'review' and page.handyman_block == 'approval' %}<button class="btn o sr-main" type="button" disabled title="{% if page.handyman_block == 'subscription' %}{{ page.handyman }}'s subscription is not active{% else %}{{ page.handyman }} is not approved{% endif %}">Forward Request</button>
+    {% elif page.state == 'review' and page.handyman_pk %}<button class="btn o sr-main" type="button" data-open="modal-forward">Forward Request</button>
     {% elif page.state == 'review' %}<button class="btn o sr-main" type="button" disabled title="The customer must choose a handyman first">Forward Request</button>
     {% elif page.state == 'accepted' and page.quotation_step.2 %}<a class="btn o sr-main" href="{{ page.quotation_step.2 }}">{{ page.quotation_step.1 }}</a>
     {% elif page.state == 'rejected' %}<button class="btn o sr-main" type="button" data-open="modal-notify">Notify Customer</button>
@@ -112,6 +117,29 @@
     <div class="ql-btns">
       <button class="btn o" type="button" data-close>Close</button>
       <button class="btn soft-blue" type="submit">Confirm &amp; Forward</button>
+    </div>
+  </form>
+</dialog>
+{% endif %}
+
+{# ---------- Decline request: before a handyman has it (needs review, or the handyman rejected it) ---------- #}
+{% if page.decline_url %}
+<dialog class="ql-modal" id="modal-decline" aria-labelledby="dc-title">
+  <form method="post" action="{{ page.decline_url }}">
+    {% csrf_token %}
+    <span class="sr-icon is-red" aria-hidden="true">!</span>
+    <h2 id="dc-title" class="sr-center">Decline Request?</h2>
+    <dl class="ql-ctx">
+      <div><dt>Request</dt><dd>{{ page.ref }}</dd></div>
+      <div><dt>Service</dt><dd>{{ page.service }}</dd></div>
+      <div><dt>Customer</dt><dd>{{ page.customer }}</dd></div>
+    </dl>
+    <label class="sr-label" for="dc-reason">Reason <span class="mut">(optional)</span></label>
+    <textarea class="in" id="dc-reason" name="reason" rows="2" maxlength="300" placeholder="For example: this service is not offered in your area"></textarea>
+    <p class="mut sr-center">The request will be cancelled and the customer notified.</p>
+    <div class="ql-btns">
+      <button class="btn o" type="button" data-close>Close</button>
+      <button class="btn soft-red" type="submit">Decline Request</button>
     </div>
   </form>
 </dialog>
