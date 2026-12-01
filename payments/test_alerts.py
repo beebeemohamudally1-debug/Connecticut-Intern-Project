@@ -56,7 +56,7 @@ class NotifyHandymanTests(TestCase):
         self.assertIsNotNone(detail.context['handyman_notified_on'])
         self.client.logout()
         self.client.login(username='kevin', password=PASSWORD)
-        feed = self.client.get(reverse('notifications:notification_list')).json()['notifications']
+        feed = self.client.get(reverse('notifications:my_notification_list')).json()['notifications']
         self.assertEqual(feed[0]['title'], f'Material quotation Q-{self.quotation.pk} approved')
 
     def test_the_button_needs_a_post_and_an_admin(self):
