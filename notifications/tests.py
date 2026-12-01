@@ -121,7 +121,7 @@ class NotificationTests(TestCase):
         self.client.force_login(self.customer)
 
         response = self.client.get(
-            reverse('notifications:notification_list')
+            reverse('notifications:my_notification_list')
         )
 
         self.assertEqual(response.status_code, 200)
@@ -249,7 +249,7 @@ class NotificationTests(TestCase):
         self.client.force_login(handyman)
 
         response = self.client.get(
-            reverse('notifications:notification_list')
+            reverse('notifications:my_notification_list')
         )
 
         self.assertEqual(response.status_code, 200)
@@ -263,7 +263,7 @@ class NotificationTests(TestCase):
 
         response = self.client.post(
             reverse(
-                'notifications:mark_as_read',
+                'notifications:mark_my_notification_read',
                 args=[self.notification.id]
             )
         )
@@ -284,7 +284,7 @@ class NotificationTests(TestCase):
         self.client.force_login(self.customer)
 
         response = self.client.post(
-            reverse('notifications:mark_all_as_read')
+            reverse('notifications:mark_my_notifications_read')
         )
 
         self.assertEqual(response.status_code, 200)
