@@ -15,6 +15,7 @@ urlpatterns = [
     path('quotations/<int:pk>/', views.quotation_detail_admin, name='quotation_detail_admin'),
     path('quotations/<int:pk>/edit/', views.quotation_edit, name='quotation_edit'),
     path('quotations/<int:pk>/send/', views.quotation_send, name='quotation_send'),
+    path('quotations/<int:pk>/send-to-handyman/', views.quotation_send_to_handyman, name='quotation_send_to_handyman'),
     path('quotations/<int:pk>/cancel/', views.quotation_cancel, name='quotation_cancel'),
     path('quotations/<int:quotation_id>/pay/', views.payment_record, name='payment_record'),
     path('quotations/<int:pk>/notify-handyman/', alert_views.quotation_notify_handyman, name='quotation_notify_handyman'),
@@ -35,6 +36,7 @@ urlpatterns = [
     path('handyman/estimates/<int:pk>/revise/', views.estimate_resubmit, name='estimate_resubmit'),
     path('handyman/materials/', views.my_materials, name='my_materials'),
     path('handyman/materials/new/<int:request_id>/', views.material_request_submit, name='material_request_submit'),
+    path('handyman/materials/<int:pk>/revise/', views.material_request_resubmit, name='material_request_resubmit'),
     path('handyman/materials/<int:pk>/receipt/', views.receipt_upload, name='receipt_upload'),
     # customer
     path('my/quotations/', views.my_quotations, name='my_quotations'),
