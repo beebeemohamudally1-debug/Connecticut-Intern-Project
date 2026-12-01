@@ -1,13 +1,14 @@
 {% extends "accounts/auth_base.html" %}
 {% comment %}
   S14 Reset verification.
+  Optional (admin first login reuses this page): heading, heading_sub, back_url (url name).
   Context: email, attempts_left, expires_in (seconds, 0 if expired), cooldown (seconds until resend),
            state ("wrong" | "expired" | "locked" | "hourly" | ""), alert (error text), notice (green text).
   POST: code (6 digits) to verify, or action=resend.
 {% endcomment %}
 {% block title %}Verify reset code | HandyConnect{% endblock %}
 {% block card %}
-<div class="au-intro"><h1>Verify reset code</h1><p class="au-sub">Enter the six-digit code sent to {{ email }}.</p></div>
+<div class="au-intro"><h1>{{ heading|default:"Verify reset code" }}</h1><p class="au-sub">{{ heading_sub|default:"" }}{% if not heading_sub %}Enter the six-digit code sent to {{ email }}.{% endif %}</p></div>
 {% if alert %}{% include "accounts/_auth_alert.html" with kind="error" text=alert %}{% elif notice %}{% include "accounts/_auth_alert.html" with kind="success" text=notice %}{% endif %}
 <form method="post" data-au-once>{% csrf_token %}<input type="hidden" name="code" id="code">
 <span class="au-label is-plain" id="otp-label">Verification code</span>
@@ -17,5 +18,5 @@
 <button class="au-btn" type="submit" {% if state == "locked" or state == "expired" %}disabled{% endif %}><span class="au-label">Verify</span></button></form>
 <form method="post" style="margin-top:12px" data-au-once>{% csrf_token %}<input type="hidden" name="action" value="resend">
 <button class="au-btn is-secondary" type="submit" data-au-cooldown="{{ cooldown|default:0 }}" {% if state == "hourly" %}disabled{% endif %}><span class="au-label">{% if state == "expired" %}Request new code{% else %}Resend code{% endif %}</span></button></form>
-<p class="au-below"><a href="{% url 'accounts:forgot_password' %}">Back</a></p>
+<p class="au-below"><a href="{% url back_url|default:'accounts:forgot_password' %}">Back</a></p>
 {% endblock %}
