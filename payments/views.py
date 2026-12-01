@@ -238,6 +238,8 @@ def material_request_action(request, pk):
         _run(request, lambda: purchase.forward(request.user, total), 'Material quotation sent to the customer.')
     elif action == 'reject':
         _run(request, lambda: purchase.reject(request.user, note), 'Purchase request rejected.')
+    elif action == 'revision':
+        _run(request, lambda: purchase.request_revision(request.user, note), 'Sent back to the handyman for changes.')
     return redirect('payments:admin_materials')
 
 
@@ -284,10 +286,15 @@ def estimate_resubmit(request, pk):
         if _run(request, lambda: estimate.resubmit(request.user, form.cleaned_data['amount'], form.cleaned_data['breakdown']),
                 'Revised estimate sent.'):
             return redirect('payments:my_estimates')
-    extra = f"Administrator's note: {estimate.admin_note}" if estimate.admin_note else ''
+    customer_q = next((q for q in estimate.quotations.order_by('-created_at') if q.customer_note), None)
+    notes = []
+    if estimate.admin_note:
+        notes.append(f"Administrator's note: {estimate.admin_note}")
+    if customer_q:
+        notes.append(f"Customer's note: {customer_q.customer_note}")
+    extra = ' '.join(notes)
     return _form_page(request, form, title='Revise estimate', subtitle=f'Request {estimate.request.reference}',
-                      base='dashboard/handyman_base.html', nav='requests', button='Send revised estimate', back='payments:my_estimates', extra=extra)
-
+                        base='dashboard/handyman_base.html', nav='requests', button='Send revised estimate', back='payments:my_estimates', extra=extra)
 
 @role_required('handyman')
 def my_materials(request):
@@ -311,6 +318,23 @@ def material_request_submit(request, request_id):
     return _form_page(request, form, title='Material purchase request', subtitle=f'Request {service_request.reference}',
                       base='dashboard/handyman_base.html', nav='materials', button='Send request', back='payments:my_materials')
 
+@role_required('handyman')
+def material_request_resubmit(request, pk):
+    purchase = get_object_or_404(MaterialPurchaseRequest, pk=pk, handyman=request.user)
+    if purchase.status != MaterialPurchaseRequest.REVISION_REQUESTED:
+        messages.error(request, 'Only a request with a revision request can be revised.')
+        return redirect('payments:my_materials')
+    # A separate instance, so validating the form does not change `purchase` (same trick as estimate_resubmit)
+    form = MaterialRequestForm(request.POST or None, instance=MaterialPurchaseRequest.objects.get(pk=pk))
+    if request.method == 'POST' and form.is_valid():
+        if _run(request, lambda: purchase.resubmit(request.user, form.cleaned_data['items'],
+                                                   form.cleaned_data['estimated_cost']),
+                'Revised request sent.'):
+            return redirect('payments:my_materials')
+    extra = f"Administrator's note: {purchase.admin_note}" if purchase.admin_note else ''
+    return _form_page(request, form, title='Revise material request', subtitle=f'Request {purchase.request.reference}',
+                      base='dashboard/handyman_base.html', nav='materials', button='Send revised request',
+                      back='payments:my_materials', extra=extra)
 
 @role_required('handyman')
 def receipt_upload(request, pk):
