@@ -38,8 +38,9 @@ Add `?state=<name>` to any page URL to see one state, for example `/login?state=
 | `/forgot-password/new` | `accounts:reset_new` | reset_new.html |
 | `/forgot-password/done` | `accounts:reset_done` | reset_done.html |
 | `/provider/status` | `accounts:provider_status` | provider_status.html |
-| `/admin-portal/login/mfa` | `accounts:admin_mfa` | admin_mfa.html |
-| `/admin-portal/first-login` | `accounts:admin_first_login` | admin_first_login.html |
+| `/admin-portal/login` | `accounts:admin_login` | admin_login.html (any account type may sign in) |
+| `/admin-portal/login/verify` | `accounts:admin_first_verify` | reset_verify.html (one-time code for an admin on the temporary password) |
+| `/admin-portal/first-login` | `accounts:admin_first_login` | reset_new.html (new password, then the admin dashboard) |
 
 The site root `/` is the Welcome page (`accounts:home`). The project's links page (`config/views.py`) lives at `/dev/`.
 

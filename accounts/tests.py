@@ -77,6 +77,104 @@ class LoginTests(TestCase):
             self.assertNotIn('_auth_user_id', self.client.session)
 
 
+class AdminPortalLoginTests(TestCase):
+    NEW_PW = 'Brand-New-Pass9'
+
+    def setUp(self):
+        cache.clear()
+        mail.outbox = []
+        self.admin = User.objects.create_user(
+            username='adm2', email='adm2@example.com', password='demo12345', role='admin', is_staff=True)
+        self.url = reverse('accounts:admin_login')
+
+    def _code(self):
+        import re
+        body = [m for m in mail.outbox if 'verification code' in m.subject][-1].body
+        return re.search(r'\b(\d{6})\b', body).group(1)
+
+    def test_page_renders(self):
+        r = self.client.get(self.url)
+        self.assertContains(r, 'Administrator log in')
+
+    def test_admin_with_changed_password_goes_to_dashboard(self):
+        self.admin.set_password(PASSWORD)
+        self.admin.save()
+        r = self.client.post(self.url, {'email': 'adm2@example.com', 'password': PASSWORD})
+        self.assertRedirects(r, reverse('dashboard:admin_dashboard'), fetch_redirect_response=False)
+
+    def test_customer_can_sign_in_on_admin_screen(self):
+        User.objects.create_user(username='c9', email='c9@example.com', password=PASSWORD, role='customer')
+        r = self.client.post(self.url, {'email': 'c9@example.com', 'password': PASSWORD})
+        self.assertRedirects(r, reverse('dashboard:customer_dashboard'), fetch_redirect_response=False)
+
+    def test_wrong_password(self):
+        r = self.client.post(self.url, {'email': 'adm2@example.com', 'password': 'nope'})
+        self.assertContains(r, 'Invalid email or password')
+
+    def test_default_password_is_not_signed_in_and_needs_code(self):
+        r = self.client.post(self.url, {'email': 'adm2@example.com', 'password': 'demo12345'})
+        self.assertRedirects(r, reverse('accounts:admin_first_verify'), fetch_redirect_response=False)
+        self.assertNotIn('_auth_user_id', self.client.session)
+        self.assertEqual(len(mail.outbox), 1)
+        # the later steps are closed until the code is entered
+        r = self.client.get(reverse('accounts:admin_first_login'))
+        self.assertRedirects(r, self.url, fetch_redirect_response=False)
+        self.assertEqual(self.client.get(reverse('dashboard:admin_dashboard')).status_code, 302)
+
+    def test_must_change_flag_also_forces_change(self):
+        self.admin.set_password(PASSWORD)
+        self.admin.must_change_password = True
+        self.admin.save()
+        r = self.client.post(self.url, {'email': 'adm2@example.com', 'password': PASSWORD})
+        self.assertRedirects(r, reverse('accounts:admin_first_verify'), fetch_redirect_response=False)
+
+    def test_wrong_code_then_full_flow(self):
+        self.client.post(self.url, {'email': 'adm2@example.com', 'password': 'demo12345'})
+        r = self.client.post(reverse('accounts:admin_first_verify'), {'code': '000000' if self._code() != '000000' else '111111'})
+        self.assertContains(r, M.CODE_WRONG)
+        r = self.client.post(reverse('accounts:admin_first_verify'), {'code': self._code()})
+        self.assertRedirects(r, reverse('accounts:admin_first_login'), fetch_redirect_response=False)
+        # the temporary password itself is refused (it also fails the rules)
+        r = self.client.post(reverse('accounts:admin_first_login'), {'password': 'demo12345', 'confirm': 'demo12345'})
+        self.assertEqual(r.status_code, 200)
+        r = self.client.post(reverse('accounts:admin_first_login'), {'password': self.NEW_PW, 'confirm': 'x'})
+        self.assertContains(r, M.RESET_MISMATCH)
+        r = self.client.post(reverse('accounts:admin_first_login'), {'password': self.NEW_PW, 'confirm': self.NEW_PW})
+        self.assertRedirects(r, reverse('dashboard:admin_dashboard'), fetch_redirect_response=False)
+        self.assertIn('_auth_user_id', self.client.session)
+        self.admin.refresh_from_db()
+        self.assertTrue(self.admin.check_password(self.NEW_PW))
+        self.assertFalse(self.admin.must_change_password)
+        # the old temporary password no longer needs a code
+        self.client.logout()
+        r = self.client.post(self.url, {'email': 'adm2@example.com', 'password': self.NEW_PW})
+        self.assertRedirects(r, reverse('dashboard:admin_dashboard'), fetch_redirect_response=False)
+
+    def test_reusing_current_password_is_refused(self):
+        self.admin.set_password(PASSWORD)
+        self.admin.must_change_password = True
+        self.admin.save()
+        self.client.post(self.url, {'email': 'adm2@example.com', 'password': PASSWORD})
+        self.client.post(reverse('accounts:admin_first_verify'), {'code': self._code()})
+        r = self.client.post(reverse('accounts:admin_first_login'), {'password': PASSWORD, 'confirm': PASSWORD})
+        self.assertContains(r, M.ADMIN_PW_SAME)
+
+    def test_code_locks_after_three_wrong_tries(self):
+        self.client.post(self.url, {'email': 'adm2@example.com', 'password': 'demo12345'})
+        good = self._code()
+        bad = '000000' if good != '000000' else '111111'
+        for _ in range(3):
+            r = self.client.post(reverse('accounts:admin_first_verify'), {'code': bad})
+        self.assertContains(r, M.CODE_LOCKED)
+        r = self.client.post(reverse('accounts:admin_first_verify'), {'code': good})
+        self.assertNotEqual(r.status_code, 302)
+
+    def test_visitor_login_still_refuses_admin(self):
+        r = self.client.post(reverse('accounts:login'), {'email': 'adm2@example.com', 'password': 'demo12345'})
+        self.assertContains(r, M.ADMIN_NOT_ALLOWED)
+        self.assertContains(r, reverse('accounts:admin_login'))
+
+
 class PermissionTests(TestCase):
     def test_customer_cannot_use_handyman_view(self):
         @role_required('handyman')

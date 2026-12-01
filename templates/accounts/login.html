@@ -7,6 +7,7 @@
 {% block card %}
 <div class="au-intro"><h1>{{ title|default:"Log in" }}</h1><p class="au-sub">Enter your email and password to access your account.</p></div>
 {% if alert %}{% include "accounts/_auth_alert.html" with kind="error" text=alert %}{% endif %}
+{% if admin_link %}<p class="au-note"><a class="au-btn is-secondary" href="{% url 'accounts:admin_login' %}"><span class="au-label">Go to administrator login</span></a></p>{% endif %}
 <form method="post" novalidate data-au-once>{% csrf_token %}
 {% include "accounts/_auth_field.html" with id="email" name="email" label="Email address" type="email" value=email error=errors.email autocomplete="email" placeholder="you@example.com" %}
 {% include "accounts/_auth_field.html" with id="password" name="password" label="Password" type="password" error=errors.password autocomplete="current-password" placeholder="Enter password" %}

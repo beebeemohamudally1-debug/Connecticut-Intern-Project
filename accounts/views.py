@@ -2,6 +2,7 @@ import re
 import time
 import uuid
 
+from django.conf import settings
 from django.contrib.auth import authenticate, get_user_model, login, logout
 from django.contrib.auth.hashers import make_password
 from django.core.cache import cache
@@ -68,6 +69,7 @@ def login_view(request):
                     # Visitor login is for customers and service providers only.
                     # Checked before anything else and never calls login(), so no session is created.
                     ctx['alert'] = M.ADMIN_NOT_ALLOWED
+                    ctx['admin_link'] = True
                 elif user.is_suspended:
                     ctx['alert'] = M.SUSPENDED
                 elif not user.is_active:
@@ -550,6 +552,161 @@ def reset_new(request):
             _notify_password_changed(user)
             _reset_clear(request)
             return redirect('accounts:reset_done')
+    return render(request, 'accounts/reset_new.html', ctx)
+
+# ===================================================================== admin portal sign-in
+# /admin-portal/login accepts any account type. An administrator who still uses the default
+# (temporary) password cannot enter yet: a one-time code is "emailed" (printed in the terminal in
+# development), checked exactly like the password-reset code, and a new password must be chosen.
+ADMIN_PURPOSE = 'admin_pw'
+ADMIN_KEYS = ('adm_email', 'adm_verified', 'adm_ts')
+
+
+def _account_block(user):
+    """The message that stops a correct password from signing in, or ''."""
+    profile = getattr(user, 'handyman_profile', None)
+    if user.is_suspended:
+        return M.SUSPENDED
+    if not user.is_active:
+        return M.DISABLED
+    if profile and profile.status == HandymanProfile.STATUS_REJECTED:
+        return M.REJECTED.format(reason=profile.rejection_reason)
+    return ''
+
+
+def _admin_needs_new_password(user):
+    """True for an administrator on a temporary password."""
+    if get_role(user) != 'admin':
+        return False
+    default = getattr(settings, 'ADMIN_DEFAULT_PASSWORD', '')
+    return user.must_change_password or bool(default and user.check_password(default))
+
+
+def _admin_clear(request):
+    for key in ADMIN_KEYS:
+        request.session.pop(key, None)
+
+
+def _admin_stale(request):
+    ts = request.session.get('adm_ts')
+    return ts is None or time.time() - ts > RESET_SECONDS
+
+
+def _admin_user(email):
+    """The administrator the first-login flow is for, or None if anything changed meanwhile."""
+    user = _eligible_user(email)
+    return user if user is not None and get_role(user) == 'admin' else None
+
+
+def admin_login(request):
+    ctx = {'errors': {}, 'email': '', 'panel': 'admin'}
+    if request.method == 'POST':
+        email = request.POST.get('email', '').strip().lower()
+        password = request.POST.get('password', '')
+        ctx['email'] = email
+
+        if not email or not password:
+            if not email:
+                ctx['errors']['email'] = M.EMAIL_REQUIRED
+            if not password:
+                ctx['errors']['password'] = M.PASSWORD_REQUIRED
+        elif cache.get(_fail_key(email), 0) >= MAX_ATTEMPTS:
+            ctx['alert'] = M.LOCKED
+        else:
+            user = authenticate(request, email=email, password=password)
+            if user is None:
+                fails = cache.get(_fail_key(email), 0) + 1
+                cache.set(_fail_key(email), fails, LOCK_SECONDS)
+                ctx['alert'] = M.INVALID_CREDENTIALS
+            else:
+                cache.delete(_fail_key(email))
+                blocked = _account_block(user)
+                if blocked:
+                    ctx['alert'] = blocked
+                elif user.role == 'admin' and get_role(user) is None:
+                    ctx['alert'] = M.ADMIN_NOT_ACTIVATED
+                elif _admin_needs_new_password(user):
+                    # Not signed in yet: prove it is the owner with a one-time code first.
+                    _admin_clear(request)
+                    try:
+                        verification.send_code(email, verification.issue(email, ADMIN_PURPOSE))
+                    except verification.VerificationLimit as limit:
+                        if limit.reason == 'hourly':          # a recent code is still valid on "cooldown"
+                            ctx['alert'] = M.CODE_HOURLY
+                    if 'alert' not in ctx:
+                        request.session['adm_email'] = email
+                        request.session['adm_ts'] = time.time()
+                        return redirect('accounts:admin_first_verify')
+                else:
+                    login(request, user, backend='accounts.backends.EmailBackend')
+                    return redirect(_landing(user))
+    return render(request, 'accounts/admin_login.html', ctx)
+
+
+def admin_first_verify(request):
+    email = request.session.get('adm_email')
+    if not email or _admin_stale(request) or _admin_user(email) is None:
+        return redirect('accounts:admin_login')
+    state = alert = ''
+    notice = M.ADMIN_CODE_SENT.format(email=email) if request.method == 'GET' else ''
+    if request.method == 'POST':
+        if request.POST.get('action') == 'resend':
+            try:
+                verification.send_code(email, verification.issue(email, ADMIN_PURPOSE))
+                notice = M.REG_CODE_SENT
+            except verification.VerificationLimit as limit:
+                if limit.reason == 'hourly':
+                    state, alert = 'hourly', RESET_COPY['hourly']
+        else:
+            result = verification.verify(email, ADMIN_PURPOSE, request.POST.get('code', '').strip())
+            if result == 'ok':
+                request.session['adm_verified'] = True
+                request.session['adm_ts'] = time.time()
+                return redirect('accounts:admin_first_login')
+            state = {'wrong': 'wrong', 'expired': 'expired', 'none': 'expired', 'locked': 'locked'}[result]
+            alert = RESET_COPY[state]
+    numbers = verification.status(email, ADMIN_PURPOSE)
+    if not state and numbers['hourly'] and numbers['expires_in'] == 0:
+        state, alert = 'hourly', RESET_COPY['hourly']
+    return render(request, 'accounts/reset_verify.html', {
+        'panel': 'admin', 'email': email, 'state': state, 'alert': alert, 'notice': notice,
+        'attempts_left': numbers['attempts_left'], 'expires_in': numbers['expires_in'],
+        'cooldown': numbers['cooldown'],
+        'heading': 'Verify your administrator login', 'back_url': 'accounts:admin_login',
+        'heading_sub': f'Enter the six-digit code sent to {email}.'})
+
+
+def admin_first_new(request):
+    email = request.session.get('adm_email')
+    if not request.session.get('adm_verified') or not email or _admin_stale(request):
+        return redirect('accounts:admin_login')
+    ctx = {'errors': {}, 'panel': 'admin', 'rules': [(k, label, False) for k, label in M.PW_RULES],
+           'heading': 'Set your new password', 'heading_sub': M.ADMIN_FIRST_SUBTITLE,
+           'submit_label': 'Change password and continue'}
+    if request.method == 'POST':
+        password = request.POST.get('password', '')
+        confirm = request.POST.get('confirm', '')
+        rules = validators.password_rules(password)
+        ctx['rules'] = rules
+        user = _admin_user(email)
+        if user is None:                          # the account changed in the meantime
+            _admin_clear(request)
+            return redirect('accounts:admin_login')
+        if not all(met for _, _, met in rules):
+            ctx['errors'] = {'password': M.RESET_RULES_UNMET}
+        elif password != confirm:
+            ctx['errors'] = {'confirm': M.RESET_MISMATCH}
+        elif user.check_password(password) or password == getattr(settings, 'ADMIN_DEFAULT_PASSWORD', None):
+            ctx['errors'] = {'password': M.ADMIN_PW_SAME}
+        else:
+            user.set_password(password)           # other sessions stop working
+            user.must_change_password = False
+            user.save(update_fields=['password', 'must_change_password'])
+            cache.delete(_fail_key(email))
+            _notify_password_changed(user)
+            _admin_clear(request)
+            login(request, user, backend='accounts.backends.EmailBackend')
+            return redirect('dashboard:admin_dashboard')
     return render(request, 'accounts/reset_new.html', ctx)
 
 # ===================================================================== provider status
