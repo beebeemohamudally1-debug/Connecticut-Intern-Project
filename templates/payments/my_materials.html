@@ -17,7 +17,7 @@
           <td>{{ p.estimated_cost|floatformat:"2g" }}</td>
           <td><span class="pill {{ p.status }}">{{ p.get_status_display }}</span>{% if p.quotation %} <span class="muted small">· Quotation {{ p.quotation.get_status_display|lower }}</span>{% endif %}</td>
           <td>{{ p.receipts.all|length }}</td>
-          <td>{% if p.quotation.status == 'accepted' %}<a class="btn s" href="{% url 'payments:receipt_upload' p.pk %}">Upload receipt</a>{% endif %}</td>
+          <td>{% if p.status == 'revision_requested' %}<a class="btn s" href="{% url 'payments:material_request_resubmit' p.pk %}">Revise request</a>{% elif p.quotation and p.quotation.status == 'accepted' %}<a class="btn s" href="{% url 'payments:receipt_upload' p.pk %}">Upload receipt</a>{% endif %}</td>
         </tr>
       {% empty %}
         <tr><td colspan="6" class="empty">No material requests yet.</td></tr>
