@@ -18,7 +18,7 @@
 {% url 'accounts_admin:notifications' as notifications_url %}
 {% url 'accounts_admin:work_progress' as work_progress_url %}
 {# Styles used only by the Admin layout #}
-<link rel="stylesheet" href="{% static 'css/admin.css' %}">
+<link rel="stylesheet" href="{% static 'css/admin.css' %}?v=2">
 
 <a class="skip" href="#main">Skip to main content</a>
 
@@ -56,12 +56,12 @@
       <a href="{% url 'accounts_admin:skills' %}" data-nav="skills">
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="6"/><path d="M15.48 12.89 17 22l-5-3-5 3 1.52-9.11"/></svg>
         Skills</a>
-      <a href="{% url 'bookings:admin_requests' %}" data-nav="requests">
-        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2M12 11h4M12 16h4M8 11h.01M8 16h.01"/></svg>
-        Service Requests</a>
       <a href="{{ work_progress_url }}" data-nav="progress">
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m22 7-8.5 8.5-5-5L2 17"/><path d="M16 7h6v6"/></svg>
         Work Progress</a>
+      <a href="{% url 'bookings:admin_requests' %}" data-nav="requests">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2M12 11h4M12 16h4M8 11h.01M8 16h.01"/></svg>
+        Service Requests</a>
       <a href="{% url 'payments:estimate_list' %}" data-nav="labour-quotes">
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/></svg>
         Service Quotations</a>
@@ -74,18 +74,24 @@
       <a href="{% url 'payments:invoice_list' %}" data-nav="payments">
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg>
         Payments</a>
+      <a href="{% url 'payments:subscription_list' %}" data-nav="fees">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12v8H4v-8"/><path d="M2 7h20v5H2z"/><path d="M12 22V7"/><path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z"/><path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"/></svg>
+        Subscriptions</a>
+      <a href="{% url 'payments:payout_list' %}" data-nav="payouts">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 12h.01M18 12h.01"/></svg>
+        Payouts</a>
       <a href="{% url 'accounts_admin:complaints' %}" data-nav="complaints">
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg>
         Complaints</a>
+      <a href="{% url 'reviews:admin_reviews' %}" data-nav="reviews">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z"/></svg>
+        Reviews</a>
       <a href="{% url 'reports:job_summary' %}" data-nav="reports">
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18"/><path d="M18 17V9M13 17V5M8 17v-3"/></svg>
         Reports</a>
       <a href="{{ notifications_url }}" data-nav="notifications">
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
         Notifications</a>
-      <a href="{% url 'reviews:admin_reviews' %}" data-nav="reviews">
-        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z"/></svg>
-        Reviews</a>
     </nav>
 
     <div class="sb-foot">
@@ -186,6 +192,10 @@
             <a href="{% url 'accounts_admin:profile' %}">
               <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
               View Profile</a>
+            {# The public website as visitors see it, in a new tab so the admin stays in the workspace #}
+            <a href="{% url 'accounts:home' %}" target="_blank" rel="noopener">
+              <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20"/></svg>
+              View Website</a>
             {# Logout must be a POST (like the other pages); the link submits the hidden form below #}
             <form method="post" action="{% url 'accounts:logout' %}" id="admin-logout" hidden>{% csrf_token %}</form>
             <a class="danger" href="{% url 'accounts:logout' %}" onclick="event.preventDefault(); document.getElementById('admin-logout').submit();">

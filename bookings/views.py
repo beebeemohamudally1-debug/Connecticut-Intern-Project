@@ -1,23 +1,30 @@
-"""Admin portal - Manage Service Requests (FR-A-4): real data from bookings.ServiceRequest.
-
-These views only READ the database (admin only). The customer's request and the handyman's
-answer (ServiceRequestAssignment) are shown as they are.
-BACKEND (bookings): there are no views yet to forward a request to a handyman or to notify the
-customer after a rejection, so those buttons save nothing and show a demo message (marked
-"BACKEND" in the templates). ServiceRequest also has no field for the handyman the customer
-chose, so requests not sent yet show a SAMPLE choice (see _chosen). See ADMIN_FRONTEND_README.md.
-"""
+"""Service request and appointment workflows."""
+from django.contrib import messages
+from django.contrib.auth.decorators import login_required
+from django.core.exceptions import ValidationError, PermissionDenied
+from django.db import transaction
 from django.db.models import Prefetch
-from django.shortcuts import get_object_or_404, render
+from django.http import FileResponse, Http404, JsonResponse
+from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
+from django.views.decorators.http import require_http_methods, require_POST
 
-from accounts.models import User
+from accounts.models import HandymanProfile, User
 from dashboard.permissions import role_required
 from jobs.models import Job
-from payments.models import LabourEstimate, Quotation
+from notifications.services import notify_admins
+from payments.models import LabourEstimate, Quotation, request_payment_state
+from payments.subscriptions import has_active_subscription
+from services.models import Service
 
-from .models import Appointment, ServiceRequest, ServiceRequestAssignment
+from .forms import ServiceRequestForm
+from .models import (Appointment, HandymanProfileRequest, ServiceRequest, ServiceRequestAssignment, ServiceRequestAttachment)
+from .services import (
+    cancel_appointment, confirm_appointment, create_appointment_proposal,
+    forward_request, notify_customer_rejection, propose_reschedule,
+    respond_to_appointment, respond_to_assignment,
+)
 
 # Page state -> label shown in the list and on the details page
 STATES = {
@@ -43,6 +50,8 @@ def _latest(sr):
 def _state(sr, latest):
     if sr.status in (ServiceRequest.STATUS_CANCELLED, ServiceRequest.STATUS_COMPLETED, ServiceRequest.STATUS_BOOKED):
         return sr.status
+    if sr.status == ServiceRequest.STATUS_REVIEWING and latest and sr.chosen_handyman_id != latest.handyman_id:
+        return 'review'
     if latest is None or latest.status == ServiceRequestAssignment.STATUS_WITHDRAWN:
         return 'review'
     return {ServiceRequestAssignment.STATUS_SENT: 'forwarded',
@@ -50,23 +59,23 @@ def _state(sr, latest):
             ServiceRequestAssignment.STATUS_REJECTED: 'rejected'}[latest.status]
 
 
-def _sample_handymen():
-    return list(User.objects.filter(role='handyman', is_active=True).order_by('pk'))
-
-
-def _chosen(sr, latest, sample_handymen):
-    """The handyman the customer chose, and whether it is sample data.
-
-    Once the request is sent, it is the handyman it was sent to (real data).
-    BACKEND (bookings): add the customer's chosen handyman to ServiceRequest (for example a
-    `chosen_handyman` ForeignKey) and return it here; until then a SAMPLE handyman is shown for
-    requests that were not sent yet.
-    """
-    if latest:
+def _chosen(sr, latest):
+    """Show the persisted customer choice or the latest forwarded handyman."""
+    if latest and sr.chosen_handyman_id == latest.handyman_id:
         return latest.handyman, False
-    if not sample_handymen:
-        return None, False
-    return sample_handymen[sr.pk % len(sample_handymen)], True
+    if latest and sr.status != ServiceRequest.STATUS_REVIEWING:
+        return latest.handyman, False
+    return sr.chosen_handyman, False
+
+
+def _forward_block(handyman):
+    """Why the request cannot be forwarded to this handyman ('' when it can): not approved, or no paid subscription."""
+    if handyman is None:
+        return 'none'
+    if not (handyman.is_active and not getattr(handyman, 'is_suspended', False)
+            and HandymanProfile.objects.filter(user=handyman, status=HandymanProfile.STATUS_ACTIVE).exists()):
+        return 'approval'
+    return '' if has_active_subscription(handyman) else 'subscription'
 
 
 def _preferred(sr):
@@ -79,30 +88,58 @@ def _preferred(sr):
 def _quotation_step(sr):
     """After the handyman accepts: where the labour estimate / service quotation stands (FR-A-9 part A).
 
-    Returns (text, button label, url); no button while the admin can only wait. Estimates open
-    their own pop-up on the Labour estimates tab (#est-<id>).
+    Returns (text, button label, url, stage); no button while the admin can only wait. Estimates open
+    their own pop-up on the Labour estimates tab (#est-<id>). stage is the short label on the list page.
     """
     quote = (sr.quotations.filter(quotation_type=Quotation.LABOUR).exclude(status=Quotation.CANCELLED)
              .order_by('-created_at').first())
     if quote:
-        return ('The service quotation is prepared. Follow it in Service Quotations.', 'View Quotation',
-                reverse('payments:quotation_detail_admin', args=[quote.pk]))
+        quote_url = reverse('payments:quotation_detail_admin', args=[quote.pk])
+        if quote.status == Quotation.ACCEPTED:
+            # After the customer accepts: payment (Payment Status), then the service appointment
+            if request_payment_state(sr) != 'paid':
+                return ('The customer accepted the quotation. Check the payment status: materials, invoice and payment.',
+                        'Check Payment Status', reverse('accounts_admin:payment_status', args=[sr.pk]), 'Awaiting payment')
+            service = sr.appointments.filter(appointment_type=Appointment.TYPE_SERVICE).exclude(
+                status=Appointment.STATUS_CANCELLED).first()
+            if service:
+                return ('Fully paid. The service appointment is ' + service.get_status_display().lower() + '.',
+                        'View Appointment', reverse('accounts_admin:appointment_detail', args=[service.pk]), 'Service booked')
+            return ('Fully paid. Schedule the service appointment.', 'Schedule Service',
+                    reverse('accounts_admin:appointment_schedule', args=['service']) + f'?request={sr.pk}', 'Ready to schedule')
+        text = {
+            Quotation.DRAFT: 'The service quotation is saved as a draft. Send it to the customer.',
+            Quotation.REVISION_REQUESTED: 'The customer asked for changes to the quotation.',
+            Quotation.DECLINED: 'The customer declined the quotation.',
+        }.get(quote.status, "The quotation is with the customer. Waiting for their answer.")
+        stage = {Quotation.DRAFT: 'Quote draft', Quotation.REVISION_REQUESTED: 'Quote changes asked',
+                 Quotation.DECLINED: 'Quote declined'}.get(quote.status, 'Quote sent')
+        return (text, 'View Quotation', quote_url, stage)
     est = sr.labour_estimates.order_by('-created_at').first()
     if est is None:
-        return ("Waiting for the handyman's labour estimate (after assessing the job).", '', '')
+        # The handyman may need to visit first: the inspection (with its fee) is scheduled here
+        inspection = sr.appointments.filter(appointment_type=Appointment.TYPE_INSPECTION).exclude(
+            status=Appointment.STATUS_CANCELLED).first()
+        if inspection:
+            return ('Inspection ' + inspection.get_status_display().lower() + ". The handyman sends the labour estimate after the visit.",
+                    'View Inspection', reverse('accounts_admin:appointment_detail', args=[inspection.pk]), 'Inspection')
+        return ("Waiting for the handyman's labour estimate. If they need to see the job first, schedule an inspection.",
+                'Schedule Inspection', reverse('accounts_admin:appointment_schedule', args=['inspection']) + f'?request={sr.pk}',
+                'Awaiting estimate')
     estimate_url = reverse('payments:estimate_list') + f'#est-{est.pk}'
     if est.status == LabourEstimate.SUBMITTED:
-        return ('The handyman sent a labour estimate. Review it.', 'Review Estimate', estimate_url)
+        return ('The handyman sent a labour estimate. Review it.', 'Review Estimate', estimate_url, 'Estimate to review')
     if est.status == LabourEstimate.APPROVED:
         return ('The labour estimate is approved. Prepare the service quotation.', 'Prepare Quotation',
-                reverse('payments:quotation_create', args=[sr.pk]) + f'?estimate={est.pk}')
+                reverse('payments:quotation_create', args=[sr.pk]) + f'?estimate={est.pk}', 'Quote to prepare')
     if est.status == LabourEstimate.REVISION_REQUESTED:
-        return ("Waiting for the handyman's revised labour estimate.", 'View Estimate', estimate_url)
-    return ('The labour estimate was rejected.', 'View Estimate', estimate_url)
+        return ("Waiting for the handyman's revised labour estimate.", 'View Estimate', estimate_url, 'Estimate revising')
+    return ("The labour estimate was rejected. Wait for the handyman's new estimate, or forward the request to another handyman.",
+            'View Estimate', estimate_url, 'Estimate rejected')
 
 
 def _requests():
-    return (ServiceRequest.objects.select_related('customer')
+    return (ServiceRequest.objects.select_related('customer', 'chosen_handyman')
             .prefetch_related(Prefetch('handyman_responses', to_attr='responses',
                                        queryset=ServiceRequestAssignment.objects.select_related('handyman').order_by('-sent_at', '-pk')))
             .order_by('-created_at'))
@@ -112,12 +149,13 @@ def _requests():
 def admin_requests(request):
     """Manage Service Requests - list page."""
     rows = []
-    sample_handymen = _sample_handymen()
     for sr in _requests():
         latest = _latest(sr)
         state = _state(sr, latest)
-        chosen, sample = _chosen(sr, latest, sample_handymen)
+        chosen, sample = _chosen(sr, latest)
         rows.append({
+            # Accepted: the stage it has reached (quote sent, ready to schedule, ...)
+            'stage': _quotation_step(sr)[3] if state == 'accepted' else '',
             'ref': sr.reference, 'customer': _name(sr.customer), 'service': sr.service_category or 'Service request',
             'handyman': _name(chosen), 'sample': sample, 'state': state, 'label': STATES[state],
             'created': timezone.localdate(sr.created_at).isoformat(), 'created_label': f'{timezone.localtime(sr.created_at):%d %b %Y}',
@@ -140,7 +178,7 @@ def admin_request_detail(request, pk):
     sr = get_object_or_404(_requests(), pk=pk)
     latest = _latest(sr)
     state = _state(sr, latest)
-    handyman, sample = _chosen(sr, latest, _sample_handymen())
+    handyman, sample = _chosen(sr, latest)
     details = {
         'review': 'Not sent to a handyman yet.',
         'forwarded': "Waiting for the handyman's answer.",
@@ -150,6 +188,7 @@ def admin_request_detail(request, pk):
     appointment = sr.appointments.exclude(status=Appointment.STATUS_CANCELLED).order_by('-appointment_date').first()
     job = Job.objects.filter(service_request=sr).first()
     page = {
+        'photos': sr.attachments.all(),
         'pk': sr.pk, 'ref': sr.reference, 'service': sr.service_category or 'Service request',
         'state': state, 'label': STATES[state],
         'customer': _name(sr.customer),
@@ -167,6 +206,11 @@ def admin_request_detail(request, pk):
             'on': f'{timezone.localtime(latest.responded_at):%d %b %Y}' if latest and latest.responded_at else '',
         },
         'handyman_pk': handyman.pk if handyman else '',
+        # Only an approved, active handyman with a paid subscription can receive the request
+        'handyman_block': _forward_block(handyman) if state == 'review' else '',
+        'subscriptions_url': reverse('payments:subscription_list'),
+        'forward_url': reverse('bookings:admin_forward_request', args=[sr.pk]),
+        'notify_url': reverse('bookings:admin_notify_rejection', args=[sr.pk]),
         # Accepted: the next step is the labour estimate / service quotation
         'quotation_step': _quotation_step(sr) if state == 'accepted' else None,
         'appointment_url': reverse('accounts_admin:appointment_detail', args=[appointment.pk]) if appointment else '',
@@ -175,3 +219,307 @@ def admin_request_detail(request, pk):
         'list_url': reverse('bookings:admin_requests'),
     }
     return render(request, 'bookings/admin_service_request_detail.html', {'page': page})
+
+
+@require_POST
+@role_required('admin')
+def admin_forward_request(request, pk):
+    sr = get_object_or_404(ServiceRequest, pk=pk)
+    block = _forward_block(sr.chosen_handyman)
+    if block in ('approval', 'subscription'):
+        messages.error(request, f"{_name(sr.chosen_handyman)} cannot receive new requests: "
+                       + ('they are not an approved handyman.' if block == 'approval' else 'their subscription is not active.'))
+        return redirect('bookings:admin_request_detail', pk=pk)
+    try:
+        forward_request(sr, request.user)
+        messages.success(request, f'{sr.reference} was forwarded to the selected handyman.')
+    except ValidationError as error:
+        messages.error(request, ' '.join(error.messages))
+    return redirect('bookings:admin_request_detail', pk=pk)
+
+
+@require_POST
+@role_required('admin')
+def admin_notify_rejection(request, pk):
+    sr = get_object_or_404(ServiceRequest, pk=pk)
+    try:
+        notify_customer_rejection(sr)
+        messages.success(request, 'The customer has been notified to choose another handyman.')
+    except ValidationError as error:
+        messages.error(request, ' '.join(error.messages))
+    return redirect('bookings:admin_request_detail', pk=pk)
+
+
+@login_required
+def my_requests(request):
+    if request.user.role != 'customer':
+        raise PermissionDenied
+    return render(request, 'bookings/my_requests.html', {
+        'requests': _requests().filter(customer=request.user),
+    })
+
+
+@login_required
+def create_request(request):
+    if request.user.role != 'customer':
+        raise PermissionDenied
+    form = ServiceRequestForm(request.POST or None)
+    if request.method == 'POST' and form.is_valid():
+        service_request = form.save(commit=False)
+        service_request.customer = request.user
+        service_request.status = ServiceRequest.STATUS_SUBMITTED
+        service_request.contact_email = service_request.contact_email or request.user.email
+        try:
+            with transaction.atomic():
+                service_request.full_clean()
+                service_request.save()
+        except ValidationError as error:
+            form.add_error(None, ' '.join(error.messages))
+        else:
+            messages.success(request, f'Request {service_request.reference} was submitted.')
+            return redirect('bookings:my_request_detail', pk=service_request.pk)
+    return render(request, 'bookings/request_form.html', {'form': form})
+
+
+@login_required
+def my_request_detail(request, pk):
+    if request.user.role != 'customer':
+        raise PermissionDenied
+    sr = get_object_or_404(_requests(), pk=pk, customer=request.user)
+    latest = _latest(sr)
+    appointment = sr.appointments.exclude(status=Appointment.STATUS_CANCELLED).order_by('-created_at').first()
+    can_choose = bool(latest and latest.status == ServiceRequestAssignment.STATUS_REJECTED)
+    handymen = User.objects.filter(role='handyman', is_active=True).exclude(
+        service_request_assignments__service_request=sr,
+    ).order_by('first_name', 'last_name', 'username') if can_choose else User.objects.none()
+    return render(request, 'bookings/my_request_detail.html', {
+        'service_request': sr, 'latest_assignment': latest, 'can_choose': can_choose,
+        'handymen': handymen, 'appointment': appointment,
+    })
+
+
+@require_POST
+@login_required
+@transaction.atomic
+def choose_another_handyman(request, pk):
+    if request.user.role != 'customer':
+        raise PermissionDenied
+    sr = get_object_or_404(ServiceRequest.objects.select_for_update(), pk=pk, customer=request.user)
+    latest = sr.handyman_responses.order_by('-sent_at', '-pk').first()
+    if not latest or latest.status != ServiceRequestAssignment.STATUS_REJECTED:
+        messages.error(request, 'You can choose another handyman after the current handyman declines.')
+        return redirect('bookings:my_request_detail', pk=pk)
+    handyman = get_object_or_404(User, pk=request.POST.get('handyman'), role='handyman', is_active=True)
+    if sr.handyman_responses.filter(handyman=handyman).exists():
+        messages.error(request, 'That handyman has already received this request. Choose another one.')
+        return redirect('bookings:my_request_detail', pk=pk)
+    sr.chosen_handyman = handyman
+    sr.status = ServiceRequest.STATUS_REVIEWING
+    sr.save(update_fields=['chosen_handyman', 'status', 'updated_at'])
+    messages.success(request, 'Your new handyman choice was saved. The administrator will forward your request.')
+    return redirect('bookings:my_request_detail', pk=pk)
+
+
+@login_required
+def handyman_requests(request):
+    if request.user.role != 'handyman':
+        raise PermissionDenied
+    assignments = ServiceRequestAssignment.objects.filter(
+        handyman=request.user,
+    ).select_related('service_request', 'service_request__customer').order_by('-sent_at')
+    return render(request, 'bookings/handyman_requests.html', {'assignments': assignments})
+
+
+@require_http_methods(['GET', 'POST'])
+@login_required
+@transaction.atomic
+def handyman_service_change_requests(request):
+    """Read the signed-in handyman's services/requests or submit a service change.
+
+    Values may be service names or primary keys. The request model stores names, so
+    reject ambiguous names instead of creating a request the admin cannot apply safely.
+    """
+    if request.user.role != 'handyman':
+        raise PermissionDenied
+
+    profile = HandymanProfile.objects.filter(user=request.user).first()
+    if profile is None:
+        return JsonResponse({'error': 'A handyman profile is required.'}, status=400)
+
+    if request.method == 'GET':
+        changes = HandymanProfileRequest.objects.filter(
+            handyman=request.user,
+            request_type=HandymanProfileRequest.TYPE_SERVICE,
+        ).order_by('-submitted_at')
+        return JsonResponse({
+            'services': [
+                {'id': service.pk, 'name': service.name, 'category': service.category.name}
+                for service in profile.services.select_related('category').order_by('name')
+            ],
+            'available_services': [
+                {'id': service.pk, 'name': service.name, 'category': service.category.name}
+                for service in Service.objects.active().select_related('category').order_by('name')
+            ],
+            'requests': [{
+                'id': change.pk,
+                'action': change.action,
+                'current_service': change.current_value,
+                'requested_service': change.requested_value,
+                'reason': change.reason,
+                'status': change.status,
+                'admin_note': change.admin_note,
+                'submitted_at': change.submitted_at.isoformat(),
+                'reviewed_at': change.reviewed_at.isoformat() if change.reviewed_at else None,
+            } for change in changes],
+        })
+
+    action = (request.POST.get('action') or '').strip().lower()
+    allowed_actions = {value for value, _label in HandymanProfileRequest.ACTION_CHOICES}
+    if action not in allowed_actions:
+        return JsonResponse({'error': 'Choose add, modify, or remove.'}, status=400)
+
+    def resolve_service(raw_value, queryset, label):
+        raw_value = (raw_value or '').strip()
+        if not raw_value:
+            return None, f'Choose the {label} service.'
+        matches = queryset.filter(pk=raw_value) if raw_value.isdecimal() else queryset.filter(name__iexact=raw_value)
+        services = list(matches[:2])
+        if len(services) != 1:
+            return None, f'The {label} service is missing or ambiguous. Choose it by ID.'
+        if queryset.filter(name__iexact=services[0].name).count() != 1:
+            return None, f'The {label} service name is ambiguous in the catalog.'
+        return services[0], ''
+
+    current = None
+    requested = None
+    current_value = ''
+    requested_value = ''
+    if action in (HandymanProfileRequest.ACTION_MODIFY, HandymanProfileRequest.ACTION_REMOVE):
+        current, error = resolve_service(
+            request.POST.get('current_service'), profile.services.all(), 'current'
+        )
+        if error:
+            return JsonResponse({'error': error}, status=400)
+        current_value = current.name
+
+    if action in (HandymanProfileRequest.ACTION_ADD, HandymanProfileRequest.ACTION_MODIFY):
+        requested, error = resolve_service(
+            request.POST.get('requested_service'), Service.objects.active(), 'requested'
+        )
+        if error:
+            return JsonResponse({'error': error}, status=400)
+        requested_value = requested.name
+        if profile.services.filter(pk=requested.pk).exists():
+            return JsonResponse({'error': 'That service is already on your profile.'}, status=400)
+
+    reason = (request.POST.get('reason') or '').strip()
+    if not reason:
+        return JsonResponse({'error': 'Explain why you are requesting this change.'}, status=400)
+    if len(reason) > 1000:
+        return JsonResponse({'error': 'Keep the reason under 1000 characters.'}, status=400)
+
+    pending = HandymanProfileRequest.objects.filter(
+        handyman=request.user,
+        request_type=HandymanProfileRequest.TYPE_SERVICE,
+        action=action,
+        current_value=current_value,
+        requested_value=requested_value,
+        status=HandymanProfileRequest.STATUS_PENDING,
+    ).exists()
+    if pending:
+        return JsonResponse({'error': 'You already have a matching request awaiting review.'}, status=409)
+
+    change = HandymanProfileRequest(
+        handyman=request.user,
+        request_type=HandymanProfileRequest.TYPE_SERVICE,
+        action=action,
+        current_value=current_value,
+        requested_value=requested_value,
+        reason=reason,
+    )
+    try:
+        change.full_clean()
+        change.save()
+    except ValidationError as error:
+        return JsonResponse({'error': ' '.join(error.messages)}, status=400)
+
+    notify_admins(
+        'service_request',
+        'Handyman service change request',
+        f'{request.user.get_full_name() or request.user.username} requested to {action} {requested_value or current_value}.',
+        reverse('accounts_admin:handyman_requests'),
+    )
+    return JsonResponse({
+        'success': True,
+        'id': change.pk,
+        'status': change.status,
+        'message': 'Your service change request was sent for administrator review.',
+    }, status=201)
+
+
+@require_POST
+@login_required
+def handyman_respond(request, pk):
+    if request.user.role != 'handyman':
+        raise PermissionDenied
+    assignment = get_object_or_404(ServiceRequestAssignment, pk=pk, handyman=request.user)
+    action = request.POST.get('action')
+    if action not in ('accept', 'reject'):
+        messages.error(request, 'Choose accept or decline.')
+    else:
+        try:
+            respond_to_assignment(assignment, request.user, action == 'accept', request.POST.get('note', ''))
+            messages.success(request, 'Your response was sent.')
+        except ValidationError as error:
+            messages.error(request, ' '.join(error.messages))
+    return redirect('bookings:handyman_requests')
+
+
+@login_required
+def my_appointments(request):
+    if request.user.role != 'customer':
+        raise PermissionDenied
+    appointments = Appointment.objects.filter(
+        service_request__customer=request.user,
+    ).select_related('service_request', 'handyman').order_by('-created_at')
+    return render(request, 'bookings/my_appointments.html', {'appointments': appointments})
+
+
+@require_POST
+@login_required
+def appointment_respond(request, pk):
+    if request.user.role != 'customer':
+        raise PermissionDenied
+    appointment = get_object_or_404(Appointment, pk=pk, service_request__customer=request.user)
+    action = request.POST.get('action')
+    if action not in ('accept', 'reject'):
+        messages.error(request, 'Choose accept or decline.')
+    else:
+        try:
+            respond_to_appointment(appointment, request.user, action == 'accept')
+            messages.success(request, 'Your response was sent to HandyConnect.')
+        except ValidationError as error:
+            messages.error(request, ' '.join(error.messages))
+    return redirect('bookings:my_appointments')
+
+@login_required
+def attachment_file(request, pk):
+    """A photo attached to a service request. Only the customer who sent it, an administrator,
+    or a handyman who was sent the request may open it. Everyone else gets a 404."""
+    attachment = get_object_or_404(ServiceRequestAttachment.objects.select_related('service_request'), pk=pk)
+    sr, user = attachment.service_request, request.user
+    is_admin = user.is_staff and (user.is_superuser or user.role == 'admin')
+    allowed = (
+        is_admin
+        or (user.role == 'customer' and sr.customer_id == user.pk)
+        or (user.role == 'handyman' and sr.handyman_responses.filter(handyman=user).exists())
+    )
+    if not allowed:
+        raise Http404
+    try:
+        response = FileResponse(attachment.image.open('rb'))
+    except (FileNotFoundError, ValueError):
+        raise Http404
+    response['X-Content-Type-Options'] = 'nosniff'
+    response['Cache-Control'] = 'private, no-store'
+    return response

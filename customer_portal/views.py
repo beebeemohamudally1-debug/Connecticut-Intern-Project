@@ -2,7 +2,7 @@
 Every view is customer-only (role_required) and only ever reads or writes the signed-in customer's own data."""
 import re
 from datetime import date
-
+from zoneinfo import ZoneInfo
 from django.contrib import messages
 from django.contrib.auth import update_session_auth_hash
 from django.core.exceptions import ValidationError
@@ -20,6 +20,8 @@ from jobs.models import Job
 from notifications.models import Notification
 from payments.models import Payment
 from services.models import ServiceArea, ServiceCategory
+from django.db import transaction
+from bookings.attachments import check_photos, save_photos
 
 # ---------------------------------------------------------------- helpers
 _STATUS = {
@@ -127,6 +129,10 @@ def new_request(request):
                 err['preferred_date'] = 'Choose a date from today onwards.'
         except ValueError:
             err['preferred_date'] = 'Choose a preferred date.'
+        files = request.FILES.getlist('attachments')                      # NEW
+        photo_error = check_photos(files)                                 # NEW
+        if photo_error:                                                   # NEW
+            err['attachments'] = photo_error + ' Please choose your photos again.'   # NEW
         if err:
             ctx.update(values=v, errors=err, form_error='Please fix the highlighted fields.')
             return render(request, 'customer/new_request.html', ctx)
@@ -135,10 +141,17 @@ def new_request(request):
             desc += f"\n\nService type: {v['service_type']}"
         if v['access_notes']:
             desc += f"\nAccess notes: {v['access_notes']}"
-        sr = ServiceRequest.objects.create(
-            customer=request.user, service_category=v['service_category'], problem_description=desc,
-            service_address=v['service_address'], contact_name=v['contact_name'], contact_phone=v['contact_phone'],
-            contact_email=request.user.email, preferred_date=pd, preferred_slot=v['preferred_slot'])
+        try:                                                              # NEW: the request and its photos together
+            with transaction.atomic():
+                sr = ServiceRequest.objects.create(
+                    customer=request.user, service_category=v['service_category'], problem_description=desc,
+                    service_address=v['service_address'], contact_name=v['contact_name'], contact_phone=v['contact_phone'],
+                    contact_email=request.user.email, preferred_date=pd, preferred_slot=v['preferred_slot'])
+                save_photos(sr, files)
+        except OSError:                                                   # NEW
+            ctx.update(values=v, form_error='Your request was not sent.',
+                       errors={'attachments': 'Your photos could not be saved. Please choose them again and try again.'})
+            return render(request, 'customer/new_request.html', ctx)
         for admin in User.objects.filter(role='admin', is_active=True):
             Notification.objects.create(recipient=admin, notification_type='service_request', title='New service request',
                                         message=f'{sr.reference} · {v["title"]}', url=reverse('bookings:admin_request_detail', args=[sr.pk]))
@@ -146,23 +159,21 @@ def new_request(request):
                                     title='Your service request was received',
                                     message=f'{sr.reference} · Admin will review your request and send a fixed quotation.',
                                     url=reverse('customer_portal:request_submitted', args=[sr.pk]))
-        if request.FILES.getlist('attachments'):
-            messages.info(request, 'Your request was saved. Photo uploads are not stored yet, so please share them with the service team directly.')
         return redirect('customer_portal:request_submitted', pk=sr.pk)
     ctx['initial_category'] = request.GET.get('category', '')
     ctx['values'] = {'contact_name': request.user.get_full_name(), 'contact_phone': request.user.phone, 'service_address': request.user.address}
     return render(request, 'customer/new_request.html', ctx)
-
 
 @role_required('customer')
 def request_submitted(request, pk):
     sr = get_object_or_404(ServiceRequest, pk=pk, customer=request.user)
     label, tone = _STATUS.get(sr.status, (sr.get_status_display(), 'info'))
     body = (sr.problem_description or '').split('\n\n', 1)
-    req = {'reference': sr.reference, 'title': _title(sr), 'status_label': label, 'status_tone': tone,
-           'description': body[1].split('\n\nService type')[0] if len(body) > 1 else body[0], 'category': sr.service_category,
-           'address': sr.service_address, 'submitted_at': timezone.localtime(sr.created_at).strftime('%B %d, %Y at %I:%M %p'),
-           'preferred_visit': f"{_fmt(sr.preferred_date)} · {_SLOT.get(sr.preferred_slot, '')}" if sr.preferred_date else ''}
+    req = { 'photos': sr.attachments.all(),
+            'reference': sr.reference, 'title': _title(sr), 'status_label': label, 'status_tone': tone,
+            'description': body[1].split('\n\nService type')[0] if len(body) > 1 else body[0], 'category': sr.service_category,
+            'address': sr.service_address, 'submitted_at': timezone.localtime(sr.created_at).strftime('%B %d, %Y at %I:%M %p'),
+            'preferred_visit': f"{_fmt(sr.preferred_date)} · {_SLOT.get(sr.preferred_slot, '')}" if sr.preferred_date else ''}
     others = ServiceRequest.objects.filter(customer=request.user)[:5]
     return render(request, 'customer/request_submitted.html', {'req': req, 'requests': [_row(r) for r in others]})
 
@@ -179,7 +190,7 @@ def appointments(request):
 def notifications(request):
     items = request.user.notifications.all()[:100]
     rows = [{'id': n.pk, 'title': n.title, 'detail': n.message, 'unread': not n.is_read, 'kind': _kind(n),
-             'when': timezone.localtime(n.created_at).strftime('%b %d · %I:%M %p'),
+             'when': timezone.localtime(n.created_at, ZoneInfo('Indian/Mauritius')).strftime('%b %d · %I:%M %p'),
              'url': reverse('customer_portal:notification_open', args=[n.pk])} for n in items]
     prefs = request.session.get('cp_prefs', {})
     return render(request, 'customer/notifications.html', {'notifications': rows, 'prefs': prefs})

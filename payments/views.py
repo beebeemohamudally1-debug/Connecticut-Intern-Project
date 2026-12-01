@@ -14,6 +14,7 @@ from .forms import (InspectionInvoiceForm, InvoiceIssueForm, InvoicePaymentForm,
                     MaterialReceiptForm, MaterialRequestForm, NoteForm, PaymentForm, QuotationForm)
 from .models import (Invoice, LabourEstimate, MaterialPurchaseRequest, MaterialReceipt, Payment, Quotation, Receipt,
                      inspection_fee, invoice_quotations, request_payment_state)
+from .alerts import handyman_notified_on
 
 
 def role_required(role):
@@ -48,6 +49,7 @@ def _form_page(request, form, *, title, subtitle='', base, nav, button='Save', b
     return render(request, 'payments/form_page.html', {
         'form': form, 'title': title, 'subtitle': subtitle, 'base_template': base,
         'nav_page': nav, 'button': button, 'back_url': back, 'extra': extra,
+        'role': request.user.role,
     })
 
 
@@ -100,6 +102,7 @@ def quotation_detail_admin(request, pk):
         'quotation': quotation, 'other': other, 'request_payment': request_payment_state(quotation.request),
         'receipts': receipts, 'receipts_approved': approved,
         'receipts_difference': quotation.total_amount - approved if receipts else None,
+        'handyman_notified_on': handyman_notified_on(quotation) if purchase else None,
     })
 
 
@@ -124,7 +127,7 @@ def quotation_create(request, request_id):
             _form_error(form, error)
         else:
             messages.success(request, 'Quotation sent to the customer.' if 'send' in request.POST else 'Quotation saved as a draft.')
-            return redirect('payments:quotation_list')
+            return redirect('payments:quotation_detail_admin', pk=quotation.pk)
     return render(request, 'payments/quotation_form.html', {'form': form, 'service_request': service_request, 'estimate': estimate})
 
 
@@ -270,7 +273,7 @@ def estimate_submit(request, request_id):
         messages.success(request, 'Estimate sent to the administrator.')
         return redirect('payments:my_estimates')
     return _form_page(request, form, title='Labour estimate', subtitle=f'Request {service_request.reference}',
-                      base='base_handyman.html', nav='requests', button='Send estimate', back='payments:my_estimates')
+                      base='dashboard/handyman_base.html', nav='requests', button='Send estimate', back='payments:my_estimates')
 
 
 @role_required('handyman')
@@ -283,7 +286,7 @@ def estimate_resubmit(request, pk):
             return redirect('payments:my_estimates')
     extra = f"Administrator's note: {estimate.admin_note}" if estimate.admin_note else ''
     return _form_page(request, form, title='Revise estimate', subtitle=f'Request {estimate.request.reference}',
-                      base='base_handyman.html', nav='requests', button='Send revised estimate', back='payments:my_estimates', extra=extra)
+                      base='dashboard/handyman_base.html', nav='requests', button='Send revised estimate', back='payments:my_estimates', extra=extra)
 
 
 @role_required('handyman')
@@ -306,7 +309,7 @@ def material_request_submit(request, request_id):
         messages.success(request, 'Purchase request sent to the administrator.')
         return redirect('payments:my_materials')
     return _form_page(request, form, title='Material purchase request', subtitle=f'Request {service_request.reference}',
-                      base='base_handyman.html', nav='materials', button='Send request', back='payments:my_materials')
+                      base='dashboard/handyman_base.html', nav='materials', button='Send request', back='payments:my_materials')
 
 
 @role_required('handyman')
@@ -325,7 +328,7 @@ def receipt_upload(request, pk):
             messages.success(request, 'Receipt uploaded for review.')
             return redirect('payments:my_materials')
     return _form_page(request, form, title='Upload receipt', subtitle=f'Request {purchase.request.reference}',
-                      base='base_handyman.html', nav='materials', button='Upload receipt', back='payments:my_materials')
+                      base='dashboard/handyman_base.html', nav='materials', button='Upload receipt', back='payments:my_materials')
 
 
 # ================================================================== customer

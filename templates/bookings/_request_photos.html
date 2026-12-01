@@ -1,0 +1,4 @@
+{% comment %}Thumbnails of the photos attached to a service request. Pass photos=<ServiceRequestAttachment queryset>.{% endcomment %}
+<span class="req-photos" style="display:flex;flex-wrap:wrap;gap:8px;">
+{% for a in photos %}<a href="{{ a.get_absolute_url }}" target="_blank" rel="noopener" title="{{ a.original_name }}"><img src="{{ a.get_absolute_url }}" alt="Photo {{ forloop.counter }}: {{ a.original_name }}" loading="lazy" width="96" height="96" style="object-fit:cover;border-radius:8px;border:1px solid #d8dee8;"></a>{% endfor %}
+</span>

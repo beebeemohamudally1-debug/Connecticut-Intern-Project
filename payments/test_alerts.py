@@ -1,0 +1,149 @@
+from decimal import Decimal
+
+from django.test import TestCase
+from django.urls import reverse
+from django.core.exceptions import ValidationError
+
+from notifications.models import Notification
+
+from .alerts import handyman_notified_on, notify_handyman_about_quotation as notify_handyman_material_approved
+from .models import MaterialPurchaseRequest, Quotation
+from .test_invoicing import PASSWORD, make_quotation, make_service_request, make_user
+
+
+class NotifyHandymanTests(TestCase):
+    def setUp(self):
+        self.admin = make_user('adm', 'admin')
+        self.customer = make_user('cust', 'customer')
+        self.handyman = make_user('kevin', 'handyman')
+        self.req = make_service_request(self.customer)
+        self.quotation = make_quotation(self.req, self.admin, Quotation.MATERIAL, '1500.00')     # accepted
+        MaterialPurchaseRequest.objects.create(request=self.req, handyman=self.handyman, items='2 gate hinges',
+                                               estimated_cost=Decimal('1500.00'), quotation=self.quotation,
+                                               status=MaterialPurchaseRequest.FORWARDED)
+
+    def test_the_handyman_gets_a_notification_that_opens_my_materials(self):
+        notify_handyman_material_approved(self.quotation, self.admin)
+        note = Notification.objects.get(recipient=self.handyman)
+        self.assertEqual(note.notification_type, 'quotation')
+        self.assertEqual(note.url, reverse('payments:my_materials'))
+        self.assertIn(self.req.reference, note.message)
+
+    def test_it_cannot_be_sent_twice(self):
+        notify_handyman_material_approved(self.quotation, self.admin)
+        self.assertIsNotNone(handyman_notified_on(self.quotation))
+        with self.assertRaises(ValidationError):
+            notify_handyman_material_approved(self.quotation, self.admin)
+        self.assertEqual(Notification.objects.filter(recipient=self.handyman).count(), 1)
+
+    def test_only_after_the_customer_approved(self):
+        self.quotation.status = Quotation.SENT
+        self.quotation.save()
+        with self.assertRaises(ValidationError):
+            notify_handyman_material_approved(self.quotation, self.admin)
+
+    def test_only_an_admin_can_send_it(self):
+        with self.assertRaises(ValidationError):
+            notify_handyman_material_approved(self.quotation, self.customer)
+
+    def test_button_posts_then_handyman_sees_it_in_the_bell(self):
+        self.client.login(username='adm', password=PASSWORD)
+        url = reverse('payments:quotation_notify_handyman', args=[self.quotation.pk])
+        response = self.client.post(url)
+        self.assertRedirects(response, reverse('payments:quotation_detail_admin', args=[self.quotation.pk]),
+                             fetch_redirect_response=False)
+        detail = self.client.get(reverse('payments:quotation_detail_admin', args=[self.quotation.pk]))
+        self.assertIsNotNone(detail.context['handyman_notified_on'])
+        self.client.logout()
+        self.client.login(username='kevin', password=PASSWORD)
+        feed = self.client.get(reverse('notifications:notification_list')).json()['notifications']
+        self.assertEqual(feed[0]['title'], f'Material quotation Q-{self.quotation.pk} approved')
+
+    def test_the_button_needs_a_post_and_an_admin(self):
+        url = reverse('payments:quotation_notify_handyman', args=[self.quotation.pk])
+        self.client.login(username='adm', password=PASSWORD)
+        self.assertEqual(self.client.get(url).status_code, 405)
+        self.client.logout()
+        self.client.login(username='kevin', password=PASSWORD)
+        self.assertEqual(self.client.post(url).status_code, 403)
+
+
+class OtherNoticesTests(TestCase):
+    """The same button also covers a declined quotation and an accepted labour quotation."""
+
+    def setUp(self):
+        self.admin = make_user('adm', 'admin')
+        self.customer = make_user('cust', 'customer')
+        self.handyman = make_user('kevin', 'handyman')
+        self.req = make_service_request(self.customer)
+
+    def labour_quotation(self, status):
+        from .models import LabourEstimate
+        estimate = LabourEstimate.objects.create(request=self.req, handyman=self.handyman,
+                                                 amount=Decimal('11000.00'), breakdown='work')
+        quotation = make_quotation(self.req, self.admin, Quotation.LABOUR, '11000.00', status=status)
+        quotation.labour_estimate = estimate
+        quotation.save()
+        return quotation
+
+    def test_accepted_labour_quotation_asks_for_the_material_request(self):
+        quotation = self.labour_quotation(Quotation.ACCEPTED)
+        notify_handyman_material_approved(quotation, self.admin)
+        note = Notification.objects.get(recipient=self.handyman)
+        self.assertEqual(note.title, f'Labour quotation Q-{quotation.pk} accepted')
+        self.assertIn('material request', note.message)
+        self.assertEqual(note.url, reverse('payments:my_materials'))
+
+    def test_declined_labour_quotation_links_to_my_estimates(self):
+        quotation = self.labour_quotation(Quotation.DECLINED)
+        notify_handyman_material_approved(quotation, self.admin)
+        note = Notification.objects.get(recipient=self.handyman)
+        self.assertIn('declined', note.title)
+        self.assertEqual(note.url, reverse('payments:my_estimates'))
+
+    def test_declined_material_quotation_says_do_not_buy(self):
+        quotation = make_quotation(self.req, self.admin, Quotation.MATERIAL, '1500.00', status=Quotation.DECLINED)
+        MaterialPurchaseRequest.objects.create(request=self.req, handyman=self.handyman, items='x',
+                                               estimated_cost=Decimal('1500.00'), quotation=quotation,
+                                               status=MaterialPurchaseRequest.FORWARDED)
+        notify_handyman_material_approved(quotation, self.admin)
+        self.assertIn('do not buy the materials', Notification.objects.get(recipient=self.handyman).message)
+
+    def test_nothing_to_send_before_the_customer_answers(self):
+        quotation = self.labour_quotation(Quotation.SENT)
+        self.assertIsNone(handyman_notified_on(quotation))
+        with self.assertRaises(ValidationError):
+            notify_handyman_material_approved(quotation, self.admin)
+
+
+class BackgroundSendTests(TestCase):
+    """The pop-up sends the notification without reloading the page."""
+
+    def setUp(self):
+        self.admin = make_user('adm', 'admin')
+        self.customer = make_user('cust', 'customer')
+        self.handyman = make_user('kevin', 'handyman')
+        self.req = make_service_request(self.customer)
+        self.quotation = make_quotation(self.req, self.admin, Quotation.MATERIAL, '1500.00')
+        MaterialPurchaseRequest.objects.create(request=self.req, handyman=self.handyman, items='2 gate hinges',
+                                               estimated_cost=Decimal('1500.00'), quotation=self.quotation,
+                                               status=MaterialPurchaseRequest.FORWARDED)
+        self.client.login(username='adm', password=PASSWORD)
+        self.url = reverse('payments:quotation_notify_handyman', args=[self.quotation.pk])
+
+    def test_background_post_returns_json_and_a_second_one_is_refused(self):
+        first = self.client.post(self.url, HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+        self.assertEqual(first.status_code, 200)
+        self.assertTrue(first.json()['ok'])
+        second = self.client.post(self.url, HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+        self.assertEqual(second.status_code, 400)
+        self.assertIn('already notified', second.json()['error'])
+        self.assertEqual(Notification.objects.filter(recipient=self.handyman).count(), 1)
+
+    def test_button_is_greyed_out_in_the_pop_up_once_sent(self):
+        page = reverse('payments:quotation_detail_admin', args=[self.quotation.pk])
+        self.assertContains(self.client.get(page), 'data-notify-handyman')
+        self.client.post(self.url, HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+        after = self.client.get(page)
+        self.assertContains(after, 'Handyman notified')
+        self.assertNotContains(after, 'data-notify-handyman')

@@ -15,7 +15,7 @@
 {% block crumb %}Users{% endblock %}
 
 {% block content %}
-<link rel="stylesheet" href="{% static 'accounts/css/admin_user_detail.css' %}?v=2">
+<link rel="stylesheet" href="{% static 'accounts/css/admin_user_detail.css' %}?v=4">
 {% url 'accounts_admin:users' as users_url %}
 
 <a class="back" href="{{ users_url|default:'#' }}">&larr; Back to Manage Users</a>
@@ -60,8 +60,10 @@
           <svg class="ico" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>
         </span>
         <span class="doc-text"><strong>{{ d.title }}</strong><span class="mut">{{ d.file }}</span></span>
-        <a class="doc-link" href="#">{{ d.action }}<span class="sr-only"> {{ d.title }}</span></a>
+        <a class="doc-link" href="{{ d.url|default:'#' }}" target="_blank" rel="noopener">{{ d.action }}<span class="sr-only"> {{ d.title }}</span></a>
       </li>
+      {% empty %}
+      <li class="docs-empty mut">No documents uploaded.</li>
       {% endfor %}
     </ul>
     {# 4 documents per page; page buttons are built by admin_user_detail.js #}
@@ -72,16 +74,20 @@
   <section class="card cd-card vf-decision">
     <div>
       <h2>Verification Decision</h2>
-      <p class="mut vf-hint">Confirm the documents are valid and match the applicant's profile.</p>
+      <p class="mut vf-hint">Confirm the documents are valid and match the applicant's profile. Once approved, the handyman pays a subscription before they are listed.</p>
     </div>
-    <label class="vf-notes">
-      <span class="sr-only">Review notes (optional)</span>
-      <textarea class="in" rows="3" placeholder="Review notes (optional)" data-notes></textarea>
-    </label>
-    <div class="decision">
-      <button class="btn green" type="button" data-decide="approved">Approve Registration</button>
-      <button class="btn soft-red" type="button" data-decide="rejected">Reject Registration</button>
-    </div>
+    <form method="post" action="{{ applicant.decide_url }}">
+      {% csrf_token %}
+      <label class="vf-notes">
+        <span class="sr-only">Review notes (required when rejecting)</span>
+        <textarea class="in" name="notes" rows="3" placeholder="Review notes (required when rejecting)"></textarea>
+      </label>
+      {% if applicant.error %}<p class="field-error" role="alert">{{ applicant.error }}</p>{% endif %}
+      <div class="decision">
+        <button class="btn green" type="submit" name="decision" value="approve">Approve Registration</button>
+        <button class="btn soft-red" type="submit" name="decision" value="reject">Reject Registration</button>
+      </div>
+    </form>
   </section>
   {% else %}
   <section class="card cd-card vf-decision">
@@ -94,6 +100,10 @@
       <div><dt>Decided on</dt><dd>{{ applicant.decided }}</dd></div>
       <div><dt>Review notes</dt><dd>{{ applicant.notes|default:"No notes were added." }}</dd></div>
     </dl>
+    {% if applicant.status == 'Approved' %}
+    {# Subscriptions (payments team): an approved handyman is listed and gets new requests only once it is paid #}
+    <p class="vf-next"><strong>Next step:</strong> the handyman chooses a monthly or yearly subscription. They are listed and receive new requests once it is paid. <a href="{% url 'payments:subscription_list' %}">View Subscriptions</a></p>
+    {% endif %}
   </section>
   {% endif %}
 </div>
