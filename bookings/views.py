@@ -200,11 +200,13 @@ def admin_request_detail(request, pk):
         'contact': sr.contact_name or _name(sr.customer), 'email': sr.contact_email or sr.customer.email,
         'description': sr.problem_description or 'No description given.',
         'response': {
-            'label': {'review': 'Not yet forwarded', 'forwarded': 'Waiting for answer'}.get(state)
+            'label': {'review': 'Not yet forwarded', 'forwarded': 'Waiting for answer', 'cancelled': 'Cancelled'}.get(state)
                      or (latest.get_status_display() if latest else 'Not yet forwarded'),
-            'tone': {'accepted': 'ok', 'rejected': 'bad'}.get(latest.status if latest else '', 'wait'),
-            'details': (latest.response_note if latest and latest.response_note else details.get(state, '')),
-            'on': f'{timezone.localtime(latest.responded_at):%d %b %Y}' if latest and latest.responded_at else '',
+            'tone': 'bad' if state == 'cancelled' else {'accepted': 'ok', 'rejected': 'bad'}.get(latest.status if latest else '', 'wait'),
+            # A cancelled request shows that instead of the handyman's last answer
+            'details': details['cancelled'] if state == 'cancelled' else (
+                latest.response_note if latest and latest.response_note else details.get(state, '')),
+            'on': f'{timezone.localtime(latest.responded_at):%d %b %Y}' if latest and latest.responded_at and state != 'cancelled' else '',
         },
         'handyman_pk': handyman.pk if handyman else '',
         # Only an approved, active handyman with a paid subscription can receive the request

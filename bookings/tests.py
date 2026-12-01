@@ -147,6 +147,33 @@ class BookingWorkflowTests(TestCase):
         with self.assertRaises(ValidationError):
             decline_request(forwarded, self.admin)
 
+    def test_admin_declines_after_handyman_rejects(self):
+        assignment = forward_request(self.request, self.admin)
+        respond_to_assignment(assignment, self.handyman, accept=False, note='Fully booked')
+        self.client.force_login(self.admin)
+        page = self.client.get(reverse('bookings:admin_request_detail', args=[self.request.pk])).context['page']
+        self.assertTrue(page['decline_url'])
+        decline_request(self.request, self.admin)
+        self.request.refresh_from_db()
+        self.assertEqual(self.request.status, ServiceRequest.STATUS_CANCELLED)
+        page = self.client.get(reverse('bookings:admin_request_detail', args=[self.request.pk])).context['page']
+        self.assertEqual(page['response']['label'], 'Cancelled')
+        self.assertEqual(page['response']['details'], 'The request was cancelled.')
+        self.assertFalse(page['decline_url'])
+
+    def test_decline_withdraws_a_stale_sent_assignment(self):
+        assignment = forward_request(self.request, self.admin)
+        # The request now points at another handyman while the first one still has it open
+        ServiceRequest.objects.filter(pk=self.request.pk).update(
+            chosen_handyman=self.other_handyman, status=ServiceRequest.STATUS_REVIEWING)
+        decline_request(self.request, self.admin)
+        assignment.refresh_from_db()
+        self.assertEqual(assignment.status, ServiceRequestAssignment.STATUS_WITHDRAWN)
+        with self.assertRaises(ValidationError):
+            respond_to_assignment(assignment, self.handyman, accept=True)
+        self.request.refresh_from_db()
+        self.assertEqual(self.request.status, ServiceRequest.STATUS_CANCELLED)
+
     def test_appointment_proposal_requires_accepted_handyman_and_paid_quotes_for_service(self):
         tomorrow = timezone.localdate() + timedelta(days=1)
         with self.assertRaises(ValidationError):
