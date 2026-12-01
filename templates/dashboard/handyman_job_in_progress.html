@@ -4,7 +4,11 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Job In Progress | HandyConnect</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap">
     <link rel="stylesheet" href="{% static 'dashboard/css/handyman_job_in_progress.css' %}">
+    <link rel="stylesheet" href="{% static 'dashboard/css/handyman_theme.css' %}">
     <link rel="stylesheet" href="{% static 'css/notification_dropdown.css' %}">
 
 <style>
@@ -66,7 +70,7 @@
 <form hidden>
     {% csrf_token %}
 </form>
-                <div class="user-menu"><button type="button" class="user" aria-haspopup="menu" aria-expanded="false" aria-controls="user-menu-list"><span class="avatar">{{ hc_initials|default:"U" }}</span><span class="uname">{{ hc_name|default:"User" }}</span><svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button><div class="menu" id="user-menu-list" role="menu" hidden><p class="menu-who"><strong>{{ hc_name|default:"User" }}</strong><span>{{ request.user.email }}</span></p><hr><a role="menuitem" href="{% url 'dashboard:handyman_profile' %}">My profile</a><form method="post" action="{{ hc_logout_url|default:'/logout/' }}">{% csrf_token %}<button type="submit" role="menuitem" class="out">Log out</button></form></div></div>
+                <div class="user-menu"><button type="button" class="user" aria-haspopup="menu" aria-expanded="false" aria-controls="user-menu-list"><span class="avatar">{{ hc_initials|default:"U" }}</span><span class="uname">{{ hc_name|default:"User" }}</span><svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button><div class="menu" id="user-menu-list" role="menu" hidden><p class="menu-who"><strong>{{ hc_name|default:"User" }}</strong><span>{{ request.user.email }}</span></p><hr><a role="menuitem" href="{% url 'dashboard:handyman_profile' %}">My profile</a><form method="post" action="{% url 'accounts:logout' %}">{% csrf_token %}<button type="submit" role="menuitem" class="out">Log out</button></form></div></div>
             </div>
         </header>
 
@@ -132,12 +136,6 @@
             { id: 'MJO-1051', customer: 'Olivia Brown', service: 'Leaking bathroom tap', slot: 'Sun, Oct 25 \u00b7 09:00\u201312:00', amount: 1500, state: 'pending' },
             { id: 'MJO-1052', customer: 'Ethan Williams', service: 'Ceiling fan installation', slot: 'Mon, Oct 26 \u00b7 13:00\u201317:00', amount: 2200, state: 'pending' }
         ],
-        notifications: [
-            { id: 1, type: 'complaint', title: 'Case C-0147 has been resolved', text: 'No-charge follow-up completed.', time: 'Oct 27 \u00b7 3:30 PM', read: false },
-            { id: 2, type: 'appointment', title: 'Follow-up appointment confirmed', text: 'AP-3128 \u00b7 Emma Wilson \u00b7 Oct 27 morning.', time: 'Oct 26 \u00b7 4:15 PM', read: false },
-            { id: 3, type: 'complaint', title: 'Your customer report was received', text: 'C-0152 \u00b7 Pending administrator review.', time: 'Oct 26 \u00b7 1:45 PM', read: false },
-            { id: 4, type: 'complaint', title: 'Private enquiry from Olivia Chen', text: 'C-0147 \u00b7 Confirm your availability.', time: 'Oct 26 \u00b7 11:20 AM', read: false }
-        ],
         complaints: [
             { id: 'C-0147', subject: 'Work follow-up', job: 'MJO-1042', submitted: 'Oct 25, 8:50 AM', status: 'In Progress', updated: 'Oct 25, 10:35 AM',
               messages: [
@@ -160,19 +158,6 @@
         set: function (n, v) { try { localStorage.setItem(key(n), JSON.stringify(v)); } catch (e) {} },
         now: function () {
             return new Date().toLocaleString('en-GB', { timeZone: 'Indian/Mauritius', month: 'short', day: '2-digit', hour: 'numeric', minute: '2-digit' });
-        },
-        notify: function (type, title, text) {
-            var list = HC.get('notifications');
-            list.unshift({ id: Date.now(), type: type, title: title, text: text, time: HC.now(), read: false });
-            HC.set('notifications', list);
-            HC.badge();
-        },
-        unread: function () { return HC.get('notifications').filter(function (n) { return !n.read; }).length; },
-        badge: function () {
-            var n = HC.unread(), el = document.getElementById('bell-count');
-            if (!el) return;
-            el.textContent = n; el.hidden = n === 0;
-            document.getElementById('bell').setAttribute('aria-label', 'Notifications, ' + n + ' unread');
         }
     };
 
@@ -183,7 +168,6 @@
         return e;
     };
 
-    HC.badge();
     try {   /* show the saved profile name and photo in the header of every page */
         var pf = JSON.parse(localStorage.getItem('hc:' + uid + ':profile') || 'null');
         var av = document.querySelector('.user .avatar'), nm = document.querySelector('.user .uname');
@@ -231,7 +215,7 @@
         var act = $('n-act'); act.innerHTML = '';
         if (live) { var l = HC.el('a', 'btn', 'Finish in Job Completion \u2192'); l.href = "{% url 'dashboard:job_completed' %}?job=" + j.id; act.appendChild(l); }
         else { var b = HC.el('button', 'btn', 'Start work'); b.type = 'button';
-            b.onclick = function () { var all = HC.get('jobs'); all.forEach(function (x) { if (x.id === j.id) { x.status = 'in_progress'; x.startedAt = HC.now(); } }); HC.set('jobs', all); HC.notify('job', 'Job started', j.id + ' \u00b7 ' + j.service); render(); };
+            b.onclick = function () { var all = HC.get('jobs'); all.forEach(function (x) { if (x.id === j.id) { x.status = 'in_progress'; x.startedAt = HC.now(); } }); HC.set('jobs', all); render(); };
             act.appendChild(b); }
         $('j-status').textContent = live ? 'In progress' : 'Scheduled'; $('j-cat').textContent = j.category; $('j-brief').textContent = j.brief;
         var ul = $('j-tasks'); ul.innerHTML = ''; j.tasks.forEach(function (t) { ul.appendChild(HC.el('li', '', t)); });
@@ -245,7 +229,6 @@
     $('m-input').onchange = function () { var f = this.files[0]; $('m-file').textContent = f ? f.name + ' \u00b7 ' + (f.size / 1048576).toFixed(1) + ' MB \u2713' : 'Attach a photo or PDF (optional)'; };
     $('m-form').onsubmit = function (e) {
         e.preventDefault();   /* remove when the backend view saves the request */
-        var j = pick(); HC.notify('job', 'Materials request sent', (j ? j.id + ' \u00b7 ' : '') + $('m-text').value.trim().slice(0, 80));
         this.reset(); $('m-file').textContent = 'Attach a photo or PDF (optional)'; $('m-ok').hidden = false;
     };
     render();

@@ -84,6 +84,7 @@ TEMPLATES = [
                 'customer_portal.context.unread',
                 'customer_portal.context.unread',
                 'payments.context.handyman_subscription',
+                'dashboard.context_processors.handyman_user',
             ],
         },
     },

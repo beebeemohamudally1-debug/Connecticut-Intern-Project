@@ -1,0 +1,150 @@
+/* HandyConnect handyman workspace: design-system layer.
+   Loaded after each page's own CSS (and after handyman_base's inline styles), so these rules win.
+   Sections follow the UI spec: 1 Typography, 2 Colour, 3 Buttons, 4 Forms, 5 Layout,
+   6 Tables and cards, 7 Icons and images, 8 Feedback and pop-ups. */
+
+/* ---------- 2. Colour palette (tokens used by every page stylesheet) ---------- */
+:root{
+    --navy:#142D48;            /* primary */
+    --orange:#F47939;          /* primary accent */
+    --orange-dark:#DC6D33;     /* orange, 10% darker (links, labels on light backgrounds) */
+    --blue:#2563EB;            /* secondary */
+    --bg:#F5F7FA;              /* page background (grey) */
+    --card:#FFFFFF;            /* white */
+    --info:#EAF1F8;            /* light blue */
+    --tag:#EAF1F8;
+    --ink:#203248;             /* text navy */
+    --muted:#718199;           /* text grey */
+    --line:#E4EAF0;            /* light border */
+    --line-strong:#BCCBDA;     /* input / control border */
+    --green:#13866C;  --green-bg:#E7F6F0;   /* success */
+    --amber-bg:#FFF3DF; --amber:#9A5B00;    /* warning (amber background, readable dark-amber text) */
+    --danger:#C95050; --danger-bg:#FDEBEC;  /* error */
+    --btn-primary:var(--orange);            /* change to var(--navy) to make navy the default primary button */
+}
+
+/* ---------- 1. Typography ---------- */
+body{font-family:"Inter","Segoe UI",system-ui,sans-serif;font-size:14px;line-height:1.5;font-weight:400;color:var(--ink);background:var(--bg)}
+h1,h2,h3,.page-title,.job-title,.job-name{line-height:1.2}
+.page-title,.content h1{font-size:30px;font-weight:700;margin:0 0 8px}
+.page-sub,.content .sub{font-size:14px}
+.card h2,.req-title h2,.modal h2,.cal-head h2{font-size:18px;font-weight:600}
+.job-title,.job-name,.pf-id h2{font-size:20px;font-weight:700}
+.card h3,h3.divided,.req-head h3,.req h3{font-size:16px;font-weight:600}
+.nav a{font-size:14px}
+.check,.kv>div,.files li,.list li,.desc,.addr,.plain,.description,.case-text,.msg,.note strong{font-size:14px}
+.note p,.msg small,.ticks li,.timeline li,.milestones li,.next p{font-size:13px}
+.stat span,.stat-top,.crumbs{font-size:12px}
+thead th,.tab.active{font-weight:600}
+
+/* ---------- 3. Buttons ---------- */
+.btn,.btn-o,.btn.o{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:40px;padding:12px 20px;border-radius:8px;font:inherit;font-size:14px;font-weight:600;line-height:1;cursor:pointer;transition:filter .15s}
+.btn{background:var(--btn-primary);border:1px solid var(--btn-primary);color:#fff}
+.btn.navy{background:var(--navy);border-color:var(--navy);color:#fff}
+.btn-o,.btn.o{background:#FFFFFF;border:1px solid var(--navy);color:var(--navy)}
+.btn:hover:not(:disabled),.btn-o:hover:not(:disabled),.btn.o:hover:not(:disabled){filter:brightness(.9)}   /* hover: 10% darker */
+.btn:hover:not(:disabled){background:var(--btn-primary)}
+.btn.navy:hover:not(:disabled){background:var(--navy)}
+.btn-o:hover:not(:disabled),.btn.o:hover:not(:disabled){background:#FFFFFF}
+.btn:active:not(:disabled),.btn-o:active:not(:disabled),.btn.o:active:not(:disabled){filter:brightness(.85)}           /* active: 15% darker */
+.btn:disabled,.btn-o:disabled,.btn[aria-disabled="true"],.btn-o[aria-disabled="true"]{opacity:.5;cursor:not-allowed;filter:none}
+.btn.big,.btn-o.big,.req-actions .btn,.req-actions .btn-o{padding:12px 20px;font-size:14px;border-radius:8px}
+.btn.s,.btn-o.s,.btn.compact,.btn-o.compact,td .btn,td .btn-o,.mark-read,#all{min-height:32px;padding:8px 12px;font-size:13px}   /* compact */
+.btn-o.block{display:flex;width:100%}
+.link-btn{color:var(--orange-dark)}
+
+/* ---------- 4. Forms and inputs ---------- */
+.field,.content label{font-size:14px;font-weight:600;margin:0 0 8px}
+.field i,label i,.req-mark{color:var(--danger);font-style:normal}          /* required-field indicator */
+.input,.content .in,.content select,select.input{height:40px;padding:0 12px;font:inherit;font-size:14px;color:var(--ink);background:#FFFFFF;border:1px solid var(--line-strong);border-radius:8px;margin-bottom:16px}
+input[type="file"].input{padding:8px 12px}
+textarea,.content textarea{font:inherit;font-size:14px;line-height:1.5;color:var(--ink);padding:10px 12px;background:#FFFFFF;border:1px solid var(--line-strong);border-radius:8px;margin-bottom:16px}
+.input:focus,.content .in:focus,.content select:focus,textarea:focus{border-color:var(--orange);outline:none;box-shadow:0 0 0 3px rgba(244,121,57,.18)}
+.input.ro{background:var(--bg);color:var(--muted)}
+::placeholder{font-size:14px;color:var(--muted);opacity:1}
+.check input,input[type="checkbox"],input[type="radio"]{width:16px;height:16px;accent-color:var(--orange)}
+.dropzone,.attach-row{border:1px solid var(--line-strong);border-radius:8px;min-height:40px}
+/* validation: 12px red, 4px below the field (fields carry a 16px bottom margin, dropzones 12px) */
+.err,.content .errorlist{font-size:12px;color:var(--danger);margin:-12px 0 12px}
+.row2 .err{margin:-12px 0 4px}
+.error{font-size:12px;color:var(--danger);margin:-8px 0 12px}
+
+/* ---------- 5. Navigation and layout ---------- */
+.topbar{height:64px;padding:0 32px}
+.brand{padding:4px 6px 24px}
+.content{max-width:none;padding:32px 32px 48px}          /* dashboards are fluid */
+.grid2,.done-grid{gap:24px}.stack{gap:24px}.stats{gap:16px;margin-bottom:24px}
+.card{margin-bottom:24px}.stat{margin-bottom:0}.grid2 .card,.stack .card,.plan{margin-bottom:0}
+.confirm{margin:24px 0 16px}
+.page-foot{padding:24px 0 0;margin-top:24px;border-top:1px solid var(--line);font-size:12px}
+.tabs{gap:12px;padding:4px;border-radius:8px}
+.tab{min-height:40px;padding:8px 12px;border-radius:6px;font-size:14px}
+
+/* ---------- 6. Tables and cards ---------- */
+.card,.stat,.req,.refs li,.history,.job>summary,.job-head,.done-wrap,.blue{border-radius:8px}
+.card{padding:24px;background:#FFFFFF;border:1px solid var(--line)}
+.stat{padding:16px 20px}
+.req{padding:20px}
+table{font-size:14px}
+th,td{height:48px;padding:8px 16px;border-bottom:1px solid var(--line);vertical-align:middle}
+thead th{background:var(--bg);color:var(--muted)}
+.empty{font-size:14px;padding:24px 0}
+.empty svg,.empty .icon{width:24px;height:24px}
+.pagination{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px;margin-top:16px}
+.pagination a,.pagination button,.pagination span{min-width:40px;height:40px;display:inline-flex;align-items:center;justify-content:center;padding:0 12px;border:1px solid var(--line-strong);border-radius:8px;background:#FFFFFF;font-size:14px}
+.pagination .current,.pagination [aria-current="page"]{background:var(--navy);border-color:var(--navy);color:#FFFFFF}
+
+/* status pills and tags */
+.pill,.tag,.b{font-size:12px;font-weight:600}
+.pill.completed,.pill.approved,.pill.Resolved,.pill.forwarded,.tag-done,.b.gr{background:var(--green-bg);color:var(--green)}
+.pill.pending,.pill.Pending,.pill.revision_requested,.b.ye{background:var(--amber-bg);color:var(--amber)}
+.pill.rejected,.b.re{background:var(--danger-bg);color:var(--danger)}
+.pill.in_progress,.pill.In-Progress{background:var(--info);color:var(--blue)}
+.pill.scheduled,.pill.declined{background:var(--bg);color:var(--muted)}
+
+/* ---------- 7. Icons and images ---------- */
+.brand-icon{width:32px;height:32px;border-radius:8px;background:var(--orange)}   /* logo mark: 32px */
+.brand-icon svg,.notice svg,.dropzone svg{width:20px;height:20px}
+.nav a svg{width:16px;height:16px}
+.avatar,.avatar.big{flex-shrink:0;width:40px;height:40px;font-size:14px;background:var(--info);color:var(--navy);background-size:cover;background-position:center}
+.slot{border-radius:8px}
+
+/* ---------- 8. Feedback and pop-ups ---------- */
+.notice,.done{padding:12px 16px;border-radius:8px}
+.blue .notice{padding:0 4px 16px}
+.notice strong,.success strong{font-size:14px}.notice p,.success p{font-size:13px}
+.notice.ok,.done,.done-wrap,.content ul.messages li.success{background:var(--green-bg)}
+.notice.ok strong,.success strong,.done .ok,.state.ok{color:var(--green)}
+.content ul.messages li{padding:12px 16px;border-radius:8px;font-size:14px}
+.content ul.messages li.error{background:var(--danger-bg);color:var(--danger)}
+.modal{width:min(440px,90%);padding:24px;border-radius:8px}               /* confirmation dialog: 400–480px */
+.modal.wide{width:min(560px,90%)}                                          /* modal window: 480–640px */
+.spinner{display:inline-block;width:24px;height:24px;border:3px solid var(--line);border-top-color:var(--orange);border-radius:50%;animation:hc-spin .8s linear infinite}
+.skeleton{background:linear-gradient(90deg,var(--line) 25%,var(--bg) 50%,var(--line) 75%);background-size:200% 100%;border-radius:8px;min-height:16px;animation:hc-shimmer 1.2s ease-in-out infinite}
+@keyframes hc-spin{to{transform:rotate(360deg)}}
+@keyframes hc-shimmer{from{background-position:200% 0}to{background-position:-200% 0}}
+
+/* ---------- 5. Responsive: mobile <768px, tablet 768–1023px, desktop 1024px+ ---------- */
+@media (max-width:1023px){
+    .topbar{padding:0 24px}
+    .content{padding:24px 24px 40px}
+}
+@media (max-width:767px){
+    .topbar{padding:0 16px}
+    .content{padding:20px 16px 40px}
+    .card{padding:16px}
+    .page-title,.content h1{font-size:28px}
+    .modal,.modal.wide{width:90%}
+    /* mobile: the sidebar becomes a top bar with a horizontally scrolling menu */
+    .layout{flex-direction:column}
+    .sidebar{position:static;width:100%;height:auto;padding:12px 16px 8px;overflow:visible}
+    .brand{padding:0 0 8px}
+    .workspace,.help-card,.copyright{display:none}
+    .nav{flex-direction:row;gap:4px;overflow-x:auto;scrollbar-width:none;margin:0 -16px;padding:0 16px 4px}
+    .nav::-webkit-scrollbar{display:none}
+    .nav a{flex-shrink:0;white-space:nowrap;padding:8px 12px;font-size:14px}
+    .topbar .uname,.topbar .chev{display:none}
+    .crumbs{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;margin-right:12px}
+    .menu{right:-8px}
+}
+@media (prefers-reduced-motion:reduce){.spinner,.skeleton{animation:none}}
