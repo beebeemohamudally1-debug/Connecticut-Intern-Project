@@ -88,7 +88,7 @@
                 </button>
                 <button type="button" class="btn-o" id="all"
                         style="margin-left:auto"
-                        data-url="{% url 'notifications:mark_all_as_read' %}">
+                        data-url="{% url 'notifications:mark_my_notifications_read' %}">
                     Mark all as read
                 </button>
             </div>
@@ -111,7 +111,7 @@
                         {% if not n.is_read %}
                         <button type="button"
                                 class="btn-o mark-read"
-                                data-url="{% url 'notifications:mark_as_read' n.id %}">
+                                data-url="{% url 'notifications:mark_my_notification_read' n.id %}">
                             Mark read
                         </button>
                         {% endif %}
