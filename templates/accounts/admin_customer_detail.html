@@ -15,7 +15,7 @@
     requests                       -> id (reference), title (service_category),
                                       status (label), state ('done' | 'wait' | 'cancel'),
                                       url (Service Request Details)
-  Suspend, Reactivate and Delete are still demo only (no backend views).
+  Suspend, Reactivate and Delete post to admin_actions.py (the pop-ups in _user_modals.html).
   Layout follows Figma: profile beside overview, contact beside recent requests.
   The three pop-ups live in _user_modals.html (screens 05, 06, 07).
 {% endcomment %}

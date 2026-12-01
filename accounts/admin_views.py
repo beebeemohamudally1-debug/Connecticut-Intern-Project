@@ -63,9 +63,8 @@ def profile(request):
         'admin': admin, 'values': values, 'errors': errors,
         'saved': request.GET.get('saved') == '1'})
 # ---------- Manage Users (section 3): real accounts.User and accounts.HandymanProfile data ----------
-# Not in the backend yet: suspend / reactivate / delete views, registration documents and
-# approve / reject, and availability. Those parts of the pages stay as before
-# (demo buttons, sample verification page, "Not recorded").
+# Suspend / reactivate / delete are in admin_actions.py and registration verification in
+# admin_verification.py. Not in the backend yet: availability (shown as "Not recorded").
 
 def _profile(u):
     """The handyman's HandymanProfile, or None (customers, or a handyman without one)."""

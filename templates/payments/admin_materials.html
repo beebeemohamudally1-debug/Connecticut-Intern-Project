@@ -15,6 +15,7 @@
   once both are paid the Receipts pop-up offers Schedule Appointment.
   Stage of each purchase request (data-status):
     admin     -> submitted, waiting for the admin (Review pop-up)
+    handyman  -> sent back to the handyman for changes (revision_requested); comes back as submitted
     customer  -> forwarded; the quotation is with the customer
     receipts  -> quotation approved, receipts waiting for review (Receipts pop-up)
     accepted  -> quotation approved, no receipt waiting
@@ -22,8 +23,8 @@
     rejected  -> the admin rejected the purchase request
     none      -> estimated cost 0: the handyman says no materials are needed (team rule, see
                  accounts.admin_payments.materials_state). Not forwarded: the job is labour only.
-  Forward / Reject post to payments:material_request_action (action forward |
-  reject, total, note). Receipts are only shown here (view only): they are approved or rejected on the
+  Forward / Reject / Ask to Revise post to payments:material_request_action (action forward |
+  reject | revision, total, note; a note is needed to reject or ask to revise). Receipts are only shown here (view only): they are approved or rejected on the
   Payment Status page (accounts_admin:payment_status), which the Receipts pop-up links to.
   The number cards, search, filters and pages work in the browser on the rows sent.
 {% endcomment %}
@@ -88,6 +89,7 @@
       <select class="in" data-status>
         <option value="">All stages</option>
         <option value="admin">Admin review</option>
+        <option value="handyman">Sent back</option>
         <option value="customer">With customer</option>
         <option value="receipts">Receipts uploaded</option>
         <option value="accepted">Approved</option>
@@ -122,7 +124,7 @@
     <tbody>
       {% for p in purchase_requests %}
       {% with q=p.quotation customer=p.request.customer %}
-      {% if p.estimated_cost == 0 and p.status != 'forwarded' %}{% firstof 'none' as st %}{% elif p.status == 'submitted' %}{% firstof 'admin' as st %}{% elif p.status == 'rejected' %}{% firstof 'rejected' as st %}{% elif not q or q.status == 'declined' or q.status == 'cancelled' %}{% firstof 'declined' as st %}{% elif q.status != 'accepted' %}{% firstof 'customer' as st %}{% elif p.receipts_waiting %}{% firstof 'receipts' as st %}{% else %}{% firstof 'accepted' as st %}{% endif %}
+      {% if p.estimated_cost == 0 and p.status != 'forwarded' %}{% firstof 'none' as st %}{% elif p.status == 'submitted' %}{% firstof 'admin' as st %}{% elif p.status == 'revision_requested' %}{% firstof 'handyman' as st %}{% elif p.status == 'rejected' %}{% firstof 'rejected' as st %}{% elif not q or q.status == 'declined' or q.status == 'cancelled' %}{% firstof 'declined' as st %}{% elif q.status != 'accepted' %}{% firstof 'customer' as st %}{% elif p.receipts_waiting %}{% firstof 'receipts' as st %}{% else %}{% firstof 'accepted' as st %}{% endif %}
       <tr data-row data-status="{{ st }}"
           data-date="{% firstof q.responded_at|date:'Y-m-d' p.reviewed_at|date:'Y-m-d' p.created_at|date:'Y-m-d' %}"
           data-text="{{ p.request.reference }} mr-{{ p.pk }} {% if q %}q-{{ q.pk }} {% endif %}{% firstof customer.get_full_name customer.username %} {% firstof p.handyman.get_full_name p.handyman.username %} {{ p.request.service_category }}">
@@ -130,7 +132,7 @@
         <td data-label="Customer">{% firstof customer.get_full_name customer.username %}</td>
         <td data-label="Handyman">{% firstof p.handyman.get_full_name p.handyman.username %}</td>
         <td data-label="Stage">
-          <span class="b lq-{% if st == 'admin' %}review{% elif st == 'customer' %}pending{% elif st == 'receipts' %}revision{% elif st == 'declined' %}cancelled{% elif st == 'none' %}accepted{% else %}{{ st }}{% endif %}">{% if st == 'none' %}No materials{% elif st == 'admin' %}Admin review{% elif st == 'customer' %}{% if q.status == 'revision_requested' %}Changes requested{% else %}With customer{% endif %}{% elif st == 'receipts' %}Receipts uploaded{% elif st == 'accepted' %}{% if q.is_paid %}Paid{% else %}Approved{% endif %}{% elif st == 'declined' %}{% if q.status == 'cancelled' %}Cancelled{% else %}Declined{% endif %}{% else %}Rejected{% endif %}</span>
+          <span class="b lq-{% if st == 'admin' %}review{% elif st == 'customer' %}pending{% elif st == 'receipts' or st == 'handyman' %}revision{% elif st == 'declined' %}cancelled{% elif st == 'none' %}accepted{% else %}{{ st }}{% endif %}">{% if st == 'none' %}No materials{% elif st == 'admin' %}Admin review{% elif st == 'handyman' %}Sent back to handyman{% elif st == 'customer' %}{% if q.status == 'revision_requested' %}Changes requested{% else %}With customer{% endif %}{% elif st == 'receipts' %}Receipts uploaded{% elif st == 'accepted' %}{% if q.is_paid %}Paid{% else %}Approved{% endif %}{% elif st == 'declined' %}{% if q.status == 'cancelled' %}Cancelled{% else %}Declined{% endif %}{% else %}Rejected{% endif %}</span>
         </td>
         <td data-label="Amount"><span class="lq-amt">MUR {% if q %}{{ q.total_amount|floatformat:"2g" }}{% else %}{{ p.estimated_cost|floatformat:"2g" }}{% endif %}</span><span class="lq-sub">{% if q %}Quotation Q-{{ q.pk }}{% else %}Handyman estimate{% endif %}</span></td>
         <td data-label="Updated">{% firstof q.responded_at|date:"d M Y" p.reviewed_at|date:"d M Y" p.created_at|date:"d M Y" %}</td>
@@ -155,7 +157,7 @@
   </div>
 </section>
 
-{# ---------- Purchase request pop-ups: review (submitted) or read only (rejected) ---------- #}
+{# ---------- Purchase request pop-ups: review (submitted) or read only (sent back, rejected) ---------- #}
 {% for p in purchase_requests %}
 {% if p.status != 'forwarded' %}
 <dialog class="ql-modal mq-wide" id="mr-{{ p.pk }}" aria-labelledby="mr-{{ p.pk }}-title">
@@ -183,23 +185,22 @@
     <div class="mq-total">
       {# The handyman's estimate, not editable: no margin on materials, and the real cost comes from the receipts later #}
       <input type="hidden" name="total" value="{{ p.estimated_cost|stringformat:'s' }}">
-      <p class="mut">Approving sends the estimated cost to the customer as it is (no margin). The real cost comes from the receipts later. If the estimate is wrong, reject it with a reason and the handyman sends a new one.</p>
-      {# BACKEND: no "send back to the handyman" for material requests yet (only submitted / forwarded / rejected), so Reject with a reason is used #}
+      <p class="mut">Approving sends the estimated cost to the customer as it is (no margin). The real cost comes from the receipts later. If the materials or the cost need changes, ask the handyman to revise the request.</p>
     </div>
-    <label class="ql-label" for="mr-note-{{ p.pk }}">Reason <span class="mut">(needed to reject)</span></label>
+    <label class="ql-label" for="mr-note-{{ p.pk }}">Reason <span class="mut">(needed to reject or ask to revise)</span></label>
     <textarea class="in" id="mr-note-{{ p.pk }}" name="note" rows="2" placeholder="Why the purchase is rejected, or what should change."></textarea>
     <p class="ql-error" data-error hidden>Please add a reason first.</p>
     <div class="ql-btns">
       <button class="btn o" type="button" data-close>Close</button>
       <button class="btn soft-red" name="action" value="reject">Reject</button>
-      {# BACKEND: enable once a material request can be sent back to the handyman (only submitted / forwarded / rejected exist) #}
-      <button class="btn soft-warn" type="button" disabled title="Not in the backend yet: reject with a reason for now">Ask to Revise</button>
+      <button class="btn soft-warn" name="action" value="revision">Ask to Revise</button>
       <button class="btn soft-green" name="action" value="forward">Approve and Send</button>
     </div>
     {% else %}
     <div class="ql-break">
-      <p class="ql-label">Reason for rejecting</p>
+      <p class="ql-label">{% if p.status == 'revision_requested' %}Sent back to the handyman: what should change{% else %}Reason for rejecting{% endif %}</p>
       <p>{{ p.admin_note|default:"-"|linebreaksbr }}</p>
+      {% if p.status == 'revision_requested' %}<p class="mut">The handyman updates the request, and it comes back here for review.</p>{% endif %}
     </div>
     <div class="ql-btns"><button class="btn o" type="button" data-close>Close</button></div>
     {% endif %}

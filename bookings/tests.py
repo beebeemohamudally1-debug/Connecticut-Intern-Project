@@ -14,7 +14,7 @@ from payments.models import Invoice, Payment, Quotation
 from .models import Appointment, AppointmentEvent, ServiceRequest, ServiceRequestAssignment
 from .services import (
     cancel_appointment, confirm_appointment, create_appointment_proposal,
-    forward_request, propose_reschedule, respond_to_appointment,
+    decline_request, forward_request, propose_reschedule, respond_to_appointment,
     respond_to_assignment, service_payment_readiness,
 )
 
@@ -130,6 +130,49 @@ class BookingWorkflowTests(TestCase):
         with self.assertRaises(ValidationError):
             forward_request(self.request, self.admin)
         self.assertEqual(ServiceRequestAssignment.objects.filter(service_request=self.request).count(), 1)
+
+    def test_admin_declines_request_before_a_handyman_has_it(self):
+        with self.assertRaises(ValidationError):
+            decline_request(self.request, self.customer)
+        self.client.force_login(self.admin)
+        response = self.client.post(reverse('bookings:admin_decline_request', args=[self.request.pk]),
+                                    {'reason': 'Outside our service area'})
+        self.assertRedirects(response, reverse('bookings:admin_request_detail', args=[self.request.pk]))
+        self.request.refresh_from_db()
+        self.assertEqual(self.request.status, ServiceRequest.STATUS_CANCELLED)
+        note = Notification.objects.get(recipient=self.customer, title='Request declined')
+        self.assertIn('Outside our service area', note.message)
+        forwarded = self.make_request()
+        forward_request(forwarded, self.admin)
+        with self.assertRaises(ValidationError):
+            decline_request(forwarded, self.admin)
+
+    def test_admin_declines_after_handyman_rejects(self):
+        assignment = forward_request(self.request, self.admin)
+        respond_to_assignment(assignment, self.handyman, accept=False, note='Fully booked')
+        self.client.force_login(self.admin)
+        page = self.client.get(reverse('bookings:admin_request_detail', args=[self.request.pk])).context['page']
+        self.assertTrue(page['decline_url'])
+        decline_request(self.request, self.admin)
+        self.request.refresh_from_db()
+        self.assertEqual(self.request.status, ServiceRequest.STATUS_CANCELLED)
+        page = self.client.get(reverse('bookings:admin_request_detail', args=[self.request.pk])).context['page']
+        self.assertEqual(page['response']['label'], 'Cancelled')
+        self.assertEqual(page['response']['details'], 'The request was cancelled.')
+        self.assertFalse(page['decline_url'])
+
+    def test_decline_withdraws_a_stale_sent_assignment(self):
+        assignment = forward_request(self.request, self.admin)
+        # The request now points at another handyman while the first one still has it open
+        ServiceRequest.objects.filter(pk=self.request.pk).update(
+            chosen_handyman=self.other_handyman, status=ServiceRequest.STATUS_REVIEWING)
+        decline_request(self.request, self.admin)
+        assignment.refresh_from_db()
+        self.assertEqual(assignment.status, ServiceRequestAssignment.STATUS_WITHDRAWN)
+        with self.assertRaises(ValidationError):
+            respond_to_assignment(assignment, self.handyman, accept=True)
+        self.request.refresh_from_db()
+        self.assertEqual(self.request.status, ServiceRequest.STATUS_CANCELLED)
 
     def test_appointment_proposal_requires_accepted_handyman_and_paid_quotes_for_service(self):
         tomorrow = timezone.localdate() + timedelta(days=1)

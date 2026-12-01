@@ -7,7 +7,7 @@
   documents (list of title, file, action).
   Only a Pending applicant can be approved or rejected. For anyone already
   decided, the page shows the documents and the decision, with no buttons.
-  Approve and Reject only show a demo message until the backend connects them.
+  Approve and Reject post to accounts_admin:handyman_decide (a note is needed to reject).
 {% endcomment %}
 
 {% block title %}Registration Verification | HandyConnect{% endblock %}
