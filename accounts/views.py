@@ -64,7 +64,11 @@ def login_view(request):
             else:
                 cache.delete(_fail_key(email))
                 profile = getattr(user, 'handyman_profile', None)
-                if user.is_suspended:
+                if user.role == 'admin' or user.is_superuser or get_role(user) == 'admin':
+                    # Visitor login is for customers and service providers only.
+                    # Checked before anything else and never calls login(), so no session is created.
+                    ctx['alert'] = M.ADMIN_NOT_ALLOWED
+                elif user.is_suspended:
                     ctx['alert'] = M.SUSPENDED
                 elif not user.is_active:
                     ctx['alert'] = M.DISABLED

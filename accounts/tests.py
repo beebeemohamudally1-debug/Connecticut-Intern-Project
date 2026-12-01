@@ -66,6 +66,16 @@ class LoginTests(TestCase):
         r = self.client.post(reverse('accounts:login'), {'email': 'h1@example.com', 'password': PASSWORD})
         self.assertRedirects(r, reverse('accounts:provider_status'), fetch_redirect_response=False)
 
+    def test_admin_cannot_log_in_on_visitor_login(self):
+        User.objects.create_user(username='adm1', email='adm1@example.com', password=PASSWORD,
+                                 role='admin', is_staff=True)
+        User.objects.create_superuser(username='root1', email='root1@example.com', password=PASSWORD)
+        for email in ('adm1@example.com', 'root1@example.com'):
+            r = self.client.post(reverse('accounts:login'), {'email': email, 'password': PASSWORD})
+            self.assertEqual(r.status_code, 200)
+            self.assertContains(r, M.ADMIN_NOT_ALLOWED)
+            self.assertNotIn('_auth_user_id', self.client.session)
+
 
 class PermissionTests(TestCase):
     def test_customer_cannot_use_handyman_view(self):
