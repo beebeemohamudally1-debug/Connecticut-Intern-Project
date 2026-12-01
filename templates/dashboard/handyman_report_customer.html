@@ -193,7 +193,7 @@
 
             <footer class="page-foot">
                 <span>Secure workspace &middot; Your information stays private</span>
-                <span><a href="#">Help center</a> &middot; <a href="#">Privacy policy</a></span>
+                <span><a href="{% url 'accounts:help_center' %}">Help center</a> &middot; <a href="{% url 'accounts:privacy' %}">Privacy policy</a></span>
             </footer>
         </main>
     </div>
@@ -397,4 +397,4 @@
 </script>
 <script src="{% static 'js/notification_dropdown.js' %}" defer></script>
 </body>
-</html>
+</html>

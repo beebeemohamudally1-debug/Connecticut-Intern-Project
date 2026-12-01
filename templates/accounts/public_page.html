@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% load static %}
+{% comment %}
+  PUBLIC INFORMATION PAGE (Terms, Privacy, Help, About, Contact, Trust & safety, Accessibility, Professional resources).
+  One layout for all of them. The text comes from accounts/public_pages.py (PAGES), nothing here needs editing to change wording.
+  Context: slug, page (dict), cta, sister_url, sister_label, show_toc.
+  Styles: home.css (nav, footer, buttons) + public_pages.css (pp-*). Scripts: home.js (menu, nav shadow).
+{% endcomment %}
+{% block title %}{{ page.title }} | HandyConnect{% endblock %}
+{% block meta %}<meta name="description" content="{{ page.intro }}">{% if page.placeholder %}<meta name="robots" content="noindex">{% endif %}{% endblock %}
+{% block page %}public-page{% endblock %}
+{% block body %}
+<link rel="stylesheet" href="{% static 'accounts/css/home.css' %}">
+<link rel="stylesheet" href="{% static 'accounts/css/public_pages.css' %}">
+{% include "accounts/_public_sprite.html" %}
+<div class="hm">
+  <a class="hm-skip" href="#main">Skip to content</a>
+  {% include "accounts/_public_nav.html" %}
+
+  <main id="main">
+    <header class="pp-hero"><div class="hm-wrap">
+      <nav class="pp-crumb" aria-label="Breadcrumb"><a href="{% url 'accounts:home' %}">Home</a><span aria-hidden="true">/</span><span aria-current="page">{{ page.title }}</span></nav>
+      <div class="pp-hero-in">
+        <span class="pp-hero-ic" aria-hidden="true"><svg class="hm-ic"><use href="#hm-i-{{ page.icon }}"/></svg></span>
+        <div>
+          <p class="hm-eyebrow">{{ page.eyebrow }}</p>
+          <h1>{{ page.title }}</h1>
+          <p class="pp-intro">{{ page.intro }}</p>
+          {% if page.updated %}<p class="pp-meta"><svg class="hm-ic" aria-hidden="true"><use href="#hm-i-clock"/></svg>Last updated: {{ page.updated }}</p>{% endif %}
+        </div>
+      </div>
+    </div></header>
+
+    <div class="hm-wrap pp-body{% if show_toc %} has-toc{% endif %}">
+      {% if show_toc %}
+      <nav class="pp-toc" aria-labelledby="pp-toc-title">
+        <h2 id="pp-toc-title">On this page</h2>
+        <ol>{% for id, heading, blocks in page.sections %}<li><a href="#{{ id }}">{{ heading }}</a></li>{% endfor %}</ol>
+      </nav>
+      {% endif %}
+
+      <article class="pp-content">
+        {% if page.placeholder %}
+        <aside class="pp-notice" role="note" aria-labelledby="pp-notice-title">
+          <span class="pp-notice-ic" aria-hidden="true"><svg class="hm-ic"><use href="#hm-i-info"/></svg></span>
+          <div><h2 id="pp-notice-title">{{ page.notice_title }}</h2><p>{{ page.notice }}</p></div>
+        </aside>
+        {% endif %}
+
+        {% if page.contact_card %}
+        <section class="pp-contact" aria-labelledby="pp-contact-title">
+          <h2 id="pp-contact-title">Get in touch</h2>
+          <p class="pp-tag"><svg class="hm-ic" aria-hidden="true"><use href="#hm-i-info"/></svg>Placeholder: contact details will be published here once they are confirmed.</p>
+          <ul class="pp-contact-list">
+            <li><span class="pp-contact-ic" aria-hidden="true"><svg class="hm-ic"><use href="#hm-i-mail"/></svg></span><div><strong>Email</strong><span class="pp-empty">Support email address to be added</span></div></li>
+            <li><span class="pp-contact-ic" aria-hidden="true"><svg class="hm-ic"><use href="#hm-i-phone"/></svg></span><div><strong>Phone</strong><span class="pp-empty">Support phone number to be added</span></div></li>
+            <li><span class="pp-contact-ic" aria-hidden="true"><svg class="hm-ic"><use href="#hm-i-clock"/></svg></span><div><strong>Support hours</strong><span class="pp-empty">Opening hours to be added</span></div></li>
+          </ul>
+        </section>
+        {% endif %}
+
+        {% for id, heading, blocks in page.sections %}
+        <section class="pp-sec" id="{{ id }}" aria-labelledby="{{ id }}-h">
+          <h2 id="{{ id }}-h">{% if page.placeholder %}<span class="pp-num" aria-hidden="true">{{ forloop.counter }}</span>{% endif %}{{ heading }}</h2>
+          {% for b in blocks %}
+            {% if b.p %}<p>{{ b.p }}</p>{% endif %}
+            {% if b.ul %}<ul class="pp-list">{% for item in b.ul %}<li><svg class="hm-ic" aria-hidden="true"><use href="#hm-i-check"/></svg><span>{{ item }}</span></li>{% endfor %}</ul>{% endif %}
+            {% if b.steps %}<ol class="pp-steps">{% for title, text in b.steps %}<li><span class="pp-step-n" aria-hidden="true">{{ forloop.counter }}</span><div><h3>{{ title }}</h3><p>{{ text }}</p></div></li>{% endfor %}</ol>{% endif %}
+            {% if b.placeholder %}<div class="pp-slot"><span class="pp-slot-tag">Placeholder</span><p>Text to be written. {{ b.placeholder }}</p><span class="pp-lines" aria-hidden="true"><i></i><i></i><i></i></span></div>{% endif %}
+            {% if b.faq %}<div class="pp-faq">{% for q, a in b.faq %}<details><summary>{{ q }}<svg class="hm-ic" aria-hidden="true"><use href="#hm-i-chevron-down"/></svg></summary><p>{{ a }}</p></details>{% endfor %}</div>{% endif %}
+          {% endfor %}
+        </section>
+        {% endfor %}
+
+        {% if page.join_cta and not request.user.is_authenticated %}
+        <div class="pp-join">{% include "accounts/_home_join_pro.html" with cls="hm-btn is-primary" label="Join as a professional" arrow=1 %}</div>
+        {% endif %}
+
+        {% if sister_url %}<p class="pp-sister"><a href="{{ sister_url }}">{{ sister_label }}<svg class="hm-ic" aria-hidden="true"><use href="#hm-i-arrow-right"/></svg></a></p>{% endif %}
+      </article>
+    </div>
+
+    {% if cta %}
+    <section class="hm-invite pp-cta" aria-labelledby="pp-cta-title"><div class="hm-wrap hm-invite-in">
+      <div class="hm-invite-copy"><h2 id="pp-cta-title">{{ cta.title }}</h2><p>{{ cta.text }}</p></div>
+      <a class="hm-btn is-primary" href="{{ cta.url }}">{{ cta.label }}<svg class="hm-ic" aria-hidden="true"><use href="#hm-i-arrow-right"/></svg></a>
+    </div></section>
+    {% endif %}
+  </main>
+
+  {% include "accounts/_public_foot.html" %}
+</div>
+<script src="{% static 'accounts/js/home.js' %}" defer></script>
+{% endblock %}
