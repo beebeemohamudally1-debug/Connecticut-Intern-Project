@@ -36,6 +36,7 @@ urlpatterns = [
     path('handyman/materials/', views.my_materials, name='my_materials'),
     path('handyman/materials/new/<int:request_id>/', views.material_request_submit, name='material_request_submit'),
     path('handyman/materials/<int:pk>/receipt/', views.receipt_upload, name='receipt_upload'),
+    path('handyman/materials/<int:pk>/revise/', views.material_request_resubmit, name='material_request_resubmit'),
     # customer
     path('my/quotations/', views.my_quotations, name='my_quotations'),
     path('my/quotations/<int:pk>/', views.quotation_detail, name='quotation_detail'),

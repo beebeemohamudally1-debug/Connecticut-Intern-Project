@@ -259,14 +259,20 @@ class MaterialPurchaseRequest(models.Model):
     """The handyman asks to buy materials. The administrator forwards it to the customer
     as a material quotation, or rejects it."""
 
-    SUBMITTED, FORWARDED, REJECTED = 'submitted', 'forwarded', 'rejected'
-    STATUS_CHOICES = [(SUBMITTED, 'Submitted'), (FORWARDED, 'Forwarded to customer'), (REJECTED, 'Rejected')]
+    SUBMITTED, FORWARDED, REJECTED, REVISION_REQUESTED = 'submitted', 'forwarded', 'rejected', 'revision_requested'
+    
+    STATUS_CHOICES = [
+    (SUBMITTED, 'Submitted'),
+    (FORWARDED, 'Forwarded to customer'),
+    (REJECTED, 'Rejected'),
+    (REVISION_REQUESTED, 'Revision requested'),
+    ]
 
     request = models.ForeignKey('bookings.ServiceRequest', on_delete=models.PROTECT, related_name='material_requests')
     handyman = models.ForeignKey(User, on_delete=models.PROTECT, related_name='material_requests')
     items = models.TextField()                                              # what to buy
     estimated_cost = models.DecimalField(max_digits=10, decimal_places=2)   # MUR
-    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=SUBMITTED)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default=SUBMITTED)    
     admin_note = models.TextField(blank=True)
     quotation = models.OneToOneField(Quotation, null=True, blank=True, on_delete=models.SET_NULL, related_name='purchase_request')
     reviewed_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='material_requests_reviewed')
@@ -306,6 +312,21 @@ class MaterialPurchaseRequest(models.Model):
         self.reviewed_by, self.reviewed_at = by, timezone.now()
         self.save()
 
+    def request_revision(self, by, note):
+        self._check(by)
+        if not (note or '').strip():
+            raise ValidationError("Please give a reason.")
+        self.status, self.admin_note = self.REVISION_REQUESTED, note
+        self.reviewed_by, self.reviewed_at = by, timezone.now()
+        self.save()
+
+    def resubmit(self, by, items, estimated_cost):
+        if by != self.handyman:
+            raise ValidationError("Only the handyman who made the request can revise it.")
+        if self.status != self.REVISION_REQUESTED:
+            raise ValidationError("Only a request with a revision request can be resubmitted.")
+        self.items, self.estimated_cost, self.status = items, estimated_cost, self.SUBMITTED
+        self.save()
 
 class MaterialReceipt(models.Model):
     """A receipt for materials the handyman bought, reviewed by the administrator."""
