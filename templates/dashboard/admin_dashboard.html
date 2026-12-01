@@ -12,9 +12,8 @@
     activities   - the latest events: kind, text, time
     tasks        - things waiting for the admin: key, title, text, count, url
     tasks_total  - the sum of all task counts (shown on the tab)
-    Only `stats` (total_customers, total_handymen) comes from the real view so far;
-    anything missing shows 0 or an empty message instead of breaking.
-  BACKEND: replace the sample values with real counts and real activity.
+    All of them come from the real data (dashboard/services.py); anything missing
+    shows 0 or an empty message instead of breaking.
 {% endcomment %}
 
 {% block title %}Administrator Dashboard | HandyConnect{% endblock %}

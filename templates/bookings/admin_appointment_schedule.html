@@ -33,7 +33,7 @@
   <div>
     <h1>Schedule {{ page.kind_label }} Appointment</h1>
     {% if page.existing %}<p class="sub ap-late" role="alert">Already scheduled: {{ page.request.ref }} has {{ page.existing.ref }} ({{ page.existing.status }}). <a href="{{ page.existing.url }}">Open it</a> to reschedule or cancel instead.</p>
-    {% else %}<p class="sub">{% if page.kind == 'inspection' %}Arrange a site inspection before the quotation.{% else %}Arrange the service once both quotations are accepted and fully paid.{% endif %}</p>{% endif %}
+    {% else %}<p class="sub">{% if page.kind == 'inspection' %}Arrange a site inspection before the quotation.{% else %}Arrange the service once the quotations are accepted and fully paid.{% endif %}</p>{% endif %}
   </div>
   {% if messages %}<div class="ql-msg" role="status">{% include "payments/_messages.html" %}</div>{% endif %}
 </div>
@@ -124,13 +124,14 @@
   <div class="ap-body">
     <span class="ap-icon is-red" aria-hidden="true">!</span>
     <h2 id="up-title" class="ap-center">Full Offline Payment Required</h2>
-    <p class="mut ap-center">Both quotations must be accepted and paid before the service is scheduled.</p>
+    <p class="mut ap-center">The labour quotation, and the material quotation if one was issued, must be accepted and paid before the service is scheduled.</p>
     <ul class="ap-checks">
       {% for c in page.checks.rows %}<li class="{% if c.ok %}ok{% else %}no{% endif %}"><span>{{ c.label }}</span><strong>{{ c.value }}</strong></li>{% endfor %}
     </ul>
     <div class="ql-btns">
       {# Payments are recorded in the payments section (payments team), not from here #}
       <button class="btn o" type="button" data-close>Close</button>
+      <a class="btn soft-green" href="{% url 'accounts_admin:payment_status' page.request.pk %}">View Payment Status</a>
     </div>
   </div>
 </dialog>
