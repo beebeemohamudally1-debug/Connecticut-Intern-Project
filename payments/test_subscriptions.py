@@ -357,10 +357,11 @@ class SubscriptionBellTests(TestCase):
     def test_the_bell_link_opens_my_subscription_and_the_json_feed_shows_it(self):
         self.sub.subscribe('monthly', by=self.handyman)
         self.client.login(username='kevin', password=PASSWORD)
-        feed = self.client.get(reverse('notifications:notification_list')).json()['notifications']
+        feed = self.client.get(reverse('notifications:my_notification_list')).json()['notifications']
         self.assertEqual(feed[0]['url'], reverse('payments:my_subscription'))
-        self.assertEqual(self.client.get(reverse('notifications:unread_count')).json()['unread_count'], 1)
-
+        self.assertEqual(
+            self.client.get(reverse('notifications:my_unread_count')).json()['unread_count'], 1)
+    
     def test_reminders_reach_the_bell_once(self):
         self.sub.expires_on = timezone.localdate() + timedelta(days=3)
         self.sub.save()
