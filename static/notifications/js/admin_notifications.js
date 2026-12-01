@@ -81,12 +81,42 @@
     updateCounts();
   }
 
-  // Tell the server. The page already shows the change, so a failure only warns in the console.
-  function save(url) {
-    if (!url) return;
-    fetch(url, { method: 'POST', headers: { 'X-CSRFToken': csrf }, credentials: 'same-origin', keepalive: true })
-      .then(function (r) { if (!r.ok) console.warn('Could not save read state (' + r.status + ')'); })
-      .catch(function () { console.warn('Could not save read state'); });
+  // Save the read state and confirm server success.
+  async function save(url) {
+    if (!url) {
+      throw new Error('Missing notification URL');
+    }
+
+    var response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'X-CSRFToken': csrf
+      },
+      credentials: 'same-origin'
+    });
+
+    if (!response.ok || response.redirected) {
+      throw new Error('Could not save read state (' + response.status + ')');
+    }
+
+    var data = await response.json();
+
+    if (data.success !== true) {
+      throw new Error('Notification update failed');
+    }
+
+    return data;
+  }
+
+  // Notify other notification components of a successful update.
+  function notifyUpdated(notificationId = null, all = false) {
+    document.dispatchEvent(new CustomEvent('notifications:updated', {
+      detail: {
+        notificationId: notificationId,
+        all: all,
+        source: 'admin-page'
+      }
+    }));
   }
 
   function setRead(item) {
@@ -106,18 +136,75 @@
   });
 
   items.forEach(function (item) {
-    item.addEventListener('click', function () {
-      if (isUnread(item)) { setRead(item); save(item.dataset.readUrl); render(); }
+    item.addEventListener('click', async function (event) {
+      if (!isUnread(item)) return;
+
+      var link = event.target.closest('a[href]');
+
+      if (link) {
+        event.preventDefault();
+      }
+
+      if (item.dataset.saving === '1') return;
+
+      item.dataset.saving = '1';
+
+      try {
+        await save(item.dataset.readUrl);
+
+        setRead(item);
+        render();
+        notifyUpdated(item.dataset.notificationId);
+
+        if (link) {
+          window.location.href = link.href;
+        }
+
+      } catch (error) {
+        console.error(error);
+        alert('Could not mark notification as read. Please try again.');
+      } finally {
+        delete item.dataset.saving;
+      }
     });
   });
 
   if (markAll) {
-    markAll.addEventListener('click', function () {
-      items.forEach(setRead);
-      save(box.dataset.readAllUrl);
-      render();
+    markAll.addEventListener('click', async function () {
+      if (markAll.disabled) return;
+
+      markAll.disabled = true;
+
+      try {
+        await save(box.dataset.readAllUrl);
+
+        items.forEach(setRead);
+        render();
+        notifyUpdated(null, true);
+
+      } catch (error) {
+        console.error(error);
+        alert('Could not mark all notifications as read. Please try again.');
+        updateCounts();
+      }
     });
   }
 
+  // Synchronise changes originating from the notification dropdown.
+  document.addEventListener('notifications:updated', function (event) {
+    if (!event.detail || event.detail.source !== 'dropdown') return;
+
+    items.forEach(function (item) {
+      if (
+        event.detail.all ||
+        item.dataset.notificationId === String(event.detail.notificationId)
+      ) {
+        setRead(item);
+      }
+    });
+
+    render();
+  });
+
   render();
-})();
+  })();

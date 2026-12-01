@@ -191,7 +191,8 @@ def notifications(request):
     items = request.user.notifications.all()[:100]
     rows = [{'id': n.pk, 'title': n.title, 'detail': n.message, 'unread': not n.is_read, 'kind': _kind(n),
              'when': timezone.localtime(n.created_at, ZoneInfo('Indian/Mauritius')).strftime('%b %d · %I:%M %p'),
-             'url': reverse('customer_portal:notification_open', args=[n.pk])} for n in items]
+             'url': reverse('customer_portal:notification_open', args=[n.pk]),
+             'destination_url': n.url} for n in items]
     prefs = request.session.get('cp_prefs', {})
     return render(request, 'customer/notifications.html', {'notifications': rows, 'prefs': prefs})
 
