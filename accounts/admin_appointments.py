@@ -1,26 +1,24 @@
-"""Admin portal - Appointments (section 8): real data from bookings.Appointment.
-
-These views only READ the database to show the pages (admin only).
-BACKEND (bookings): there are no views yet that create, confirm, reschedule or cancel an
-appointment, so those buttons save nothing and show a demo message. The places to connect
-are marked "BACKEND" below and in the templates; see ADMIN_FRONTEND_README.md.
-"""
+"""Admin appointment pages and actions backed by bookings.Appointment."""
 import calendar
 from datetime import date, timedelta
+from urllib.parse import urlencode
 
 from django.contrib import messages
+from django.core.exceptions import ValidationError
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
+from django.views.decorators.http import require_POST
 
-from bookings.models import Appointment, ServiceRequest, ServiceRequestAssignment
-from jobs.models import Job
+from bookings.models import Appointment, AppointmentEvent, ServiceRequest, ServiceRequestAssignment
+from bookings.services import (
+    cancel_appointment, confirm_appointment, create_appointment_proposal,
+    propose_reschedule, service_payment_readiness,
+)
 from dashboard.permissions import role_required
-from urllib.parse import urlencode
+from jobs.models import Job
+from payments.models import Invoice, Quotation, inspection_fee
 
-from payments.models import Invoice, Quotation, inspection_fee, request_payment_state
-
-from .admin_payments import materials_state
 from .admin_views import _initials, _person_name
 
 SLOT_TIMES = {'morning': '08:00 - 12:00', 'afternoon': '13:00 - 17:00'}
@@ -48,14 +46,12 @@ def _payment_checks(sr):
     """Quotation and payment checks for a service appointment (FR-A-9 part C).
 
     The labour quotation must be accepted and paid; a material quotation, if there is one,
-    must be accepted and paid too. If the job needs materials but there is no material quotation
-    yet (accounts.admin_payments.materials_state), it is not ready.
+    must be accepted and paid too.
     """
     quotes = list(sr.quotations.exclude(status__in=[Quotation.CANCELLED, Quotation.DECLINED])
                   .select_related('payment').order_by('-created_at')) if sr else []
     labour = next((q for q in quotes if q.quotation_type == Quotation.LABOUR), None)
     material = next((q for q in quotes if q.quotation_type == Quotation.MATERIAL), None)
-    needs_materials = bool(sr) and materials_state(sr)['state'] != 'none'
 
     def state(q, needed):
         if not q:
@@ -66,16 +62,16 @@ def _payment_checks(sr):
 
     def paid(q, needed):
         if not q:
-            return ('Not received', False) if needed else ('-', True)
+            return ('-', not needed)
         return ('Received', True) if q.is_paid else ('Not yet received', False)
 
     rows = [
         ('Service quotation', *state(labour, True)),
-        ('Material quotation', *state(material, needs_materials)),
+        ('Material quotation', *state(material, False)),
         ('Labour payment', *paid(labour, True)),
-        ('Material payment', *paid(material, needs_materials)),
+        ('Material payment', *paid(material, False)),
     ]
-    ready = all(ok for _, _, ok in rows) and request_payment_state(sr) == 'paid'
+    ready = service_payment_readiness(sr)['ready']
     rows.append(('Full payment', 'Received' if ready else 'Not received', ready))
     return {'rows': [{'label': l, 'value': v, 'ok': ok} for l, v, ok in rows], 'ready': ready,
             'labour': labour, 'material': material}
@@ -168,26 +164,50 @@ def appointment_calendar(request):
 
 
 def _history(a):
+    events = list(a.events.select_related('actor'))
+    if events:
+        labels = dict(AppointmentEvent.EVENT_CHOICES)
+        return [{'label': labels[event.event_type] + (f' by {_person_name(event.actor)}' if event.actor else ''),
+                 'when': event.created_at, 'done': True,
+                 'stop': event.event_type == AppointmentEvent.CANCELLED,
+                 'detail': event.detail} for event in events]
     steps = [{'label': 'Appointment created', 'when': a.created_at, 'done': True}]
-    if a.status == Appointment.STATUS_PENDING:
-        steps.append({'label': 'Waiting for the customer to agree, then confirm', 'when': None, 'done': False})
     if a.confirmed_at:
         steps.append({'label': f'Confirmed by {_person_name(a.confirmed_by)}', 'when': a.confirmed_at, 'done': True})
+    elif a.status == Appointment.STATUS_PENDING:
+        steps.append({'label': 'Waiting for the customer to agree, then confirm', 'when': None, 'done': False})
     if a.status == Appointment.STATUS_CANCELLED:
-        steps.append({'label': 'Cancelled', 'when': a.updated_at, 'done': True, 'stop': True})
+        steps.append({'label': 'Cancelled', 'when': a.updated_at, 'done': True, 'stop': True,
+                      'detail': a.cancellation_reason})
     if a.status == Appointment.STATUS_COMPLETED:
         steps.append({'label': 'Completed', 'when': a.updated_at, 'done': True})
     return steps
 
 
-def _payment_block(a, sr, checks=None, fee=None):
-    """Why this appointment cannot be confirmed or re-proposed yet ('' when it can):
-    an inspection needs its fee invoice paid, a service needs every payment check done."""
-    if a.appointment_type == Appointment.TYPE_INSPECTION:
-        fee = fee or _inspection_fee(sr, '')
-        return '' if fee['row']['ok'] else 'The inspection fee must be paid first.'
-    checks = checks or _payment_checks(sr)
-    return '' if checks['ready'] else 'The quotations must be fully paid first.'
+def _inspection_fee(sr, back):
+    """The inspection fee invoice (payments team) of a request: one check row plus the buttons.
+    back = the page the invoice pages return to after saving (?next=)."""
+    fee = inspection_fee()
+    inv = (Invoice.objects.filter(request=sr, invoice_type=Invoice.INSPECTION).exclude(status=Invoice.CANCELLED)
+           .select_related('receipt').order_by('-pk').first()) if sr else None
+    nxt = '?' + urlencode({'next': back})
+    row = {'label': f'Inspection fee (MUR {fee:,.2f})', 'ok': False, 'value': 'No invoice yet'}
+    out = {'row': row, 'issue_url': '', 'pay_url': ''}
+    if not inv:
+        out['issue_url'] = reverse('payments:inspection_invoice_issue', args=[sr.pk]) + nxt if sr else ''
+    elif inv.status == Invoice.PAID:
+        receipt = getattr(inv, 'receipt', None)
+        row.update(ok=True, value=f'Paid · {receipt.number}' if receipt else 'Paid')
+    else:
+        row['value'] = f'{inv.number} issued · due {inv.due_date:%d %b %Y}'
+        out['pay_url'] = reverse('payments:invoice_record_payment', args=[inv.pk]) + nxt
+    return out
+
+
+def _fee_paid(a):
+    """An inspection is confirmed only once its fee invoice is paid (payments team's rule: "Your appointment
+    is set once the administrator records your payment as cleared")."""
+    return a.appointment_type != Appointment.TYPE_INSPECTION or _inspection_fee(a.service_request, '')['row']['ok']
 
 
 @role_required('admin')
@@ -198,6 +218,7 @@ def appointment_detail(request, pk):
     conflict = _conflict(a.handyman, a.appointment_date, a.time_slot, exclude=a)
     checks = _payment_checks(sr) if a.appointment_type == Appointment.TYPE_SERVICE else None
     fee = _inspection_fee(sr, request.get_full_path()) if a.appointment_type == Appointment.TYPE_INSPECTION else None
+    # Confirmed or completed service appointment: its job on Work Progress
     job = (Job.objects.filter(service_request=sr).order_by('-pk').first()
            if a.appointment_type == Appointment.TYPE_SERVICE
            and a.status in (Appointment.STATUS_CONFIRMED, Appointment.STATUS_COMPLETED) else None)
@@ -210,22 +231,24 @@ def appointment_detail(request, pk):
         'preferred': f'{sr.preferred_date:%d %b %Y} · {sr.get_preferred_slot_display()}' if sr.preferred_date else '-',
         'when': _when(a), 'slot_time': SLOT_TIMES.get(a.time_slot, ''),
         'checks': checks,
+        'fee': fee,
+        'job_url': reverse('accounts_admin:work_progress_job', args=[job.pk]) if job else '',
+        'customer_response': a.customer_response,
+        'customer_response_label': a.get_customer_response_display(),
+        'cancellation_reason': a.cancellation_reason,
         'quotation_url': reverse('payments:quotation_detail_admin', args=[checks['labour'].pk]) if checks and checks['labour'] else '',
         'history': _history(a),
         'conflict': {'ref': _ref(conflict), 'request_ref': conflict.service_request.reference} if conflict else None,
         'can_change': a.status in (Appointment.STATUS_PENDING, Appointment.STATUS_CONFIRMED),
+        'can_confirm': (a.status == Appointment.STATUS_PENDING
+                        and a.customer_response == Appointment.CUSTOMER_ACCEPTED
+                        and not conflict and (not checks or checks['ready'])
+                        and (not fee or fee['row']['ok'])),
+        'show_confirmed': request.GET.get('confirmed') == '1' and a.status == Appointment.STATUS_CONFIRMED,
+        'confirm_url': reverse('accounts_admin:appointment_confirm', args=[a.pk]),
+        'cancel_url': reverse('accounts_admin:appointment_cancel', args=[a.pk]),
         'reschedule_url': reverse('accounts_admin:appointment_reschedule', args=[a.pk]),
         'list_url': reverse('accounts_admin:appointments'),
-        'fee': fee,
-        # BACKEND (bookings): the Appointment model has no field for the customer's answer yet;
-        # pending = waiting for the customer to agree, confirmed / completed = agreed
-        'customer_response': {Appointment.STATUS_PENDING: 'Waiting for the customer',
-                              Appointment.STATUS_CANCELLED: '-'}.get(a.status, 'Agreed'),
-        # Confirmed service appointment: its job on Work Progress
-        'job_url': reverse('accounts_admin:work_progress_job', args=[job.pk]) if job else '',
-        # Confirm stays locked until paid (inspection: the fee; service: both quotations)
-        'payment_block': _payment_block(a, sr, checks, fee),
-        'payment_url': reverse('accounts_admin:payment_status', args=[sr.pk]) if checks else '',
     }
     return render(request, 'bookings/admin_appointment_detail.html', {'page': page})
 
@@ -271,26 +294,6 @@ def _busy(handymen):
                                                 appointment_date__gte=timezone.localdate())]
 
 
-def _inspection_fee(sr, back):
-    """The inspection fee invoice (payments team) of a request: one check row plus the buttons.
-    back = the page the invoice pages return to after saving (?next=)."""
-    fee = inspection_fee()
-    inv = (Invoice.objects.filter(request=sr, invoice_type=Invoice.INSPECTION).exclude(status=Invoice.CANCELLED)
-           .select_related('receipt').order_by('-pk').first()) if sr else None
-    nxt = '?' + urlencode({'next': back})
-    row = {'label': f'Inspection fee (MUR {fee:,.2f})', 'ok': False, 'value': 'No invoice yet'}
-    out = {'row': row, 'issue_url': '', 'pay_url': ''}
-    if not inv:
-        out['issue_url'] = reverse('payments:inspection_invoice_issue', args=[sr.pk]) + nxt if sr else ''
-    elif inv.status == Invoice.PAID:
-        receipt = getattr(inv, 'receipt', None)
-        row.update(ok=True, value=f'Paid · {receipt.number}' if receipt else 'Paid')
-    else:
-        row['value'] = f'{inv.number} issued · due {inv.due_date:%d %b %Y}'
-        out['pay_url'] = reverse('payments:invoice_record_payment', args=[inv.pk]) + nxt
-    return out
-
-
 @role_required('admin')
 def appointment_schedule(request, kind):
     """Schedule Inspection / Service Appointment (?request=<id> picks the service request)."""
@@ -301,13 +304,13 @@ def appointment_schedule(request, kind):
     checks = _payment_checks(sr) if sr and kind == Appointment.TYPE_SERVICE else None
     existing = _scheduled(kind).get(sr.pk) if sr else None
     blocked = bool(checks and not checks['ready'])
-    # Inspection: the visit is scheduled only once the inspection fee invoice is paid (payments team's rule)
+    # Inspection: the visit can be proposed now; it is confirmed once the fee invoice is paid (payments team's rule)
     fee = _inspection_fee(sr, request.get_full_path()) if sr and kind == Appointment.TYPE_INSPECTION else None
     fee_due = bool(fee and not fee['row']['ok'])
     form = {'handyman': '', 'date': '', 'slot': '', 'notes': ''}
     conflict = None
 
-    if request.method == 'POST' and sr and not blocked and not fee_due and not existing:
+    if request.method == 'POST' and sr and not blocked and not existing:
         form = {k: request.POST.get(k, '').strip() for k in form}
         handyman = next((h for h in handymen if str(h.pk) == form['handyman']), None)
         try:
@@ -324,10 +327,16 @@ def appointment_schedule(request, kind):
                 conflict = {'handyman': _person_name(handyman), 'requested': f'{day:%d %b %Y} · {form["slot"].title()}',
                             'ref': _ref(clash), 'booked': _when(clash), 'request_ref': clash.service_request.reference}
             else:
-                # BACKEND: create the Pending appointment here (service_request, handyman, appointment_type,
-                # appointment_date, time_slot, notes), then redirect to its Appointment Details page.
-                messages.info(request, 'The slot is free. Not saved yet: scheduling and notifying the customer and handyman '
-                                       'are not in the backend (frontend demo only).')
+                try:
+                    appointment = create_appointment_proposal(
+                        service_request=sr, handyman=handyman, appointment_type=kind,
+                        day=day, slot=form['slot'], notes=form['notes'], actor=request.user,
+                    )
+                except ValidationError as error:
+                    messages.error(request, ' '.join(error.messages))
+                else:
+                    messages.success(request, 'Appointment proposal sent to the customer and handyman.')
+                    return redirect('accounts_admin:appointment_detail', pk=appointment.pk)
 
     page = {
         'kind': kind, 'kind_label': TYPE_LABEL[kind],
@@ -345,12 +354,11 @@ def appointment_schedule(request, kind):
         'busy': _busy(handymen),
         'existing': {'ref': _ref(existing), 'status': existing.get_status_display(),
                      'url': reverse('accounts_admin:appointment_detail', args=[existing.pk])} if existing else None,
-        'checks': checks, 'blocked': blocked and not existing, 'locked': blocked or fee_due or bool(existing),
-        'form': form, 'conflict': conflict,
+        'checks': checks, 'blocked': blocked and not existing, 'locked': blocked or bool(existing), 'form': form, 'conflict': conflict,
+        'fee': fee, 'fee_due': fee_due,
         'slots': [(k, f'{k.title()} ({v})') for k, v in SLOT_TIMES.items()],
         'today': timezone.localdate().isoformat(),
         'list_url': reverse('accounts_admin:appointments'),
-        'fee': fee, 'fee_due': fee_due,
     }
     return render(request, 'bookings/admin_appointment_schedule.html', {'page': page})
 
@@ -365,11 +373,7 @@ def appointment_reschedule(request, pk):
     sr = a.service_request
     form = {'date': '', 'slot': '', 'notes': 'Original slot unavailable; alternative proposed.'}
     conflict = None
-    # A service time is only proposed once the quotations are paid (inspections are paid after the time is agreed)
-    block = _payment_block(a, sr) if a.appointment_type == Appointment.TYPE_SERVICE else ''
-    if request.method == 'POST' and block:
-        messages.error(request, block)
-    elif request.method == 'POST':
+    if request.method == 'POST':
         form = {k: request.POST.get(k, '').strip() for k in form}
         try:
             day = date.fromisoformat(form['date'])
@@ -385,10 +389,13 @@ def appointment_reschedule(request, pk):
                 conflict = {'handyman': _person_name(a.handyman), 'requested': f'{day:%d %b %Y} · {form["slot"].title()}',
                             'ref': _ref(clash), 'booked': _when(clash), 'request_ref': clash.service_request.reference}
             else:
-                # BACKEND: save the proposed date and slot (and the customer's answer once it exists),
-                # then redirect to Appointment Details.
-                messages.info(request, 'The slot is free. Not saved yet: rescheduling and notifying the customer and handyman '
-                                       'are not in the backend (frontend demo only).')
+                try:
+                    propose_reschedule(a, day=day, slot=form['slot'], notes=form['notes'], actor=request.user)
+                except ValidationError as error:
+                    messages.error(request, ' '.join(error.messages))
+                else:
+                    messages.success(request, 'The alternative appointment time was sent to the customer and handyman.')
+                    return redirect('accounts_admin:appointment_detail', pk=a.pk)
     page = {
         **_row(a), 'when': _when(a), 'form': form, 'conflict': conflict,
         'preferred': f'{sr.preferred_date:%d %b %Y} · {sr.get_preferred_slot_display()}' if sr.preferred_date else '-',
@@ -398,8 +405,33 @@ def appointment_reschedule(request, pk):
         'slots': [(k, f'{k.title()} ({v})') for k, v in SLOT_TIMES.items()],
         'today': timezone.localdate().isoformat(),
         'detail_url': reverse('accounts_admin:appointment_detail', args=[a.pk]),
-        'payment_block': block,
-        'payment_url': (reverse('accounts_admin:payment_status', args=[sr.pk])
-                        if a.appointment_type == Appointment.TYPE_SERVICE else ''),
     }
     return render(request, 'bookings/admin_appointment_reschedule.html', {'page': page})
+
+
+@role_required('admin')
+@require_POST
+def appointment_confirm(request, pk):
+    appointment = get_object_or_404(Appointment, pk=pk)
+    if not _fee_paid(appointment):
+        messages.error(request, 'The inspection fee must be paid before the inspection is confirmed.')
+        return redirect('accounts_admin:appointment_detail', pk=pk)
+    try:
+        confirm_appointment(appointment, request.user)
+        messages.success(request, 'Appointment confirmed.')
+    except ValidationError as error:
+        messages.error(request, ' '.join(error.messages))
+        return redirect('accounts_admin:appointment_detail', pk=pk)
+    return redirect(reverse('accounts_admin:appointment_detail', args=[pk]) + '?confirmed=1')
+
+
+@role_required('admin')
+@require_POST
+def appointment_cancel(request, pk):
+    appointment = get_object_or_404(Appointment, pk=pk)
+    try:
+        cancel_appointment(appointment, request.user, request.POST.get('reason', ''))
+        messages.success(request, 'Appointment cancelled.')
+    except ValidationError as error:
+        messages.error(request, ' '.join(error.messages))
+    return redirect('accounts_admin:appointment_detail', pk=pk)

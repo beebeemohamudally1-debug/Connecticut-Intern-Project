@@ -83,6 +83,7 @@ TEMPLATES = [
                 'django.contrib.messages.context_processors.messages',
                 'customer_portal.context.unread',
                 'customer_portal.context.unread',
+                'accounts.context.public_nav',
                 'payments.context.handyman_subscription',
                 'dashboard.context_processors.handyman_user',
             ],
@@ -154,3 +155,8 @@ STATICFILES_DIRS = [BASE_DIR / 'static']
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
 LOGIN_URL = 'accounts:login'
+
+
+# Administrators who still use this password (or have must_change_password set) are forced to
+# choose a new one, confirmed by a one-time code, on their first sign-in at /admin-portal/login.
+ADMIN_DEFAULT_PASSWORD = 'demo12345'

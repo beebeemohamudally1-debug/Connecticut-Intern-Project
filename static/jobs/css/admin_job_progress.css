@@ -141,3 +141,13 @@
   .jd-line:nth-of-type(5), .jd-line:nth-of-type(6) { grid-column: auto; }
   .jd-time-head { flex-direction: column; }
 }
+
+/* Completed job: paying the handyman (Payouts) */
+.jd-pay { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; padding: 10px 12px; border-radius: 8px; background: #F4F7FA; }
+.jd-pay p { margin: 0; }
+.jd-pay-title { font-size: 14px; font-weight: 700; color: var(--navy, #1F2A3D); }
+.jd-pay-text { font-size: 13px; color: #5B6B82; }
+.jd-pay.is-ready { background: #FFF4DF; }
+.jd-pay.is-confirmed .jd-pay-text { color: #11836D; }
+.jd-pay-btn { flex: none; padding: 7px 14px; border: 1.5px solid var(--orange, #F28C28); border-radius: 8px; color: var(--orange, #F28C28); font-size: 13px; font-weight: 600; text-decoration: none; white-space: nowrap; }
+.jd-pay-btn:hover { background: #FFF4DF; }

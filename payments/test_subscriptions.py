@@ -7,6 +7,8 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
+from notifications.models import Notification
+
 from .models import Invoice
 from .subscriptions import (HandymanSubscription, SubscriptionReminder, add_months, has_active_subscription,
                             plan_options, plan_price, run_daily, subscribed_handymen)
@@ -332,3 +334,38 @@ class OnboardingTests(TestCase):
         self.client.logout()
         self.client.login(username='cust', password=PASSWORD)
         self.assertNotEqual(self.client.get(self.dashboard).status_code, 302)
+
+
+class SubscriptionBellTests(TestCase):
+    """Subscription messages show up in the handyman's notification bell."""
+
+    def setUp(self):
+        self.admin = make_user('adm', 'admin')
+        self.handyman = make_handyman('kevin')
+        self.sub = HandymanSubscription.for_handyman(self.handyman)
+
+    def titles(self):
+        return list(Notification.objects.filter(recipient=self.handyman).values_list('title', flat=True))
+
+    def test_invoice_and_cleared_payment_reach_the_bell(self):
+        invoice = self.sub.subscribe('monthly', by=self.handyman)
+        self.assertIn(f'Subscription invoice {invoice.number}', self.titles())
+        invoice.record_payment(self.admin, amount=invoice.total_amount, date_received=timezone.localdate(),
+                               method='bank_transfer', reference='T', received=True, clear=True)
+        self.assertIn('Your subscription is active', self.titles())
+
+    def test_the_bell_link_opens_my_subscription_and_the_json_feed_shows_it(self):
+        self.sub.subscribe('monthly', by=self.handyman)
+        self.client.login(username='kevin', password=PASSWORD)
+        feed = self.client.get(reverse('notifications:my_notification_list')).json()['notifications']
+        self.assertEqual(feed[0]['url'], reverse('payments:my_subscription'))
+        self.assertEqual(
+            self.client.get(reverse('notifications:my_unread_count')).json()['unread_count'], 1)
+    
+    def test_reminders_reach_the_bell_once(self):
+        self.sub.expires_on = timezone.localdate() + timedelta(days=3)
+        self.sub.save()
+        run_daily()
+        run_daily()
+        reminders = [t for t in self.titles() if 'ends in 3 days' in t]
+        self.assertEqual(len(reminders), 1)

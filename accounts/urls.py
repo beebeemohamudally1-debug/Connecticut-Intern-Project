@@ -4,11 +4,12 @@ from django.urls import path
 from . import frontend_stubs as v
 from . import frontend_stubs_register as r  # registration (S02 to S11); switch to views too
 from . import views
+from . import public_pages as pp
 
 app_name = "accounts"
 
 urlpatterns = [
-    path("", v.home, name="home"),
+    path("", pp.home, name="home"),
     path("login", views.login_view, name="login"),
     path("logout", views.logout_view, name="logout"),
     path("forgot-password", views.forgot_password, name="forgot_password"),
@@ -17,8 +18,9 @@ urlpatterns = [
     path("forgot-password/done", v.reset_done, name="reset_done"),
     path("provider/status", views.provider_status, name="provider_status"),
     # Admin sign-in lives under admin-portal/ because Django's own admin already owns admin/.
-    path("admin-portal/login/mfa", v.admin_mfa, name="admin_mfa"),
-    path("admin-portal/first-login", v.admin_first_login, name="admin_first_login"),
+    path("admin-portal/login", views.admin_login, name="admin_login"),
+    path("admin-portal/login/verify", views.admin_first_verify, name="admin_first_verify"),
+    path("admin-portal/first-login", views.admin_first_new, name="admin_first_login"),
     # Registration (S02 to S11)
     path("register", views.register_role, name="register"),
     path("register/email", views.register_email, name="register_email"),
@@ -34,5 +36,14 @@ urlpatterns = [
     path("register/provider/done", views.register_provider_done, name="register_provider_done"),
     path("register/check-username", views.username_check, name="username_check"),
     path("preview", v.preview_index, name="preview"),
+    # Public information pages (templates/accounts/public_page.html, text lives in accounts/public_pages.py)
+    path("terms", pp.terms, name="terms"),
+    path("privacy", pp.privacy, name="privacy"),
+    path("help", pp.help_center, name="help_center"),
+    path("about", pp.about, name="about"),
+    path("contact", pp.contact, name="contact"),
+    path("trust-and-safety", pp.trust_safety, name="trust_safety"),
+    path("accessibility", pp.accessibility, name="accessibility"),
+    path("professional-resources", pp.professional_resources, name="professional_resources"),
 ]
 

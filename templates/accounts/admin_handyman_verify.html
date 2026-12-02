@@ -7,7 +7,7 @@
   documents (list of title, file, action).
   Only a Pending applicant can be approved or rejected. For anyone already
   decided, the page shows the documents and the decision, with no buttons.
-  Approve and Reject only show a demo message until the backend connects them.
+  Approve and Reject post to accounts_admin:handyman_decide (a note is needed to reject).
 {% endcomment %}
 
 {% block title %}Registration Verification | HandyConnect{% endblock %}
@@ -62,6 +62,8 @@
         <span class="doc-text"><strong>{{ d.title }}</strong><span class="mut">{{ d.file }}</span></span>
         <a class="doc-link" href="{{ d.url|default:'#' }}" target="_blank" rel="noopener">{{ d.action }}<span class="sr-only"> {{ d.title }}</span></a>
       </li>
+      {% empty %}
+      <li class="docs-empty mut">No documents uploaded.</li>
       {% endfor %}
     </ul>
     {# 4 documents per page; page buttons are built by admin_user_detail.js #}

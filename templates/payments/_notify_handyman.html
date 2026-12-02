@@ -1,0 +1,30 @@
+{# The "Notify Handyman" button of the customer-answer pop-up. Needs q (the quotation) and handyman_notified_on. #}
+{# Once sent it stays greyed out ("Handyman notified") every time the pop-up is opened. #}
+{% if handyman_notified_on %}<button class="btn soft-blue" type="button" disabled title="Notified on {{ handyman_notified_on|date:'d M Y' }}">Handyman notified &middot; {{ handyman_notified_on|date:"d M" }}</button>{% else %}<form method="post" action="{% url 'payments:quotation_notify_handyman' q.pk %}" style="display:contents" data-notify-handyman>{% csrf_token %}<button class="btn soft-blue" type="submit" data-seen>Notify Handyman</button></form>
+<script>
+/* Sends the notification in the background so the pop-up stays open, then greys the button out. */
+(function () {
+  if (window.__notifyHandymanBound) return;
+  window.__notifyHandymanBound = true;
+  document.addEventListener('submit', function (event) {
+    var form = event.target.closest && event.target.closest('form[data-notify-handyman]');
+    if (!form) return;
+    event.preventDefault();
+    var button = form.querySelector('button[type=submit]');
+    button.disabled = true;
+    button.textContent = 'Sending...';
+    function failed(text) { button.disabled = false; button.textContent = 'Notify Handyman'; alert(text); }
+    fetch(form.action, { method: 'POST', body: new FormData(form), credentials: 'same-origin',
+                         headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+      .then(function (response) { return response.json().then(function (data) { return { ok: response.ok, data: data }; }); })
+      .then(function (result) {
+        if (!result.ok) return failed(result.data.error || 'The handyman could not be notified.');
+        var done = document.createElement('button');
+        done.type = 'button'; done.disabled = true; done.className = 'btn soft-blue';
+        done.textContent = 'Handyman notified \u00b7 ' + result.data.notified_on;
+        form.replaceWith(done);
+      })
+      .catch(function () { failed('Could not reach the server. Please try again.'); });
+  });
+})();
+</script>{% endif %}
