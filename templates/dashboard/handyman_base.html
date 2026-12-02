@@ -4,6 +4,9 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{% block title %}Handyman | HandyConnect{% endblock %}</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap">
     <link rel="stylesheet" href="{% static 'dashboard/css/handyman_dashboard.css' %}">
     <style>
         /* The payments pages (form_page.html, _form_fields.html, _messages.html) are shared with the admin and
@@ -28,6 +31,7 @@
         .pill.revision_requested{background:#fdf0d8;color:#9a5b00}
         .pill.forwarded{background:#dcf3e5;color:var(--green)}
     </style>
+    <link rel="stylesheet" href="{% static 'dashboard/css/handyman_theme.css' %}">
     {% block extra_head %}{% endblock %}
     <link rel="stylesheet" href="{% static 'css/notification_dropdown.css' %}">
 
@@ -91,7 +95,7 @@
 <form hidden>
     {% csrf_token %}
 </form>
-                <div class="user"><span class="avatar">{{ hc_initials|default:"U" }}</span><span>{{ hc_name|default:"User" }}</span></div>
+                <div class="user-menu"><button type="button" class="user" aria-haspopup="menu" aria-expanded="false" aria-controls="user-menu-list"><span class="avatar">{{ hc_initials|default:"U" }}</span><span class="uname">{{ hc_name|default:"User" }}</span><svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button><div class="menu" id="user-menu-list" role="menu" hidden><p class="menu-who"><strong>{{ hc_name|default:"User" }}</strong><span>{{ request.user.email }}</span></p><hr><a role="menuitem" href="{% url 'dashboard:handyman_profile' %}">My profile</a><form method="post" action="{% url 'accounts:logout' %}">{% csrf_token %}<button type="submit" role="menuitem" class="out">Log out</button></form></div></div>
             </div>
         </header>
 
@@ -104,6 +108,30 @@
     </div>
 </div>
 {% endwith %}
+<script>
+(function () {
+    var uid = document.body.getAttribute('data-uid') || 'guest';
+    try {   /* show the saved profile name and photo in the header of every page */
+        var pf = JSON.parse(localStorage.getItem('hc:' + uid + ':profile') || 'null');
+        var av = document.querySelector('.user .avatar'), nm = document.querySelector('.user .uname');
+        if (pf && !Array.isArray(pf)) {
+            if (pf.photo && av) { av.textContent = ''; av.style.background = 'url(' + pf.photo + ') center/cover'; }
+            if (pf.first && nm) nm.textContent = (pf.first + ' ' + (pf.last || '')).trim();
+        }
+    } catch (e) {}
+    var um = document.querySelector('.user-menu');   /* name menu: My profile + Log out */
+    if (um) {
+        var ub = um.querySelector('.user'), mn = um.querySelector('.menu');
+        var closeMenu = function () { mn.hidden = true; ub.setAttribute('aria-expanded', 'false'); };
+        ub.addEventListener('click', function (e) {
+            e.stopPropagation(); var open = mn.hidden; mn.hidden = !open; ub.setAttribute('aria-expanded', String(open));
+            if (open) { var f = mn.querySelector('a, button'); if (f) f.focus(); }
+        });
+        document.addEventListener('click', function (e) { if (!um.contains(e.target)) closeMenu(); });
+        document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !mn.hidden) { closeMenu(); ub.focus(); } });
+    }
+})();
+</script>
 <script src="{% static 'js/notification_dropdown.js' %}" defer></script>
 </body>
 </html>
