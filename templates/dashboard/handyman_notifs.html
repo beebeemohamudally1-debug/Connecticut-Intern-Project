@@ -66,70 +66,25 @@
             <p class="page-sub" id="sub">{{ unread_count }} unread &middot; Times shown in Mauritius Time</p>
             <div class="notice" id="err" role="alert" hidden><strong>Could not update your notifications</strong><p>Please check your connection and try again.</p></div>
             <div class="tabs" role="group" aria-label="Filter">
-<<<<<<< HEAD
                 <button type="button" class="tab active" data-f="all">All</button>
                 <button type="button" class="tab" data-f="unread">Unread</button>
                 <button type="button" class="tab" data-f="appointment">Appointments</button>
                 <button type="button" class="tab" data-f="job">Job in progress</button>
                 <button type="button" class="tab" data-f="complaint">Complaints</button>
-                <button type="button" class="btn-o" id="all" style="margin-left:auto" data-url="{% url 'notifications:mark_all_as_read' %}">Mark all as read</button>
-=======
-                <button type="button" class="tab active" data-f="all">
-                    All
-                </button>
-                <button type="button" class="tab" data-f="unread">
-                    Unread
-                </button>
-                <button type="button" class="tab" data-f="appointment">
-                    Appointments
-                </button>
-                <button type="button" class="tab" data-f="job">
-                    Job in progress
-                </button>
-                <button type="button" class="tab" data-f="complaint">
-                    Complaints
-                </button>
-                <button type="button" class="btn-o" id="all"
-                        style="margin-left:auto"
-                        data-url="{% url 'notifications:mark_my_notifications_read' %}">
-                    Mark all as read
-                </button>
->>>>>>> origin/main
+                <button type="button" class="btn-o" id="all" style="margin-left:auto" data-url="{% url 'notifications:mark_my_notifications_read' %}">Mark all as read</button>
             </div>
             <form id="notification-csrf" hidden>{% csrf_token %}</form>
             <section class="card">
                 <ul style="padding:0;margin:0" id="list">
                     {% for n in notifications %}
-<<<<<<< HEAD
-                    <li class="note{% if not n.is_read %} unread{% endif %}" data-kind="{{ n.kind }}">
+                    <li class="note{% if not n.is_read %} unread{% endif %}" data-kind="{{ n.kind }}" data-notification-id="{{ n.id }}">
                         <div>
                             <strong>{{ n.title }}</strong>
                             <p>{{ n.message }}</p>
-                            <small>{{ n.when }} &middot; {% if n.is_read %}Read{% else %}Unread{% endif %}</small>
+                            <small>{{ n.when }} &middot; <span data-notification-state>{% if n.is_read %}Read{% else %}Unread{% endif %}</span></small>
                         </div>
                         {% if not n.is_read %}
-                        <button type="button" class="btn-o mark-read" data-url="{% url 'notifications:mark_as_read' n.id %}">Mark read</button>
-=======
-                    <li class="note{% if not n.is_read %} unread{% endif %}"
-                        data-kind="{{ n.kind }}"
-                        data-notification-id="{{ n.id }}">
-                        <div>
-                            <strong>{{ n.title }}</strong>
-                            <p>{{ n.message }}</p>
-                            <small>
-                                {{ n.when }} ·
-                                <span data-notification-state>
-                                    {% if n.is_read %}Read{% else %}Unread{% endif %}
-                                </span>
-                            </small>
-                        </div>
-                        {% if not n.is_read %}
-                        <button type="button"
-                                class="btn-o mark-read"
-                                data-url="{% url 'notifications:mark_my_notification_read' n.id %}">
-                            Mark read
-                        </button>
->>>>>>> origin/main
+                        <button type="button" class="btn-o mark-read" data-url="{% url 'notifications:mark_my_notification_read' n.id %}">Mark read</button>
                         {% endif %}
                     </li>
                     {% endfor %}
@@ -185,106 +140,44 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     });
 
-    function updateReadState(notificationId = null, all = false) {
+    function updateReadState(notificationId, all) {
         notes.forEach(function (note) {
             if (all || note.dataset.notificationId === String(notificationId)) {
                 note.classList.remove('unread');
-
-                const state = note.querySelector('[data-notification-state]');
-                if (state) {
-                    state.textContent = 'Read';
-                }
-
-                const button = note.querySelector('.mark-read');
-                if (button) {
-                    button.remove();
-                }
+                var state = note.querySelector('[data-notification-state]');
+                if (state) state.textContent = 'Read';
+                var b = note.querySelector('.mark-read');
+                if (b) b.remove();
             }
         });
-
-        const unreadCount = document.querySelectorAll('#list .note.unread').length;
-
-        document.getElementById('sub').textContent =
-            `${unreadCount} unread · Times shown in Mauritius Time`;
-
+        var unreadCount = document.querySelectorAll('#list .note.unread').length;
+        document.getElementById('sub').textContent = unreadCount + ' unread \u00b7 Times shown in Mauritius Time';
         document.getElementById('all').disabled = unreadCount === 0;
-
-        const activeTab = document.querySelector('.tab.active');
+        var activeTab = document.querySelector('.tab.active');
         applyFilter(activeTab ? activeTab.dataset.f : 'all');
     }
 
     async function markRead(button) {
         button.disabled = true; document.getElementById('err').hidden = true;
         try {
-<<<<<<< HEAD
             var response = await fetch(button.dataset.url, { method: 'POST', credentials: 'same-origin', headers: { 'X-CSRFToken': csrfToken } });
             if (!response.ok || response.redirected) throw new Error('Unable to update notification');
-            window.location.reload();
-=======
-
-            const response = await fetch(button.dataset.url, {
-                method: 'POST',
-                credentials: 'same-origin',
-                headers: {
-                    'X-CSRFToken': csrfToken
-                }
-            });
-
-            if (!response.ok || response.redirected) {
-                throw new Error('Unable to update notification');
-            }
-
-            const all = button.id === 'all';
-
-            const notificationId = all
-                ? null
-                : button.closest('.note').dataset.notificationId;
-
+            var all = button.id === 'all';
+            var notificationId = all ? null : button.closest('.note').dataset.notificationId;
             updateReadState(notificationId, all);
-
-            document.dispatchEvent(
-                new CustomEvent('notifications:updated', {
-                    detail: {
-                        notificationId: notificationId,
-                        all: all,
-                        source: 'handyman-page'
-                    }
-                })
-            );
-
->>>>>>> origin/main
+            document.dispatchEvent(new CustomEvent('notifications:updated', {
+                detail: { notificationId: notificationId, all: all, source: 'handyman-page' }
+            }));
         } catch (error) {
             document.getElementById('err').hidden = false; button.disabled = false;
         }
     }
-<<<<<<< HEAD
     document.querySelectorAll('.mark-read').forEach(function (b) { b.addEventListener('click', function () { markRead(b); }); });
     document.getElementById('all').addEventListener('click', function () { markRead(this); });
-=======
-
-    document.querySelectorAll('.mark-read').forEach(function (button) {
-
-        button.addEventListener('click', function () {
-            markRead(button);
-        });
+    document.addEventListener('notifications:updated', function (event) {   /* keep the list in sync with the bell dropdown */
+        if (!event.detail || event.detail.source !== 'dropdown') return;
+        updateReadState(event.detail.notificationId, event.detail.all);
     });
-
-    document.getElementById('all').addEventListener('click', function () {
-        markRead(this);
-    });
-
-    document.addEventListener('notifications:updated', function (event) {
-        if (!event.detail || event.detail.source !== 'dropdown') {
-            return;
-        }
-
-        updateReadState(
-            event.detail.notificationId,
-            event.detail.all
-        );
-    });
-
->>>>>>> origin/main
     applyFilter('all');
 });
 </script>
