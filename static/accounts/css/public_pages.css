@@ -1,0 +1,115 @@
+/* ----------------------------------------------------------
+   HandyConnect: public information pages (Terms, Privacy, Help, About, Contact, ...).
+   Loaded after home.css and sits under .hm, so it reuses the same variables, nav, footer and buttons.
+   Every class here starts with "pp-". Breakpoints follow the project spec: 768px and 1024px.
+   ---------------------------------------------------------- */
+.pp-hero { background: var(--hm-grey); border-bottom: 1px solid var(--hm-line); }
+.pp-crumb { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 20px 0 0; font-size: 13px; color: var(--hm-muted); }
+.hm .pp-crumb a { color: var(--hm-text); font-weight: 600; }
+.hm .pp-crumb a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.pp-hero-in { display: flex; align-items: flex-start; gap: 24px; padding: 28px 0 44px; }
+.pp-hero-ic { flex: none; width: 64px; height: 64px; border-radius: 18px; background: var(--hm-orange-tint); color: var(--hm-orange); display: grid; place-items: center; }
+.pp-hero-ic .hm-ic { width: 30px; height: 30px; }
+.hm .pp-hero h1 { margin: 0 0 10px; font-size: clamp(30px, 4vw, 44px); line-height: 1.15; font-weight: 700; letter-spacing: -.03em; color: var(--hm-navy); }
+.pp-hero .hm-eyebrow { margin-bottom: 6px; }
+.pp-intro { max-width: 40em; font-size: 17px; line-height: 1.55; color: var(--hm-muted); }
+.pp-meta { display: flex; align-items: center; gap: 8px; margin-top: 16px; font-size: 13px; color: var(--hm-muted); }
+.pp-meta .hm-ic { width: 16px; height: 16px; }
+
+.pp-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 40px; padding-block: 48px 72px; }
+.pp-body.has-toc { grid-template-columns: 240px minmax(0, 1fr); gap: clamp(32px, 5vw, 72px); }
+.pp-content { max-width: 760px; min-width: 0; }
+.pp-body:not(.has-toc) .pp-content { margin-inline: auto; }
+
+/* ---------- Table of contents ---------- */
+.pp-toc { position: sticky; top: 112px; align-self: start; max-height: calc(100vh - 140px); overflow: auto; }
+.hm .pp-toc h2 { margin-bottom: 12px; font-size: 12px; line-height: 18px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--hm-muted); }
+.pp-toc ol { list-style: none; display: flex; flex-direction: column; border-left: 2px solid var(--hm-line); }
+.hm .pp-toc a { display: block; margin-left: -2px; padding: 7px 14px; border-left: 2px solid transparent; font-size: 14px; line-height: 20px; color: var(--hm-text); }
+.hm .pp-toc a:hover { border-left-color: var(--hm-orange); color: var(--hm-navy); }
+.hm .pp-toc a.is-current { border-left-color: var(--hm-orange); font-weight: 700; color: var(--hm-navy); }
+
+/* ---------- Placeholder notice ---------- */
+.pp-notice { display: flex; gap: 16px; margin-bottom: 40px; padding: 20px 22px; border: 1px solid #F0C9AE; border-left: 4px solid var(--hm-orange); border-radius: 12px; background: var(--hm-orange-tint); }
+.pp-notice-ic { flex: none; color: var(--hm-orange-text); }
+.pp-notice-ic .hm-ic { width: 24px; height: 24px; }
+.hm .pp-notice h2 { margin: 0 0 4px; font-size: 16px; line-height: 24px; font-weight: 700; color: var(--hm-navy); }
+.pp-notice p { font-size: 14px; line-height: 22px; color: var(--hm-text); }
+
+/* ---------- Sections ---------- */
+.pp-sec { padding-bottom: 36px; margin-bottom: 36px; border-bottom: 1px solid var(--hm-line); scroll-margin-top: 104px; }
+.pp-sec:last-of-type { border-bottom: 0; margin-bottom: 0; }
+.hm .pp-sec h2 { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; font-size: 22px; line-height: 1.3; font-weight: 700; letter-spacing: -.01em; color: var(--hm-text); }
+.pp-num { flex: none; width: 30px; height: 30px; border-radius: 50%; background: var(--hm-grey); border: 1px solid var(--hm-line); font-size: 13px; font-weight: 700; color: var(--hm-navy); display: grid; place-items: center; }
+.pp-sec > p { max-width: 42em; font-size: 15px; line-height: 25px; color: var(--hm-text); }
+.pp-sec > p + p { margin-top: 12px; }
+
+/* grey, clearly-empty slot where real text will go */
+.pp-slot { position: relative; padding: 18px 20px 20px; border: 1.5px dashed #BCCBDA; border-radius: 12px; background: var(--hm-grey); }
+.pp-slot-tag { display: inline-block; margin-bottom: 8px; padding: 2px 10px; border-radius: 999px; background: #fff; border: 1px solid var(--hm-line); font-size: 11px; line-height: 18px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--hm-orange-text); }
+.pp-slot p { font-size: 14px; line-height: 22px; color: var(--hm-muted); }
+.pp-lines { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
+.pp-lines i { display: block; height: 8px; border-radius: 4px; background: #E3E9F0; }
+.pp-lines i:nth-child(1) { width: 96%; }
+.pp-lines i:nth-child(2) { width: 88%; }
+.pp-lines i:nth-child(3) { width: 58%; }
+
+/* ---------- Lists, steps ---------- */
+.pp-list { display: flex; flex-direction: column; gap: 12px; list-style: none; }
+.pp-list li { display: flex; align-items: flex-start; gap: 12px; font-size: 15px; line-height: 24px; color: var(--hm-text); }
+.pp-list .hm-ic { width: 20px; height: 20px; margin-top: 2px; padding: 3px; border-radius: 50%; background: var(--hm-green-tint); color: var(--hm-green); stroke-width: 3; }
+.pp-steps { display: flex; flex-direction: column; gap: 18px; list-style: none; }
+.pp-steps li { display: flex; gap: 16px; align-items: flex-start; padding: 18px 20px; border: 1px solid var(--hm-line); border-radius: 14px; background: #fff; }
+.pp-step-n { flex: none; width: 34px; height: 34px; border-radius: 50%; background: var(--hm-orange-tint); font-size: 15px; font-weight: 700; color: var(--hm-orange-text); display: grid; place-items: center; }
+.hm .pp-steps h3 { margin: 2px 0 4px; font-size: 16px; line-height: 24px; font-weight: 700; color: var(--hm-text); }
+.pp-steps p { font-size: 14px; line-height: 22px; color: var(--hm-muted); }
+
+/* ---------- FAQ (native details/summary: works without JavaScript) ---------- */
+.pp-faq { display: flex; flex-direction: column; gap: 10px; }
+.pp-faq details { border: 1px solid var(--hm-line); border-radius: 12px; background: #fff; transition: border-color .15s; }
+.pp-faq details[open] { border-color: #BCCBDA; }
+.pp-faq summary { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 52px; padding: 14px 18px; font-size: 15px; line-height: 22px; font-weight: 700; color: var(--hm-text); cursor: pointer; list-style: none; border-radius: 12px; }
+.pp-faq summary::-webkit-details-marker { display: none; }
+.pp-faq summary:hover { color: var(--hm-navy); background: var(--hm-grey); }
+.pp-faq summary:focus-visible { outline: 2px solid var(--hm-navy); outline-offset: 2px; }
+.pp-faq summary .hm-ic { color: var(--hm-muted); transition: transform .2s; }
+.pp-faq details[open] summary .hm-ic { transform: rotate(180deg); }
+.pp-faq details > p { padding: 0 18px 18px; max-width: 44em; font-size: 14px; line-height: 23px; color: var(--hm-muted); }
+
+/* ---------- Contact card ---------- */
+.pp-contact { margin-bottom: 40px; padding: 24px; border: 1px solid var(--hm-line); border-radius: 16px; background: #fff; box-shadow: 0 8px 24px rgba(19, 45, 73, .06); }
+.hm .pp-contact h2 { margin-bottom: 8px; font-size: 22px; line-height: 1.3; font-weight: 700; color: var(--hm-text); }
+.pp-tag { display: flex; align-items: center; gap: 8px; margin-bottom: 18px; font-size: 13px; color: var(--hm-orange-text); font-weight: 600; }
+.pp-tag .hm-ic { width: 16px; height: 16px; }
+.pp-contact-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; list-style: none; }
+.pp-contact-list li { display: flex; align-items: flex-start; gap: 12px; padding: 16px; border: 1px dashed #BCCBDA; border-radius: 12px; background: var(--hm-grey); }
+.pp-contact-ic { flex: none; width: 40px; height: 40px; border-radius: 10px; background: #fff; color: var(--hm-navy); display: grid; place-items: center; }
+.pp-contact-list strong { display: block; font-size: 14px; line-height: 20px; color: var(--hm-text); }
+.pp-empty { font-size: 13px; line-height: 19px; color: var(--hm-muted); }
+
+.pp-join { margin-top: 12px; }
+.pp-sister { margin-top: 36px; padding-top: 24px; border-top: 1px solid var(--hm-line); }
+.hm .pp-sister a { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 700; color: var(--hm-navy); }
+.hm .pp-sister a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.pp-cta .hm-invite-in { padding-block: 36px; }
+
+@media (max-width: 1023px) {
+  .pp-body.has-toc { grid-template-columns: minmax(0, 1fr); gap: 28px; }
+  .pp-toc { position: static; max-height: none; padding: 18px 20px; border: 1px solid var(--hm-line); border-radius: 14px; background: var(--hm-grey); }
+  .pp-toc ol { border-left: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 20px; }
+  .hm .pp-toc a { padding: 7px 0; border-left: 0; }
+  .pp-contact-list { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 767px) {
+  .pp-hero-in { flex-direction: column; gap: 16px; padding: 20px 0 32px; }
+  .pp-hero-ic { width: 52px; height: 52px; }
+  .pp-body { padding-block: 32px 48px; }
+  .pp-toc ol { grid-template-columns: minmax(0, 1fr); }
+  .pp-notice { flex-direction: column; gap: 8px; }
+  .hm .pp-sec h2 { font-size: 20px; }
+  .pp-join .hm-btn, .pp-cta .hm-btn { width: 100%; }
+}
+@media print {
+  .hm-nav, .hm-foot, .pp-toc, .pp-cta, .hm-skip { display: none !important; }
+  .pp-hero { background: none; }
+}
