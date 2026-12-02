@@ -83,6 +83,7 @@ TEMPLATES = [
                 'django.contrib.messages.context_processors.messages',
                 'customer_portal.context.unread',
                 'customer_portal.context.unread',
+                'accounts.context.public_nav',
                 'payments.context.handyman_subscription',
             ],
         },
