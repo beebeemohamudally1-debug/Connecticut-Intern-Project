@@ -1,8 +1,8 @@
 <div class="notification-dropdown" data-notification-dropdown
-     data-list-url="{% url 'notifications:notification_list' %}"
-     data-count-url="{% url 'notifications:unread_count' %}"
-     data-read-all-url="{% url 'notifications:mark_all_as_read' %}"
-     data-read-url-template="{% url 'notifications:mark_as_read' 0 %}">
+     data-list-url="{% url 'notifications:my_notification_list' %}"
+     data-count-url="{% url 'notifications:my_unread_count' %}"
+     data-read-all-url="{% url 'notifications:mark_my_notifications_read' %}"
+     data-read-url-template="{% url 'notifications:mark_my_notification_read' 0 %}">
 
     <button class="{{ bell_class }}" type="button"
             data-notification-toggle
