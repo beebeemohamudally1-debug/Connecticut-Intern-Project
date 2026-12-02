@@ -1,4 +1,6 @@
-{# Public top navigation, same markup as the landing page. #}
+{% comment %} Public top navigation, shared by the landing page and every public page.
+   Param: on_home (any value) = used on the landing page itself, so "Find a service" scrolls to and focuses the search box.
+   Context: nav_dashboard_url (accounts.context.public_nav): the signed-in user's own area, empty for visitors. {% endcomment %}
   <header class="hm-nav" id="top"><div class="hm-wrap hm-nav-in">
     <a class="hm-logo" href="{% url 'accounts:home' %}" aria-label="HandyConnect home"><span class="hm-logo-mark"><svg class="hm-ic" aria-hidden="true"><use href="#hm-i-house"/></svg></span><span class="hm-logo-name">HandyConnect</span></a>
 
@@ -9,13 +11,16 @@
     </button>
 
     <div class="hm-menu" id="hm-menu" data-menu>
-      <nav class="hm-links" aria-label="Page sections">
-        <a href="{% url 'accounts:home' %}#find">Find a service</a>
-        <a href="{% url 'accounts:home' %}#how-it-works">How it works</a>
+      <nav class="hm-links" aria-label="Main">
+        {% if on_home %}<a href="#find" data-focus-search>Find a service</a>
+        <a href="#how-it-works">How it works</a>{% else %}<a href="{% url 'accounts:home' %}#find">Find a service</a>
+        <a href="{% url 'accounts:home' %}#how-it-works">How it works</a>{% endif %}
+        <a href="{% url 'accounts:help_center' %}"{% if request.resolver_match.url_name == 'help_center' %} aria-current="page"{% endif %}>Help</a>
         {% if not request.user.is_authenticated %}{% include "accounts/_home_join_pro.html" with cls="hm-linklike" label="Become a pro" %}{% endif %}
       </nav>
       <div class="hm-actions">
         {% if request.user.is_authenticated %}
+        {% if nav_dashboard_url %}<a class="hm-btn is-primary is-compact" href="{{ nav_dashboard_url }}">My account<svg class="hm-ic" aria-hidden="true"><use href="#hm-i-arrow-up-right"/></svg></a>{% endif %}
         <form class="hm-inline-form" method="post" action="{% url 'accounts:logout' %}">{% csrf_token %}<button class="hm-btn is-outline is-compact" type="submit">Log out</button></form>
         {% else %}
         <a class="hm-login" href="{% url 'accounts:login' %}">Log in</a>
