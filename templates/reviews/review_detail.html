@@ -82,27 +82,87 @@
           <strong>{{ r.get_status_display }}</strong>
           <p>by {% if r.assessed_by %}{% firstof r.assessed_by.get_full_name r.assessed_by.username %}{% else %}an administrator{% endif %}{% if r.assessed_at %} on {{ r.assessed_at|date:"d M Y, H:i" }}{% endif %}</p>
         </div>
-      </div>
-      {% endif %}
-      <p class="mut rv-foot">This is an internal record and is never shown to the handyman.</p>
+            </div>
+
+            <div class="rv-assessment-note">
+              <h3>
+                {% if r.status == 'rejected' %}
+                  Rejection reason
+                {% else %}
+                  Assessment note
+                {% endif %}
+              </h3>
+
+              {% if r.assessment_note %}
+                <p>{{ r.assessment_note|linebreaksbr }}</p>
+              {% else %}
+                <p class="mut">No assessment note recorded.</p>
+              {% endif %}
+            </div>
+
+            {% endif %}
+            <p class="mut rv-foot">This is an internal record and is never shown to the handyman.</p>
     </section>
   </div>
 </div>
 
 {% if r.status == 'pending' %}
-<dialog class="rv-modal" id="modal-approve" aria-labelledby="ap-title">
+<dialog class="rv-modal" id="modal-approve"
+        aria-labelledby="ap-title"
+        {% if assessment_decision == 'approved' %}data-reopen{% endif %}>
   <form method="post" action="{% url 'reviews:approve_review' r.pk %}">
     {% csrf_token %}
     <h2 id="ap-title">Approve this feedback?</h2>
     <p class="mut">FB-{{ r.pk|stringformat:"04d" }} from {% firstof customer.get_full_name customer.username %} ({{ r.rating }} out of 5) will be marked as approved.</p>
+    <div class="rv-note-field">
+      <label for="approve-note">
+        Assessment note (optional)
+      </label>
+
+      <textarea
+        id="approve-note"
+        name="assessment_note"
+        rows="4"
+        maxlength="1000"
+        placeholder="Enter your assessment note..."
+      >{% if assessment_decision == 'approved' %}{{ assessment_form.assessment_note.value|default_if_none:"" }}{% endif %}</textarea>
+
+      {% if assessment_decision == 'approved' %}
+        {{ assessment_form.assessment_note.errors }}
+      {% endif %}
+    </div>
     <div class="rv-btns"><button class="btn o" type="button" data-close>Cancel</button><button class="btn soft-green" type="submit">Approve</button></div>
   </form>
 </dialog>
-<dialog class="rv-modal" id="modal-reject" aria-labelledby="rj-title">
+<dialog class="rv-modal" id="modal-reject"
+        aria-labelledby="rj-title"
+        {% if assessment_decision == 'rejected' %}data-reopen{% endif %}>
   <form method="post" action="{% url 'reviews:reject_review' r.pk %}">
     {% csrf_token %}
     <h2 id="rj-title">Reject this feedback?</h2>
     <p class="mut">FB-{{ r.pk|stringformat:"04d" }} from {% firstof customer.get_full_name customer.username %} will be marked as rejected.</p>
+    <div class="rv-note-field">
+      <label for="reject-note">
+        Rejection reason *
+      </label>
+
+      <textarea
+        id="reject-note"
+        name="assessment_note"
+        rows="4"
+        maxlength="1000"
+        placeholder="Explain why this feedback is being rejected..."
+        required
+      >{% if assessment_decision == 'rejected' %}{{ assessment_form.assessment_note.value|default_if_none:"" }}{% endif %}</textarea>
+
+      {% if assessment_decision == 'rejected' %}
+        {{ assessment_form.assessment_note.errors }}
+      {% endif %}
+
+      <small class="mut">
+        A rejection reason is required.
+      </small>
+    </div>
     <div class="rv-btns"><button class="btn o" type="button" data-close>Cancel</button><button class="btn soft-red" type="submit">Reject</button></div>
   </form>
 </dialog>
