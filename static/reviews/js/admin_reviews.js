@@ -76,4 +76,10 @@
     d.querySelectorAll('[data-close]').forEach(function (b) { b.addEventListener('click', function () { d.close(); }); });
     d.addEventListener('click', function (e) { if (e.target === d) d.close(); });
   });
+  // Reopen the assessment dialog after server-side validation fails.
+  var invalidDialog = document.querySelector('.rv-modal[data-reopen]');
+
+  if (invalidDialog && !invalidDialog.open) {
+    invalidDialog.showModal();
+  }
 })();
