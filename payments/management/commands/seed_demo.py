@@ -523,8 +523,15 @@ class Command(BaseCommand):
                                               details=details, percent_complete=percent)
             ProgressReport.objects.filter(pk=r.pk).update(updated_at=at(days_ago, 16, 30))
             for i, caption in enumerate(photos, 1):
-                ev = WorkEvidence.objects.create(job=job, uploaded_by=job.handyman, caption=caption,
-                                                 image=self.photo(f'{job.reference.lower()}_{days_ago}_{i}.png', i))
+                ev = WorkEvidence.objects.create(
+                    job=job,
+                    report=r,
+                    uploaded_by=job.handyman,
+                    caption=caption,
+                    image=self.photo(
+                        f'{job.reference.lower()}_{days_ago}_{i}.png', i
+                    ),
+                )
                 WorkEvidence.objects.filter(pk=ev.pk).update(uploaded_at=at(days_ago, 16, 10 + i))
 
         # Delayed: due 2 days ago and still in progress (waiting for a part)

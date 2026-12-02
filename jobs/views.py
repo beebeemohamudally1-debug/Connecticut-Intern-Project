@@ -71,7 +71,7 @@ def job_detail(request, pk):
     if role == 'handyman' and job.is_open:
         today = job.reports.filter(report_date=timezone.localdate()).first()
         context['report_form'] = ProgressReportForm(instance=today)
-        context['evidence_form'] = EvidenceForm()
+        context['evidence_form'] = EvidenceForm(job=job)
         context['complete_form'] = CompletionForm()
     if role == 'admin':
         context['flag_form'] = FlagForm()
@@ -135,21 +135,46 @@ def submit_report(request, pk):
             e for errs in form.errors.values() for e in errs))
     return redirect('jobs:detail', pk=pk)
 
-
 @require_POST
 @role_required('handyman')
 def upload_evidence(request, pk):
     job = _own_job(request, pk)
-    form = EvidenceForm(request.POST, request.FILES)
-    if form.is_valid() and job.is_open:
+
+    if not job.is_open:
+        messages.error(request, 'This job is no longer open.')
+        return redirect('jobs:detail', pk=pk)
+
+    form = EvidenceForm(
+        request.POST,
+        request.FILES,
+        job=job,
+    )
+
+    if form.is_valid():
         ev = form.save(commit=False)
-        ev.job, ev.uploaded_by = job, request.user
+        ev.job = job
+        ev.uploaded_by = request.user
         ev.save()
-        messages.success(request, 'Photo uploaded.')
+
+        if ev.report_id:
+            messages.success(
+                request,
+                f'Photo uploaded and linked to the work report '
+                f'for {ev.report.report_date:%d/%m/%Y}.'
+            )
+        else:
+            messages.success(
+                request,
+                'Photo uploaded as general job evidence.'
+            )
     else:
-        messages.error(request, 'Photo not saved: ' + '; '.join(
-            e for errs in form.errors.values() for e in errs) if form.errors
-            else 'This job is no longer open.')
+        messages.error(
+            request,
+            'Photo not saved: ' + '; '.join(
+                e for errs in form.errors.values() for e in errs
+            )
+        )
+
     return redirect('jobs:detail', pk=pk)
 
 
