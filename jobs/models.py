@@ -142,13 +142,40 @@ class ProgressReport(models.Model):
 
 class WorkEvidence(models.Model):
     """Photo of the work (FR-A-6.4)."""
-    job = models.ForeignKey(Job, on_delete=models.CASCADE, related_name='evidence')
-    uploaded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+')
+    job = models.ForeignKey(
+        Job,
+        on_delete=models.CASCADE,
+        related_name='evidence',
+    )
+    report = models.ForeignKey(
+        ProgressReport,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='photos',
+    )
+    uploaded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name='+',
+    )
     image = models.ImageField(
         upload_to='job_evidence/%Y/%m/',
-        validators=[FileExtensionValidator(['jpg', 'jpeg', 'png']), validate_file_size])
+        validators=[
+            FileExtensionValidator(['jpg', 'jpeg', 'png']),
+            validate_file_size,
+        ],
+    )
     caption = models.CharField(max_length=200, blank=True)
     uploaded_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         ordering = ['-uploaded_at']
+
+    def clean(self):
+        super().clean()
+        if self.report_id and self.job_id:
+            if self.report.job_id != self.job_id:
+                raise ValidationError({
+                    'report': 'The report must belong to the same job.'
+                })

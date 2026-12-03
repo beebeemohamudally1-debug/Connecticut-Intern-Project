@@ -317,18 +317,24 @@ def _job_percent(job, latest):
     return latest.percent_complete if latest else 0
 
 
-def _photos_by_day(job):
-    """WorkEvidence belongs to the job, so photos are matched to a report by upload day."""
-    days = {}
-    for e in job.evidence.all():
-        days.setdefault(timezone.localtime(e.uploaded_at).date(), []).append(e)
-    return days
+def _photos_by_report(job):
+    """Group work evidence by its explicitly linked progress report."""
+    photos = {}
+
+    for evidence in job.evidence.all():
+        photos.setdefault(evidence.report_id, []).append(evidence)
+
+    return photos
 
 
 def _get_job(pk):
     return get_object_or_404(
         Job.objects.select_related('customer', 'handyman', 'service_request', 'flagged_by')
-        .prefetch_related('reports__author', 'time_logs', 'evidence'), pk=pk)
+        .prefetch_related(
+            'reports__author',
+            'time_logs',
+            'evidence__report',
+        ), pk=pk)
 
 
 @role_required('admin')
@@ -424,38 +430,63 @@ def _payout_step(j):
 
 @role_required('admin')
 def daily_reports(request, pk):
-    """Monitor Work Progress - Daily Work Reports for one job (newest first)."""
+    """Monitor Work Progress - Daily Work Reports for one job."""
     j = _get_job(pk)
-    photos = _photos_by_day(j)
+    photos = _photos_by_report(j)
+
     reports = [{
-        'report_date': r.report_date, 'updated_at': r.updated_at, 'handyman': _person_name(r.author),
-        'details': r.details, 'percent': r.percent_complete, 'photos': len(photos.get(r.report_date, [])),
-        'url': reverse('accounts_admin:work_progress_report_evidence', args=[j.pk, r.pk]),
+        'report_date': r.report_date,
+        'updated_at': r.updated_at,
+        'handyman': _person_name(r.author),
+        'details': r.details,
+        'percent': r.percent_complete,
+        'photos': len(photos.get(r.pk, [])),
+        'url': reverse(
+            'accounts_admin:work_progress_report_evidence',
+            args=[j.pk, r.pk]
+        ),
     } for r in j.reports.all()]
+
     page = {
-        'reference': j.reference, 'service': j.service_name, 'customer': _person_name(j.customer),
-        'job_url': reverse('accounts_admin:work_progress_job', args=[j.pk]),
-        'handymen': sorted({r['handyman'] for r in reports}), 'reports': reports,
+        'reference': j.reference,
+        'service': j.service_name,
+        'customer': _person_name(j.customer),
+        'job_url': reverse(
+            'accounts_admin:work_progress_job',
+            args=[j.pk]
+        ),
+        'handymen': sorted({r['handyman'] for r in reports}),
+        'reports': reports,
     }
-    return render(request, 'jobs/admin_daily_reports.html', {'page': page})
+
+    return render(
+        request,
+        'jobs/admin_daily_reports.html',
+        {'page': page}
+    )
 
 
 @role_required('admin')
 def work_evidence(request, pk, report_pk=None):
-    """Monitor Work Progress - Work Evidence & Completion Notes.
+    """Monitor Work Progress - Work Evidence & Completion Notes."""
 
-    With a report: the photos uploaded on that report's day. Without one (the
-    View Evidence button): the latest report, or every photo if there is no report yet.
-    """
+    """Display report-specific evidence or all evidence for a job."""
     j = _get_job(pk)
     reports = list(j.reports.all())
+
     if report_pk is not None:
-        report = next((r for r in reports if r.pk == report_pk), None)
+        report = next(
+            (r for r in reports if r.pk == report_pk),
+            None
+        )
+
         if report is None:
             raise Http404('No such report for this job.')
+
+        photos = _photos_by_report(j).get(report.pk, [])
     else:
-        report = reports[0] if reports else None
-    photos = _photos_by_day(j).get(report.report_date, []) if report else list(j.evidence.all())
+        report = None
+        photos = list(j.evidence.all())
     status, label = _job_state(j)
     here = request.get_full_path()
     from_job = request.GET.get('from') == 'job'
@@ -470,8 +501,13 @@ def work_evidence(request, pk, report_pk=None):
         'updated_at': report.updated_at if report else None,
         'handyman': _person_name(report.author if report else j.handyman),
         'status': status, 'status_label': label,
-        'photos': [{'caption': e.caption, 'filename': os.path.basename(e.image.name),
-                    'url': reverse('jobs:evidence_file', args=[e.pk])} for e in photos],
+        'photos': [{
+            'caption': e.caption,
+            'filename': os.path.basename(e.image.name),
+            'url': reverse('jobs:evidence_file', args=[e.pk]),
+            'report_date': e.report.report_date if e.report_id else None,
+            'uploaded_at': e.uploaded_at,
+        } for e in photos],
         'notes': j.completion_notes or (report.details if report else ''),
         'notes_title': 'Completion notes' if j.completion_notes or not report else 'Report notes',
         'is_flagged': j.is_flagged, 'flag_reason': j.flag_reason,

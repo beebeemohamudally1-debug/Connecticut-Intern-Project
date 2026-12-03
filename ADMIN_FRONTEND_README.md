@@ -223,21 +223,20 @@ The admin pages stay in the admin portal (the jobs app's own `job_list.html` and
 | Work Progress Overview | `/admin-portal/work-progress/` | `jobs/admin_work_progress.html` |
 | Job Progress Details | `/admin-portal/work-progress/<id>/` | `jobs/admin_job_progress.html` |
 | Daily Work Reports | `/admin-portal/work-progress/<id>/reports/` | `jobs/admin_daily_reports.html` |
-| Work Evidence (latest report) | `/admin-portal/work-progress/<id>/evidence/` | `jobs/admin_work_evidence.html` |
+| Work Evidence (all job photographs) | `/admin-portal/work-progress/<id>/evidence/` | `jobs/admin_work_evidence.html` |
 | Work Evidence (one report) | `/admin-portal/work-progress/<id>/evidence/<report id>/` | `jobs/admin_work_evidence.html` |
 
 - The overview lists every job except cancelled ones. `status` is `assigned`, `in_progress`, `completed` or `delayed` (`delayed` comes from `job.is_delayed`, not a stored status).
 - Progress is the latest report's `percent_complete` (0 with no report, 100 once the job is completed).
 - The timeline is built from `created_at`, the first `TimeLog`, each `ProgressReport`, a missed due date, `completed_at` and the flag. Only the assignment and the latest 3 events are shown, so it fits one screen; every report is on Daily Work Reports.
-- `WorkEvidence` belongs to the job, not to a report, so a report's photos are the ones uploaded on the report's day. Photos open through `jobs:evidence_file`.
+- `WorkEvidence` belongs to a job and can be explicitly linked to a `ProgressReport` through the optional `report` foreign key. Report-specific photo counts and galleries use this direct relationship rather than the upload date. General job evidence displays all photographs, including those without a linked report. Photos open through `jobs:evidence_file`.
 - The notes card shows `completion_notes` once the job is completed, and the report's details before that.
 - **Flag Submission** / **Remove Flag** posts `reason` to `jobs:flag`.
 
 **Change in `jobs/views.py`:** `flag_job` goes back to the page in the form's `next` field (only addresses on this site). Without `next` it goes to `jobs:detail` as before, so the shared pages and the tests are unchanged.
 
 **Still needed from the backend**
-1. `WorkEvidence` has no link to a `ProgressReport`, so photos are matched to a report by upload day. A `report` field on `WorkEvidence` would make this exact.
-
+1. Historical work evidence created before the report relationship was introduced remains unassigned. These photographs are accessible through the general job evidence page but are not included in report-specific photo counts.
 ## Admin Profile (connected to the backend)
 | Page | URL | Template |
 |---|---|---|
