@@ -57,6 +57,11 @@ class Review(models.Model):
         blank=True
     )
 
+    assessment_note = models.TextField(
+    blank=True,
+    default='',
+    max_length=1000
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

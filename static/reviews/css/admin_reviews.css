@@ -105,3 +105,58 @@
   .rv-table td:nth-child(5) { max-width: none; }
   .rv-btns { flex-direction: column-reverse; }
 }
+
+/* Assessment notes and rejection reasons */
+.rv-note-field {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 18px 0;
+}
+
+.rv-note-field label {
+    font-size: 14px;
+    font-weight: 600;
+}
+
+.rv-note-field textarea {
+    width: 100%;
+    box-sizing: border-box;
+    min-height: 100px;
+    padding: 12px;
+    border: 1px solid #d1d5db;
+    border-radius: 8px;
+    font: inherit;
+    resize: vertical;
+}
+
+.rv-note-field textarea:focus {
+    outline: 2px solid #64748b;
+    outline-offset: 2px;
+}
+
+.rv-note-field .errorlist {
+    color: #b91c1c;
+    font-size: 13px;
+    margin: 0;
+    padding-left: 18px;
+}
+
+.rv-assessment-note {
+    margin-top: 18px;
+    padding-top: 16px;
+    border-top: 1px solid #e5e7eb;
+}
+
+.rv-assessment-note h3 {
+    font-size: 14px;
+    font-weight: 600;
+    margin: 0 0 8px;
+}
+
+.rv-assessment-note p {
+    font-size: 14px;
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+    margin: 0;
+}

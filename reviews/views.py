@@ -7,7 +7,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_http_methods, require_POST
 
 from jobs.models import Job
-from .forms import ReviewForm
+from .forms import ReviewForm, ReviewAssessmentForm
 from .models import Review
 
 
@@ -166,12 +166,10 @@ def review_detail(request, review_id):
 
 
 # ==========================================
-# ADMIN - APPROVE REVIEW
+# ADMIN - ASSESS REVIEW
 # ==========================================
 
-@login_required
-@require_POST
-def approve_review(request, review_id):
+def _assess_review(request, review_id, decision):
     if not is_admin(request.user):
         raise PermissionDenied
 
@@ -186,14 +184,33 @@ def approve_review(request, review_id):
                 'Only pending reviews can be assessed.'
             )
 
-        review.status = Review.APPROVED
+        form = ReviewAssessmentForm(
+            request.POST,
+            decision=decision
+        )
+
+        if not form.is_valid():
+            return render(
+                request,
+                'reviews/review_detail.html',
+                {
+                    'review': review,
+                    'assessment_form': form,
+                    'assessment_decision': decision,
+                },
+                status=400
+            )
+
+        review.status = decision
         review.assessed_by = request.user
         review.assessed_at = timezone.now()
+        review.assessment_note = form.cleaned_data['assessment_note']
 
         review.save(update_fields=[
             'status',
             'assessed_by',
             'assessed_at',
+            'assessment_note',
             'updated_at'
         ])
 
@@ -203,39 +220,17 @@ def approve_review(request, review_id):
     )
 
 
-# ==========================================
-# ADMIN - REJECT REVIEW
-# ==========================================
+@login_required
+@require_POST
+def approve_review(request, review_id):
+    return _assess_review(
+        request, review_id, Review.APPROVED
+    )
+
 
 @login_required
 @require_POST
 def reject_review(request, review_id):
-    if not is_admin(request.user):
-        raise PermissionDenied
-
-    with transaction.atomic():
-        review = get_object_or_404(
-            Review.objects.select_for_update(),
-            pk=review_id
-        )
-
-        if review.status != Review.PENDING:
-            raise PermissionDenied(
-                'Only pending reviews can be assessed.'
-            )
-
-        review.status = Review.REJECTED
-        review.assessed_by = request.user
-        review.assessed_at = timezone.now()
-
-        review.save(update_fields=[
-            'status',
-            'assessed_by',
-            'assessed_at',
-            'updated_at'
-        ])
-
-    return redirect(
-        'reviews:review_detail',
-        review_id=review.pk
+    return _assess_review(
+        request, review_id, Review.REJECTED
     )
