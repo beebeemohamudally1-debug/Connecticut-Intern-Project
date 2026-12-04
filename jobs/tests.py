@@ -204,3 +204,212 @@ class JobTests(TestCase):
         self.login(su)
         self.assertEqual(
             self.client.post(self.url('flag', self.job.pk), {'reason': 'x'}).status_code, 403)
+
+    def create_evidence_report(self, job=None, days_ago=0):
+        job = job or self.job
+        return ProgressReport.objects.create(
+            job=job,
+            author=job.handyman,
+            report_date=timezone.localdate() - timedelta(days=days_ago),
+            details='Work progress recorded',
+            percent_complete=50,
+        )
+
+    def upload_test_photo(self, report=None, caption='Test photo'):
+        data = {
+            'image': SimpleUploadedFile(
+                'evidence.png',
+                png_bytes(),
+                content_type='image/png',
+            ),
+            'caption': caption,
+        }
+
+        if report is not None:
+            data['report'] = report.pk
+
+        return self.client.post(
+            self.url('evidence', self.job.pk),
+            data,
+        )
+
+    def test_evidence_links_to_selected_report(self):
+        report = self.create_evidence_report()
+        self.login(self.handyman)
+
+        self.upload_test_photo(report)
+
+        evidence = self.job.evidence.get()
+        self.assertEqual(evidence.report_id, report.pk)
+        self.assertEqual(evidence.job_id, self.job.pk)
+        self.assertEqual(evidence.uploaded_by, self.handyman)
+        self.assertEqual(report.photos.count(), 1)
+
+    def test_evidence_can_link_to_older_report(self):
+        older = self.create_evidence_report(days_ago=3)
+        today = self.create_evidence_report()
+
+        self.login(self.handyman)
+        self.upload_test_photo(older)
+
+        evidence = self.job.evidence.get()
+
+        self.assertEqual(evidence.report_id, older.pk)
+        self.assertNotEqual(
+            timezone.localtime(evidence.uploaded_at).date(),
+            older.report_date,
+        )
+        self.assertEqual(today.photos.count(), 0)
+
+    def test_evidence_rejects_report_from_another_job(self):
+        other_job = Job.objects.create(
+            customer=self.other_customer,
+            handyman=self.handyman,
+            service_name='Painting',
+            description='Paint walls',
+            address='Other address',
+        )
+
+        report = self.create_evidence_report(job=other_job)
+
+        self.login(self.handyman)
+        self.upload_test_photo(report)
+
+        self.assertEqual(self.job.evidence.count(), 0)
+        self.assertEqual(report.photos.count(), 0)
+
+    def test_general_evidence_without_report(self):
+        report = self.create_evidence_report()
+
+        self.login(self.handyman)
+        self.upload_test_photo()
+
+        evidence = self.job.evidence.get()
+
+        self.assertIsNone(evidence.report_id)
+        self.assertEqual(report.photos.count(), 0)
+
+    def test_admin_daily_report_photo_counts(self):
+        older = self.create_evidence_report(days_ago=3)
+        today = self.create_evidence_report()
+
+        self.login(self.handyman)
+        self.upload_test_photo(older, 'Older report photo 1')
+        self.upload_test_photo(older, 'Older report photo 2')
+        self.upload_test_photo(today, 'Today report photo')
+        self.upload_test_photo(caption='General photo')
+
+        self.login(self.admin)
+
+        response = self.client.get(reverse(
+            'accounts_admin:work_progress_reports',
+            args=[self.job.pk],
+        ))
+
+        self.assertEqual(response.status_code, 200)
+
+        counts = {
+            report['report_date']: report['photos']
+            for report in response.context['page']['reports']
+        }
+
+        self.assertEqual(counts[older.report_date], 2)
+        self.assertEqual(counts[today.report_date], 1)
+
+    def test_admin_report_evidence_shows_only_linked_photos(self):
+        older = self.create_evidence_report(days_ago=3)
+        today = self.create_evidence_report()
+
+        self.login(self.handyman)
+        self.upload_test_photo(older, 'Older report photo')
+        self.upload_test_photo(today, 'Today report photo')
+        self.upload_test_photo(caption='General photo')
+
+        self.login(self.admin)
+
+        response = self.client.get(reverse(
+            'accounts_admin:work_progress_report_evidence',
+            args=[self.job.pk, older.pk],
+        ))
+
+        self.assertEqual(response.status_code, 200)
+
+        photos = response.context['page']['photos']
+
+        self.assertEqual(len(photos), 1)
+        self.assertEqual(photos[0]['caption'], 'Older report photo')
+        self.assertEqual(
+            photos[0]['report_date'],
+            older.report_date,
+        )
+
+    def test_admin_general_evidence_shows_all_photos(self):
+        report = self.create_evidence_report()
+
+        self.login(self.handyman)
+        self.upload_test_photo(report, 'Linked photo')
+        self.upload_test_photo(caption='General photo')
+
+        self.login(self.admin)
+
+        response = self.client.get(reverse(
+            'accounts_admin:work_progress_evidence',
+            args=[self.job.pk],
+        ))
+
+        self.assertEqual(response.status_code, 200)
+
+        photos = response.context['page']['photos']
+
+        self.assertEqual(len(photos), 2)
+
+        associations = {
+            photo['caption']: photo['report_date']
+            for photo in photos
+        }
+
+        self.assertEqual(
+            associations['Linked photo'],
+            report.report_date,
+        )
+        self.assertIsNone(associations['General photo'])
+
+    def test_admin_evidence_rejects_unrelated_report(self):
+        other_job = Job.objects.create(
+            customer=self.other_customer,
+            handyman=self.other_handyman,
+            service_name='Painting',
+            description='Paint walls',
+            address='Other address',
+        )
+
+        report = self.create_evidence_report(job=other_job)
+
+        self.login(self.admin)
+
+        response = self.client.get(reverse(
+            'accounts_admin:work_progress_report_evidence',
+            args=[self.job.pk, report.pk],
+        ))
+
+        self.assertEqual(response.status_code, 404)
+
+    def test_customer_cannot_access_admin_evidence(self):
+        report = self.create_evidence_report()
+        self.login(self.customer)
+
+        response = self.client.get(reverse(
+            'accounts_admin:work_progress_report_evidence',
+            args=[self.job.pk, report.pk],
+        ))
+
+        self.assertEqual(response.status_code, 403)
+
+    def test_other_handyman_cannot_upload_evidence(self):
+        report = self.create_evidence_report()
+        self.login(self.other_handyman)
+
+        response = self.upload_test_photo(report)
+
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(self.job.evidence.count(), 0)

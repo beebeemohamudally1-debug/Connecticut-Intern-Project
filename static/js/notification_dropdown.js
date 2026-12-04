@@ -14,6 +14,18 @@ document.addEventListener('DOMContentLoaded', function () {
     const readAllUrl = dropdown.dataset.readAllUrl;
     const readUrlTemplate = dropdown.dataset.readUrlTemplate;
 
+    function notifyUpdated(notificationId = null, all = false) {
+        document.dispatchEvent(
+            new CustomEvent('notifications:updated', {
+                detail: {
+                    notificationId: notificationId,
+                    all: all,
+                    source: 'dropdown'
+                }
+            })
+        );
+    }
+
     function getCSRFToken() {
         const cookie = document.cookie
             .split('; ')
@@ -48,6 +60,49 @@ document.addEventListener('DOMContentLoaded', function () {
             'aria-label',
             `Notifications, ${count} unread`
         );
+
+        // Synchronise the Customer sidebar counter.
+        document.querySelectorAll(
+            '[data-customer-unread-count]'
+        ).forEach(function (counter) {
+            counter.textContent = count;
+            counter.hidden = count === 0;
+        });
+
+        // Synchronise the Customer notification page.
+        const title = document.querySelector(
+            '[data-customer-notification-title]'
+        );
+
+        const summary = document.querySelector(
+            '[data-customer-notification-summary]'
+        );
+
+        const form = document.querySelector(
+            '[data-customer-notification-form]'
+        );
+
+        if (title) {
+            title.textContent = count
+                ? 'You’re up to date. Almost.'
+                : 'You’re all caught up.';
+        }
+
+        if (summary) {
+            summary.textContent =
+                `${count} unread notification${count === 1 ? '' : 's'} · Important updates, all in one place.`;
+        }
+
+        if (form) {
+            const button = form.querySelector(
+                'button[type="submit"]'
+            );
+
+            if (button) {
+                button.disabled =
+                    count === 0 || form.dataset.saving === '1';
+            }
+        }
     }
 
     function createNotificationItem(notification) {
@@ -77,7 +132,7 @@ document.addEventListener('DOMContentLoaded', function () {
 
         button.append(title, message, date);
 
-        
+
 button.addEventListener('click', async function () {
     button.disabled = true;
 
@@ -97,7 +152,7 @@ button.addEventListener('click', async function () {
 
             notification.is_read = true;
             button.classList.remove('unread');
-
+            notifyUpdated(notification.id);
             await updateCount();
         }
 
@@ -121,11 +176,11 @@ button.addEventListener('click', async function () {
     }
 });
 
-           
 
-           
+
+
 return button;
-    
+
 }
     async function loadNotifications() {
         list.replaceChildren();
@@ -194,6 +249,7 @@ return button;
                 }
             });
 
+            notifyUpdated(null, true);
             await Promise.all([
                 loadNotifications(),
                 updateCount()
@@ -214,6 +270,56 @@ return button;
         }
     });
 
+    // Update the Customer notification page after a successful read.
+    function updateCustomerReadState(notificationId = null, all = false) {
+        const scope = document.getElementById('cp-notif-list');
+
+        if (!scope) return;
+
+        scope.querySelectorAll('[data-notification-id]').forEach(function (row) {
+            if (all || row.dataset.notificationId === String(notificationId)) {
+                row.classList.remove('is-unread');
+
+                const state = row.querySelector('[data-notification-state]');
+
+                if (state) {
+                    state.textContent = 'Read';
+                }
+
+                const dot = row.querySelector('.cp-dot');
+
+                if (dot) {
+                    dot.remove();
+                }
+
+                const filters = (row.dataset.cpTab || '')
+                    .split(/\s+/)
+                    .filter(value => value && value !== 'unread');
+
+                row.dataset.cpTab = filters.join(' ');
+            }
+        });
+
+        // Reapply the currently selected Customer filter.
+        const activeTab = document.querySelector(
+            '[data-cp-tabs="cp-notif-list"] [aria-selected="true"]'
+        );
+
+        if (activeTab) {
+            activeTab.click();
+        }
+    }
+
+    // Receive successful updates from the notification dropdown.
+    document.addEventListener('notifications:updated', function (event) {
+        if (!event.detail || event.detail.source !== 'dropdown') return;
+
+        updateCustomerReadState(
+            event.detail.notificationId,
+            event.detail.all
+        );
+    });
+
     document.addEventListener('keydown', function (event) {
         if (event.key === 'Escape' && !popup.hidden) {
             popup.hidden = true;
@@ -221,6 +327,140 @@ return button;
             toggle.focus();
         }
     });
+
+    document.addEventListener('notifications:updated', function (event) {
+        if (!event.detail || event.detail.source === 'dropdown') {
+            return;
+        }
+
+        updateCount().catch(console.error);
+
+        if (!popup.hidden) {
+            loadNotifications().catch(console.error);
+        }
+    });
+
+    // Handle Mark all as read from the Customer notification page.
+    const customerForm = document.querySelector(
+        '[data-customer-notification-form]'
+    );
+
+    if (customerForm) {
+        customerForm.addEventListener('submit', async function (event) {
+            event.preventDefault();
+
+            const button = customerForm.querySelector(
+                'button[type="submit"]'
+            );
+
+            if (customerForm.dataset.saving === '1') return;
+
+            customerForm.dataset.saving = '1';
+            button.disabled = true;
+
+            try {
+                const data = await getJSON(
+                    customerForm.dataset.readAllUrl,
+                    {
+                        method: 'POST',
+                        headers: {
+                            'X-CSRFToken': getCSRFToken()
+                        }
+                    }
+                );
+
+                if (data.success !== true) {
+                    throw new Error('Notification update failed');
+                }
+
+                updateCustomerReadState(null, true);
+
+                delete customerForm.dataset.saving;
+
+                document.dispatchEvent(
+                    new CustomEvent('notifications:updated', {
+                        detail: {
+                            notificationId: null,
+                            all: true,
+                            source: 'customer-page'
+                        }
+                    })
+                );
+
+            } catch (error) {
+                console.error(error);
+                alert('Could not mark all notifications as read. Please try again.');
+
+                delete customerForm.dataset.saving;
+                button.disabled = false;
+            }
+        });
+    }
+    // Handle individual Customer notification clicks.
+    const customerList = document.getElementById('cp-notif-list');
+
+    if (customerList) {
+        customerList.querySelectorAll('[data-notification-id]')
+            .forEach(function (row) {
+                row.addEventListener('click', async function (event) {
+                    event.preventDefault();
+
+                    if (row.dataset.saving === '1') return;
+
+                    row.dataset.saving = '1';
+
+                    try {
+                        if (row.classList.contains('is-unread')) {
+                            const data = await getJSON(
+                                row.dataset.readUrl,
+                                {
+                                    method: 'POST',
+                                    headers: {
+                                        'X-CSRFToken': getCSRFToken()
+                                    }
+                                }
+                            );
+
+                            if (data.success !== true) {
+                                throw new Error('Notification update failed');
+                            }
+
+                            updateCustomerReadState(
+                                row.dataset.notificationId
+                            );
+
+                            document.dispatchEvent(
+                                new CustomEvent('notifications:updated', {
+                                    detail: {
+                                        notificationId: row.dataset.notificationId,
+                                        all: false,
+                                        source: 'customer-page'
+                                    }
+                                })
+                            );
+                        }
+
+                        // Navigate only to a valid same-origin destination.
+                        if (row.dataset.destinationUrl) {
+                            const destination = new URL(
+                                row.dataset.destinationUrl,
+                                window.location.origin
+                            );
+
+                            if (destination.origin === window.location.origin) {
+                                window.location.assign(destination.href);
+                            }
+                        }
+
+                    } catch (error) {
+                        console.error(error);
+                        alert('Could not open this notification. Please try again.');
+                    } finally {
+                        delete row.dataset.saving;
+                    }
+                });
+            });
+    }
 
     updateCount().catch(console.error);
 });

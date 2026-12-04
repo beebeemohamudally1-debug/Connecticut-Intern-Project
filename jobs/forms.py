@@ -1,7 +1,7 @@
 from django import forms
 
 from .models import Job, ProgressReport, WorkEvidence
-
+from django.utils import timezone
 
 class InMixin:
     """Give inputs the `in` CSS class used by the project stylesheet."""
@@ -23,8 +23,34 @@ class ProgressReportForm(InMixin, forms.ModelForm):
 class EvidenceForm(InMixin, forms.ModelForm):
     class Meta:
         model = WorkEvidence
-        fields = ['image', 'caption']
-        labels = {'image': 'Photo (JPG or PNG, max 5 MB)'}
+        fields = ['report', 'image', 'caption']
+        labels = {
+            'report': 'Related work report',
+            'image': 'Photo (JPG or PNG, max 5 MB)',
+        }
+
+    def __init__(self, *args, job=None, **kwargs):
+        super().__init__(*args, **kwargs)
+
+        self.fields['report'].queryset = ProgressReport.objects.none()
+        self.fields['report'].required = False
+        self.fields['report'].empty_label = 'General job photo (no report)'
+        self.fields['report'].label_from_instance = (
+            lambda report: report.report_date.strftime('%d/%m/%Y')
+        )
+
+        if job is not None:
+            self.fields['report'].queryset = job.reports.order_by(
+                '-report_date'
+            )
+
+            if not self.is_bound:
+                today = job.reports.filter(
+                    report_date=timezone.localdate()
+                ).first()
+
+                if today:
+                    self.initial.setdefault('report', today.pk)
 
 
 class CompletionForm(InMixin, forms.ModelForm):

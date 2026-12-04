@@ -139,8 +139,8 @@ There are only two quotations per request: the service (labour) quotation and th
 | Revise Material Quotation | `/payments/quotations/<id>/edit/` | `payments/quotation_edit.html` (shared) |
 
 - What the overview uses: `purchase_requests` (each with `request`, `handyman`, `quotation`, and from the view `receipt_list`, `receipts_waiting`, `approved_total`, `difference`).
-- Stages: **Admin review** (submitted), **With customer** or **Changes requested** (quotation sent), **Receipts uploaded** (approved, receipts waiting), **Approved** or **Paid**, **Declined**, **Rejected**.
-- **Review** pop-up: the materials and the estimated cost. **Approve and send to customer** posts `forward` with the total (it can be changed) to `payments:material_request_action`; **Reject** needs a reason.
+- Stages: **Admin review** (submitted), **Sent back to handyman** (revision requested), **With customer** or **Changes requested** (quotation sent), **Receipts uploaded** (approved, receipts waiting), **Approved** or **Paid**, **Declined**, **Rejected**.
+- **Review** pop-up: the materials and the estimated cost. **Approve and send to customer** posts `forward` with the handyman's estimated cost to `payments:material_request_action`; **Reject** and **Ask to Revise** (`revision`) need a reason. A request sent back comes back to **Admin review** once the handyman revises it.
 - **Receipts** pop-up (view only): each `MaterialReceipt` with its image, amount and status, then the approved receipts, the material quotation and the difference. Receipts are approved or rejected in the payments section, not here. Then **Schedule Appointment** once both quotations are paid (payments themselves are the payments team's section).
 - Details and revise pages: for a material quotation they say "Material Quotation", go back to Material Quotations and light up that sidebar item. Record payment works like the service quotation (once both quotations are accepted). When the customer approves, the prompt says the handyman can buy the materials, with **Review Receipts** (opens that request's receipts pop-up).
 - The customer can ask for changes on the material quotation (`request_revision`). Like service quotations, the changes should go to the handyman first (greyed-out **Ask Handyman to Update**), then the administrator revises the quotation and sends it again.
@@ -154,7 +154,7 @@ There are only two quotations per request: the service (labour) quotation and th
 **Still needed from the backend (payments)**
 1. **Line items:** a purchase request has one text list and one estimated cost, so there is no quantity or unit cost per item.
 2. **Attached documents** on a purchase request, and a **message to the customer** when the quotation is sent.
-3. **Send a material request back to the handyman** when the customer asks for changes, so the handyman can update the materials and costs (like `LabourEstimate.resubmit`). Then the **Ask Handyman to Update** button can be enabled.
+3. **Send a material quotation back to the handyman** when the customer asks for changes. The admin can already send a request back before it goes to the customer (**Ask to Revise**), but not after the customer asks for changes, so **Ask Handyman to Update** on the quotation page stays disabled.
 4. **Handyman notices:** the handyman is only told that the customer approved the material quotation (and can buy the materials) when the administrator clicks **Notify Handyman** on the quotation page (`payments/alerts.py`); nothing is sent automatically.
 5. Receipts are now reviewed on **Payment Status** (the Receipts pop-up has a **View Payment Status** button).
 
@@ -223,21 +223,20 @@ The admin pages stay in the admin portal (the jobs app's own `job_list.html` and
 | Work Progress Overview | `/admin-portal/work-progress/` | `jobs/admin_work_progress.html` |
 | Job Progress Details | `/admin-portal/work-progress/<id>/` | `jobs/admin_job_progress.html` |
 | Daily Work Reports | `/admin-portal/work-progress/<id>/reports/` | `jobs/admin_daily_reports.html` |
-| Work Evidence (latest report) | `/admin-portal/work-progress/<id>/evidence/` | `jobs/admin_work_evidence.html` |
+| Work Evidence (all job photographs) | `/admin-portal/work-progress/<id>/evidence/` | `jobs/admin_work_evidence.html` |
 | Work Evidence (one report) | `/admin-portal/work-progress/<id>/evidence/<report id>/` | `jobs/admin_work_evidence.html` |
 
 - The overview lists every job except cancelled ones. `status` is `assigned`, `in_progress`, `completed` or `delayed` (`delayed` comes from `job.is_delayed`, not a stored status).
 - Progress is the latest report's `percent_complete` (0 with no report, 100 once the job is completed).
 - The timeline is built from `created_at`, the first `TimeLog`, each `ProgressReport`, a missed due date, `completed_at` and the flag. Only the assignment and the latest 3 events are shown, so it fits one screen; every report is on Daily Work Reports.
-- `WorkEvidence` belongs to the job, not to a report, so a report's photos are the ones uploaded on the report's day. Photos open through `jobs:evidence_file`.
+- `WorkEvidence` belongs to a job and can be explicitly linked to a `ProgressReport` through the optional `report` foreign key. Report-specific photo counts and galleries use this direct relationship rather than the upload date. General job evidence displays all photographs, including those without a linked report. Photos open through `jobs:evidence_file`.
 - The notes card shows `completion_notes` once the job is completed, and the report's details before that.
 - **Flag Submission** / **Remove Flag** posts `reason` to `jobs:flag`.
 
 **Change in `jobs/views.py`:** `flag_job` goes back to the page in the form's `next` field (only addresses on this site). Without `next` it goes to `jobs:detail` as before, so the shared pages and the tests are unchanged.
 
 **Still needed from the backend**
-1. `WorkEvidence` has no link to a `ProgressReport`, so photos are matched to a report by upload day. A `report` field on `WorkEvidence` would make this exact.
-
+1. Historical work evidence created before the report relationship was introduced remains unassigned. These photographs are accessible through the general job evidence page but are not included in report-specific photo counts.
 ## Admin Profile (connected to the backend)
 | Page | URL | Template |
 |---|---|---|
@@ -318,7 +317,7 @@ Built from the low-fi (FR-A-4) and high-fi (screens 15 to 20), in the `bookings`
 - Customers submit requests on the customer New Request page (`customer_portal:new_request`). The bookings app also has its own customer request pages under `/bookings/my/requests/`.
 - Requests made on the customer New Request page (`customer_portal:new_request`) have no handyman choice; only the older booking form (`/bookings/my/requests/new/`, not linked from the customer pages) lets customers choose an active handyman. Admin Forward Request creates a sent assignment, updates the request state, and notifies the handyman. Handymen review and respond at `/bookings/handyman/requests/`.
 - **Forward Request is locked** (with a note) when the chosen handyman is not approved, is suspended, or has no paid subscription (with a **View Subscriptions** link); the forward view refuses it too (`_forward_block` in `bookings/views.py`).
-- **Decline Request** (soft red, next to the main button) shows while the request needs review or after the handyman rejects it. The pop-up takes an optional reason; the request becomes **Cancelled** and the customer is notified with the reason (`decline_request` in `bookings/services.py`). The reason is only kept in the notification.
+- **Decline Request** (soft red, next to the main button) shows while the request needs review or after the handyman rejects it. The pop-up takes an optional reason; the request becomes **Cancelled** and the customer is notified with the reason (`decline_request` in `bookings/services.py`). The reason is only kept in the notification. Declining withdraws any assignment still waiting for a handyman's answer, and a handyman cannot answer a cancelled request.
 - Still open (being checked by the team): requests from the customer New Request page arrive with no handyman, so Forward Request stays disabled ("The customer must choose a handyman first") and the customer cannot choose one later. Either that page offers a handyman choice, or the admin chooses the handyman when forwarding.
 - Still open: only the admin forward checks that a handyman is approved and has an active subscription (`_forward_block`). `forward_request` in `bookings/services.py`, handyman responses and the handyman choice lists do not, so the check should move into the backend.
 - **Next Action** after the handyman accepts follows where the request stands (`_quotation_step`):
@@ -341,4 +340,4 @@ Built from the low-fi (FR-A-4) and high-fi (screens 15 to 20), in the `bookings`
 
 ## Integration notes
 1. **Lists:** search, filters and page buttons work in the browser on the rows sent. If you paginate on the server, send one page at a time and swap the page buttons for links. The search box on the page must then search on the server too.
-2. **Payment Status** (`/admin-portal/payments/<request id>/`, `accounts_admin:payment_status`) shows what a request has paid and still owes. The Receipts pop-up on Material Quotations links to it; the "Full Offline Payment Required" pop-up on Schedule Service does not link to it yet.
+2. **Payment Status** (`/admin-portal/payments/<request id>/`, `accounts_admin:payment_status`) shows what a request has paid and still owes. The Receipts pop-up on Material Quotations and the "Full Offline Payment Required" pop-up on Schedule Service link to it.

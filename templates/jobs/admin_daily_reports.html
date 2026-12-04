@@ -14,7 +14,7 @@
         details      -> report.details
         percent      -> report.percent_complete
         photos       -> number of WorkEvidence photos uploaded that day
-                        (WorkEvidence belongs to the job, so count by uploaded_at)
+                        (WorkEvidence is explicitly linked to the report, so count by report_id)
         url          -> the Work Evidence page for this report
   A report has no status of its own, so the pill shows its percent complete.
   Connected: accounts/admin_views.py daily_reports. The filter and page

@@ -12,19 +12,43 @@
 {% block page %}customer-notifications{% endblock %}
 {% block content %}
 {% url 'customer_portal:notifications_read_all' as u_readall %}
-<div class="cp-head"><div><h1>{% if unread_count %}You’re up to date. Almost.{% else %}You’re all caught up.{% endif %}</h1><p>{{ unread_count|default:0 }} unread notification{{ unread_count|default:0|pluralize }} · Important updates, all in one place.</p></div></div>
+<div class="cp-head">
+  <div>
+    <h1 data-customer-notification-title>
+      {% if unread_count %}You’re up to date. Almost.{% else %}You’re all caught up.{% endif %}
+    </h1>
+    <p data-customer-notification-summary>
+      {{ unread_count|default:0 }} unread notification{{ unread_count|default:0|pluralize }} · Important updates, all in one place.
+    </p>
+  </div>
+</div>
 <div class="cp-bar-controls">
   <div class="cp-tabs" role="group" aria-label="Filter notifications" data-cp-tabs="cp-notif-list">
     <button type="button" data-filter="all" aria-selected="true">All notifications</button><button type="button" data-filter="unread" aria-selected="false">Unread</button><button type="button" data-filter="appointment" aria-selected="false">Appointments</button><button type="button" data-filter="complaint" aria-selected="false">Complaints</button></div>
-  <form method="post" action="{{ u_readall }}">{% csrf_token %}<button class="cp-btn is-light" type="submit" data-cp-keep>Mark all as read</button></form>
+  <form method="post" action="{{ u_readall }}"
+      data-customer-notification-form
+      data-read-all-url="{% url 'notifications:mark_my_notifications_read' %}"
+      data-count-url="{% url 'notifications:my_unread_count' %}">
+  {% csrf_token %}
+  <button class="cp-btn is-light" type="submit"
+          data-cp-keep
+          {% if not unread_count %}disabled{% endif %}>
+    Mark all as read
+  </button>
+</form>
 </div>
 <div class="cp-cols is-wide-side" style="grid-template-columns:minmax(0,1fr) 290px">
   <section class="cp-panel" id="cp-notif-list" aria-labelledby="cp-na-h"><div><h2 id="cp-na-h">Recent activity</h2><p class="cp-small" style="margin-top:4px">Newest first · Times shown in Mauritius Time</p></div>
     <div class="cp-events" data-hook="notification-list">
     {% for n in notifications %}
-      <a class="cp-event{% if n.unread %} is-unread{% endif %}" href="{{ n.url|default:'#' }}" data-cp-tab="{{ n.kind }}{% if n.unread %} unread{% endif %}">
+      <a class="cp-event{% if n.unread %} is-unread{% endif %}"
+        href="{{ n.url|default:'#' }}"
+        data-notification-id="{{ n.id }}"
+        data-read-url="{% url 'notifications:mark_my_notification_read' n.id %}"
+        data-destination-url="{{ n.destination_url|default:'' }}"
+        data-cp-tab="{{ n.kind }}{% if n.unread %} unread{% endif %}">
         <span class="cp-event-ic"><svg class="cp-ic" aria-hidden="true"><use href="#i-{% if n.kind == 'appointment' %}calendar{% elif n.kind == 'complaint' %}flag{% elif n.kind == 'payment' %}card{% elif n.kind == 'quotation' %}file{% elif n.kind == 'feedback' %}star{% elif n.kind == 'job' %}wrench{% else %}clipboard{% endif %}"/></svg></span>
-        <span class="cp-event-body"><strong>{{ n.title }}</strong><p>{{ n.detail }}</p><small>{{ n.when }} · {% if n.unread %}Unread{% else %}Read{% endif %}</small></span>
+        <span class="cp-event-body"><strong>{{ n.title }}</strong><p>{{ n.detail }}</p><small>{{ n.when }} · <span data-notification-state>{% if n.unread %}Unread{% else %}Read{% endif %}</span></small></span>
         {% if n.unread %}<span class="cp-dot" role="img" aria-label="Unread"></span>{% endif %}
       </a>
     {% empty %}

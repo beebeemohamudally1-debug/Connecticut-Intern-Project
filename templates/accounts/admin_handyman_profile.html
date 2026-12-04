@@ -18,8 +18,8 @@
     reports_url                  -> Daily Work Reports of the latest job ('' if none)
     history, history_more        -> Job History pop-up: the 6 newest jobs (ref, service, customer,
                                     status, date, url to Job Progress) and how many more there are
-  Not in the backend yet: availability ("Not recorded"), registration documents, and
-  the Suspend / Reactivate / Delete views (still demo only).
+  Not in the backend yet: availability ("Not recorded"). Suspend / Reactivate / Delete
+  post to admin_actions.py; registration documents open Registration Verification.
   The three pop-ups live in _user_modals.html (screens 05, 06, 07).
 {% endcomment %}
 
@@ -112,7 +112,7 @@
       <h2>Registration verification</h2>
       <p class="mut">Identity document and qualification records are available for administrator review.</p>
     </div>
-    {# Sample pages until registration documents are in the backend: the pending one while not approved #}
+    {# Registration Verification: review the application while not approved, otherwise view the documents #}
        {% if handyman.verified is False %}{% url 'accounts_admin:handyman_verify' handyman.pk as verify_url %}{% else %}{% url 'accounts_admin:handyman_documents' handyman.pk as verify_url %}{% endif %}
     <a class="btn soft-blue s" href="{{ verify_url|default:'#' }}">{% if handyman.verified is False %}Review registration{% else %}View documents{% endif %}</a>
   </section>
