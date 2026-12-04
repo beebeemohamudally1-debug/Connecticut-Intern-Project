@@ -10,7 +10,9 @@ from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
 from PIL import Image
 
-from accounts.models import User
+from accounts.models import HandymanProfile, User
+from payments.subscriptions import HandymanSubscription
+from services.models import ServiceArea, ServiceCategory
 
 from . import attachments
 from .models import ServiceRequest, ServiceRequestAssignment, ServiceRequestAttachment
@@ -40,10 +42,14 @@ class RequestPhotoTests(TestCase):
         self.admin = make('pa1', 'admin', is_staff=True)
         self.handyman = make('ph1', 'handyman')
         self.stranger = make('ph2', 'handyman')
+        profile = HandymanProfile.objects.create(user=self.handyman, status=HandymanProfile.STATUS_ACTIVE)
+        profile.categories.add(ServiceCategory.objects.get_or_create(name='Plumbing')[0])
+        profile.service_areas.add(ServiceArea.objects.get_or_create(name='Moka')[0])
+        HandymanSubscription.objects.create(handyman=self.handyman, expires_on=date.today() + timedelta(days=30))
         self.client.force_login(self.customer)
 
     def submit(self, files):
-        data = {'service_category': 'Plumbing', 'service_type': '', 'title': 'Leaking tap',
+        data = {'service_category': 'Plumbing', 'region': 'Moka', 'handyman': str(self.handyman.pk), 'title': 'Leaking tap',
                 'problem_description': 'The kitchen tap leaks.', 'service_address': '1 Rue Royale',
                 'contact_name': 'Pat Customer', 'contact_phone': '57123456',
                 'preferred_date': (date.today() + timedelta(days=3)).isoformat(),

@@ -7,18 +7,20 @@ from django.contrib import messages
 from django.contrib.auth import update_session_auth_hash
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
-from django.db.models import Q
+from django.db.models import Avg, Count, Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
-from accounts.models import User
+from accounts.models import HandymanProfile, User
 from bookings.models import Appointment, ServiceRequest
 from dashboard.permissions import role_required
 from jobs.models import Job
 from notifications.models import Notification
 from payments.models import Payment
+from payments.subscriptions import subscribed_handymen
+from reviews.models import Review
 from services.models import ServiceArea, ServiceCategory
 from django.db import transaction
 from bookings.attachments import check_photos, save_photos
@@ -103,16 +105,41 @@ def requests_list(request):
                            ('booked', 'Scheduled'), ('completed', 'Completed'), ('cancelled', 'Cancelled')]})
 
 
+def _handyman_choices():
+    """Handymen a customer may choose: approved, active, not suspended and subscribed. Best rated first.
+    The new request page narrows this list to the chosen category and region."""
+    approved = Q(user__handyman_jobs__review__status=Review.APPROVED)
+    profiles = (HandymanProfile.objects
+                .filter(status=HandymanProfile.STATUS_ACTIVE, user__in=subscribed_handymen(), user__is_suspended=False)
+                .annotate(rating=Avg('user__handyman_jobs__review__rating', filter=approved),
+                          reviews=Count('user__handyman_jobs__review', filter=approved))
+                .select_related('user').prefetch_related('categories', 'service_areas'))
+    choices = []
+    for p in profiles:
+        name = p.user.get_full_name() or p.user.username
+        words = name.split()
+        choices.append({'id': str(p.user_id), 'user': p.user, 'name': name,
+                        'initials': ''.join(w[0] for w in (words[:1] + words[1:][-1:])).upper(),
+                        'bio': p.bio, 'rating': p.rating, 'reviews': p.reviews,
+                        'categories': [c.name for c in p.categories.all()],
+                        'regions': [a.name for a in p.service_areas.all()]})
+    choices.sort(key=lambda c: (-(c['rating'] or 0), -c['reviews'], c['name'].lower()))
+    return choices
+
+
 @role_required('customer')
 def new_request(request):
     cats = list(ServiceCategory.objects.filter(is_active=True).values_list('name', flat=True))
-    ctx = {'categories': cats, 'values': {}, 'errors': {}, 'service_areas': list(ServiceArea.objects.filter(is_active=True).values_list('name', flat=True))}
+    areas = list(ServiceArea.objects.filter(is_active=True).values_list('name', flat=True))
+    handymen = _handyman_choices()
+    ctx = {'categories': cats, 'values': {}, 'errors': {}, 'service_areas': areas, 'handymen': handymen}
     if request.method == 'POST':
         v = {k: request.POST.get(k, '').strip() for k in (
-            'service_category', 'service_type', 'title', 'problem_description', 'service_address',
+            'service_category', 'region', 'handyman', 'title', 'problem_description', 'service_address',
             'contact_name', 'contact_phone', 'preferred_date', 'preferred_slot', 'access_notes')}
         err = {}
-        for k, msg in (('service_category', 'Choose a category.'), ('title', 'Give your request a short title.'),
+        for k, msg in (('service_category', 'Choose a category.'), ('region', 'Choose your region.'),
+                       ('title', 'Give your request a short title.'),
                        ('problem_description', 'Describe the issue.'), ('service_address', 'Enter the service address.'),
                        ('contact_name', 'Enter a contact name.'), ('contact_phone', 'Enter a contact number.'),
                        ('preferred_slot', 'Choose a session.')):
@@ -129,6 +156,12 @@ def new_request(request):
                 err['preferred_date'] = 'Choose a date from today onwards.'
         except ValueError:
             err['preferred_date'] = 'Choose a preferred date.'
+        chosen = next((h for h in handymen if h['id'] == v['handyman']), None)
+        if not v['handyman']:
+            err['handyman'] = 'Choose a handyman.'
+        elif (chosen is None or v['service_category'] not in chosen['categories']
+                or v['region'] not in chosen['regions']):
+            err['handyman'] = 'That handyman is not available for this category and region. Choose another.'
         files = request.FILES.getlist('attachments')                      # NEW
         photo_error = check_photos(files)                                 # NEW
         if photo_error:                                                   # NEW
@@ -137,14 +170,13 @@ def new_request(request):
             ctx.update(values=v, errors=err, form_error='Please fix the highlighted fields.')
             return render(request, 'customer/new_request.html', ctx)
         desc = v['title'] + '\n\n' + v['problem_description']
-        if v['service_type']:
-            desc += f"\n\nService type: {v['service_type']}"
         if v['access_notes']:
             desc += f"\nAccess notes: {v['access_notes']}"
         try:                                                              # NEW: the request and its photos together
             with transaction.atomic():
                 sr = ServiceRequest.objects.create(
-                    customer=request.user, service_category=v['service_category'], problem_description=desc,
+                    customer=request.user, chosen_handyman=chosen['user'],
+                    service_category=v['service_category'], problem_description=desc,
                     service_address=v['service_address'], contact_name=v['contact_name'], contact_phone=v['contact_phone'],
                     contact_email=request.user.email, preferred_date=pd, preferred_slot=v['preferred_slot'])
                 save_photos(sr, files)
@@ -154,14 +186,16 @@ def new_request(request):
             return render(request, 'customer/new_request.html', ctx)
         for admin in User.objects.filter(role='admin', is_active=True):
             Notification.objects.create(recipient=admin, notification_type='service_request', title='New service request',
-                                        message=f'{sr.reference} · {v["title"]}', url=reverse('bookings:admin_request_detail', args=[sr.pk]))
+                                        message=f'{sr.reference} · {v["title"]} · Chosen handyman: {chosen["name"]}', url=reverse('bookings:admin_request_detail', args=[sr.pk]))
         Notification.objects.create(recipient=request.user, notification_type='service_request',
                                     title='Your service request was received',
-                                    message=f'{sr.reference} · Admin will review your request and send a fixed quotation.',
+                                    message=f'{sr.reference} · Admin will review your request and forward it to {chosen["name"]}.',
                                     url=reverse('customer_portal:request_submitted', args=[sr.pk]))
         return redirect('customer_portal:request_submitted', pk=sr.pk)
     ctx['initial_category'] = request.GET.get('category', '')
-    ctx['values'] = {'contact_name': request.user.get_full_name(), 'contact_phone': request.user.phone, 'service_address': request.user.address}
+    ctx['values'] = {'contact_name': request.user.get_full_name(), 'contact_phone': request.user.phone, 'service_address': request.user.address,
+                     'region': request.user.region.name if request.user.region else '',
+                     'handyman': request.GET.get('handyman', '')}
     return render(request, 'customer/new_request.html', ctx)
 
 @role_required('customer')
@@ -169,9 +203,14 @@ def request_submitted(request, pk):
     sr = get_object_or_404(ServiceRequest, pk=pk, customer=request.user)
     label, tone = _STATUS.get(sr.status, (sr.get_status_display(), 'info'))
     body = (sr.problem_description or '').split('\n\n', 1)
+    text = body[1] if len(body) > 1 else body[0]
+    notes = re.search(r'\nAccess notes: (.*)\Z', text, re.S)
+    chosen = sr.chosen_handyman
     req = { 'photos': sr.attachments.all(),
+            'handyman': (chosen.get_full_name() or chosen.username) if chosen else '',
+            'access_notes': notes.group(1) if notes else '',
             'reference': sr.reference, 'title': _title(sr), 'status_label': label, 'status_tone': tone,
-            'description': body[1].split('\n\nService type')[0] if len(body) > 1 else body[0], 'category': sr.service_category,
+            'description': re.split(r'\n+(?=Service type: |Access notes: )', text)[0], 'category': sr.service_category,
             'address': sr.service_address, 'submitted_at': timezone.localtime(sr.created_at).strftime('%B %d, %Y at %I:%M %p'),
             'preferred_visit': f"{_fmt(sr.preferred_date)} · {_SLOT.get(sr.preferred_slot, '')}" if sr.preferred_date else ''}
     others = ServiceRequest.objects.filter(customer=request.user)[:5]

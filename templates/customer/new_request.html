@@ -3,7 +3,9 @@
   NEW SERVICE REQUEST (3-step feel on one page; the step bar fills as sections are completed).
   URL name expected:  customer_portal:new_request   (POST here, enctype multipart)
   POST field names (map 1:1 to bookings.ServiceRequest where a column exists):
-    service_category*   -> ServiceRequest.service_category      service_type -> (new column or folded into the description)
+    service_category*   -> ServiceRequest.service_category
+    region*             -> not stored; narrows the handyman list
+    handyman*           -> ServiceRequest.chosen_handyman (user id)
     title*              -> (new column or first line of problem_description)
     problem_description* -> ServiceRequest.problem_description
     attachments (up to 5 photos, jpg/png <= 10 MB each, optional)
@@ -14,7 +16,7 @@
     values  dict of previously posted values (repopulates the form after a validation error)
     errors  dict {field_name: "message"}  and  form_error "message"
     categories  list of strings (default: Plumbing, Electrical, Painting, Cleaning, Carpentry)
-    service_types  list of strings (otherwise the field is a free text input)
+    handymen  list of {id, name, initials, bio, rating, reviews, categories, regions}, best rated first
     initial_category   string; the page also reads ?category=Plumbing from the dashboard shortcuts
     support_phone, service_areas
 {% endcomment %}
@@ -32,21 +34,32 @@
   <form method="post" enctype="multipart/form-data" action="" class="cp-stack" novalidate data-cp-form-steps data-hook="request-form">
     {% csrf_token %}
     <section class="cp-panel" aria-labelledby="cp-s1"><h2 id="cp-s1">What needs a helping hand?</h2>
-      <div class="cp-form-row">
-        <div class="cp-field"><label for="f-cat">Service category <span class="cp-req" aria-hidden="true">*</span></label>
-          <select class="cp-select" id="f-cat" name="service_category" required data-step="1"{% if errors.service_category %} aria-invalid="true"{% endif %}><option value="">Choose a category</option>
-            {% for c in categories %}<option{% if sel == c %} selected{% endif %}>{{ c }}</option>{% empty %}
-            <option{% if sel == 'Plumbing' %} selected{% endif %}>Plumbing</option><option{% if sel == 'Electrical' %} selected{% endif %}>Electrical</option><option{% if sel == 'Painting' %} selected{% endif %}>Painting</option><option{% if sel == 'Cleaning' %} selected{% endif %}>Cleaning</option><option{% if sel == 'Carpentry' %} selected{% endif %}>Carpentry</option>{% endfor %}</select>
-          {% if errors.service_category %}<p class="cp-error">{{ errors.service_category }}</p>{% endif %}</div>
-        <div class="cp-field"><label for="f-type">Service type</label>
-          {% if service_types %}<select class="cp-select" id="f-type" name="service_type"><option value="">Choose a type</option>{% for t in service_types %}<option{% if values.service_type == t %} selected{% endif %}>{{ t }}</option>{% endfor %}</select>
-          {% else %}<input class="cp-input" id="f-type" name="service_type" value="{{ values.service_type }}" placeholder="e.g. Leak repair">{% endif %}</div>
-      </div>
+      <div class="cp-field"><label for="f-cat">Service category <span class="cp-req" aria-hidden="true">*</span></label>
+        <select class="cp-select" id="f-cat" name="service_category" required data-step="1"{% if errors.service_category %} aria-invalid="true"{% endif %}><option value="">Choose a category</option>
+          {% for c in categories %}<option{% if sel == c %} selected{% endif %}>{{ c }}</option>{% empty %}
+          <option{% if sel == 'Plumbing' %} selected{% endif %}>Plumbing</option><option{% if sel == 'Electrical' %} selected{% endif %}>Electrical</option><option{% if sel == 'Painting' %} selected{% endif %}>Painting</option><option{% if sel == 'Cleaning' %} selected{% endif %}>Cleaning</option><option{% if sel == 'Carpentry' %} selected{% endif %}>Carpentry</option>{% endfor %}</select>
+        {% if errors.service_category %}<p class="cp-error">{{ errors.service_category }}</p>{% endif %}</div>
       <div class="cp-field"><label for="f-title">Request title <span class="cp-req" aria-hidden="true">*</span></label><input class="cp-input" id="f-title" name="title" value="{{ values.title }}" placeholder="Kitchen sink leak repair" maxlength="120" required data-step="1"{% if errors.title %} aria-invalid="true"{% endif %}>{% if errors.title %}<p class="cp-error">{{ errors.title }}</p>{% endif %}</div>
       <div class="cp-field"><label for="f-desc">Describe the issue <span class="cp-req" aria-hidden="true">*</span></label><textarea class="cp-textarea" id="f-desc" name="problem_description" rows="5" maxlength="1500" required data-step="1" data-cp-count="f-desc-n" placeholder="What’s happening, when did it start, and anything we should know?"{% if errors.problem_description %} aria-invalid="true"{% endif %}>{{ values.problem_description }}</textarea><span class="cp-count" id="f-desc-n"></span>{% if errors.problem_description %}<p class="cp-error">{{ errors.problem_description }}</p>{% endif %}</div>
       <div class="cp-field"><span class="cp-label">Photos</span>
         <label class="cp-upload" data-cp-upload data-max-mb="10"><svg class="cp-ic" aria-hidden="true"><use href="#i-image"/></svg><span>Add photos · JPG or PNG, up to 5, 10 MB each</span><span class="cp-upload-names"></span><input type="file" name="attachments" accept=".jpg,.jpeg,.png" multiple></label>
         {% if errors.attachments %}<p class="cp-error">{{ errors.attachments }}</p>{% endif %}</div>
+    </section>
+    <section class="cp-panel" aria-labelledby="cp-sh" data-cp-picker><h2 id="cp-sh">Choose your handyman</h2>
+      <div class="cp-field"><label for="f-region">Region <span class="cp-req" aria-hidden="true">*</span></label>
+        <select class="cp-select" id="f-region" name="region" required data-step="1"{% if errors.region %} aria-invalid="true"{% endif %}><option value="">Choose your region</option>{% for a in service_areas %}<option{% if values.region == a %} selected{% endif %}>{{ a }}</option>{% endfor %}</select>
+        {% if errors.region %}<p class="cp-error">{{ errors.region }}</p>{% endif %}</div>
+      <fieldset class="cp-picks"><legend class="cp-label">Available handymen · highest rated first <span class="cp-req" aria-hidden="true">*</span></legend>
+        {% for h in handymen %}<label class="cp-pick" data-categories="{{ h.categories|join:'|' }}" data-regions="{{ h.regions|join:'|' }}">
+          <input type="radio" name="handyman" value="{{ h.id }}"{% if values.handyman == h.id %} checked{% endif %}>
+          <span class="cp-avatar is-lg" aria-hidden="true">{{ h.initials }}</span>
+          <span class="cp-pick-text"><strong>{{ h.name }}</strong>
+            <span class="cp-small">{% if h.reviews %}★ {{ h.rating|floatformat:1 }} · {{ h.reviews }} review{{ h.reviews|pluralize }}{% else %}No reviews yet{% endif %} · {{ h.categories|join:", " }}</span>
+            {% if h.bio %}<span class="cp-small">{{ h.bio|truncatechars:110 }}</span>{% endif %}</span></label>
+        {% endfor %}
+        <p class="cp-small" data-cp-picker-empty{% if handymen %} hidden{% endif %}>No handyman is available right now.</p>
+      </fieldset>
+      <p class="cp-error" data-cp-picker-error{% if not errors.handyman %} hidden{% endif %}>{{ errors.handyman }}</p>
     </section>
     <section class="cp-panel" aria-labelledby="cp-s2"><h2 id="cp-s2">Where and when?</h2>
       <div class="cp-field"><label for="f-addr">Service address <span class="cp-req" aria-hidden="true">*</span></label><input class="cp-input" id="f-addr" name="service_address" value="{{ values.service_address }}" autocomplete="street-address" required data-step="2" placeholder="Street, town"{% if errors.service_address %} aria-invalid="true"{% endif %}>{% if errors.service_address %}<p class="cp-error">{{ errors.service_address }}</p>{% endif %}</div>
@@ -64,9 +77,9 @@
       <div class="cp-actions"><a class="cp-btn is-light" href="{{ u_requests }}">Cancel</a><button class="cp-btn is-primary" type="submit">Submit request</button></div></div>
   </form>
   <aside class="cp-stack" aria-label="Guidance">
-    <section class="cp-panel"><h2>Skill-matched service team</h2>
-      <p class="cp-text-muted">An administrator reviews your request and assigns a qualified, verified professional only after full offline payment has been verified.</p>
-      <dl class="cp-details"><div class="cp-detail"><dt>Verified</dt><dd>Skills checked</dd></div><div class="cp-detail"><dt>Service areas</dt><dd>{{ service_areas|default:"Across Mauritius" }}</dd></div></dl></section>
+    <section class="cp-panel"><h2>You choose who helps</h2>
+      <p class="cp-text-muted">Every handyman listed is approved and currently subscribed. An administrator reviews your request and forwards it to the one you pick.</p>
+      <dl class="cp-details"><div class="cp-detail"><dt>Verified</dt><dd>Skills checked</dd></div><div class="cp-detail"><dt>Service areas</dt><dd>Across Mauritius</dd></div></dl></section>
     <div class="cp-notice"><svg class="cp-ic" aria-hidden="true"><use href="#i-info"/></svg><div><strong>You’re in control</strong><p>Admin reviews the request and sends a fixed MUR quotation. Accept or decline before paying offline.</p></div></div>
     <section class="cp-panel"><h2>Need urgent help?</h2><p class="cp-small">For an active flood, shut off your water supply first. This platform is not an emergency response service.</p>{% if support_phone %}<strong>Support: {{ support_phone }}</strong>{% endif %}</section>
   </aside>

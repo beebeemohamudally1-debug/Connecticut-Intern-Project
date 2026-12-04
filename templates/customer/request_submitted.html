@@ -2,7 +2,7 @@
 {% comment %}
   REQUEST SUBMITTED (confirmation).  URL name expected: customer_portal:request_submitted  (redirect target after POST)
   CONTEXT (all optional, shown when given):
-    req {reference, title, status_label, status_tone, description, category, address, preferred_visit, attachment, access_notes, submitted_at, url}
+    req {reference, title, status_label, status_tone, description, category, handyman, address, preferred_visit, attachment, access_notes, submitted_at, url}
     requests  [{reference, service, requested_at, status_label, status_tone, next_label, next_url}]
 {% endcomment %}
 {% block title %}Request submitted | HandyConnect{% endblock %}
@@ -18,6 +18,7 @@
     <p class="cp-text-muted">{{ req.description|linebreaksbr }}</p>
     <dl class="cp-details" data-hook="request-summary">
       {% if req.category %}<div class="cp-detail"><dt>Category</dt><dd>{{ req.category }}</dd></div>{% endif %}
+      {% if req.handyman %}<div class="cp-detail"><dt>Chosen handyman</dt><dd>{{ req.handyman }}</dd></div>{% endif %}
       {% if req.address %}<div class="cp-detail"><dt>Address</dt><dd>{{ req.address }}</dd></div>{% endif %}
       {% if req.preferred_visit %}<div class="cp-detail"><dt>Preferred visit</dt><dd>{{ req.preferred_visit }}</dd></div>{% endif %}
       {% if req.photos %}<div class="cp-detail"><dt>Photos</dt><dd>{% include "bookings/_request_photos.html" with photos=req.photos %}</dd></div>{% endif %}
@@ -26,7 +27,7 @@
   <section class="cp-panel"><h2>What happens next?</h2>
     <div class="cp-timeline">
       <div class="cp-mile is-done"><svg class="cp-ic" aria-hidden="true"><use href="#i-check-circle"/></svg><div><strong>Request received</strong><span>{{ req.submitted_at|default:"Just now" }} · Your details are saved</span></div></div>
-      <div class="cp-mile is-now"><svg class="cp-ic" aria-hidden="true"><use href="#i-clock"/></svg><div><strong>Administrator review</strong><span>We check the scope and match the right skills.</span></div></div>
+      <div class="cp-mile is-now"><svg class="cp-ic" aria-hidden="true"><use href="#i-clock"/></svg><div><strong>Administrator review</strong><span>We check the scope and forward it to your chosen handyman.</span></div></div>
       <div class="cp-mile"><svg class="cp-ic" aria-hidden="true"><use href="#i-circle"/></svg><div><strong>Review your quotation</strong><span>You’ll receive an alert when pricing is ready.</span></div></div>
       <div class="cp-mile"><svg class="cp-ic" aria-hidden="true"><use href="#i-circle"/></svg><div><strong>Confirm your appointment</strong><span>Accept, pay offline, then await admin confirmation.</span></div></div>
     </div></section>

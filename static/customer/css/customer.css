@@ -323,6 +323,15 @@
 .cp-chips { display: flex; flex-wrap: wrap; gap: 10px; }
 .cp-check-list { display: flex; flex-direction: column; gap: 12px; }
 
+/* ---------- New request: handyman picker ---------- */
+.cp-picks { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.cp-picks legend { margin-bottom: 10px; }
+.cp-pick { display: flex; align-items: center; gap: 14px; padding: 14px 16px; border: 1px solid var(--cp-line); border-radius: 12px; background: #fff; cursor: pointer; }
+.cp-pick[hidden] { display: none; }
+.cp-pick:hover { border-color: var(--cp-navy); }
+.cp-pick:has(input:checked) { border-color: var(--cp-navy); box-shadow: 0 0 0 1px var(--cp-navy); }
+.cp-pick-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+
 /* ---------- Print (receipt / summary) ---------- */
 @media print {
   .cp-side, .cp-top, .cp-foot, .cp-scrim, .cp-no-print { display: none !important; }
