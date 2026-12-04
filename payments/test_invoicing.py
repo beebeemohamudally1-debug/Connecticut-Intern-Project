@@ -184,11 +184,11 @@ class HandymanPagesTests(TestCase):
     def test_my_materials_page(self):
         response = self.client.get(reverse('payments:my_materials'))
         self.assertContains(response, 'class="sidebar"')
-        self.assertContains(response, 'My material requests')
+        self.assertContains(response, 'My materials')
         self.assertContains(response, reverse('payments:my_estimates'))
 
     def test_my_estimates_page(self):
         response = self.client.get(reverse('payments:my_estimates'))
         self.assertContains(response, 'class="sidebar"')
-        self.assertContains(response, 'My labour estimates')
+        self.assertContains(response, 'My quotations')
         self.assertContains(response, reverse('payments:my_materials'))

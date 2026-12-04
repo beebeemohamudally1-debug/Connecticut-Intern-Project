@@ -1,0 +1,16 @@
+/* Service Quotation Details (admin, view only). Builds on quotation_admin_detail.css. */
+.qs-main{border-color:var(--orange,#f26b38);color:var(--orange,#f26b38)}
+.qs-lines td{vertical-align:top}
+.qs-lines .n{white-space:nowrap}
+.qs-type{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;background:#eef2f7;color:#17293d}
+.qs-type.is-labour{background:#e8f0f9;color:#14304d}
+.qs-type.is-material{background:#eaf5ee;color:#137a43}
+.qs-type.is-fee{background:#fdf0d8;color:#9a5b00}
+.qs-note{margin:14px 0 0;font-size:13px}
+.qs-small{font-size:12px;margin:10px 0 0}
+/* The lines and versions tables have more columns than the older quotation table */
+.qs-lines .n,.qs-versions .n{width:auto;padding-left:16px}
+.qs-lines td:first-child{width:120px;padding-right:12px}
+.qs-lines td:nth-child(2){padding-right:12px}
+.qs-versions th,.qs-versions td{padding-right:16px}
+.qs-versions td:last-child{padding-right:0;text-align:right}

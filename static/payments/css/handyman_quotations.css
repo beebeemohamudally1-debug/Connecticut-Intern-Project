@@ -1,0 +1,69 @@
+/* Handyman quotation pages: My Quotations, the quotation form and quotation details.
+   Builds on the handyman theme (handyman_dashboard.css, handyman_theme.css). */
+.hq-back{display:inline-block;margin-bottom:12px;font-size:13px;color:var(--muted)}
+.hq-back:hover{color:var(--ink);text-decoration:underline}
+.hq-title{display:flex;justify-content:space-between;align-items:flex-start;gap:16px}
+.content .card h2{margin:0 0 14px}
+.hq-head{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap}
+.hq-head h2{margin-bottom:10px}
+
+.hq-list{list-style:none;margin:0;padding:0}
+.hq-list li{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:12px 0;border-top:1px solid var(--line)}
+.hq-list li:first-child{border-top:0;padding-top:0}
+.hq-list li div{display:flex;flex-direction:column;gap:3px}
+.hq-act{white-space:nowrap;text-align:right}
+.hq-act .btn,.hq-act .btn-o{margin-left:6px}
+.btn-o.s{padding:7px 12px}
+.n{text-align:right}
+
+.hq-grid{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:24px;align-items:start}
+.hq-grid>*{min-width:0}
+.hq-stack{display:flex;flex-direction:column;gap:24px}
+.hq-stack .card{margin-bottom:0}
+.hq-sum{position:sticky;top:20px}
+.hq-sum dl{margin:0 0 14px}
+.hq-sum dl div{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--line);font-size:13px}
+.hq-sum dt{color:var(--muted)}
+.hq-sum dd{margin:0;font-weight:600;white-space:nowrap}
+.hq-sum .hq-total{border-bottom:0;font-size:15px}
+.hq-sum .hq-total dt{color:var(--ink);font-weight:700}
+.hq-send{display:flex;justify-content:center;width:100%;margin-top:10px}
+
+.hq-rows{width:100%;min-width:0;border-collapse:collapse;margin-bottom:12px}
+.hq-rows th{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);text-align:left;padding:0 6px 8px}
+.hq-rows th.n{text-align:right}
+.hq-rows td{padding:4px 6px;vertical-align:middle}
+.content .hq-rows .in{margin:0}
+.hq-rows td:nth-child(2),.hq-rows td:nth-child(3){width:130px}
+.hq-rows td:nth-child(4){width:110px;white-space:nowrap;font-weight:600}
+.hq-x{border:0;background:none;color:var(--muted);font-size:20px;line-height:1;cursor:pointer;padding:4px 8px;border-radius:6px}
+.hq-x:hover{background:var(--tag);color:var(--danger)}
+
+.hq-ask,.hq-ok{border-radius:10px;padding:14px 18px;margin:0 0 20px;font-size:13px}
+.hq-ask{background:#fdf0d8;color:#7a4a00}
+.hq-ok{background:#eaf5ee;color:var(--green)}
+.hq-ask p,.hq-ok p{margin:4px 0 0}
+.hq-ask .btn{margin-top:10px}
+.hq-note{margin:14px 0 0;font-size:13px}
+
+@media (max-width:900px){
+  .hq-grid{grid-template-columns:minmax(0,1fr)}
+  .hq-sum{position:static}
+  .hq-list li{flex-direction:column;align-items:flex-start}
+}
+@media (max-width:600px){
+  .hq-rows thead{display:none}
+  .hq-rows tr{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:10px 0;border-bottom:1px solid var(--line)}
+  .hq-rows td{width:auto!important;padding:0;min-width:0}
+  .hq-rows tbody,.hq-rows{display:block;width:100%}
+  .hq-rows td:first-child{grid-column:1/-1}
+}
+
+/* ---------- Confirm pop-up (My Materials: All receipts uploaded), same look as the profile pop-ups ---------- */
+.hq-modal{width:min(440px,calc(100% - 32px));padding:32px 24px 24px;text-align:center;color:var(--ink);background:#fff;border:0;border-radius:12px;box-shadow:0 20px 50px rgba(20,48,77,.3)}
+.hq-modal::backdrop{background:rgba(20,48,77,.55)}
+.hq-modal h2{margin:16px 0 8px;font-size:20px}
+.hq-modal p{margin:0 0 8px;color:var(--muted);font-size:14px;line-height:1.5}
+.hq-modal-icon{display:inline-flex;align-items:center;justify-content:center;width:48px;height:48px;font-size:24px;font-weight:700;border-radius:50%;background:#FFE6D5;color:#8A3A0B}
+.hq-modal-actions{display:flex;justify-content:center;gap:12px;margin-top:24px;padding-top:24px;border-top:1px solid var(--line)}
+@media(max-width:560px){.hq-modal-actions{flex-direction:column-reverse}.hq-modal-actions button{width:100%}}

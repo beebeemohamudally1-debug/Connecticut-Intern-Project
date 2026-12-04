@@ -1,11 +1,72 @@
 {% extends "dashboard/handyman_base.html" %}
-{% block title %}My estimates | HandyConnect{% endblock %}
+{% load static %}
+{% comment %}
+  My Quotations (handyman). View: payments.views.my_estimates (URL name kept so existing links still work).
+  Context:
+    waiting    -> requests the handyman accepted that still need a quotation (each: pk, reference,
+                  service_category, customer, created_at); "Create Quotation" opens payments:estimate_submit
+    quotations -> the handyman's Service Quotations, latest version of each (lines, fee and versions are on
+                  payments:handyman_quotation_detail)
+    estimates  -> labour estimates from the earlier process (reviewed by the administrator), read only
+                  except Revise when the administrator asked for changes
+{% endcomment %}
+{% block title %}My quotations | HandyConnect{% endblock %}
 {% block page %}requests{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'payments/css/handyman_quotations.css' %}">{% endblock %}
 {% block content %}
-<h1 class="page-title">My labour estimates</h1>
-<p class="page-sub">Estimates you sent to the administrator.</p>
+<h1 class="page-title">My quotations</h1>
+<p class="page-sub">Price each job you accepted in one quotation. It goes straight to the customer.</p>
 {% include "payments/_messages.html" %}
-<div class="card">
+
+<section class="card hq-waiting" aria-labelledby="hq-wait-h">
+  <h2 id="hq-wait-h">Waiting for your quotation</h2>
+  {% if waiting %}
+  <ul class="hq-list">
+    {% for sr in waiting %}
+    <li>
+      <div>
+        <strong>{{ sr.reference }}</strong>
+        <span class="muted small">{{ sr.service_category|default:"Service request" }} &middot; {% firstof sr.customer.get_full_name sr.customer.username %} &middot; requested {{ sr.created_at|date:"d M Y" }}</span>
+      </div>
+      <a class="btn s" href="{% url 'payments:estimate_submit' sr.pk %}">Create Quotation</a>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="empty">Nothing waiting. Requests you accept will show here until you send their quotation.</p>
+  {% endif %}
+</section>
+
+<section class="card" aria-labelledby="hq-sent-h">
+  <h2 id="hq-sent-h">Sent quotations</h2>
+  <div class="tw">
+    <table>
+      <thead><tr><th>Request</th><th>Version</th><th>Total (MUR)</th><th>Status</th><th>Sent</th><th></th></tr></thead>
+      <tbody>
+      {% for q in quotations %}
+        <tr>
+          <th scope="row">{{ q.request.reference }}</th>
+          <td>{{ q.revision_number }}</td>
+          <td>{{ q.total_amount|floatformat:"2g" }}</td>
+          <td>{% include "payments/_handyman_quote_pill.html" %}</td>
+          <td>{{ q.sent_at|date:"d M Y"|default:"-" }}</td>
+          <td class="hq-act">
+            {% if q.status == 'revision_requested' %}<a class="btn s" href="{% url 'payments:handyman_quotation_revise' q.pk %}">Edit and Resend</a>{% endif %}
+            <a class="btn-o s" href="{% url 'payments:handyman_quotation_detail' q.pk %}">View</a>
+          </td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="6" class="empty">No quotations sent yet.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+{% if estimates %}
+<section class="card" aria-labelledby="hq-old-h">
+  <h2 id="hq-old-h">Earlier estimates</h2>
+  <p class="muted small">Sent to the administrator before quotations went straight to the customer.</p>
   <div class="tw">
     <table>
       <thead><tr><th>Request</th><th>Amount (MUR)</th><th>Status</th><th>Administrator's note</th><th></th></tr></thead>
@@ -18,11 +79,10 @@
           <td>{{ e.admin_note|default:"-" }}</td>
           <td>{% if e.status == 'revision_requested' %}<a class="btn s" href="{% url 'payments:estimate_resubmit' e.pk %}">Revise</a>{% endif %}</td>
         </tr>
-      {% empty %}
-        <tr><td colspan="5" class="empty">No estimates yet.</td></tr>
       {% endfor %}
       </tbody>
     </table>
   </div>
-</div>
+</section>
+{% endif %}
 {% endblock %}

@@ -1,8 +1,9 @@
 {% extends "base_admin.html" %}
 {% load static %}
 {% comment %}
-  Service Quotations - Labour estimates tab (admin). View: payments.views.estimate_list
-  Context: estimates (LabourEstimate list, with request and handyman).
+  Service Quotations - Earlier estimates tab (admin). View: payments.views.estimate_list
+  Context: estimates (LabourEstimate list, with request and handyman): only estimates from the process before
+  Service Quotations. New quotations go straight from the handyman to the customer (Quotations tab).
   Review = a pop-up per submitted estimate that posts to payments:estimate_action
   (action approve | revision | reject, note needed for revision and reject).
   Approved estimates link to payments:quotation_create, or to the quotation once it exists.
@@ -20,7 +21,7 @@
 <div class="bar">
   <div>
     <h1>Service Quotations</h1>
-    <p class="sub">Manage handyman estimates, labour margins and customer decisions.</p>
+    <p class="sub">Labour estimates from before quotations went straight to the customer.</p>
   </div>
   {% if messages %}<div class="ql-msg" role="status">{% include "payments/_messages.html" %}</div>{% endif %}
 </div>
@@ -54,8 +55,8 @@
 
 <section class="card lq-card" data-queue data-page-size="5" data-noun="estimate">
   <nav class="lq-tabs" aria-label="Service Quotations">
-    <a href="{% url 'payments:estimate_list' %}" aria-current="page">Labour estimates</a>
     <a href="{% url 'payments:quotation_list' %}">Quotations</a>
+    <a href="{% url 'payments:estimate_list' %}" aria-current="page">Earlier estimates</a>
   </nav>
 
   <div class="lq-tools">
@@ -118,7 +119,7 @@
     </tbody>
   </table>
 
-  <p class="lq-empty" data-empty hidden>{% if estimates %}Nothing matches that search. Try clearing the filters.{% else %}No estimates yet.{% endif %}</p>
+  <p class="lq-empty" data-empty hidden>{% if estimates %}Nothing matches that search. Try clearing the filters.{% else %}No earlier estimates.{% endif %}</p>
 
   <div class="lq-foot">
     <p class="mut" data-count aria-live="polite"></p>
