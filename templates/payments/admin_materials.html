@@ -6,7 +6,8 @@
     purchase_requests -> MaterialPurchaseRequest list (newest first), each with
                          request, handyman, quotation (the material quotation, once
                          forwarded) and, from the view: receipt_list,
-                         receipts_waiting, approved_total, difference, ready_to_schedule
+                         receipts_waiting, approved_total, material_total, difference, ready_to_schedule
+                         (material_total: a Service Quotation's materials part, or an older material quotation's total)
                          (both quotations accepted and paid)
     receipts          -> every MaterialReceipt (not used on this page)
   Flow (FR-A-9 part B): the admin approves the purchase request and sends the material quotation to
@@ -134,7 +135,7 @@
         <td data-label="Stage">
           <span class="b lq-{% if st == 'admin' %}review{% elif st == 'customer' %}pending{% elif st == 'receipts' or st == 'handyman' %}revision{% elif st == 'declined' %}cancelled{% elif st == 'none' %}accepted{% else %}{{ st }}{% endif %}">{% if st == 'none' %}No materials{% elif st == 'admin' %}Admin review{% elif st == 'handyman' %}Sent back to handyman{% elif st == 'customer' %}{% if q.status == 'revision_requested' %}Changes requested{% else %}With customer{% endif %}{% elif st == 'receipts' %}Receipts uploaded{% elif st == 'accepted' %}{% if q.is_paid %}Paid{% else %}Approved{% endif %}{% elif st == 'declined' %}{% if q.status == 'cancelled' %}Cancelled{% else %}Declined{% endif %}{% else %}Rejected{% endif %}</span>
         </td>
-        <td data-label="Amount"><span class="lq-amt">MUR {% if q %}{{ q.total_amount|floatformat:"2g" }}{% else %}{{ p.estimated_cost|floatformat:"2g" }}{% endif %}</span><span class="lq-sub">{% if q %}Quotation Q-{{ q.pk }}{% else %}Handyman estimate{% endif %}</span></td>
+        <td data-label="Amount"><span class="lq-amt">MUR {% if q %}{{ p.material_total|floatformat:"2g" }}{% else %}{{ p.estimated_cost|floatformat:"2g" }}{% endif %}</span><span class="lq-sub">{% if q %}Quotation Q-{{ q.pk }}{% else %}Handyman estimate{% endif %}</span></td>
         <td data-label="Updated">{% firstof q.responded_at|date:"d M Y" p.reviewed_at|date:"d M Y" p.created_at|date:"d M Y" %}</td>
         <td data-label="">
           {% if st == 'admin' %}<button class="btn o s" type="button" data-open="mr-{{ p.pk }}">Review</button>
@@ -236,7 +237,7 @@
 
     <dl class="mq-recon">
       <div><dt>Approved receipts</dt><dd>MUR {{ p.approved_total|floatformat:"2g" }}</dd></div>
-      <div><dt>Material quotation</dt><dd>MUR {{ p.quotation.total_amount|floatformat:"2g" }}</dd></div>
+      <div><dt>{% if p.quotation.is_service %}Materials quoted{% else %}Material quotation{% endif %}</dt><dd>MUR {{ p.material_total|floatformat:"2g" }}</dd></div>
       <div class="{% if p.difference < 0 %}over{% endif %}"><dt>Difference</dt><dd>MUR {{ p.difference|floatformat:"2g" }}</dd></div>
     </dl>
     {% if p.receipts_waiting %}<p class="mut mq-note">{{ p.receipts_waiting }} receipt{{ p.receipts_waiting|pluralize }} still to be checked on the Payment Status page. A negative difference means more was spent than quoted.</p>{% endif %}

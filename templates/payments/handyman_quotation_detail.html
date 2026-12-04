@@ -1,0 +1,91 @@
+{% extends "dashboard/handyman_base.html" %}
+{% load static %}
+{% comment %}
+  Service Quotation details (handyman). View: payments.views.handyman_quotation_detail
+  Context: quotation (with request, request.customer, payment), lines (QuotationLine: labour, material, fee),
+  versions (every version, newest first), latest (the newest version; differs from quotation when an older
+  version is opened).
+  Edit and Resend (payments:handyman_quotation_revise) shows only when the customer asked for changes.
+{% endcomment %}
+{% block title %}Quotation {{ quotation.request.reference }} | HandyConnect{% endblock %}
+{% block page %}requests{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'payments/css/handyman_quotations.css' %}">{% endblock %}
+{% block content %}
+{% with q=quotation %}
+<a class="hq-back" href="{% url 'payments:my_estimates' %}">&larr; My quotations</a>
+<div class="hq-title">
+  <div>
+    <h1 class="page-title">Quotation {{ q.request.reference }}</h1>
+    <p class="page-sub">Version {{ q.revision_number }} &middot; {% firstof q.request.customer.get_full_name q.request.customer.username %}{% if q.sent_at %} &middot; sent {{ q.sent_at|date:"d M Y" }}{% endif %}</p>
+  </div>
+  <div>{% include "payments/_handyman_quote_pill.html" %}</div>
+</div>
+{% include "payments/_messages.html" %}
+
+{% if latest.pk != q.pk %}
+<div class="hq-ask" role="note"><strong>This is an earlier version</strong><p>It was replaced by version {{ latest.revision_number }}. <a href="{% url 'payments:handyman_quotation_detail' latest.pk %}">Open the latest version</a></p></div>
+{% elif q.status == 'revision_requested' %}
+<div class="hq-ask" role="note"><strong>The customer asked for changes</strong><p>{{ q.customer_note|linebreaksbr }}</p>
+  <a class="btn s" href="{% url 'payments:handyman_quotation_revise' q.pk %}">Edit and Resend</a></div>
+{% elif q.status == 'accepted' %}
+<div class="hq-ok" role="note"><strong>The customer approved this quotation</strong><p>{% if q.is_paid %}It is paid.{% else %}Payment comes next. You will be told when the job can be scheduled.{% endif %}</p></div>
+{% elif q.status == 'declined' %}
+<div class="hq-ask" role="note"><strong>The customer declined this quotation</strong><p>No further action is needed.</p></div>
+{% endif %}
+
+<div class="hq-grid">
+  <section class="card">
+    <h2>Lines</h2>
+    <div class="tw">
+      <table>
+        <thead><tr><th>Line</th><th>Description</th><th class="n">Qty</th><th class="n">Unit price</th><th class="n">Total (MUR)</th></tr></thead>
+        <tbody>
+          {% for line in lines %}
+          <tr>
+            <td>{{ line.get_line_type_display }}</td>
+            <td>{{ line.description|linebreaksbr }}</td>
+            <td class="n">{{ line.quantity|floatformat:"-2" }}</td>
+            <td class="n">{{ line.unit_price|floatformat:"2g" }}</td>
+            <td class="n">{{ line.total|floatformat:"2g" }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if q.handyman_note %}<p class="hq-note"><strong>Your note to the customer:</strong> {{ q.handyman_note|linebreaksbr }}</p>{% endif %}
+  </section>
+
+  <aside class="card hq-sum" aria-label="Totals">
+    <h2>Totals</h2>
+    <dl>
+      <div><dt>Labour (yours)</dt><dd>MUR {{ q.labour_amount|floatformat:"2g" }}</dd></div>
+      <div><dt>Processing fee{% if q.fee_percent %} ({{ q.fee_percent|floatformat:"-2" }}%){% endif %}</dt><dd>MUR {{ q.fee_amount|floatformat:"2g" }}</dd></div>
+      <div><dt>Materials (at cost)</dt><dd>MUR {{ q.materials_amount|floatformat:"2g" }}</dd></div>
+      <div class="hq-total"><dt>Customer total</dt><dd>MUR {{ q.total_amount|floatformat:"2g" }}</dd></div>
+    </dl>
+  </aside>
+</div>
+
+{% if versions|length > 1 %}
+<section class="card" aria-labelledby="hq-ver-h">
+  <h2 id="hq-ver-h">Versions</h2>
+  <div class="tw">
+    <table>
+      <thead><tr><th>Version</th><th>Total (MUR)</th><th>Status</th><th>Customer's request</th><th></th></tr></thead>
+      <tbody>
+        {% for v in versions %}{% with q=v %}
+        <tr>
+          <th scope="row">{{ v.revision_number }}{% if v.pk == quotation.pk %} <span class="muted small">(this one)</span>{% endif %}</th>
+          <td>{{ v.total_amount|floatformat:"2g" }}</td>
+          <td>{% include "payments/_handyman_quote_pill.html" %}</td>
+          <td>{{ v.customer_note|default:"-"|truncatechars:80 }}</td>
+          <td>{% if v.pk != quotation.pk %}<a class="btn-o s" href="{% url 'payments:handyman_quotation_detail' v.pk %}">View</a>{% endif %}</td>
+        </tr>
+        {% endwith %}{% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+{% endwith %}
+{% endblock %}

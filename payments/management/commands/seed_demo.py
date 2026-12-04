@@ -23,6 +23,7 @@ from jobs.models import Job, ProgressReport, TimeLog, WorkEvidence
 from reviews.models import Review
 from payments.models import (Invoice, InvoicePayment, LabourEstimate, MaterialPurchaseRequest, MaterialReceipt,
                              Payment, Quotation, Receipt)
+from payments.quotations import revise_service_quotation, send_final_if_ready, submit_service_quotation
 
 User = get_user_model()
 BASE = 'http://127.0.0.1:8000'
@@ -93,6 +94,7 @@ class Command(BaseCommand):
         Payment.objects.filter(quotation__request__customer__username__startswith='demo_').delete()
         MaterialReceipt.objects.filter(purchase_request__request__customer__username__startswith='demo_').delete()
         MaterialPurchaseRequest.objects.filter(**demo).delete()
+        Quotation.objects.filter(**demo).update(previous=None, based_on=None)   # versions and finals point to each other
         Quotation.objects.filter(**demo).delete()
         LabourEstimate.objects.filter(**demo).delete()
         demo_complaints = Complaint.objects.filter(submitted_by__username__startswith='demo_')
@@ -130,107 +132,109 @@ class Command(BaseCommand):
         self.skills(handymen)
         self.subscriptions(admin, handymen)
 
-        # (key, service, customer, handyman, labour, breakdown, estimate status, quotation status)
+        # Service Quotations: the handyman prices each job in one quotation (labour, materials at cost, and the
+        # processing fee on labour) and it goes straight to the customer.
+        # (key, service, customer, handyman, labour, work to be done, parts or areas, materials, stage)
+        # materials: (item, quantity, unit price). Stages: waiting (no quotation yet), sent, changes (the customer
+        # asked for changes), revised (changes asked, then version 2 sent), accepted, paid, declined, cancelled.
         rows = [
-            ('needs_review', 'Bathroom tap replacement', 0, 0, '1800', 'Remove old tap\nFit new tap\nTest for leaks', 'submitted', None),
-            ('needs_review_2', 'Ceiling light fitting', 1, 1, '1200', 'Remove old fitting\nInstall new light\nTest switch', 'submitted', None),
-            ('needs_review_3', 'Kitchen tap leak', 2, 0, '950', 'Replace washer\nTighten fittings', 'submitted', None),
-            ('needs_review_4', 'Window latch repair', 3, 1, '700', 'Replace latch\nAdjust frame', 'submitted', None),
-            ('estimate_revision_2', 'Tile regrouting', 3, 0, '3400', 'Remove old grout\nRegrout bathroom wall', 'revision_requested', None),
-            ('needs_quote', 'Pipe leak repair', 0, 1, '4500', 'Repair leaking pipe\nReplace fittings\nPressure test', 'approved', None),
-            ('estimate_revision', 'Door lock fitting', 1, 0, '2600', 'Fit new lock\nAdjust door', 'revision_requested', None),
-            ('draft', 'Kitchen shelf install', 1, 1, '1500', 'Fix brackets\nMount two shelves', 'approved', 'draft'),
-            ('sent', 'Ceiling fan installation', 1, 0, '2000', 'Mount fan\nConnect wiring\nTest speeds', 'approved', 'sent'),
-            ('changes_requested', 'Wall painting', 2, 1, '6500', 'Prepare walls\nTwo coats of paint', 'approved', 'revision_requested'),
-            ('changes_requested_2', 'Deck staining', 0, 0, '4800', 'Sand the deck\nApply two coats of stain', 'approved', 'revision_requested'),
-            ('changes_requested_3', 'Bathroom fan install', 3, 1, '2200', 'Cut vent\nInstall fan\nConnect wiring', 'approved', 'revision_requested'),
-            ('accepted', 'Garden fence repair', 2, 0, '3000', 'Replace panels\nLevel posts\nPaint section', 'approved', 'accepted'),
-            ('labour_only', 'Light switch replacement', 2, 1, '900', 'Replace two light switches\nTest the circuit', 'approved', 'accepted'),
-            ('no_request', 'Curtain rail fitting', 1, 1, '800', 'Fit two curtain rails\nCheck the wall plugs', 'approved', 'accepted'),
-            ('ready_invoice', 'Bathroom tap replacement', 1, 0, '1600', 'Remove old taps\nFit new mixer tap\nTest for leaks', 'approved', 'accepted'),
-            ('accepted_waiting', 'Gate repair', 0, 0, '2800', 'Fix hinges\nRealign gate\nOil lock', 'approved', 'accepted'),
-            ('paid', 'Water heater service', 3, 1, '2400', 'Drain tank\nReplace element\nTest', 'approved', 'paid'),
-            ('paid_2', 'Kitchen sink unblocking', 0, 0, '1400', 'Clear the drain\nReplace the trap\nTest the flow', 'approved', 'paid'),
-            ('paid_3', 'Bedroom door rehang', 2, 1, '1700', 'Remove the door\nFit new hinges\nRehang and adjust', 'approved', 'paid'),
-            ('paid_4', 'Outdoor light fitting', 1, 0, '1100', 'Fit the outdoor light\nConnect to the switch\nTest', 'approved', 'paid'),
-            ('declined', 'Roof gutter cleaning', 3, 0, '5700', 'Clear gutters\nFlush downpipes', 'approved', 'declined'),
-            ('cancelled', 'Shower installation', 0, 1, '4200', 'Remove old unit\nInstall shower\nSeal and test', 'approved', 'cancelled'),
+            ('needs_review', 'Bathroom tap replacement', 0, 0, '1800', 'Remove the old tap, fit the new tap and test for leaks', 'Bathroom basin', [], 'waiting'),
+            ('needs_review_2', 'Ceiling light fitting', 1, 1, '1200', 'Remove the old fitting, install the new light and test the switch', 'Living room ceiling', [], 'waiting'),
+            ('needs_review_3', 'Kitchen tap leak', 2, 0, '950', 'Replace the washer and tighten the fittings', 'Kitchen sink', [], 'waiting'),
+            ('needs_review_4', 'Window latch repair', 3, 1, '700', 'Replace the latch and adjust the frame', 'Bedroom window', [], 'waiting'),
+            ('estimate_revision_2', 'Tile regrouting', 3, 0, '3400', 'Remove the old grout and regrout the wall', 'Bathroom wall', [], 'waiting'),
+            ('needs_quote', 'Pipe leak repair', 0, 1, '4500', 'Repair the leaking pipe, replace the fittings and pressure test', 'Kitchen pipes', [], 'waiting'),
+            ('estimate_revision', 'Door lock fitting', 1, 0, '2600', 'Fit the new lock and adjust the door', 'Front door', [], 'waiting'),
+            ('draft', 'Kitchen shelf install', 1, 1, '1500', 'Fix the brackets and mount two shelves', 'Kitchen wall', [], 'waiting'),
+            ('sent', 'Ceiling fan installation', 1, 0, '2000', 'Mount the fan, connect the wiring and test the speeds', 'Bedroom ceiling',
+             [('Ceiling fan', 1, 3100), ('Mounting bracket', 1, 300)], 'sent'),
+            ('changes_requested', 'Wall painting', 2, 1, '6500', 'Prepare the walls and apply two coats of paint', 'Living room walls',
+             [('Wall paint (5 L)', 3, 550), ('Paint roller', 2, 175), ('Masking tape', 1, 250)], 'changes'),
+            ('changes_requested_2', 'Deck staining', 0, 0, '4800', 'Sand the deck and apply two coats of stain', 'Back deck (about 20 m2)',
+             [('Deck stain (4 L)', 2, 950), ('Sanding pack', 1, 500)], 'revised'),
+            ('changes_requested_3', 'Bathroom fan install', 3, 1, '2200', 'Cut the vent, install the fan and connect the wiring', 'Bathroom ceiling',
+             [('Bathroom extractor fan', 1, 1400), ('Vent duct (1 m)', 1, 200), ('Wall grille', 1, 150)], 'changes'),
+            ('accepted', 'Garden fence repair', 2, 0, '3000', 'Replace the panels, level the posts and paint the section', 'Garden fence (back)',
+             [('Fence panel', 4, 600), ('Post', 2, 250), ('Wood paint (tin)', 1, 300)], 'accepted'),
+            ('labour_only', 'Light switch replacement', 2, 1, '900', 'Replace two light switches and test the circuit', 'Hallway', [], 'accepted'),
+            ('no_request', 'Curtain rail fitting', 1, 1, '800', 'Fit two curtain rails and check the wall plugs', 'Bedroom windows', [], 'accepted'),
+            ('ready_invoice', 'Bathroom tap replacement', 1, 0, '1600', 'Remove the old taps, fit the new mixer tap and test for leaks', 'Bathroom basin',
+             [('Mixer tap', 1, 1000), ('Flexible hose', 2, 150)], 'accepted'),
+            ('accepted_waiting', 'Gate repair', 0, 0, '2800', 'Fix the hinges, realign the gate and oil the lock', 'Front gate',
+             [('Gate hinge', 2, 300), ('Padlock', 1, 300)], 'accepted'),
+            ('paid', 'Water heater service', 3, 1, '2400', 'Drain the tank, replace the element and test', 'Water heater (roof)',
+             [('Heating element', 1, 1300), ('Thermostat', 1, 600)], 'paid'),
+            ('paid_2', 'Kitchen sink unblocking', 0, 0, '1400', 'Clear the drain, replace the trap and test the flow', 'Kitchen sink',
+             [('Sink trap', 1, 300), ('Drain cleaner', 1, 150)], 'paid'),
+            ('paid_3', 'Bedroom door rehang', 2, 1, '1700', 'Remove the door, fit new hinges, rehang and adjust', 'Bedroom door', [], 'paid'),
+            ('paid_4', 'Outdoor light fitting', 1, 0, '1100', 'Fit the outdoor light, connect it to the switch and test', 'Front porch',
+             [('Outdoor wall light', 1, 1100), ('Outdoor cable (1 m)', 3, 50)], 'paid'),
+            ('declined', 'Roof gutter cleaning', 3, 0, '5700', 'Clear the gutters and flush the downpipes', 'Roof gutters',
+             [('Gutter bracket', 2, 240), ('Sealant tube', 1, 300)], 'declined'),
+            ('cancelled', 'Shower installation', 0, 1, '4200', 'Remove the old unit, install the shower, seal and test', 'Main bathroom',
+             [('Shower unit', 1, 3800)], 'cancelled'),
         ]
-        # Rows without a quotation (estimates to review, quote or wait on) are created last,
-        # so they show at the top of the lists (newest first).
-        rows.sort(key=lambda r: r[7] is None)
+        changes = {'changes_requested': 'Could the price be lower? We can supply the paint.',
+                   'changes_requested_2': 'Please do one coat only, and finish before Friday.',
+                   'changes_requested_3': 'Can you use the existing vent instead of cutting a new one?'}
+        # Material receipts uploaded by the handyman after the customer approved: (amount, review status).
+        # In every one of these the handyman clicked "All receipts uploaded"; once each receipt is approved the
+        # system sends the final material quotation (accepted: approve the last receipt to see it happen).
+        receipts = {'accepted': [('1850', 'approved'), ('1250', 'submitted')],
+                    'ready_invoice': [('950', 'approved'), ('350', 'approved')],
+                    'paid': [('1150', 'approved'), ('690', 'approved')],
+                    'paid_2': [('430', 'approved')], 'paid_4': [('1240', 'approved')]}
+        # Requests still waiting for their quotation are created last, so they show at the top of the lists.
+        rows.sort(key=lambda r: r[8] == 'waiting')
         self.ids = {}
-        for key, service, c, h, amount, breakdown, est_status, q_status in rows:
+        for key, service, c, h, labour, work, parts, items, stage in rows:
             req = ServiceRequest.objects.create(
                 customer=customers[c], service_category=service, problem_description=f'Demo request: {service}.',
                 service_address='12 Royal Road, Port Louis', contact_name=customers[c].get_full_name(),
                 contact_phone='5 123 4567', preferred_date=date(2026, 11, 25), preferred_slot='morning',
-                status='booked' if q_status == 'paid' else 'assigned')
+                status='booked' if stage == 'paid' else 'assigned')
             ServiceRequestAssignment.objects.create(service_request=req, handyman=handymen[h],
-                                                    status='accepted', sent_by=admin)
-            est = LabourEstimate.objects.create(
-                request=req, handyman=handymen[h], amount=Decimal(amount), breakdown=breakdown, status=est_status,
-                admin_note={'estimate_revision': 'Please split the cost per task.',
-                            'estimate_revision_2': 'The labour cost looks high for one wall. Please check it.'}.get(key, '') if est_status == 'revision_requested' else '',
-                reviewed_by=None if est_status == 'submitted' else admin,
-                reviewed_at=None if est_status == 'submitted' else timezone.now())
-            self.ids[key] = {'request': req.pk, 'estimate': est.pk}
-            if not q_status:
+                                                    status='accepted', sent_by=admin, responded_at=timezone.now())
+            self.ids[key] = {'request': req.pk, 'quotation': None}
+            if stage == 'waiting':
                 continue
-            total = (Decimal(amount) * Decimal('1.15')).quantize(Decimal('1'))
-            q = Quotation.objects.create(
-                request=req, labour_estimate=est, work_description=breakdown, total_amount=total,
-                status='accepted' if q_status == 'paid' else q_status, created_by=admin,
-                customer_note={'changes_requested': 'Could the price be lower? We can supply the paint.',
-                               'changes_requested_2': 'Please do one coat only, and finish before Friday.',
-                               'changes_requested_3': 'Can you use the existing vent instead of cutting a new one?'}.get(key, '') if q_status == 'revision_requested' else '',
-                responded_at=timezone.now() if q_status in ('accepted', 'paid', 'declined', 'revision_requested') else None)
-            if q_status == 'paid':
-                Payment.objects.create(quotation=q, amount=total, date_received=date(2026, 11, 15),
-                                       method='bank_transfer', reference='DEMO-PAY-001', recorded_by=admin)
-            self.ids[key]['quotation'] = q.pk
-
-        # Materials (part B) and payment (part C): payment comes after BOTH quotations are accepted.
-        # Gate repair: labour accepted, purchase request waiting for review (no material quotation yet).
-        MaterialPurchaseRequest.objects.create(
-            request_id=self.ids['accepted_waiting']['request'], handyman=handymen[0],
-            items='2 gate hinges\n1 padlock', estimated_cost=Decimal('900'))
-        # Garden fence: labour and material quotations both accepted, not paid yet (ready to pay).
-        # One receipt approved, one waiting for review.
-        self.material(admin, handymen[0], 'accepted', '4 fence panels\n2 posts\n1 tin of wood paint', '3200', paid=False,
-                      receipts=[('1850', 'approved'), ('1250', 'submitted')])
-        # Light switch: the handyman says no materials are needed (material request with cost 0): labour only.
-        MaterialPurchaseRequest.objects.create(
-            request_id=self.ids['labour_only']['request'], handyman=handymen[1],
-            items='No materials needed', estimated_cost=Decimal('0'))
-        # Curtain rail: labour accepted, no material request yet (the admin pages wait for it).
-        # Bathroom tap: both accepted, receipts match the material quotation (ready to invoice on Payment Status).
-        self.material(admin, handymen[0], 'ready_invoice', '1 mixer tap\n2 flexible hoses', '1300', paid=False,
-                      receipts=[('950', 'approved'), ('350', 'submitted')])
-        # Water heater: both accepted and both paid (whole request paid, appointment can be scheduled).
-        self.material(admin, handymen[1], 'paid', '1 heating element\n1 thermostat', '1900', paid=True,
-                      receipts=[('1150', 'approved'), ('690', 'approved')])
-        # More paid requests for service appointments: sink and outdoor light with materials, door labour only.
-        self.material(admin, handymen[0], 'paid_2', '1 sink trap\n1 drain cleaner', '450', paid=True,
-                      receipts=[('430', 'approved')])
-        MaterialPurchaseRequest.objects.create(
-            request_id=self.ids['paid_3']['request'], handyman=handymen[1],
-            items='No materials needed', estimated_cost=Decimal('0'))
-        self.material(admin, handymen[0], 'paid_4', '1 outdoor wall light\n3 m outdoor cable', '1250', paid=True,
-                      receipts=[('1240', 'approved')])
-        # Material Quotations: one request in every other stage
-        MaterialPurchaseRequest.objects.create(
-            request_id=self.ids['changes_requested']['request'], handyman=handymen[1],
-            items='3 tins of wall paint (5 L)\n2 paint rollers\n1 roll of masking tape', estimated_cost=Decimal('2150'))
-        MaterialPurchaseRequest.objects.create(
-            request_id=self.ids['needs_quote']['request'], handyman=handymen[1], items='1 pressure pump\n4 m copper pipe',
-            estimated_cost=Decimal('6500'), status=MaterialPurchaseRequest.REJECTED, reviewed_by=admin,
-            reviewed_at=timezone.now(), admin_note='A new pump is not needed for this repair. Please send the pipe only.')
-        self.material(admin, handymen[0], 'changes_requested_2', '2 tins of deck stain (4 L)\n1 sanding pack', '2400', status='sent')
-        self.material(admin, handymen[1], 'changes_requested_3', '1 bathroom extractor fan\n1 m vent duct\n1 wall grille', '1750',
-                      status='revision_requested', note='The fan looks expensive. Is there a cheaper model?')
-        self.material(admin, handymen[0], 'declined', '2 gutter brackets\n1 tube of sealant', '780', status='declined')
-        self.material(admin, handymen[0], 'sent', '1 ceiling fan\n1 mounting bracket', '3400')
+            materials = [{'description': d, 'quantity': q, 'unit_price': p} for d, q, p in items]
+            quote = submit_service_quotation(handymen[h], req, work_to_do=work, parts_or_areas=parts,
+                                             labour_amount=labour, materials=materials)
+            if stage in ('changes', 'revised'):
+                quote.request_revision(customers[c], changes[key])
+            if stage == 'revised':
+                quote = revise_service_quotation(handymen[h], quote, work_to_do='Sand the deck and apply one coat of stain',
+                                                 parts_or_areas=parts, labour_amount='3200',
+                                                 materials=[{'description': 'Deck stain (4 L)', 'quantity': 1, 'unit_price': 950},
+                                                            {'description': 'Sanding pack', 'quantity': 1, 'unit_price': 500}],
+                                                 note='One coat, finished by Thursday.')
+            if stage in ('accepted', 'paid'):
+                quote.accept(customers[c])
+            elif stage == 'declined':
+                quote.decline(customers[c])
+            elif stage == 'cancelled':
+                quote.cancel(admin)
+            purchase = MaterialPurchaseRequest.objects.filter(request=req).first()
+            for i, (amount, state) in enumerate(receipts.get(key, ()), 1):
+                MaterialReceipt.objects.create(
+                    purchase_request=purchase, uploaded_by=handymen[h], amount_spent=Decimal(amount), status=state,
+                    image=self.receipt_image(f'demo_receipt_{purchase.pk}_{i}.png', amount),
+                    reviewed_by=admin if state != 'submitted' else None,
+                    reviewed_at=timezone.now() if state != 'submitted' else None)
+            if key in receipts:
+                purchase.receipts_done_at = timezone.now()
+                purchase.save(update_fields=['receipts_done_at'])
+                send_final_if_ready(purchase)
+                quote.refresh_from_db()
+            if stage == 'paid':
+                # The current flow: job invoice (labour + fee + actual material cost), then the bank transfer is
+                # cleared, which issues the receipt and marks the quotation paid
+                invoice = Invoice.issue_job(admin, req, timezone.localdate() + timedelta(days=5))
+                invoice.record_payment(admin, amount=invoice.total_amount, date_received=timezone.localdate(),
+                                       method='bank_transfer', reference=f'DEMO-{invoice.number}', clear=True)
+                quote.refresh_from_db()
+            self.ids[key]['quotation'] = quote.pk
 
         # Private feedback: completed jobs with customer reviews (pending, approved, rejected)
         reviews = [
@@ -613,68 +617,44 @@ class Command(BaseCommand):
         img.save(buf, 'PNG')
         return ContentFile(buf.getvalue(), name=name)
 
-    def material(self, admin, handyman, key, items, cost, paid=False, status='accepted', note='', receipts=()):
-        """A purchase request forwarded as a material quotation, then answered by the customer."""
-        mat = MaterialPurchaseRequest.objects.create(
-            request_id=self.ids[key]['request'], handyman=handyman, items=items, estimated_cost=Decimal(cost))
-        q = mat.forward(admin)
-        if status != 'sent':
-            q.status, q.responded_at, q.customer_note = status, timezone.now(), note
-            q.save()
-        for i, (amount, state) in enumerate(receipts, 1):
-            MaterialReceipt.objects.create(
-                purchase_request=mat, uploaded_by=handyman, amount_spent=Decimal(amount), status=state,
-                image=self.receipt_image(f'demo_receipt_{mat.pk}_{i}.png', amount),
-                reviewed_by=admin if state != 'submitted' else None,
-                reviewed_at=timezone.now() if state != 'submitted' else None)
-        if paid:
-            Payment.objects.create(quotation=q, amount=q.total_amount, date_received=date(2026, 11, 15),
-                                   method='bank_transfer', reference='DEMO-PAY-002', recorded_by=admin)
-
     # -------------------------------------------------------------------- links
     def print_links(self):
-        ids = {}
-        for key, service in [('needs_quote', 'Pipe leak repair'), ('draft', 'Kitchen shelf install'),
-                             ('sent', 'Ceiling fan installation'), ('changes_requested', 'Wall painting'),
-                             ('accepted', 'Garden fence repair'), ('accepted_waiting', 'Gate repair'),
-                             ('labour_only', 'Light switch replacement'),
-                             ('no_request', 'Curtain rail fitting'),
-                             ('paid', 'Water heater service'),
+        quotes = {}
+        for key, service in [('sent', 'Ceiling fan installation'), ('changes', 'Wall painting'),
+                             ('revised', 'Deck staining'), ('accepted', 'Garden fence repair'),
+                             ('labour_only', 'Light switch replacement'), ('paid', 'Water heater service'),
                              ('declined', 'Roof gutter cleaning'), ('cancelled', 'Shower installation')]:
-            req = ServiceRequest.objects.filter(customer__username__startswith='demo_', service_category=service).first()
-            if not req:
-                continue
-            ids[key] = {'request': req.pk,
-                        'estimate': getattr(req.labour_estimates.first(), 'pk', None),
-                        'quotation': getattr(req.quotations.filter(quotation_type='labour').first(), 'pk', None)}
+            q = (Quotation.objects.filter(request__customer__username__startswith='demo_', quotation_type='service',
+                                          request__service_category=service)
+                 .exclude(status='replaced').first())
+            if q:
+                quotes[key] = q
         out = self.stdout.write
+        out('\nService Quotations (the handyman sends one quotation straight to the customer)')
+        out(f'  Handyman, log in as demo_marcus or demo_alex:  {BASE}/payments/handyman/estimates/')
+        out(f'  Customer, log in as demo_aisha / demo_priya / demo_david / demo_sarah:  {BASE}/payments/my/quotations/')
+        out(f'  Admin list:        {BASE}/payments/quotations/')
+        out('\nQuotation details (admin)')
+        for key, label in [('sent', 'Sent, awaiting customer'), ('changes', 'Changes asked'), ('revised', 'Revised (version 2)'),
+                           ('accepted', 'Approved, receipt to check'), ('labour_only', 'Approved, no materials'),
+                           ('paid', 'Paid'), ('declined', 'Declined'), ('cancelled', 'Cancelled')]:
+            if key in quotes:
+                out(f'  {label + ":":30} {BASE}/payments/quotations/{quotes[key].pk}/')
+        if 'accepted' in quotes:
+            out('\nPayment Status (approve the last receipt: the final material quotation is sent by itself)')
+            out(f'  {BASE}/admin-portal/payments/{quotes["accepted"].request_id}/')
+        ready = Quotation.objects.filter(request__customer__username__startswith='demo_', quotation_type='final',
+                                         based_on__payment__isnull=True).first()
+        if ready:
+            out('\nPayment Status (final material quotation sent, ready to invoice)')
+            out(f'  {BASE}/admin-portal/payments/{ready.request_id}/')
         out('\nLists')
-        out(f'  Labour estimates:  {BASE}/payments/estimates/')
-        out(f'  Quotations:        {BASE}/payments/quotations/')
         out(f'  Materials:         {BASE}/payments/materials/')
         out(f'  Private feedback:  {BASE}/reviews/admin/')
         out(f'  Work progress:     {BASE}/admin-portal/work-progress/')
         out(f'  Manage users:      {BASE}/admin-portal/users/')
         out(f'  Appointments:      {BASE}/admin-portal/appointments/')
         out(f'  Service requests:  {BASE}/bookings/admin/requests/')
-        if 'needs_quote' in ids:
-            i = ids['needs_quote']
-            out('\nCreate quotation (from an approved estimate)')
-            out(f'  {BASE}/payments/quotations/new/{i["request"]}/?estimate={i["estimate"]}')
-        out('\nQuotation details')
-        for key, label in [('draft', 'Draft'), ('sent', 'Sent, awaiting customer'), ('changes_requested', 'Changes requested'),
-                           ('accepted_waiting', 'Accepted, material request waiting'),
-                           ('labour_only', 'Accepted, no materials'), ('no_request', 'Accepted, no material request yet'), ('accepted', 'Both accepted, unpaid'),
-                           ('paid', 'Both paid'), ('declined', 'Declined'), ('cancelled', 'Cancelled')]:
-            if key in ids and ids[key]['quotation']:
-                out(f'  {label + ":":26} {BASE}/payments/quotations/{ids[key]["quotation"]}/')
-        out('\nEdit / revise quotation')
-        for key, label in [('draft', 'Edit draft'), ('changes_requested', 'Revise (customer asked)')]:
-            if key in ids and ids[key]['quotation']:
-                out(f'  {label + ":":26} {BASE}/payments/quotations/{ids[key]["quotation"]}/edit/')
-        if 'accepted' in ids and ids['accepted']['quotation']:
-            out('\nRecord payment (both quotations accepted)')
-            out(f'  {BASE}/payments/quotations/{ids["accepted"]["quotation"]}/pay/')
         late = Job.objects.filter(customer__username__startswith='demo_', is_flagged=False,
                                   description='Kitchen pipe repair and replacement').first()
         if late:

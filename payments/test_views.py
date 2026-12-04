@@ -135,9 +135,9 @@ class EstimateViewTests(FeatureViewBase):
         self.assertEqual(self.client.get(reverse('payments:estimate_submit', args=[self.req.pk])).status_code, 403)
 
     def test_estimate_to_quotation_flow(self):
-        self.login(self.handyman)
-        self.client.post(reverse('payments:estimate_submit', args=[self.req.pk]), {'amount': '8000.00', 'breakdown': 'Two days'})
-        estimate = LabourEstimate.objects.get()
+        # Earlier process (estimates from before Service Quotations): the administrator still reviews them
+        estimate = LabourEstimate.objects.create(request=self.req, handyman=self.handyman,
+                                                 amount=Decimal('8000.00'), breakdown='Two days')
         self.login(self.admin)
         self.assertContains(self.client.get(reverse('payments:estimate_list')), 'Two days')
         self.client.post(reverse('payments:estimate_action', args=[estimate.pk]), {'action': 'approve'})
@@ -150,9 +150,7 @@ class EstimateViewTests(FeatureViewBase):
         self.assertContains(page, '8000.00')
 
     def test_reject_without_reason_is_refused(self):
-        self.login(self.handyman)
-        self.client.post(reverse('payments:estimate_submit', args=[self.req.pk]), {'amount': '8000.00', 'breakdown': ''})
-        estimate = LabourEstimate.objects.get()
+        estimate = LabourEstimate.objects.create(request=self.req, handyman=self.handyman, amount=Decimal('8000.00'))
         self.login(self.admin)
         self.client.post(reverse('payments:estimate_action', args=[estimate.pk]), {'action': 'reject', 'note': ''})
         estimate.refresh_from_db()

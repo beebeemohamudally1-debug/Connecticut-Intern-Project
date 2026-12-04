@@ -4,6 +4,7 @@ from functools import wraps
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
+from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_POST
@@ -11,10 +12,13 @@ from django.views.decorators.http import require_POST
 from bookings.models import ServiceRequest, ServiceRequestAssignment
 
 from .forms import (InspectionInvoiceForm, InvoiceIssueForm, InvoicePaymentForm, LabourEstimateForm,
-                    MaterialReceiptForm, MaterialRequestForm, NoteForm, PaymentForm, QuotationForm)
-from .models import (Invoice, LabourEstimate, MaterialPurchaseRequest, MaterialReceipt, Payment, Quotation, Receipt,
-                     inspection_fee, invoice_quotations, request_payment_state)
+                    MaterialReceiptForm, MaterialRequestForm, NoteForm, PaymentForm, QuotationForm,
+                    ServiceQuotationForm)
+from .models import (Invoice, LabourEstimate, MaterialPurchaseRequest, MaterialReceipt, Payment, Quotation,
+                     QuotationLine, Receipt, inspection_fee, invoice_amounts, invoice_quotations,
+                     processing_fee_percent, request_payment_state)
 from .alerts import handyman_notified_on
+from . import quotations as service_quotes
 
 
 def role_required(role):
@@ -61,7 +65,9 @@ def _handyman_has_accepted(user, service_request):
 # ============================================================ admin: labour estimates
 @role_required('admin')
 def estimate_list(request):
-    estimates = LabourEstimate.objects.select_related('request', 'handyman')
+    """Earlier estimates: labour estimates from the process before Service Quotations (reviewed here)."""
+    estimates = (LabourEstimate.objects.exclude(quotations__quotation_type=Quotation.SERVICE)
+                 .select_related('request', 'handyman'))
     return render(request, 'payments/estimate_list.html', {'estimates': estimates})
 
 
@@ -82,13 +88,20 @@ def estimate_action(request, pk):
 # ================================================================ admin: quotations
 @role_required('admin')
 def quotation_list(request):
-    quotations = Quotation.objects.select_related('request', 'request__customer').order_by('-created_at')
+    """Service Quotations (view only): the handymen's Service Quotations (latest version of each) and the
+    older labour quotations. Material quotations are on Material Quotations."""
+    quotations = (Quotation.objects.filter(quotation_type__in=[Quotation.SERVICE, Quotation.LABOUR])
+                  .exclude(status=Quotation.REPLACED)
+                  .select_related('request', 'request__customer', 'labour_estimate__handyman', 'payment')
+                  .order_by('-created_at'))
     return render(request, 'payments/quotation_list.html', {'quotations': quotations})
 
 
 @role_required('admin')
 def quotation_detail_admin(request, pk):
     quotation = get_object_or_404(Quotation.objects.select_related('request', 'request__customer', 'labour_estimate'), pk=pk)
+    if quotation.is_service:
+        return _service_quotation_admin(request, quotation)
     # Payment comes after BOTH the labour and the material quotation are accepted, so the page
     # also needs the other quotation of the same request and the request's payment state.
     other_type = Quotation.MATERIAL if quotation.quotation_type == Quotation.LABOUR else Quotation.LABOUR
@@ -106,9 +119,27 @@ def quotation_detail_admin(request, pk):
     })
 
 
+def _service_quotation_admin(request, quotation):
+    """Service Quotation details for the administrator: view only. The handyman prices and sends it; the
+    administrator sees the lines, the customer's answer and every version, and can cancel it."""
+    purchase = getattr(quotation, 'purchase_request', None)
+    return render(request, 'payments/quotation_admin_service.html', {
+        'quotation': quotation, 'lines': quotation.lines.all(), 'versions': service_quotes.versions(quotation),
+        'latest': service_quotes.latest_version(quotation), 'purchase': purchase,
+        'receipts': list(purchase.receipts.all()) if purchase else [],
+    })
+
+
+def _uses_service_quotation(service_request):
+    return service_request.quotations.filter(quotation_type=Quotation.SERVICE).exists()
+
+
 @role_required('admin')
 def quotation_create(request, request_id):
     service_request = get_object_or_404(ServiceRequest, pk=request_id)
+    if _uses_service_quotation(service_request):
+        messages.error(request, 'The handyman prices this request in a Service Quotation, so there is nothing to prepare.')
+        return redirect('payments:quotation_list')
     estimate = LabourEstimate.objects.filter(pk=request.GET.get('estimate'), request=service_request,
                                              status=LabourEstimate.APPROVED).first()
     initial = {'total_amount': estimate.amount, 'work_description': estimate.breakdown} if estimate else None
@@ -134,6 +165,9 @@ def quotation_create(request, request_id):
 @role_required('admin')
 def quotation_edit(request, pk):
     quotation = get_object_or_404(Quotation, pk=pk)
+    if quotation.is_service:
+        messages.error(request, 'A Service Quotation is changed by the handyman, not edited here.')
+        return redirect('payments:quotation_detail_admin', pk=pk)
     editable = (Quotation.DRAFT, Quotation.REVISED, Quotation.REVISION_REQUESTED)
     if quotation.status not in editable:
         messages.error(request, 'This quotation can no longer be edited.')
@@ -164,6 +198,9 @@ def quotation_edit(request, pk):
 @require_POST
 def quotation_send(request, pk):
     quotation = get_object_or_404(Quotation, pk=pk)
+    if quotation.is_service:
+        messages.error(request, 'A Service Quotation is sent automatically when the handyman submits it.')
+        return redirect('payments:quotation_detail_admin', pk=pk)
     _run(request, quotation.send, 'Quotation sent to the customer.')
     return redirect(request.POST.get('next') or 'payments:quotation_list')
 
@@ -209,9 +246,13 @@ def admin_materials(request):
         p.receipt_list = list(p.receipts.all())
         p.receipts_waiting = sum(1 for r in p.receipt_list if r.status == MaterialReceipt.SUBMITTED)
         p.approved_total = sum((r.amount_spent for r in p.receipt_list if r.status == MaterialReceipt.APPROVED), Decimal('0'))
-        p.difference = (p.quotation.total_amount - p.approved_total) if p.quotation else None
+        # A Service Quotation holds labour too, so only its materials part is compared with the receipts
+        p.material_total = ((p.quotation.materials_amount if p.quotation.is_service else p.quotation.total_amount)
+                            if p.quotation else None)
+        p.difference = (p.material_total - p.approved_total) if p.quotation else None
         # Both quotations accepted and paid -> the service can be scheduled (FR-A-9 part C)
-        labour = (p.request.quotations.filter(quotation_type=Quotation.LABOUR)
+        labour = (p.quotation if p.quotation and p.quotation.is_service else
+                  p.request.quotations.filter(quotation_type=Quotation.LABOUR)
                   .exclude(status=Quotation.CANCELLED).order_by('-created_at').first())
         p.ready_to_schedule = bool(p.quotation and labour and p.quotation.status == Quotation.ACCEPTED
                                    and labour.status == Quotation.ACCEPTED
@@ -222,8 +263,12 @@ def admin_materials(request):
 @role_required('admin')
 def material_quotation_list(request):
     """Material Quotations - Quotations tab: the material quotations sent to customers (read only)."""
-    quotations = (Quotation.objects.filter(quotation_type=Quotation.MATERIAL)
-                  .select_related('request', 'request__customer', 'purchase_request__handyman', 'payment')
+    # Older material quotations, plus the materials part of each Service Quotation that has materials
+    quotations = (Quotation.objects.filter(Q(quotation_type=Quotation.MATERIAL)
+                                           | Q(quotation_type=Quotation.SERVICE, materials_amount__gt=0))
+                  .exclude(status=Quotation.REPLACED)
+                  .select_related('request', 'request__customer', 'purchase_request__handyman',
+                                  'labour_estimate__handyman', 'payment')
                   .order_by('-created_at'))
     return render(request, 'payments/material_quotation_list.html', {'quotations': quotations})
 
@@ -249,33 +294,106 @@ def receipt_action(request, pk):
     receipt = get_object_or_404(MaterialReceipt, pk=pk)
     action, note = request.POST.get('action'), request.POST.get('note', '')
     if action == 'approve':
-        _run(request, lambda: receipt.approve(request.user), 'Receipt approved.')
+        done = _run(request, lambda: receipt.approve(request.user), 'Receipt approved.')
     elif action == 'reject':
-        _run(request, lambda: receipt.reject(request.user, note), 'Receipt rejected.')
+        done = _run(request, lambda: receipt.reject(request.user, note), 'Receipt rejected.')
+    else:
+        done = False
+    if done:
+        # Service Quotation: once every receipt is reviewed, the final material quotation is sent by itself
+        final = service_quotes.send_final_if_ready(receipt.purchase_request)
+        if final is not None:
+            messages.success(request, f'Every receipt is reviewed: the final material quotation '
+                                      f'(MUR {final.total_amount:,.2f}) was sent to the customer.')
     return redirect('payments:admin_materials')
 
 
 # ================================================================= handyman
 @role_required('handyman')
 def my_estimates(request):
-    estimates = LabourEstimate.objects.filter(handyman=request.user).select_related('request')
-    return render(request, 'payments/my_estimates.html', {'estimates': estimates})
+    """My Quotations: requests waiting for a quotation, the handyman's Service Quotations (latest version
+    of each) and any estimates from the earlier process."""
+    quotes = (Quotation.objects.filter(quotation_type=Quotation.SERVICE, labour_estimate__handyman=request.user)
+              .exclude(status=Quotation.REPLACED).select_related('request', 'request__customer', 'payment')
+              .order_by('-created_at'))
+    earlier = (LabourEstimate.objects.filter(handyman=request.user)
+               .exclude(quotations__quotation_type=Quotation.SERVICE).select_related('request'))
+    return render(request, 'payments/my_estimates.html', {
+        'waiting': service_quotes.waiting_for_quotation(request.user), 'quotations': quotes, 'estimates': earlier,
+    })
+
+
+def _material_rows(post):
+    """The material rows posted by the quotation form (material_description, _quantity, _unit_price lists)."""
+    return [{'description': d, 'quantity': q, 'unit_price': p} for d, q, p in zip(
+        post.getlist('material_description'), post.getlist('material_quantity'), post.getlist('material_unit_price'))]
+
+
+def _quotation_form_page(request, service_request, *, form, rows, quotation=None):
+    return render(request, 'payments/handyman_quotation_form.html', {
+        'form': form, 'rows': rows or [{}], 'service_request': service_request, 'quotation': quotation,
+        'fee_percent': processing_fee_percent(),
+    })
 
 
 @role_required('handyman')
 def estimate_submit(request, request_id):
-    service_request = get_object_or_404(ServiceRequest, pk=request_id)
+    """New Service Quotation: labour, materials (if the handyman provides them) and a note.
+    It goes straight to the customer, with the fee added to labour."""
+    service_request = get_object_or_404(ServiceRequest.objects.select_related('customer'), pk=request_id)
     if not _handyman_has_accepted(request.user, service_request):
         raise PermissionDenied
-    form = LabourEstimateForm(request.POST or None)
-    if request.method == 'POST' and form.is_valid():
-        estimate = form.save(commit=False)
-        estimate.request, estimate.handyman = service_request, request.user
-        estimate.save()
-        messages.success(request, 'Estimate sent to the administrator.')
+    reason = service_quotes.can_quote(request.user, service_request)
+    if reason:
+        messages.error(request, reason)
         return redirect('payments:my_estimates')
-    return _form_page(request, form, title='Labour estimate', subtitle=f'Request {service_request.reference}',
-                      base='dashboard/handyman_base.html', nav='requests', button='Send estimate', back='payments:my_estimates')
+    form = ServiceQuotationForm(request.POST or None)
+    rows = _material_rows(request.POST) if request.method == 'POST' else []
+    if request.method == 'POST' and form.is_valid():
+        try:
+            quotation = service_quotes.submit_service_quotation(request.user, service_request, materials=rows,
+                                                                **form.cleaned_data)
+        except ValidationError as error:
+            _form_error(form, error)
+        else:
+            messages.success(request, f'Quotation sent to the customer: MUR {quotation.total_amount:,.2f}.')
+            return redirect('payments:handyman_quotation_detail', pk=quotation.pk)
+    return _quotation_form_page(request, service_request, form=form, rows=rows)
+
+
+@role_required('handyman')
+def handyman_quotation_detail(request, pk):
+    quotation = get_object_or_404(
+        Quotation.objects.select_related('request', 'request__customer', 'payment'),
+        pk=pk, quotation_type=Quotation.SERVICE, labour_estimate__handyman=request.user)
+    return render(request, 'payments/handyman_quotation_detail.html', {
+        'quotation': quotation, 'lines': quotation.lines.all(),
+        'versions': service_quotes.versions(quotation), 'latest': service_quotes.latest_version(quotation),
+    })
+
+
+@role_required('handyman')
+def handyman_quotation_revise(request, pk):
+    """Answer the customer's request for changes with a new version."""
+    quotation = get_object_or_404(Quotation.objects.select_related('request', 'request__customer', 'labour_estimate'),
+                                  pk=pk, quotation_type=Quotation.SERVICE, labour_estimate__handyman=request.user)
+    if quotation.status != Quotation.REVISION_REQUESTED:
+        messages.error(request, 'This quotation can be revised only after the customer asks for changes.')
+        return redirect('payments:handyman_quotation_detail', pk=pk)
+    est = quotation.labour_estimate
+    form = ServiceQuotationForm(request.POST or None, initial={
+        'work_to_do': est.work_to_do, 'parts_or_areas': est.parts_or_areas,
+        'labour_amount': quotation.labour_amount, 'note': quotation.handyman_note})
+    rows = _material_rows(request.POST) if request.method == 'POST' else service_quotes.material_lines_for_form(quotation)
+    if request.method == 'POST' and form.is_valid():
+        try:
+            new = service_quotes.revise_service_quotation(request.user, quotation, materials=rows, **form.cleaned_data)
+        except ValidationError as error:
+            _form_error(form, error)
+        else:
+            messages.success(request, f'Version {new.revision_number} sent to the customer: MUR {new.total_amount:,.2f}.')
+            return redirect('payments:handyman_quotation_detail', pk=new.pk)
+    return _quotation_form_page(request, quotation.request, form=form, rows=rows, quotation=quotation)
 
 
 @role_required('handyman')
@@ -339,6 +457,9 @@ def material_request_resubmit(request, pk):
 @role_required('handyman')
 def receipt_upload(request, pk):
     purchase = get_object_or_404(MaterialPurchaseRequest, pk=pk, handyman=request.user)
+    if purchase.quotation and purchase.quotation.is_service and purchase.upload_issue:
+        messages.error(request, purchase.upload_issue)
+        return redirect('payments:my_materials')
     form = MaterialReceiptForm(request.POST or None, request.FILES or None)
     if request.method == 'POST' and form.is_valid():
         receipt = form.save(commit=False)
@@ -355,26 +476,89 @@ def receipt_upload(request, pk):
                       base='dashboard/handyman_base.html', nav='materials', button='Upload receipt', back='payments:my_materials')
 
 
+@role_required('handyman')
+@require_POST
+def receipts_done(request, pk):
+    """The handyman says every receipt is uploaded (Service Quotations)."""
+    purchase = get_object_or_404(MaterialPurchaseRequest, pk=pk, handyman=request.user)
+    try:
+        final = service_quotes.receipts_done(request.user, purchase)
+    except ValidationError as error:
+        messages.error(request, ' '.join(error.messages))
+    else:
+        messages.success(request, 'Every receipt is approved: the final material quotation was sent to the customer.'
+                         if final else 'Thank you. The administrator will review your receipts.')
+    return redirect('payments:my_materials')
+
+
 # ================================================================== customer
 @role_required('customer')
 def my_quotations(request):
     quotations = (Quotation.objects.filter(request__customer=request.user)
-                  .exclude(status=Quotation.DRAFT).select_related('request').order_by('-created_at'))
+                  .exclude(status__in=[Quotation.DRAFT, Quotation.REPLACED])
+                  .select_related('request').order_by('-created_at'))
     return render(request, 'payments/my_quotations.html', {'quotations': quotations})
 
 
 @role_required('customer')
 def quotation_detail(request, pk):
-    quotation = get_object_or_404(Quotation.objects.exclude(status=Quotation.DRAFT), pk=pk, request__customer=request.user)
+    quotation = get_object_or_404(Quotation.objects.exclude(status=Quotation.DRAFT).select_related('request'),
+                                  pk=pk, request__customer=request.user)
     if request.method == 'POST':
+        done = False
         if 'accept' in request.POST:
-            _run(request, lambda: quotation.accept(request.user), 'You accepted the quotation.')
+            done = _run(request, lambda: quotation.accept(request.user), 'You accepted the quotation.')
         elif 'decline' in request.POST:
-            _run(request, lambda: quotation.decline(request.user), 'You declined the quotation.')
+            done = _run(request, lambda: quotation.decline(request.user), 'You declined the quotation.')
         elif 'revision' in request.POST:
-            _run(request, lambda: quotation.request_revision(request.user, request.POST.get('note', '')), 'Revision requested.')
+            done = _run(request, lambda: quotation.request_revision(request.user, request.POST.get('note', '')),
+                        'Revision requested.')
+        if done:
+            service_quotes.notify_handyman_answer(quotation)       # Service Quotations only
         return redirect('payments:quotation_detail', pk=pk)
-    return render(request, 'payments/quotation_detail.html', {'quotation': quotation})
+    return render(request, 'payments/quotation_detail.html', _customer_quotation_context(quotation))
+
+
+def _customer_quotation_context(quotation):
+    """Lines, fee and versions for the customer's quotation page (see the template's comment)."""
+    context = {'quotation': quotation}
+    lines = list(quotation.lines.all())
+    if quotation.is_final:
+        # Final material quotation: read only, one line per approved receipt
+        context['line_items'] = [{
+            'description': line.description, 'type': '', 'quantity': f"{line.quantity.normalize():f}",
+            'rate': f"{line.unit_price:,.2f}", 'amount': f"{line.total:,.2f}",
+        } for line in lines]
+        service = quotation.based_on
+        context['final'] = {
+            'quoted': f"{service.materials_amount:,.2f}", 'actual': f"{quotation.total_amount:,.2f}",
+            'same': quotation.total_amount == service.materials_amount,
+            'to_pay': f"{service.amount_due:,.2f}", 'service': service,
+        }
+        if quotation.sent_at:
+            context['prepared_at'] = timezone.localtime(quotation.sent_at).strftime('%d %b %Y')
+        context['status_tone'] = 'ok' if quotation.is_paid else 'info'
+    elif quotation.is_service:
+        context['line_items'] = [{
+            'description': line.description, 'type': line.get_line_type_display(),
+            'quantity': f"{line.quantity.normalize():f}", 'rate': f"{line.unit_price:,.2f}",
+            'amount': f"{line.total:,.2f}",
+        } for line in lines]
+        context['amounts'] = {
+            'labour': f"{quotation.labour_amount:,.2f}", 'fee': f"{quotation.fee_amount:,.2f}",
+            'fee_percent': f"{quotation.fee_percent.normalize():f}" if quotation.fee_percent is not None else '',
+            'materials': f"{quotation.materials_amount:,.2f}",
+        }
+        if quotation.sent_at:
+            context['prepared_at'] = timezone.localtime(quotation.sent_at).strftime('%d %b %Y')
+        handyman = quotation.handyman
+        if handyman:
+            context['prepared_by'] = handyman.get_full_name() or handyman.username
+        context['earlier_versions'] = [v for v in service_quotes.versions(quotation) if v.pk != quotation.pk]
+        latest = service_quotes.latest_version(quotation)
+        context['latest'] = latest if latest.pk != quotation.pk else None
+        context['final_quotation'] = getattr(quotation, 'final_material', None)
+    return context
 
 
 @role_required('customer')
@@ -405,9 +589,10 @@ def invoice_issue(request, request_id):
         else:
             messages.success(request, f'Invoice {invoice.number} issued.')
             return redirect('payments:invoice_list')
-    total = (labour.total_amount if labour else 0) + (material.total_amount if material else 0)
+    labour_part, materials = invoice_amounts(labour, material)
     return render(request, 'payments/admin_issue_invoice.html', {
-        'form': form, 'service_request': service_request, 'labour': labour, 'material': material, 'total': total,
+        'form': form, 'service_request': service_request, 'labour': labour, 'material': material,
+        'labour_part': labour_part, 'materials': materials, 'total': labour_part + materials,
     })
 
 
