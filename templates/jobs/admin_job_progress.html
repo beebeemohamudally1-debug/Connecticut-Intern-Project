@@ -1,5 +1,5 @@
 {% extends "base_admin.html" %}
-{% load static %}
+{% load static l10n %}
 {% comment %}
   Monitor Work Progress (section 5) - Job Progress Details.
 
@@ -41,7 +41,7 @@
 {% block crumb %}Work Progress{% endblock %}
 
 {% block content %}
-<link rel="stylesheet" href="{% static 'jobs/css/admin_job_progress.css' %}?v=2">
+<link rel="stylesheet" href="{% static 'jobs/css/admin_job_progress.css' %}?v=3">
 {% url 'accounts_admin:work_progress' as overview_url %}
 
 <a class="jd-back" href="{{ overview_url|default:'#' }}">&larr; Work Progress Overview</a>
@@ -113,6 +113,170 @@
     {% endif %}
   </section>
 </div>
+<section class="card jd-card jd-location-history"
+         aria-label="Time and location history">
+
+    <div class="jd-time-head">
+        <div>
+            <h2>Time and Location History</h2>
+            <p class="mut">
+                Recorded arrival and departure details for each visit.
+            </p>
+        </div>
+    </div>
+
+    <div class="jd-visit-summary">
+
+        <div class="jd-visit-stat">
+            <span>Total visits</span>
+            <strong>{{ job.visit_count }}</strong>
+        </div>
+
+        <div class="jd-visit-stat">
+            <span>Completed visits</span>
+            <strong>{{ job.completed_visit_count }}</strong>
+        </div>
+
+        <div class="jd-visit-stat">
+            <span>Total working duration</span>
+            <strong>{{ job.total_work_duration }}</strong>
+        </div>
+
+        <div class="jd-visit-stat">
+            <span>Active visit</span>
+            <strong>
+                {% if job.has_active_visit %}
+                    Yes
+                {% else %}
+                    No
+                {% endif %}
+            </strong>
+        </div>
+
+    </div>
+
+    <div class="jd-visit-list">
+
+        {% for visit in job.visits %}
+
+        <article class="jd-visit">
+
+            <div class="jd-visit-head">
+                <h3>Visit {{ visit.number }}</h3>
+
+                {% if visit.is_active %}
+                    <span class="b ye">On site</span>
+                {% else %}
+                    <span class="b gr">Clocked out</span>
+                {% endif %}
+            </div>
+
+            <div class="jd-visit-grid">
+
+                <div class="jd-location-point">
+
+                    <h4>Clock-in</h4>
+
+                    <p class="jd-location-time">
+                        {{ visit.arrived_at|date:"d M Y, H:i" }}
+                    </p>
+
+                    {% if visit.has_clock_in_location %}
+
+                        <p class="jd-coordinates">
+                            {{ visit.clock_in_latitude|unlocalize }},
+                            {{ visit.clock_in_longitude|unlocalize }}
+                        </p>
+
+                        <p class="mut">
+                            Accuracy:
+                            {{ visit.clock_in_accuracy|floatformat:1|default_if_none:"Unknown" }} m
+                        </p>
+
+                        <a class="jd-map-link"
+                           href="https://www.google.com/maps?q={{ visit.clock_in_latitude|unlocalize }},{{ visit.clock_in_longitude|unlocalize }}"
+                           target="_blank"
+                           rel="noopener noreferrer">
+                            View on map
+                        </a>
+
+                    {% else %}
+
+                        <p class="mut">
+                            Location not recorded
+                        </p>
+
+                    {% endif %}
+
+                </div>
+
+                <div class="jd-location-point">
+
+                    <h4>Clock-out</h4>
+
+                    {% if visit.is_active %}
+
+                        <p class="mut">
+                            Visit still in progress
+                        </p>
+
+                    {% else %}
+
+                        <p class="jd-location-time">
+                            {{ visit.clocked_out_at|date:"d M Y, H:i" }}
+                        </p>
+
+                        {% if visit.has_clock_out_location %}
+
+                            <p class="jd-coordinates">
+                                {{ visit.clock_out_latitude|unlocalize }},
+                                {{ visit.clock_out_longitude|unlocalize }}
+                            </p>
+
+                            <p class="mut">
+                                Accuracy:
+                                {{ visit.clock_out_accuracy|floatformat:1|default_if_none:"Unknown" }} m
+                            </p>
+
+                            <a class="jd-map-link"
+                               href="https://www.google.com/maps?q={{ visit.clock_out_latitude|unlocalize }},{{ visit.clock_out_longitude|unlocalize }}"
+                               target="_blank"
+                               rel="noopener noreferrer">
+                                View on map
+                            </a>
+
+                        {% else %}
+
+                            <p class="mut">
+                                Location not recorded
+                            </p>
+
+                        {% endif %}
+
+                    {% endif %}
+
+                </div>
+
+            </div>
+
+            <div class="jd-visit-duration">
+                <span>Working duration</span>
+                <strong>{{ visit.duration }}</strong>
+            </div>
+
+        </article>
+
+        {% empty %}
+
+        <p class="mut jd-location-empty">
+            No visits have been recorded for this job.
+        </p>
+
+        {% endfor %}
+
+    </div>
+
+</section>
 
 <section class="card jd-card jd-time" aria-label="Job timeline">
   <div class="jd-time-head">
