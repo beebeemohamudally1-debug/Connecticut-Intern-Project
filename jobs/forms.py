@@ -1,5 +1,5 @@
 from django import forms
-
+import math
 from .models import Job, ProgressReport, WorkEvidence
 from django.utils import timezone
 
@@ -70,3 +70,40 @@ class CompletionForm(InMixin, forms.ModelForm):
 class FlagForm(InMixin, forms.Form):
     reason = forms.CharField(
         label='Reason for flagging', widget=forms.Textarea(attrs={'rows': 2}))
+
+class LocationForm(forms.Form):
+    """Validate location captured during clock-in and clock-out."""
+
+    latitude = forms.DecimalField(
+        max_digits=9,
+        decimal_places=6,
+        min_value=-90,
+        max_value=90,
+        required=True,
+        widget=forms.HiddenInput(),
+    )
+
+    longitude = forms.DecimalField(
+        max_digits=9,
+        decimal_places=6,
+        min_value=-180,
+        max_value=180,
+        required=True,
+        widget=forms.HiddenInput(),
+    )
+
+    accuracy = forms.FloatField(
+        min_value=0,
+        required=True,
+        widget=forms.HiddenInput(),
+    )
+
+    def clean_accuracy(self):
+        accuracy = self.cleaned_data['accuracy']
+
+        if not math.isfinite(accuracy):
+            raise forms.ValidationError(
+                'Invalid location accuracy.'
+            )
+
+        return accuracy
