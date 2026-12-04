@@ -98,7 +98,7 @@ def clock_in(request, pk):
                 job.status = Job.IN_PROGRESS
                 job.save(update_fields=['status', 'updated_at'])
         messages.success(request, 'Arrival time recorded.')
-    return redirect('jobs:detail', pk=pk)
+    return _back(request, pk)
 
 
 @require_POST
@@ -112,7 +112,7 @@ def clock_out(request, pk):
         log.clocked_out_at = timezone.now()
         log.save(update_fields=['clocked_out_at'])
         messages.success(request, 'Clock-out time recorded.')
-    return redirect('jobs:detail', pk=pk)
+    return _back(request, pk)
 
 
 @require_POST
@@ -121,7 +121,7 @@ def submit_report(request, pk):
     job = _own_job(request, pk)
     if not job.is_open:
         messages.error(request, 'This job is no longer open.')
-        return redirect('jobs:detail', pk=pk)
+        return _back(request, pk)
     today = job.reports.filter(report_date=timezone.localdate()).first()
     form = ProgressReportForm(request.POST, instance=today)
     if form.is_valid():
@@ -133,7 +133,7 @@ def submit_report(request, pk):
     else:
         messages.error(request, 'Report not saved: ' + '; '.join(
             e for errs in form.errors.values() for e in errs))
-    return redirect('jobs:detail', pk=pk)
+    return _back(request, pk)
 
 @require_POST
 @role_required('handyman')
@@ -142,7 +142,7 @@ def upload_evidence(request, pk):
 
     if not job.is_open:
         messages.error(request, 'This job is no longer open.')
-        return redirect('jobs:detail', pk=pk)
+        return _back(request, pk)
 
     form = EvidenceForm(
         request.POST,
@@ -175,7 +175,7 @@ def upload_evidence(request, pk):
             )
         )
 
-    return redirect('jobs:detail', pk=pk)
+    return _back(request, pk)
 
 
 @require_POST
@@ -184,11 +184,11 @@ def complete_job(request, pk):
     job = _own_job(request, pk)
     if job.status != Job.IN_PROGRESS:
         messages.error(request, 'Only a job in progress can be completed. Clock in first.')
-        return redirect('jobs:detail', pk=pk)
+        return _back(request, pk)
     form = CompletionForm(request.POST, instance=job)
     if not form.is_valid():
         messages.error(request, '; '.join(e for errs in form.errors.values() for e in errs))
-        return redirect('jobs:detail', pk=pk)
+        return _back(request, pk)
     with transaction.atomic():
         job = form.save(commit=False)
         job.status = Job.COMPLETED
@@ -214,7 +214,7 @@ def complete_job(request, pk):
                 )
     job_completed.send(sender=Job, job=job)
     messages.success(request, 'Job submitted as completed. The administrator has been informed.')
-    return redirect('jobs:detail', pk=pk)
+    return _back(request, pk)
 
 
 @require_POST
@@ -234,7 +234,7 @@ def payout_stage(request, pk, stage):
         messages.success(request, 'Job marked as finished work.')
     else:
         messages.error(request, 'That step is not available now.')
-    return redirect('jobs:detail', pk=pk)
+    return _back(request, pk)
 
 
 def _back(request, pk):

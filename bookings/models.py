@@ -30,6 +30,15 @@ class ServiceRequest(models.Model):
         (STATUS_COMPLETED, 'Completed'),
     ]
 
+    # Who provides the materials, chosen by the customer on the request form.
+    # Empty only on requests made before this field existed.
+    MATERIALS_CUSTOMER = 'customer'
+    MATERIALS_HANDYMAN = 'handyman'
+    MATERIALS_CHOICES = [
+        (MATERIALS_CUSTOMER, 'Customer provides the materials'),
+        (MATERIALS_HANDYMAN, 'Handyman buys the materials, customer repays'),
+    ]
+
     reference = models.CharField(max_length=20, unique=True, editable=False, blank=True)
     customer = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='service_requests', limit_choices_to={'role': 'customer'})
     chosen_handyman = models.ForeignKey(
@@ -45,6 +54,7 @@ class ServiceRequest(models.Model):
     preferred_date = models.DateField(null=True, blank=True)
     preferred_slot = models.CharField(max_length=10, choices=SLOT_CHOICES, blank=True)
     status = models.CharField(max_length=20, choices=[('requested', 'Requested')] + STATUS_CHOICES, default='requested')
+    materials_provider = models.CharField(max_length=10, choices=MATERIALS_CHOICES, blank=True)
 
 
     created_at = models.DateTimeField(auto_now_add=True)

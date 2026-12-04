@@ -5,6 +5,7 @@ from django.core.exceptions import ValidationError, PermissionDenied
 from django.db import transaction
 from django.db.models import Prefetch
 from django.http import FileResponse, Http404, JsonResponse
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -489,6 +490,9 @@ def handyman_respond(request, pk):
             messages.success(request, 'Your response was sent.')
         except ValidationError as error:
             messages.error(request, ' '.join(error.messages))
+    nxt = request.POST.get('next', '')   # back to the handyman dashboard page the form came from
+    if nxt and url_has_allowed_host_and_scheme(nxt, allowed_hosts={request.get_host()}, require_https=request.is_secure()):
+        return redirect(nxt)
     return redirect('bookings:handyman_requests')
 
 

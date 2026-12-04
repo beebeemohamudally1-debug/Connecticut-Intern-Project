@@ -2,7 +2,7 @@ from datetime import date
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import override_settings, TestCase
 from django.urls import reverse
 
 from bookings.models import ServiceRequest   # adjust if the model name changes
@@ -207,14 +207,14 @@ class RevisionViewTests(FeatureViewBase):
 @override_settings(MEDIA_ROOT=tempfile.mkdtemp())
 class MaterialViewTests(FeatureViewBase):
     def test_full_material_flow(self):
+        # Under the review limit: straight to the customer, no processing fee on materials
         self.login(self.handyman)
         self.client.post(reverse('payments:material_request_submit', args=[self.req.pk]), {'items': 'Pipes', 'estimated_cost': '900.00'})
         purchase = MaterialPurchaseRequest.objects.get()
-        self.login(self.admin)
-        self.assertContains(self.client.get(reverse('payments:admin_materials')), 'Pipes')
-        self.client.post(reverse('payments:material_request_action', args=[purchase.pk]), {'action': 'forward', 'total': '950.00'})
-        purchase.refresh_from_db()
-        self.assertEqual(purchase.quotation.total_amount, Decimal('950.00'))
+        self.assertEqual(purchase.status, MaterialPurchaseRequest.FORWARDED)
+        self.assertEqual(purchase.quotation.total_amount, Decimal('900.00'))
+        self.assertEqual(purchase.quotation.status, 'sent')
+        self.assertTrue(self.customer.notifications.filter(title='Material cost to approve').exists())
         self.login(self.customer)
         self.client.post(reverse('payments:quotation_detail', args=[purchase.quotation.pk]), {'accept': '1'})
         self.login(self.handyman)
@@ -224,6 +224,28 @@ class MaterialViewTests(FeatureViewBase):
         self.client.post(reverse('payments:receipt_action', args=[receipt.pk]), {'action': 'approve'})
         receipt.refresh_from_db()
         self.assertEqual(receipt.status, 'approved')
+
+    @override_settings(MATERIAL_REVIEW_LIMIT='1000.00')
+    def test_request_above_the_limit_is_held_for_the_admin(self):
+        self.login(self.handyman)
+        self.client.post(reverse('payments:material_request_submit', args=[self.req.pk]), {'items': 'Tiles', 'estimated_cost': '1500.00'})
+        purchase = MaterialPurchaseRequest.objects.get()
+        self.assertEqual(purchase.status, MaterialPurchaseRequest.SUBMITTED)
+        self.assertIsNone(purchase.quotation)
+        self.login(self.admin)
+        self.assertContains(self.client.get(reverse('payments:admin_materials')), 'Tiles')
+        self.client.post(reverse('payments:material_request_action', args=[purchase.pk]), {'action': 'forward', 'total': '1450.00'})
+        purchase.refresh_from_db()
+        self.assertEqual(purchase.quotation.total_amount, Decimal('1450.00'))
+
+    def test_extra_materials_after_a_live_quotation_are_held(self):
+        first = MaterialPurchaseRequest.objects.create(request=self.req, handyman=self.handyman, items='Pipes', estimated_cost=Decimal('900.00'))
+        first.send_to_customer()
+        self.login(self.handyman)
+        self.client.post(reverse('payments:material_request_submit', args=[self.req.pk]), {'items': 'More pipes', 'estimated_cost': '200.00'})
+        extra = MaterialPurchaseRequest.objects.get(items='More pipes')
+        self.assertEqual(extra.status, MaterialPurchaseRequest.SUBMITTED)
+        self.assertIn('already has a material quotation', extra.hold_reason())
 
     def test_receipt_before_acceptance_is_refused(self):
         purchase = MaterialPurchaseRequest.objects.create(request=self.req, handyman=self.handyman, items='Pipes', estimated_cost=Decimal('900.00'))
