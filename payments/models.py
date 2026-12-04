@@ -255,9 +255,19 @@ class Payment(models.Model):
 
 
 # ============================================================= materials
+def material_review_limit():
+    """Material requests above this many MUR are held for the administrator instead of going
+    straight to the customer. Override with MATERIAL_REVIEW_LIMIT in settings.py."""
+    return Decimal(str(getattr(settings, 'MATERIAL_REVIEW_LIMIT', '10000.00')))
+
+
 class MaterialPurchaseRequest(models.Model):
-    """The handyman asks to buy materials. The administrator forwards it to the customer
-    as a material quotation, or rejects it."""
+    """The handyman asks to buy materials before buying them.
+
+    send_to_customer() sends it straight to the customer as a material quotation (no processing
+    fee: the fee is on labour only). An unusual request is held instead, and the administrator
+    forwards it to the customer, asks for a revision, or rejects it (forward / request_revision / reject).
+    Receipts can only be uploaded once the customer has accepted the material quotation."""
 
     SUBMITTED, FORWARDED, REJECTED, REVISION_REQUESTED = 'submitted', 'forwarded', 'rejected', 'revision_requested'
     
@@ -289,6 +299,34 @@ class MaterialPurchaseRequest(models.Model):
         _require_role(by, 'admin', "Only an administrator can review a purchase request.")
         if self.status != self.SUBMITTED:
             raise ValidationError("Only a submitted purchase request can be reviewed.")
+
+    def hold_reason(self):
+        """Why this request must wait for the administrator. Empty text means it can go straight to the customer."""
+        limit = material_review_limit()
+        if self.estimated_cost is not None and self.estimated_cost > limit:
+            return f"Above MUR {limit:,.2f}, so the administrator checks it first."
+        if Quotation.objects.filter(request=self.request, quotation_type=Quotation.MATERIAL,
+                                    status__in=['draft', 'sent', 'revision_requested', 'revised', 'accepted']).exists():
+            return "This request already has a material quotation, so the administrator handles the extra materials."
+        return ""
+
+    def send_to_customer(self):
+        """Called after the handyman submits or revises the request.
+        Returns the material quotation sent to the customer, or None when the request is held for the administrator."""
+        if self.status != self.SUBMITTED:
+            raise ValidationError("Only a submitted purchase request can be sent.")
+        if self.hold_reason():
+            return None
+        quotation = Quotation(request=self.request, quotation_type=Quotation.MATERIAL, work_description=self.items,
+                              total_amount=self.estimated_cost, created_by=self.handyman)
+        with transaction.atomic():
+            quotation.full_clean()
+            quotation.save()
+            quotation.send()
+            self.quotation, self.status = quotation, self.FORWARDED
+            self.reviewed_at = timezone.now()
+            self.save()
+        return quotation
 
     def forward(self, by, total=None):
         """Create and send a material quotation to the customer."""
