@@ -2,7 +2,7 @@ import io
 import shutil
 import tempfile
 from datetime import timedelta
-
+from decimal import Decimal
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
@@ -10,7 +10,7 @@ from django.urls import reverse
 from django.utils import timezone
 from PIL import Image
 
-from .models import Job, ProgressReport
+from .models import Job, ProgressReport, TimeLog
 from .signals import job_completed
 
 User = get_user_model()
@@ -47,6 +47,15 @@ class JobTests(TestCase):
     def url(self, name, *args):
         return reverse(f'jobs:{name}', args=args)
 
+    def location_data(self, **overrides):
+        data = {
+            'latitude': '-20.245678',
+            'longitude': '57.654321',
+            'accuracy': '15.5',
+        }
+        data.update(overrides)
+        return data
+
     def test_reference_is_generated(self):
         self.assertTrue(self.job.reference.startswith('JOB-'))
 
@@ -65,14 +74,57 @@ class JobTests(TestCase):
 
     def test_clock_in_and_out(self):
         self.login(self.handyman)
-        self.client.post(self.url('clock_in', self.job.pk))
+
+        self.client.post(
+            self.url('clock_in', self.job.pk),
+            self.location_data(),
+        )
+
         self.job.refresh_from_db()
         self.assertEqual(self.job.status, Job.IN_PROGRESS)
         self.assertEqual(self.job.time_logs.count(), 1)
-        self.client.post(self.url('clock_in', self.job.pk))  # already clocked in
+
+        log = self.job.time_logs.get()
+
+        self.assertIsNotNone(log.arrived_at)
+        self.assertEqual(
+            log.clock_in_latitude, Decimal('-20.245678')
+        )
+        self.assertEqual(
+            log.clock_in_longitude, Decimal('57.654321')
+        )
+        self.assertEqual(log.clock_in_accuracy, 15.5)
+
+        # Duplicate clock-in must not create another visit.
+        self.client.post(
+            self.url('clock_in', self.job.pk),
+            self.location_data(),
+        )
+
         self.assertEqual(self.job.time_logs.count(), 1)
-        self.client.post(self.url('clock_out', self.job.pk))
-        self.assertIsNotNone(self.job.time_logs.first().clocked_out_at)
+
+        self.client.post(
+            self.url('clock_out', self.job.pk),
+            self.location_data(
+                latitude='-20.245690',
+                longitude='57.654330',
+                accuracy='12.0',
+            ),
+        )
+
+        log.refresh_from_db()
+
+        self.assertIsNotNone(log.clocked_out_at)
+        self.assertGreaterEqual(
+            log.clocked_out_at, log.arrived_at
+        )
+        self.assertEqual(
+            log.clock_out_latitude, Decimal('-20.245690')
+        )
+        self.assertEqual(
+            log.clock_out_longitude, Decimal('57.654330')
+        )
+        self.assertEqual(log.clock_out_accuracy, 12.0)
 
     def test_customer_cannot_clock_in(self):
         self.login(self.customer)
@@ -84,26 +136,75 @@ class JobTests(TestCase):
 
     def test_complete_needs_in_progress_and_notes(self):
         self.login(self.handyman)
-        # assigned job cannot be completed
-        self.client.post(self.url('complete', self.job.pk), {'completion_notes': 'Done'})
+
+        # Assigned job cannot be completed.
+        self.client.post(
+            self.url('complete', self.job.pk),
+            self.location_data(completion_notes='Done'),
+        )
+
         self.job.refresh_from_db()
         self.assertEqual(self.job.status, Job.ASSIGNED)
-        self.client.post(self.url('clock_in', self.job.pk))
-        # empty notes rejected
-        self.client.post(self.url('complete', self.job.pk), {'completion_notes': '  '})
+
+        self.client.post(
+            self.url('clock_in', self.job.pk),
+            self.location_data(),
+        )
+
+        # Empty completion notes must be rejected.
+        self.client.post(
+            self.url('complete', self.job.pk),
+            self.location_data(completion_notes='  '),
+        )
+
         self.job.refresh_from_db()
         self.assertEqual(self.job.status, Job.IN_PROGRESS)
-        # valid completion fires the signal and closes the open time log
+
+        # Valid completion fires the signal and closes the visit.
         received = []
-        job_completed.connect(lambda sender, job, **kw: received.append(job), weak=False,
-                              dispatch_uid='test_job_completed')
-        self.client.post(self.url('complete', self.job.pk), {'completion_notes': 'Replaced washer'})
-        job_completed.disconnect(dispatch_uid='test_job_completed')
+
+        job_completed.connect(
+            lambda sender, job, **kw: received.append(job),
+            weak=False,
+            dispatch_uid='test_job_completed',
+        )
+
+        try:
+            self.client.post(
+                self.url('complete', self.job.pk),
+                self.location_data(
+                    completion_notes='Replaced washer',
+                    latitude='-20.245700',
+                    longitude='57.654350',
+                    accuracy='10.0',
+                ),
+            )
+        finally:
+            job_completed.disconnect(
+                dispatch_uid='test_job_completed'
+            )
+
         self.job.refresh_from_db()
+
         self.assertEqual(self.job.status, Job.COMPLETED)
-        self.assertEqual(self.job.completion_notes, 'Replaced washer')
+        self.assertEqual(
+            self.job.completion_notes, 'Replaced washer'
+        )
         self.assertEqual(len(received), 1)
-        self.assertFalse(self.job.time_logs.filter(clocked_out_at__isnull=True).exists())
+
+        log = self.job.time_logs.get()
+
+        self.assertIsNotNone(log.clocked_out_at)
+        self.assertEqual(
+            log.clock_out_latitude, Decimal('-20.245700')
+        )
+        self.assertEqual(
+            log.clock_out_longitude, Decimal('57.654350')
+        )
+        self.assertEqual(log.clock_out_accuracy, 10.0)
+        self.assertEqual(
+            log.clocked_out_at, self.job.completed_at
+        )
 
     def test_daily_report_is_updated_not_duplicated(self):
         self.login(self.handyman)
@@ -413,3 +514,370 @@ class JobTests(TestCase):
 
         self.assertEqual(response.status_code, 404)
         self.assertEqual(self.job.evidence.count(), 0)
+
+    def test_clock_in_requires_location(self):
+        self.login(self.handyman)
+
+        self.client.post(
+            self.url('clock_in', self.job.pk)
+        )
+
+        self.job.refresh_from_db()
+
+        self.assertEqual(self.job.status, Job.ASSIGNED)
+        self.assertEqual(self.job.time_logs.count(), 0)
+
+    def test_clock_in_rejects_invalid_location(self):
+        self.login(self.handyman)
+
+        invalid_locations = [
+            {'latitude': '91'},
+            {'latitude': '-91'},
+            {'longitude': '181'},
+            {'longitude': '-181'},
+            {'latitude': 'invalid'},
+            {'longitude': ''},
+            {'accuracy': '-1'},
+            {'accuracy': 'NaN'},
+            {'accuracy': 'Infinity'},
+            {'accuracy': ''},
+        ]
+
+        for invalid in invalid_locations:
+            with self.subTest(location=invalid):
+                self.client.post(
+                    self.url('clock_in', self.job.pk),
+                    self.location_data(**invalid),
+                )
+
+                self.job.refresh_from_db()
+
+                self.assertEqual(
+                    self.job.status, Job.ASSIGNED
+                )
+                self.assertEqual(
+                    self.job.time_logs.count(), 0
+                )
+
+    def test_clock_in_accepts_zero_coordinates(self):
+        self.login(self.handyman)
+
+        self.client.post(
+            self.url('clock_in', self.job.pk),
+            self.location_data(
+                latitude='0',
+                longitude='0',
+                accuracy='0',
+            ),
+        )
+
+        log = self.job.time_logs.get()
+
+        self.assertEqual(log.clock_in_latitude, Decimal('0'))
+        self.assertEqual(log.clock_in_longitude, Decimal('0'))
+        self.assertEqual(log.clock_in_accuracy, 0)
+
+    def test_clock_out_requires_valid_location(self):
+        self.login(self.handyman)
+
+        self.client.post(
+            self.url('clock_in', self.job.pk),
+            self.location_data(),
+        )
+
+        invalid_payloads = [
+            {},
+            self.location_data(latitude='91'),
+            self.location_data(longitude='181'),
+            self.location_data(accuracy='-1'),
+        ]
+
+        for payload in invalid_payloads:
+            with self.subTest(payload=payload):
+                self.client.post(
+                    self.url('clock_out', self.job.pk),
+                    payload,
+                )
+
+                log = self.job.time_logs.get()
+
+                self.assertIsNone(log.clocked_out_at)
+                self.assertIsNone(log.clock_out_latitude)
+                self.assertIsNone(log.clock_out_longitude)
+                self.assertIsNone(log.clock_out_accuracy)
+
+    def test_multiple_visits_preserve_locations(self):
+        self.login(self.handyman)
+
+        for number in range(3):
+            self.client.post(
+                self.url('clock_in', self.job.pk),
+                self.location_data(
+                    latitude=f'-20.10000{number}',
+                    longitude=f'57.20000{number}',
+                ),
+            )
+
+            self.client.post(
+                self.url('clock_out', self.job.pk),
+                self.location_data(
+                    latitude=f'-20.30000{number}',
+                    longitude=f'57.40000{number}',
+                ),
+            )
+
+        logs = list(
+            self.job.time_logs.order_by('arrived_at', 'pk')
+        )
+
+        self.assertEqual(len(logs), 3)
+
+        for number, log in enumerate(logs):
+            self.assertEqual(
+                log.clock_in_latitude,
+                Decimal(f'-20.10000{number}'),
+            )
+            self.assertEqual(
+                log.clock_in_longitude,
+                Decimal(f'57.20000{number}'),
+            )
+            self.assertEqual(
+                log.clock_out_latitude,
+                Decimal(f'-20.30000{number}'),
+            )
+            self.assertEqual(
+                log.clock_out_longitude,
+                Decimal(f'57.40000{number}'),
+            )
+            self.assertIsNotNone(log.clocked_out_at)
+
+    def test_duplicate_clock_out_preserves_original_record(self):
+        self.login(self.handyman)
+
+        self.client.post(
+            self.url('clock_in', self.job.pk),
+            self.location_data(),
+        )
+
+        self.client.post(
+            self.url('clock_out', self.job.pk),
+            self.location_data(),
+        )
+
+        log = self.job.time_logs.get()
+        original_time = log.clocked_out_at
+        original_latitude = log.clock_out_latitude
+
+        self.client.post(
+            self.url('clock_out', self.job.pk),
+            self.location_data(latitude='-21.000000'),
+        )
+
+        log.refresh_from_db()
+
+        self.assertEqual(
+            log.clocked_out_at, original_time
+        )
+        self.assertEqual(
+            log.clock_out_latitude, original_latitude
+        )
+        self.assertEqual(self.job.time_logs.count(), 1)
+
+    def test_completion_requires_location_for_active_visit(self):
+        self.login(self.handyman)
+
+        self.client.post(
+            self.url('clock_in', self.job.pk),
+            self.location_data(),
+        )
+
+        self.client.post(
+            self.url('complete', self.job.pk),
+            {'completion_notes': 'Work completed'},
+        )
+
+        self.job.refresh_from_db()
+        log = self.job.time_logs.get()
+
+        self.assertEqual(self.job.status, Job.IN_PROGRESS)
+        self.assertIsNone(self.job.completed_at)
+        self.assertIsNone(log.clocked_out_at)
+
+    def test_completion_after_clock_out_preserves_location(self):
+        self.login(self.handyman)
+
+        self.client.post(
+            self.url('clock_in', self.job.pk),
+            self.location_data(),
+        )
+
+        self.client.post(
+            self.url('clock_out', self.job.pk),
+            self.location_data(),
+        )
+
+        log = self.job.time_logs.get()
+        original_time = log.clocked_out_at
+        original_latitude = log.clock_out_latitude
+        original_longitude = log.clock_out_longitude
+        original_accuracy = log.clock_out_accuracy
+
+        self.client.post(
+            self.url('complete', self.job.pk),
+            {'completion_notes': 'Work completed'},
+        )
+
+        self.job.refresh_from_db()
+        log.refresh_from_db()
+
+        self.assertEqual(self.job.status, Job.COMPLETED)
+        self.assertEqual(log.clocked_out_at, original_time)
+        self.assertEqual(
+            log.clock_out_latitude, original_latitude
+        )
+        self.assertEqual(
+            log.clock_out_longitude, original_longitude
+        )
+        self.assertEqual(
+            log.clock_out_accuracy, original_accuracy
+        )
+        self.assertEqual(self.job.time_logs.count(), 1)
+
+    def test_admin_visit_history_and_total_duration(self):
+        start = timezone.now() - timedelta(days=3)
+
+        TimeLog.objects.create(
+            job=self.job,
+            arrived_at=start,
+            clocked_out_at=start + timedelta(hours=4, minutes=30),
+            clock_in_latitude=Decimal('-20.245678'),
+            clock_in_longitude=Decimal('57.654321'),
+            clock_in_accuracy=15.5,
+            clock_out_latitude=Decimal('-20.245690'),
+            clock_out_longitude=Decimal('57.654330'),
+            clock_out_accuracy=12.0,
+        )
+
+        second_start = start + timedelta(days=1)
+
+        TimeLog.objects.create(
+            job=self.job,
+            arrived_at=second_start,
+            clocked_out_at=second_start + timedelta(hours=6),
+        )
+
+        TimeLog.objects.create(
+            job=self.job,
+            arrived_at=start + timedelta(days=2),
+        )
+
+        self.job.status = Job.IN_PROGRESS
+        self.job.save(update_fields=['status'])
+
+        self.login(self.admin)
+
+        response = self.client.get(reverse(
+            'accounts_admin:work_progress_job',
+            args=[self.job.pk],
+        ))
+
+        self.assertEqual(response.status_code, 200)
+
+        page = response.context['job']
+
+        self.assertEqual(page['visit_count'], 3)
+        self.assertEqual(page['completed_visit_count'], 2)
+        self.assertEqual(page['total_work_duration'], '10h 30m')
+        self.assertTrue(page['has_active_visit'])
+
+        visits = page['visits']
+
+        self.assertEqual(visits[0]['duration'], '4h 30m')
+        self.assertEqual(visits[1]['duration'], '6h 00m')
+        self.assertEqual(visits[2]['duration'], 'In progress')
+
+        self.assertTrue(visits[0]['has_clock_in_location'])
+        self.assertTrue(visits[0]['has_clock_out_location'])
+        self.assertFalse(visits[1]['has_clock_in_location'])
+        self.assertFalse(visits[1]['has_clock_out_location'])
+        self.assertTrue(visits[2]['is_active'])
+
+        self.assertContains(response, 'Time and Location History')
+        self.assertContains(response, '-20.245678')
+        self.assertContains(response, '57.654321')
+        self.assertContains(response, '10h 30m')
+        self.assertContains(response, 'Location not recorded')
+        self.assertContains(response, 'Visit still in progress')
+        self.assertContains(response, 'View on map')
+
+    def test_admin_visit_history_empty_state(self):
+        self.login(self.admin)
+
+        response = self.client.get(reverse(
+            'accounts_admin:work_progress_job',
+            args=[self.job.pk],
+        ))
+
+        self.assertEqual(response.status_code, 200)
+
+        page = response.context['job']
+
+        self.assertEqual(page['visit_count'], 0)
+        self.assertEqual(page['completed_visit_count'], 0)
+        self.assertEqual(page['total_work_duration'], '0h 00m')
+        self.assertFalse(page['has_active_visit'])
+        self.assertEqual(page['visits'], [])
+
+        self.assertContains(
+            response,
+            'No visits have been recorded for this job.',
+        )
+
+    def test_admin_location_history_requires_admin(self):
+        url = reverse(
+            'accounts_admin:work_progress_job',
+            args=[self.job.pk],
+        )
+
+        for user in (
+            self.customer,
+            self.other_customer,
+            self.handyman,
+            self.other_handyman,
+        ):
+            with self.subTest(user=user.username):
+                self.login(user)
+
+                response = self.client.get(url)
+
+                self.assertEqual(response.status_code, 403)
+
+    def test_customer_job_detail_does_not_expose_coordinates(self):
+        TimeLog.objects.create(
+            job=self.job,
+            arrived_at=timezone.now(),
+            clock_in_latitude=Decimal('-20.987654'),
+            clock_in_longitude=Decimal('57.123456'),
+            clock_in_accuracy=15.5,
+        )
+
+        self.login(self.customer)
+
+        response = self.client.get(
+            self.url('detail', self.job.pk)
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, '-20.987654')
+        self.assertNotContains(response, '57.123456')
+
+    def test_other_handyman_cannot_record_location(self):
+        self.login(self.other_handyman)
+
+        response = self.client.post(
+            self.url('clock_in', self.job.pk),
+            self.location_data(),
+        )
+
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(self.job.time_logs.count(), 0)

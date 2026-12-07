@@ -1,6 +1,10 @@
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.core.validators import (FileExtensionValidator, MaxValueValidator)
+from django.core.validators import (
+    FileExtensionValidator,
+    MaxValueValidator,
+    MinValueValidator,
+)
 from django.db import models
 from django.utils import timezone
 from bookings.models import ServiceRequest
@@ -108,6 +112,62 @@ class TimeLog(models.Model):
     job = models.ForeignKey(Job, on_delete=models.CASCADE, related_name='time_logs')
     arrived_at = models.DateTimeField()
     clocked_out_at = models.DateTimeField(null=True, blank=True)
+
+    clock_in_latitude = models.DecimalField(
+        max_digits=9,
+        decimal_places=6,
+        null=True,
+        blank=True,
+        validators=[
+            MinValueValidator(-90),
+            MaxValueValidator(90),
+        ],
+    )
+
+    clock_in_longitude = models.DecimalField(
+        max_digits=9,
+        decimal_places=6,
+        null=True,
+        blank=True,
+        validators=[
+            MinValueValidator(-180),
+            MaxValueValidator(180),
+        ],
+    )
+
+    clock_in_accuracy = models.FloatField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(0)],
+    )
+
+    clock_out_latitude = models.DecimalField(
+        max_digits=9,
+        decimal_places=6,
+        null=True,
+        blank=True,
+        validators=[
+            MinValueValidator(-90),
+            MaxValueValidator(90),
+        ],
+    )
+
+    clock_out_longitude = models.DecimalField(
+        max_digits=9,
+        decimal_places=6,
+        null=True,
+        blank=True,
+        validators=[
+            MinValueValidator(-180),
+            MaxValueValidator(180),
+        ],
+    )
+
+    clock_out_accuracy = models.FloatField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(0)],
+    )
 
     class Meta:
         ordering = ['-arrived_at']
