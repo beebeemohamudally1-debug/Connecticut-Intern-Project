@@ -3,7 +3,7 @@
 {% block title %}My quotations | HandyConnect{% endblock %}
 {% block page %}invoices{% endblock %}
 {% block content %}
-<div class="cp-head"><div><h1>Quotations</h1><p>Labour and material quotations sent to you. Nothing starts until you approve.</p></div></div>
+<div class="cp-head"><div><h1>Quotations</h1><p>Quotations sent to you. Nothing starts until you approve.</p></div></div>
 <section class="cp-panel" aria-label="Your quotations">
   <div class="cp-table-wrap"><table class="cp-table is-stack" data-hook="quotation-table">
     <thead><tr><th scope="col">Request</th><th scope="col">Type</th><th scope="col" class="is-num">Total (MUR)</th><th scope="col">Status</th><th scope="col">Payment</th><th scope="col"><span class="cp-sr">Action</span></th></tr></thead>
@@ -11,14 +11,14 @@
     {% for q in quotations %}
       <tr>
         <td data-label="Request">{{ q.request.reference }}</td>
-        <td data-label="Type">{{ q.get_quotation_type_display }}</td>
+        <td data-label="Type">{% if q.is_final %}Final materials{% elif q.is_service %}Service{% else %}{{ q.get_quotation_type_display }}{% endif %}{% if q.revision_number > 1 %} · v{{ q.revision_number }}{% endif %}</td>
         <td class="is-num is-strong" data-label="Total">{{ q.total_amount }}</td>
-        <td data-label="Status">{% if q.status == 'accepted' %}{% include "customer/_badge.html" with tone="ok" label=q.get_status_display %}{% elif q.status == 'declined' or q.status == 'cancelled' %}{% include "customer/_badge.html" with tone="bad" label=q.get_status_display %}{% elif q.status == 'sent' %}{% include "customer/_badge.html" with tone="warn" label="Pending approval" %}{% else %}{% include "customer/_badge.html" with tone="info" label=q.get_status_display %}{% endif %}</td>
+        <td data-label="Status">{% if q.is_final %}{% include "customer/_badge.html" with tone="info" label="For your information" %}{% elif q.status == 'accepted' %}{% include "customer/_badge.html" with tone="ok" label=q.get_status_display %}{% elif q.status == 'declined' or q.status == 'cancelled' %}{% include "customer/_badge.html" with tone="bad" label=q.get_status_display %}{% elif q.status == 'sent' %}{% include "customer/_badge.html" with tone="warn" label="Pending approval" %}{% else %}{% include "customer/_badge.html" with tone="info" label=q.get_status_display %}{% endif %}</td>
         <td data-label="Payment">{% if q.is_paid %}{% include "customer/_badge.html" with tone="ok" label="Paid" %}{% else %}{% include "customer/_badge.html" with tone="warn" label="Unpaid" %}{% endif %}</td>
-        <td data-label=""><a class="cp-link" href="{% url 'payments:quotation_detail' q.pk %}">{% if q.status == 'sent' %}Review{% else %}View{% endif %}</a></td>
+        <td data-label=""><a class="cp-link" href="{% url 'payments:quotation_detail' q.pk %}">{% if q.status == 'sent' and not q.is_final %}Review{% else %}View{% endif %}</a></td>
       </tr>
     {% empty %}
-      <tr class="cp-empty-row"><td colspan="6">You have no quotations yet. When an administrator prepares one it will appear here.</td></tr>
+      <tr class="cp-empty-row"><td colspan="6">You have no quotations yet. When your handyman sends one it will appear here.</td></tr>
     {% endfor %}
     </tbody>
   </table></div>

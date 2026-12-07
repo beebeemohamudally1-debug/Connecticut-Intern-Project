@@ -1,7 +1,7 @@
 from django import forms
-
+import math
 from .models import Job, ProgressReport, WorkEvidence
-
+from django.utils import timezone
 
 class InMixin:
     """Give inputs the `in` CSS class used by the project stylesheet."""
@@ -23,8 +23,34 @@ class ProgressReportForm(InMixin, forms.ModelForm):
 class EvidenceForm(InMixin, forms.ModelForm):
     class Meta:
         model = WorkEvidence
-        fields = ['image', 'caption']
-        labels = {'image': 'Photo (JPG or PNG, max 5 MB)'}
+        fields = ['report', 'image', 'caption']
+        labels = {
+            'report': 'Related work report',
+            'image': 'Photo (JPG or PNG, max 5 MB)',
+        }
+
+    def __init__(self, *args, job=None, **kwargs):
+        super().__init__(*args, **kwargs)
+
+        self.fields['report'].queryset = ProgressReport.objects.none()
+        self.fields['report'].required = False
+        self.fields['report'].empty_label = 'General job photo (no report)'
+        self.fields['report'].label_from_instance = (
+            lambda report: report.report_date.strftime('%d/%m/%Y')
+        )
+
+        if job is not None:
+            self.fields['report'].queryset = job.reports.order_by(
+                '-report_date'
+            )
+
+            if not self.is_bound:
+                today = job.reports.filter(
+                    report_date=timezone.localdate()
+                ).first()
+
+                if today:
+                    self.initial.setdefault('report', today.pk)
 
 
 class CompletionForm(InMixin, forms.ModelForm):
@@ -44,3 +70,40 @@ class CompletionForm(InMixin, forms.ModelForm):
 class FlagForm(InMixin, forms.Form):
     reason = forms.CharField(
         label='Reason for flagging', widget=forms.Textarea(attrs={'rows': 2}))
+
+class LocationForm(forms.Form):
+    """Validate location captured during clock-in and clock-out."""
+
+    latitude = forms.DecimalField(
+        max_digits=9,
+        decimal_places=6,
+        min_value=-90,
+        max_value=90,
+        required=True,
+        widget=forms.HiddenInput(),
+    )
+
+    longitude = forms.DecimalField(
+        max_digits=9,
+        decimal_places=6,
+        min_value=-180,
+        max_value=180,
+        required=True,
+        widget=forms.HiddenInput(),
+    )
+
+    accuracy = forms.FloatField(
+        min_value=0,
+        required=True,
+        widget=forms.HiddenInput(),
+    )
+
+    def clean_accuracy(self):
+        accuracy = self.cleaned_data['accuracy']
+
+        if not math.isfinite(accuracy):
+            raise forms.ValidationError(
+                'Invalid location accuracy.'
+            )
+
+        return accuracy

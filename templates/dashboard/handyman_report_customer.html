@@ -4,69 +4,24 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Complaints | HandyConnect</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap">
+    <link rel="stylesheet" href="{% static 'dashboard/css/handyman_base.css' %}">
     <link rel="stylesheet" href="{% static 'dashboard/css/handyman_report_customer.css' %}">
+    <link rel="stylesheet" href="{% static 'dashboard/css/handyman_theme.css' %}">
     <link rel="stylesheet" href="{% static 'css/notification_dropdown.css' %}">
-
-<style>
-    .notification-dropdown > .bell {
-        background: transparent;
-        border: 0;
-        padding: 0;
-        cursor: pointer;
-    }
-</style>
 </head>
 <body data-page="complaints" data-uid="{{ hc_uid|default:'guest' }}">
 <div class="layout">
 
-    <aside class="sidebar">
-        <a class="brand" href="{% url 'dashboard:handyman_dashboard' %}">
-            <span class="brand-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg></span>
-            HandyConnect
-        </a>
-        <div class="workspace"><span>Workspace</span><strong>Handyman Dashboard</strong></div>
-
-        <nav class="nav" aria-label="Main">
-            <a href="{% url 'dashboard:handyman_dashboard' %}">Dashboard</a>
-            <a href="{% url 'dashboard:assigned_jobs' %}">Assigned Jobs</a>
-            <a href="{% url 'dashboard:job_requests' %}">Job Requests</a>
-            <a href="{% url 'dashboard:job_completed' %}?view=tracking">Job Tracking</a>
-            <a href="{% url 'dashboard:job_completed' %}?view=completed">Job Completion</a>
-            <a href="{% url 'payments:my_estimates' %}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></svg>My Estimates</a>
-            <a href="{% url 'payments:my_materials' %}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8l-9-5-9 5v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>My Materials</a>
-            <a href="{% url 'dashboard:notifications' %}">
-    <svg width="16" height="16" viewBox="0 0 24 24"
-         fill="none" stroke="currentColor" stroke-width="2"
-         stroke-linecap="round" stroke-linejoin="round"
-         aria-hidden="true">
-        <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/>
-        <path d="M13.7 21a2 2 0 0 1-3.4 0"/>
-    </svg>
-    Notifications
-</a>
-            <a href="{% url 'payments:my_subscription' %}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg>My Subscription</a>
-        </nav>
-
-        <a class="help-card" href="{% url 'dashboard:report_customer' %}">
-            <strong>Need a hand?</strong>
-            <span>File a complaint or contact the admin directly.</span>
-            <b>Go to complaints &rarr;</b>
-        </a>
-        <p class="copyright">HandyConnect &copy; 2026</p>
-    </aside>
+    {% include "dashboard/_handyman_sidebar.html" %}
 
     <div class="main">
         <header class="topbar">
             <div class="crumbs"><a href="{% url 'dashboard:handyman_dashboard' %}">Handyman Dashboard</a> / Complaints</div>
             <div class="topbar-right">
-                {% url 'dashboard:notifications' as handyman_notifications_url %}
-
-{% include "notifications/_dropdown.html" with bell_class="bell" badge_class="badge" notifications_url=handyman_notifications_url %}
-
-<form hidden>
-    {% csrf_token %}
-</form>
-                <div class="user"><span class="avatar">{{ hc_initials|default:"U" }}</span><span>{{ hc_name|default:"User" }}</span></div>
+                {% include "dashboard/_handyman_topbar_actions.html" %}
             </div>
         </header>
 
@@ -215,12 +170,6 @@
             { id: 'MJO-1051', customer: 'Olivia Brown', service: 'Leaking bathroom tap', slot: 'Sun, Oct 25 \u00b7 09:00\u201312:00', amount: 1500, state: 'pending' },
             { id: 'MJO-1052', customer: 'Ethan Williams', service: 'Ceiling fan installation', slot: 'Mon, Oct 26 \u00b7 13:00\u201317:00', amount: 2200, state: 'pending' }
         ],
-        notifications: [
-            { id: 1, type: 'complaint', title: 'Case C-0147 has been resolved', text: 'No-charge follow-up completed.', time: 'Oct 27 \u00b7 3:30 PM', read: false },
-            { id: 2, type: 'appointment', title: 'Follow-up appointment confirmed', text: 'AP-3128 \u00b7 Emma Wilson \u00b7 Oct 27 morning.', time: 'Oct 26 \u00b7 4:15 PM', read: false },
-            { id: 3, type: 'complaint', title: 'Your customer report was received', text: 'C-0152 \u00b7 Pending administrator review.', time: 'Oct 26 \u00b7 1:45 PM', read: false },
-            { id: 4, type: 'complaint', title: 'Private enquiry from Olivia Chen', text: 'C-0147 \u00b7 Confirm your availability.', time: 'Oct 26 \u00b7 11:20 AM', read: false }
-        ],
         complaints: [
             { id: 'C-0147', subject: 'Work follow-up', job: 'MJO-1042', submitted: 'Oct 25, 8:50 AM', status: 'In Progress', updated: 'Oct 25, 10:35 AM',
               messages: [
@@ -243,19 +192,6 @@
         set: function (n, v) { try { localStorage.setItem(key(n), JSON.stringify(v)); } catch (e) {} },
         now: function () {
             return new Date().toLocaleString('en-GB', { timeZone: 'Indian/Mauritius', month: 'short', day: '2-digit', hour: 'numeric', minute: '2-digit' });
-        },
-        notify: function (type, title, text) {
-            var list = HC.get('notifications');
-            list.unshift({ id: Date.now(), type: type, title: title, text: text, time: HC.now(), read: false });
-            HC.set('notifications', list);
-            HC.badge();
-        },
-        unread: function () { return HC.get('notifications').filter(function (n) { return !n.read; }).length; },
-        badge: function () {
-            var n = HC.unread(), el = document.getElementById('bell-count');
-            if (!el) return;
-            el.textContent = n; el.hidden = n === 0;
-            document.getElementById('bell').setAttribute('aria-label', 'Notifications, ' + n + ' unread');
         }
     };
 
@@ -266,7 +202,25 @@
         return e;
     };
 
-    HC.badge();
+    try {   /* show the saved profile name and photo in the header of every page */
+        var pf = JSON.parse(localStorage.getItem('hc:' + uid + ':profile') || 'null');
+        var av = document.querySelector('.user .avatar'), nm = document.querySelector('.user .uname');
+        if (pf && !Array.isArray(pf)) {
+            if (pf.photo && av) { av.textContent = ''; av.style.background = 'url(' + pf.photo + ') center/cover'; }
+            if (pf.first && nm) nm.textContent = (pf.first + ' ' + (pf.last || '')).trim();
+        }
+    } catch (e) {}
+    var um = document.querySelector('.user-menu');   /* name menu: My profile + Log out */
+    if (um) {
+        var ub = um.querySelector('.user'), mn = um.querySelector('.menu');
+        var closeMenu = function () { mn.hidden = true; ub.setAttribute('aria-expanded', 'false'); };
+        ub.addEventListener('click', function (e) {
+            e.stopPropagation(); var open = mn.hidden; mn.hidden = !open; ub.setAttribute('aria-expanded', String(open));
+            if (open) { var f = mn.querySelector('a, button'); if (f) f.focus(); }
+        });
+        document.addEventListener('click', function (e) { if (!um.contains(e.target)) closeMenu(); });
+        document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !mn.hidden) { closeMenu(); ub.focus(); } });
+    }
 })();
 
 </script>
@@ -377,7 +331,6 @@
             description: $('c-desc').value.trim(), category: $('c-cat').value, incident: $('c-date').value,
             evidence: Array.prototype.map.call(store.files, function (f) { return f.name; }), messages: [] });
         HC.set('complaints', list);
-        HC.notify('complaint', 'Your customer report was received', id + ' \u00b7 ' + $('c-sub').value.trim() + ' \u00b7 Pending administrator review.');
         this.reset(); store = new DataTransfer(); paint(); service(); $('c-btn').disabled = true;
         $('sent-title').textContent = 'Complaint ' + id + ' submitted'; $('sent').hidden = false;
         showCase(id); renderResolved(); window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -397,4 +350,4 @@
 </script>
 <script src="{% static 'js/notification_dropdown.js' %}" defer></script>
 </body>
-</html>
+</html>

@@ -15,10 +15,10 @@
                  receipt_info (View Receipt pop-up)
     issue_url -> Issue Invoice, '' until the checklist is complete (and no invoice or payment yet)
     purchase  -> the material purchase request (or None), receipts -> id, amount, status, label,
-                 date, image, note; approved_total, material_total, difference, can_update, same_cost
+                 date, image, note; approved_total, material_total, difference
+    final_note -> Service Quotation: where the final material quotation stands (one sentence), or ''
   Receipts: Approve / Reject post to payments:receipt_action (Reject needs a reason) and come back here.
-  BACKEND (payments): "Send Final Material Quotation" is a demo (no action changes an accepted material
-  quotation or sends it again yet), and Invoice.issue_job does not look at the receipts yet.
+  The final material quotation is sent by the system once every receipt is reviewed (no button here).
 {% endcomment %}
 
 {% block title %}Payment Status {{ page.reference }} | HandyConnect{% endblock %}
@@ -37,7 +37,6 @@
       &bull; {% if page.all_paid %}<span class="qd-pill is-paid">Fully paid</span>{% elif page.ready %}<span class="qd-pill is-accepted">{% if page.invoice %}Invoice issued{% else %}Ready to invoice{% endif %}</span>{% else %}<span class="qd-pill is-sent">Not ready yet</span>{% endif %}</p>
   </div>
   {% if messages %}<div class="qd-msg" role="status">{% include "payments/_messages.html" %}</div>{% endif %}
-  <div class="qd-msg" role="status" data-demo-msg hidden><div class="card"></div></div>
   {% if page.schedule_url %}<a class="btn ps-main" href="{{ page.schedule_url }}">Schedule Appointment</a>{% endif %}
 </div>
 
@@ -59,7 +58,7 @@
       </tbody>
     </table>
     <dl class="ps-sum">
-      <div><dt>Owed (accepted quotations)</dt><dd>{{ page.owed }}</dd></div>
+      <div><dt>Owed</dt><dd>{{ page.owed }}</dd></div>
       <div><dt>Paid</dt><dd>{{ page.paid }}</dd></div>
       <div class="ps-left"><dt>Left to pay</dt><dd>{{ page.left }}</dd></div>
     </dl>
@@ -114,8 +113,8 @@
       {% if page.difference %}<div><dt>Difference</dt><dd>{{ page.difference }}</dd></div>{% endif %}
     </dl>
     {% endif %}
-    {% if page.can_update %}<button class="btn ps-main ps-update" type="button" data-open="modal-update">Send Final Material Quotation</button>{% endif %}
   </div>
+  {% if page.final_note %}<p class="mut ps-final">{{ page.final_note }}</p>{% endif %}
   {% if page.receipts %}
   <table class="ps-table">
     <thead><tr><th>Receipt</th><th>Uploaded</th><th class="n">Amount</th><th>Status</th><th class="ps-act">Review</th></tr></thead>
@@ -179,24 +178,8 @@
 </form></dialog>
 {% endwith %}{% endif %}
 
-{# ---------- Send the final material quotation at the receipts total (demo) ---------- #}
-<dialog class="qd-modal" id="modal-update" aria-labelledby="up-title">
-  {# BACKEND: post to a view that sets the material quotation's total to the approved receipts total and sends it to the customer, then remove data-demo #}
-  <form method="post" action="#" data-demo="Not sent yet: sending the final material quotation is not in the backend (frontend demo only).">
-    {% csrf_token %}
-    <h2 id="up-title">Send the final material quotation?</h2>
-    {% if page.same_cost %}<p>The approved receipts match the material quotation: <strong>{{ page.approved_total }}</strong>. Nothing changes.</p>
-    <p class="mut">The customer will receive the final material quotation as a confirmation of the actual cost.</p>
-    {% else %}<p>The material quotation changes from <strong>{{ page.material_total }}</strong> to <strong>{{ page.approved_total }}</strong>, the actual cost of the approved receipts.</p>
-    <p class="mut">The customer will receive the final material quotation at the actual cost.</p>{% endif %}
-    <div class="qd-btns">
-      <button class="btn o" type="button" data-close>Cancel</button>
-      <button class="btn ps-main" type="submit">Send Quotation</button>
-    </div>
-  </form>
-</dialog>
 {% endblock %}
 
 {% block page_js %}
-<script src="{% static 'payments/js/admin_payment_status.js' %}?v=4"></script>
+<script src="{% static 'payments/js/admin_payment_status.js' %}?v=5"></script>
 {% endblock %}

@@ -1,0 +1,8 @@
+{# Status pill for a Service Quotation on the handyman pages. Needs q. #}
+{% if q.status == 'sent' %}<span class="pill pending">Awaiting customer</span>
+{% elif q.status == 'accepted' %}<span class="pill approved">{% if q.is_paid %}Approved, paid{% else %}Approved{% endif %}</span>
+{% elif q.status == 'revision_requested' %}<span class="pill revision_requested">Changes asked</span>
+{% elif q.status == 'declined' %}<span class="pill declined">Declined</span>
+{% elif q.status == 'replaced' %}<span class="pill completed">Replaced</span>
+{% elif q.status == 'cancelled' %}<span class="pill rejected">Cancelled</span>
+{% else %}<span class="pill">{{ q.get_status_display }}</span>{% endif %}

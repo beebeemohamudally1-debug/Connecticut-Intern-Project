@@ -2,7 +2,8 @@
 {% load static %}
 {% comment %}
   Material Quotations - Quotations tab (admin). View: payments.views.material_quotation_list
-  Context: quotations (MATERIAL Quotation objects, newest first, with purchase_request.handyman
+  Context: quotations (older MATERIAL quotations, and Service Quotations with materials, where only the
+  materials part is shown; newest first, with purchase_request.handyman
   and payment). The Purchase requests tab is payments:admin_materials.
   The number cards, filters and pages work in the browser on the rows on the page.
 {% endcomment %}
@@ -95,7 +96,7 @@
     </thead>
     <tbody>
       {% for q in quotations %}
-      {% with customer=q.request.customer handyman=q.purchase_request.handyman %}
+      {% with customer=q.request.customer handyman=q.handyman|default:q.purchase_request.handyman %}
       {% if q.status == 'draft' %}{% firstof 'draft' as st %}{% elif q.status == 'sent' %}{% firstof 'pending' as st %}{% elif q.status == 'revision_requested' or q.status == 'revised' %}{% firstof 'revision' as st %}{% elif q.status == 'accepted' and q.is_paid %}{% firstof 'paid' as st %}{% elif q.status == 'accepted' %}{% firstof 'unpaid' as st %}{% elif q.status == 'declined' %}{% firstof 'rejected' as st %}{% else %}{% firstof 'cancelled' as st %}{% endif %}
       <tr data-row data-status="{{ st }}" data-customer="{% firstof customer.get_full_name customer.username %}"
           data-text="q-{{ q.pk }} {{ q.request.reference|lower }} {% firstof customer.get_full_name customer.username %} {% firstof handyman.get_full_name handyman.username %} {{ q.request.service_category|lower }}">
@@ -103,7 +104,7 @@
         <td data-label="Customer">{% firstof customer.get_full_name customer.username %}</td>
         <td data-label="Handyman">{% if handyman %}{% firstof handyman.get_full_name handyman.username %}{% else %}-{% endif %}</td>
         <td data-label="Service">{{ q.request.service_category|default:"-" }}</td>
-        <td data-label="Material quote"><span class="lq-amt">MUR {{ q.total_amount|floatformat:"2g" }}</span>{% if q.status == 'accepted' %}<span class="lq-sub">{% if q.is_paid %}Paid{% else %}Unpaid{% endif %}</span>{% endif %}</td>
+        <td data-label="Material quote"><span class="lq-amt">MUR {% if q.is_service %}{{ q.materials_amount|floatformat:"2g" }}{% else %}{{ q.total_amount|floatformat:"2g" }}{% endif %}</span>{% if q.is_service %}<span class="lq-sub">In the service quote</span>{% endif %}{% if q.status == 'accepted' %}<span class="lq-sub">{% if q.is_paid %}Paid{% else %}Unpaid{% endif %}</span>{% endif %}</td>
         <td data-label="Updated">{% firstof q.responded_at|date:"d M Y" q.created_at|date:"d M Y" %}</td>
         <td data-label="Status"><span class="b lq-{% if st == 'paid' %}accepted{% elif st == 'unpaid' %}ready{% elif st == 'draft' %}handyman{% else %}{{ st }}{% endif %}">{% if st == 'draft' %}Draft{% elif st == 'pending' %}Awaiting customer{% elif st == 'revision' %}{% if q.status == 'revised' %}Revised, not sent{% else %}Changes requested{% endif %}{% elif st == 'paid' %}Paid{% elif st == 'unpaid' %}Accepted{% elif st == 'rejected' %}Declined{% else %}Cancelled{% endif %}</span></td>
         <td data-label=""><a class="btn o s" href="{% url 'payments:quotation_detail_admin' q.pk %}">View<span class="sr-only"> quotation {{ q.pk }}</span></a></td>

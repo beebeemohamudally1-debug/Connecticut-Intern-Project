@@ -20,3 +20,23 @@ class ReviewForm(forms.ModelForm):
                 }
             ),
         }
+
+class ReviewAssessmentForm(forms.Form):
+    assessment_note = forms.CharField(
+        required=False,
+        max_length=1000,
+        strip=True,
+        widget=forms.Textarea(attrs={
+            'rows': 4,
+            'placeholder': 'Enter your assessment note...'
+        })
+    )
+
+    def __init__(self, *args, decision=None, **kwargs):
+        super().__init__(*args, **kwargs)
+
+        if decision == Review.REJECTED:
+            self.fields['assessment_note'].required = True
+            self.fields['assessment_note'].error_messages['required'] = (
+                'Please provide a reason for rejecting this feedback.'
+            )

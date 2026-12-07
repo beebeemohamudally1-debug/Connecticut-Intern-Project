@@ -1,190 +1,92 @@
-{% load static %}<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Assigned Jobs | HandyConnect</title>
-    <link rel="stylesheet" href="{% static 'dashboard/css/handyman_assigned_jobs.css' %}">
-    <link rel="stylesheet" href="{% static 'css/notification_dropdown.css' %}">
+{% extends "dashboard/handyman_base.html" %}
+{% load static %}
+{% comment %}
+  Assigned Jobs: requests this handyman accepted that are not started yet (no job, or job "assigned").
+  View: dashboard.views.assigned_jobs, data from dashboard/handyman_work.py.
+  Buttons: labour estimate (payments:estimate_submit / estimate_resubmit), materials (payments pages),
+  Start job = clock in (jobs:clock_in, which moves the job to In progress), all returning here or to Job In Progress.
+{% endcomment %}
+{% block title %}Assigned Jobs | HandyConnect{% endblock %}
+{% block page %}assigned-jobs{% endblock %}
+{% block crumbs %} &rsaquo; Assigned Jobs{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'dashboard/css/handyman_work.css' %}">{% endblock %}
+{% block content %}
+<h1 class="page-title">Assigned Jobs</h1>
+<p class="page-sub">Jobs you accepted: send your estimate, sort out the materials, then start the work on the booked day.</p>
+{% include "payments/_messages.html" %}
 
-<style>
-    .notification-dropdown > .bell {
-        background: transparent;
-        border: 0;
-        padding: 0;
-        cursor: pointer;
-    }
-</style>
-</head>
-<body data-page="assigned" data-uid="{{ hc_uid|default:'guest' }}">
-<div class="layout">
-
-    <aside class="sidebar">
-        <a class="brand" href="{% url 'dashboard:handyman_dashboard' %}">
-            <span class="brand-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg></span>
-            HandyConnect
+{% if works %}
+<div class="wk">
+    <nav class="wk-list" aria-label="Assigned jobs">
+        {% for w in works %}
+        <a class="wk-item{% if w == current %} on{% endif %}" href="?job={{ w.key }}"{% if w == current %} aria-current="true"{% endif %}>
+            <span class="ref">{{ w.ref }}</span>
+            <strong>{{ w.title }}</strong>
+            <small>{{ w.customer_name }}{% if w.job.scheduled_start %} &middot; {{ w.job.scheduled_start|date:"j M, H:i" }}{% endif %}</small>
+            {% with st=w.stage %}<span class="pill {{ st.1 }}">{{ st.0 }}</span>{% endwith %}
         </a>
-        <div class="workspace"><span>Workspace</span><strong>Handyman Dashboard</strong></div>
+        {% endfor %}
+    </nav>
 
-        <nav class="nav" aria-label="Main">
-            <a href="{% url 'dashboard:handyman_dashboard' %}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>Dashboard</a>
-            <a class="active" aria-current="page" href="{% url 'dashboard:assigned_jobs' %}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2M2 13h20"/></svg>Assigned Jobs</a>
-            <a href="{% url 'dashboard:job_requests' %}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.8 4H7.2a2 2 0 0 0-1.7 1.1z"/></svg>Job Requests</a>
-            <a href="{% url 'dashboard:job_in_progress' %}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>Job In Progress</a>
-            <a href="{% url 'dashboard:job_completed' %}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M8 12l3 3 5-6"/></svg>Job Completion</a>
-            <a href="{% url 'payments:my_estimates' %}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></svg>My Estimates</a>
-            <a href="{% url 'payments:my_materials' %}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8l-9-5-9 5v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>My Materials</a>
-            <a href="{% url 'dashboard:notifications' %}">
-    <svg width="16" height="16" viewBox="0 0 24 24"
-         fill="none" stroke="currentColor" stroke-width="2"
-         stroke-linecap="round" stroke-linejoin="round"
-         aria-hidden="true">
-        <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/>
-        <path d="M13.7 21a2 2 0 0 1-3.4 0"/>
-    </svg>
-    Notifications
-</a>
-            <a href="{% url 'payments:my_subscription' %}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg>My Subscription</a>
-        </nav>
-
-        <a class="help-card" href="{% url 'dashboard:report_customer' %}">
-            <strong>Need a hand?</strong>
-            <span>File a complaint or contact the admin directly.</span>
-            <b>Go to complaints &rarr;</b>
-        </a>
-        <p class="copyright">HandyConnect &copy; 2026</p>
-    </aside>
-
-    <div class="main">
-        <header class="topbar">
-            <div class="crumbs"><a href="{% url 'dashboard:handyman_dashboard' %}">Handyman Dashboard</a> / Assigned Jobs</div>
-            <div class="topbar-right">
-                {% url 'dashboard:notifications' as handyman_notifications_url %}
-{% include "notifications/_dropdown.html" with bell_class="bell" badge_class="badge" notifications_url=handyman_notifications_url %}
-<form hidden>
-    {% csrf_token %}
-</form>
-                <div class="user"><span class="avatar">{{ hc_initials|default:"U" }}</span><span>{{ hc_name|default:"User" }}</span></div>
+    {% with w=current %}
+    <section class="card" aria-labelledby="jd-title">
+        <div class="jd-head">
+            <div>
+                <span class="ref">{{ w.ref }}{% if w.job and w.sr %} &middot; {{ w.sr.reference }}{% endif %}</span>
+                <h2 id="jd-title">{{ w.title }}</h2>
             </div>
-        </header>
+            {% with st=w.stage %}<span class="pill {{ st.1 }}">{{ st.0 }}</span>{% endwith %}
+        </div>
+        <dl class="facts">
+            <div><dt>Customer</dt><dd>{{ w.customer_name }}{% if w.sr.contact_phone %} &middot; {{ w.sr.contact_phone }}{% endif %}</dd></div>
+            <div><dt>Address</dt><dd>{{ w.address|default:"Not given" }}</dd></div>
+            <div><dt>{% if w.job.scheduled_start %}Booked for{% else %}Customer prefers{% endif %}</dt>
+                <dd>{% if w.job.scheduled_start %}{{ w.job.scheduled_start|date:"j M Y, H:i" }}{% elif w.appointment %}{{ w.appointment.appointment_date|date:"j M Y" }} &middot; {{ w.appointment.get_time_slot_display }}{% elif w.sr.preferred_date %}{{ w.sr.preferred_date|date:"j M Y" }}{% if w.sr.preferred_slot %} &middot; {{ w.sr.get_preferred_slot_display }}{% endif %}{% else %}Not set{% endif %}</dd></div>
+            {% if w.job.due_date %}<div><dt>Due</dt><dd>{{ w.job.due_date|date:"j M Y" }}</dd></div>{% endif %}
+        </dl>
+        <p class="desc">{% if w.job %}{{ w.job.description }}{% else %}{{ w.sr.problem_description }}{% endif %}</p>
+        {% if w.sr %}{% with photos=w.sr.attachments.all %}{% if photos %}<div class="sec">{% include "bookings/_request_photos.html" %}</div>{% endif %}{% endwith %}{% endif %}
 
-        <main class="content">
-<h1 class="page-title">Assigned jobs</h1>
-<p class="page-sub">Start a job when you arrive. Finished jobs move to Job Completion.</p>
-<div class="tabs" role="group" aria-label="Filter">
-    <button class="tab active" data-f="all">All</button><button class="tab" data-f="scheduled">Scheduled</button><button class="tab" data-f="in_progress">In progress</button>
+        {% if w.can_use_payments %}
+        <section class="sec" aria-labelledby="est-h">
+            <h3 id="est-h">Labour estimate</h3>
+            {% if w.estimate %}
+            <div class="mat">
+                <div class="mat-top"><b>MUR {{ w.estimate.amount }}</b><span class="pill {{ w.estimate.status }}">{{ w.estimate.get_status_display }}</span></div>
+                {% if w.estimate.breakdown %}<p>{{ w.estimate.breakdown }}</p>{% endif %}
+                {% if w.estimate.admin_note %}<p><strong>Admin:</strong> {{ w.estimate.admin_note }}</p>{% endif %}
+                {% if w.labour_quotation %}<p>Customer quotation: MUR {{ w.labour_quotation.total_amount }} &middot; {{ w.labour_quotation.get_status_display }}</p>{% endif %}
+            </div>
+            {% else %}
+            <p class="muted small">Send what you will charge for the work. The processing fee is added to labour automatically before the customer sees it.</p>
+            {% endif %}
+            <div class="btns">
+                {% if w.can_send_estimate %}<a class="btn" href="{{ w.estimate_url }}?next={{ request.get_full_path|urlencode }}">{% if w.estimate %}Send a new estimate{% else %}Send labour estimate{% endif %}</a>{% endif %}
+                {% if w.can_revise_estimate %}<a class="btn" href="{% url 'payments:estimate_resubmit' w.estimate.pk %}?next={{ request.get_full_path|urlencode }}">Revise estimate</a>{% endif %}
+            </div>
+        </section>
+        {% endif %}
+
+        {% include "dashboard/_handyman_materials.html" with back=request.get_full_path %}
+
+        {% if w.job %}
+        <section class="sec" aria-labelledby="start-h">
+            <h3 id="start-h">Start the job</h3>
+            {% if w.materials_waiting %}<div class="notice"><strong>Materials are not approved yet</strong><p>Do not buy materials before the customer approves them. You can still start work that needs no new materials.</p></div>{% endif %}
+            <p class="muted small">Clock in when you arrive on site. Your arrival time is saved and the job moves to Job In Progress.</p>
+            <form method="post" action="{% url 'jobs:clock_in' w.job.pk %}" class="btns">
+                {% csrf_token %}
+                <input type="hidden" name="next" value="{% url 'dashboard:job_in_progress' %}?job={{ w.key }}">
+                <button class="btn" type="submit">I'm on site: clock in</button>
+            </form>
+        </section>
+        {% else %}
+        <p class="muted small sec">The job is created once the customer has paid and confirmed the date. You will be notified.</p>
+        {% endif %}
+    </section>
+    {% endwith %}
 </div>
-<section class="card"><div class="tw"><table>
-    <thead><tr><th>Job / customer</th><th>Service</th><th>Appointment</th><th>Amount</th><th>Status</th><th></th></tr></thead>
-    <tbody id="rows" data-url="{% url 'dashboard:job_in_progress' %}"></tbody>
-</table></div><p class="empty" id="none" hidden>No jobs here.</p></section>
-</main>
-    </div>
-</div>
-
-<script>
-/* Shared client-side state so every handyman page stays in sync (per logged-in user).
-   Replace HC.get/HC.set with real API calls when the backend is ready. */
-(function () {
-    var uid = document.body.getAttribute('data-uid') || 'guest';
-    var SEED = {
-        jobs: [
-            { id: 'MJO-1042', customer: 'Emma Wilson', service: 'Kitchen sink leak repair', slot: 'Oct 24 \u00b7 Morning', status: 'scheduled', amount: 1850 },
-            { id: 'MJO-1043', customer: 'Noah Martin', service: 'Drain cleaning', slot: 'Oct 24 \u00b7 Afternoon', status: 'scheduled', amount: 1200 },
-            { id: 'MJO-1045', customer: 'David Brown', service: 'Faucet replacement', slot: 'Oct 25 \u00b7 Morning', status: 'scheduled', amount: 950 },
-            { id: 'MJO-1037', customer: 'Alexander Lee', service: 'Water heater repair', slot: 'Oct 23 \u00b7 Morning', status: 'completed', amount: 2400 }
-        ],
-        requests: [
-            { id: 'MJO-1051', customer: 'Olivia Brown', service: 'Leaking bathroom tap', slot: 'Sun, Oct 25 \u00b7 09:00\u201312:00', amount: 1500, state: 'pending' },
-            { id: 'MJO-1052', customer: 'Ethan Williams', service: 'Ceiling fan installation', slot: 'Mon, Oct 26 \u00b7 13:00\u201317:00', amount: 2200, state: 'pending' }
-        ],
-        notifications: [
-            { id: 1, type: 'complaint', title: 'Case C-0147 has been resolved', text: 'No-charge follow-up completed.', time: 'Oct 27 \u00b7 3:30 PM', read: false },
-            { id: 2, type: 'appointment', title: 'Follow-up appointment confirmed', text: 'AP-3128 \u00b7 Emma Wilson \u00b7 Oct 27 morning.', time: 'Oct 26 \u00b7 4:15 PM', read: false },
-            { id: 3, type: 'complaint', title: 'Your customer report was received', text: 'C-0152 \u00b7 Pending administrator review.', time: 'Oct 26 \u00b7 1:45 PM', read: false },
-            { id: 4, type: 'complaint', title: 'Private enquiry from Olivia Chen', text: 'C-0147 \u00b7 Confirm your availability.', time: 'Oct 26 \u00b7 11:20 AM', read: false }
-        ],
-        complaints: [
-            { id: 'C-0147', subject: 'Work follow-up', job: 'MJO-1042', submitted: 'Oct 25, 8:50 AM', status: 'In Progress', updated: 'Oct 25, 10:35 AM',
-              messages: [
-                { who: 'Olivia Chen \u00b7 Administrator', at: 'Oct 25 \u00b7 10:20 AM', text: 'Hi, please describe your leak test and whether any moisture remained at handover.', mine: false },
-                { who: 'You', at: 'Oct 25 \u00b7 10:35 AM', text: 'The connection stayed dry during a 10-minute test. I can return for a moisture check on Oct 27 at no charge.', mine: true }
-              ] },
-            { id: 'C-0152', subject: 'Access concern', job: 'MJO-1045', submitted: 'Oct 26, 1:45 PM', status: 'Pending', updated: 'Awaiting review', messages: [] },
-            { id: 'C-0124', subject: 'Access delay', job: 'MJO-1037', submitted: 'Oct 08, 9:30 AM', status: 'Resolved', updated: 'Oct 09, 3:00 PM', messages: [] }
-        ]
-    };
-
-    function key(n) { return 'hc:' + uid + ':' + n; }
-    var HC = window.HC = {
-        get: function (n) {
-            try { var v = localStorage.getItem(key(n)); if (v) return JSON.parse(v); } catch (e) {}
-            var s = JSON.parse(JSON.stringify(SEED[n] || []));
-            HC.set(n, s);
-            return s;
-        },
-        set: function (n, v) { try { localStorage.setItem(key(n), JSON.stringify(v)); } catch (e) {} },
-        now: function () {
-            return new Date().toLocaleString('en-GB', { timeZone: 'Indian/Mauritius', month: 'short', day: '2-digit', hour: 'numeric', minute: '2-digit' });
-        },
-        notify: function (type, title, text) {
-            var list = HC.get('notifications');
-            list.unshift({ id: Date.now(), type: type, title: title, text: text, time: HC.now(), read: false });
-            HC.set('notifications', list);
-            HC.badge();
-        },
-        unread: function () { return HC.get('notifications').filter(function (n) { return !n.read; }).length; },
-        badge: function () {
-            var n = HC.unread(), el = document.getElementById('bell-count');
-            if (!el) return;
-            el.textContent = n; el.hidden = n === 0;
-            document.getElementById('bell').setAttribute('aria-label', 'Notifications, ' + n + ' unread');
-        }
-    };
-
-    HC.el = function (tag, cls, text) {
-        var e = document.createElement(tag);
-        if (cls) e.className = cls;
-        if (text !== undefined) e.textContent = text;
-        return e;
-    };
-
-    HC.badge();
-})();
-
-</script>
-<script>
-(function () {
-    var body = document.getElementById('rows'), f = 'all', url = body.dataset.url;
-    function cell(tr, t, tag) { var c = HC.el(tag || 'td', '', t); tr.appendChild(c); return c; }
-    function render() {
-        var jobs = HC.get('jobs').filter(function (j) { return j.status !== 'completed' && (f === 'all' || j.status === f); });
-        body.innerHTML = ''; document.getElementById('none').hidden = jobs.length > 0;
-        jobs.forEach(function (j) {
-            var tr = document.createElement('tr');
-            cell(tr, j.id + ' \u00b7 ' + j.customer, 'th'); cell(tr, j.service); cell(tr, j.slot); cell(tr, 'MUR ' + j.amount);
-            var s = cell(tr, ''); s.appendChild(HC.el('span', 'pill ' + j.status, j.status === 'scheduled' ? 'Scheduled' : 'In progress'));
-            var a = cell(tr, '');
-            if (j.status === 'scheduled') {
-                var b = HC.el('button', 'btn', 'Start job'); b.type = 'button';
-                b.onclick = function () {
-                    var all = HC.get('jobs'); all.forEach(function (x) { if (x.id === j.id) x.status = 'in_progress'; });
-                    HC.set('jobs', all); HC.notify('job', 'Job started', j.id + ' \u00b7 ' + j.service);
-                    location.href = url + '?job=' + j.id;
-                };
-                a.appendChild(b);
-            } else { var l = HC.el('a', 'btn-o', 'Continue'); l.href = url + '?job=' + j.id; a.appendChild(l); }
-            body.appendChild(tr);
-        });
-    }
-    Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (t) {
-        t.onclick = function () {
-            document.querySelector('.tab.active').classList.remove('active'); t.classList.add('active'); f = t.dataset.f; render();
-        };
-    });
-    render();
-})();
-</script>
-<script src="{% static 'js/notification_dropdown.js' %}" defer></script>
-</body>
-</html>
+{% else %}
+<section class="card"><p class="empty">No assigned jobs. Accepted requests appear here. <a href="{% url 'dashboard:job_requests' %}">See job requests</a></p></section>
+{% endif %}
+{% endblock %}

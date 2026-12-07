@@ -13,7 +13,8 @@
     handyman         -> the report's author (or the job's handyman)
     status, status_label -> 'assigned' | 'in_progress' | 'completed' | 'delayed'
                             ('delayed' = job.is_delayed)
-    photos           -> the jobs.WorkEvidence uploaded on the report's day
+    photos           -> WorkEvidence explicitly linked to the selected report,
+                        or all job photographs in the general evidence view:
                         (every photo if there is no report yet):
         caption      -> evidence.caption
         filename     -> file name of evidence.image
@@ -58,14 +59,20 @@
 
 <section class="we-strip" aria-label="Submission details">
   <div><span>Job ID</span><strong>{{ page.reference }}</strong></div>
-  <div><span>Report Date</span><strong>{% if page.report_date %}{{ page.report_date|date:"d M Y" }} &middot; {{ page.updated_at|date:"H:i" }}{% else %}No report yet{% endif %}</strong></div>
+  <div><span>Report Date</span><strong>{% if page.report_date %}{{ page.report_date|date:"d M Y" }} &middot; {{ page.updated_at|date:"H:i" }}{% else %}All job evidence{% endif %}</strong></div>
   <div><span>Handyman</span><strong>{{ page.handyman }}</strong></div>
   <span class="b wp-{{ page.status }}">{{ page.status_label }}</span>
 </section>
 
 <section class="card we-card" data-photos data-page-size="3" aria-label="Uploaded site photographs">
   <div class="we-head">
-    <h2>Uploaded site photographs</h2>
+    <h2>
+      {% if page.report_date %}
+        Report photographs
+      {% else %}
+        All job photographs
+      {% endif %}
+    </h2>
     <p class="mut">{{ page.photos|length }} photo{{ page.photos|length|pluralize }} uploaded</p>
   </div>
 
@@ -82,10 +89,28 @@
       <figcaption>
         <strong>{{ p.caption|default:"No caption" }}</strong>
         <span class="mut">{{ p.filename }}</span>
+
+        <span class="mut">
+          {% if p.report_date %}
+            Report: {{ p.report_date|date:"d M Y" }}
+          {% else %}
+            No linked report
+          {% endif %}
+        </span>
+
+        <span class="mut">
+          Uploaded: {{ p.uploaded_at|date:"d M Y, H:i" }}
+        </span>
       </figcaption>
     </figure>
     {% empty %}
-    <p class="mut we-none">No photographs were uploaded {% if page.report_date %}on this day{% else %}for this job yet{% endif %}.</p>
+    <p class="mut we-none">
+      {% if page.report_date %}
+        No photographs have been linked to this report.
+      {% else %}
+        No photographs have been uploaded for this job yet.
+      {% endif %}
+    </p>
     {% endfor %}
   </div>
 
@@ -135,7 +160,7 @@
 
     <dl class="fl-ids">
       <div><dt>Job ID</dt><dd>{{ page.reference }}</dd></div>
-      <div><dt>Report Date</dt><dd>{% if page.report_date %}{{ page.report_date|date:"d M Y" }} &middot; {{ page.updated_at|date:"H:i" }}{% else %}No report yet{% endif %}</dd></div>
+      <div><dt>Report Date</dt><dd>{% if page.report_date %}{{ page.report_date|date:"d M Y" }} &middot; {{ page.updated_at|date:"H:i" }}{% else %}All job evidence{% endif %}</dd></div>
     </dl>
 
     {% if page.is_flagged %}

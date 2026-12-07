@@ -1,6 +1,10 @@
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.core.validators import (FileExtensionValidator, MaxValueValidator)
+from django.core.validators import (
+    FileExtensionValidator,
+    MaxValueValidator,
+    MinValueValidator,
+)
 from django.db import models
 from django.utils import timezone
 from bookings.models import ServiceRequest
@@ -109,6 +113,62 @@ class TimeLog(models.Model):
     arrived_at = models.DateTimeField()
     clocked_out_at = models.DateTimeField(null=True, blank=True)
 
+    clock_in_latitude = models.DecimalField(
+        max_digits=9,
+        decimal_places=6,
+        null=True,
+        blank=True,
+        validators=[
+            MinValueValidator(-90),
+            MaxValueValidator(90),
+        ],
+    )
+
+    clock_in_longitude = models.DecimalField(
+        max_digits=9,
+        decimal_places=6,
+        null=True,
+        blank=True,
+        validators=[
+            MinValueValidator(-180),
+            MaxValueValidator(180),
+        ],
+    )
+
+    clock_in_accuracy = models.FloatField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(0)],
+    )
+
+    clock_out_latitude = models.DecimalField(
+        max_digits=9,
+        decimal_places=6,
+        null=True,
+        blank=True,
+        validators=[
+            MinValueValidator(-90),
+            MaxValueValidator(90),
+        ],
+    )
+
+    clock_out_longitude = models.DecimalField(
+        max_digits=9,
+        decimal_places=6,
+        null=True,
+        blank=True,
+        validators=[
+            MinValueValidator(-180),
+            MaxValueValidator(180),
+        ],
+    )
+
+    clock_out_accuracy = models.FloatField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(0)],
+    )
+
     class Meta:
         ordering = ['-arrived_at']
 
@@ -142,13 +202,40 @@ class ProgressReport(models.Model):
 
 class WorkEvidence(models.Model):
     """Photo of the work (FR-A-6.4)."""
-    job = models.ForeignKey(Job, on_delete=models.CASCADE, related_name='evidence')
-    uploaded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+')
+    job = models.ForeignKey(
+        Job,
+        on_delete=models.CASCADE,
+        related_name='evidence',
+    )
+    report = models.ForeignKey(
+        ProgressReport,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='photos',
+    )
+    uploaded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name='+',
+    )
     image = models.ImageField(
         upload_to='job_evidence/%Y/%m/',
-        validators=[FileExtensionValidator(['jpg', 'jpeg', 'png']), validate_file_size])
+        validators=[
+            FileExtensionValidator(['jpg', 'jpeg', 'png']),
+            validate_file_size,
+        ],
+    )
     caption = models.CharField(max_length=200, blank=True)
     uploaded_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         ordering = ['-uploaded_at']
+
+    def clean(self):
+        super().clean()
+        if self.report_id and self.job_id:
+            if self.report.job_id != self.job_id:
+                raise ValidationError({
+                    'report': 'The report must belong to the same job.'
+                })

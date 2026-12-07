@@ -4,270 +4,148 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Notifications | HandyConnect</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap">
+    <link rel="stylesheet" href="{% static 'dashboard/css/handyman_base.css' %}">
     <link rel="stylesheet" href="{% static 'dashboard/css/handyman_notifs.css' %}">
+    <link rel="stylesheet" href="{% static 'dashboard/css/handyman_theme.css' %}">
     <link rel="stylesheet" href="{% static 'css/notification_dropdown.css' %}">
-    <style>
-        .notification-dropdown > .bell {
-            background: transparent;
-            border: 0;
-            padding: 0;
-            cursor: pointer;
-        }
-    </style>
 </head>
 <body data-page="notifications" data-uid="{{ hc_uid|default:'guest' }}">
 <div class="layout">
 
-    <aside class="sidebar">
-        <a class="brand" href="{% url 'dashboard:handyman_dashboard' %}">
-            <span class="brand-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg></span>
-            HandyConnect
-        </a>
-        <div class="workspace"><span>Workspace</span><strong>Handyman Dashboard</strong></div>
-
-        <nav class="nav" aria-label="Main">
-            <a href="{% url 'dashboard:handyman_dashboard' %}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>Dashboard</a>
-            <a href="{% url 'dashboard:assigned_jobs' %}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2M2 13h20"/></svg>Assigned Jobs</a>
-            <a href="{% url 'dashboard:job_requests' %}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.8 4H7.2a2 2 0 0 0-1.7 1.1z"/></svg>Job Requests</a>
-            <a href="{% url 'dashboard:job_in_progress' %}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>Job In Progress</a>
-            <a href="{% url 'dashboard:job_completed' %}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M8 12l3 3 5-6"/></svg>Job Completion</a>
-            <a href="{% url 'payments:my_estimates' %}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></svg>My Estimates</a>
-            <a href="{% url 'payments:my_materials' %}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8l-9-5-9 5v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>My Materials</a>
-            <a class="active" href="{% url 'dashboard:notifications' %}">
-    <svg width="16" height="16" viewBox="0 0 24 24"
-         fill="none" stroke="currentColor" stroke-width="2"
-         stroke-linecap="round" stroke-linejoin="round"
-         aria-hidden="true">
-        <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/>
-        <path d="M13.7 21a2 2 0 0 1-3.4 0"/>
-    </svg>
-    Notifications
-</a>
-            <a href="{% url 'payments:my_subscription' %}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg>My Subscription</a>
-        </nav>
-
-        <a class="help-card" href="{% url 'dashboard:report_customer' %}">
-            <strong>Need a hand?</strong>
-            <span>File a complaint or contact the admin directly.</span>
-            <b>Go to complaints &rarr;</b>
-        </a>
-        <p class="copyright">HandyConnect &copy; 2026</p>
-    </aside>
+    {% include "dashboard/_handyman_sidebar.html" %}
 
     <div class="main">
         <header class="topbar">
-            <div class="crumbs"><a href="{% url 'dashboard:handyman_dashboard' %}">Handyman workspace</a> / Notifications</div>
+            <div class="crumbs"><a href="{% url 'dashboard:handyman_dashboard' %}">Handyman Dashboard</a> / Notifications</div>
             <div class="topbar-right">
-                {% url 'dashboard:notifications' as handyman_notifications_url %}
-
-                {% include "notifications/_dropdown.html" with bell_class="bell" badge_class="badge" notifications_url=handyman_notifications_url %}
-                <div class="user"><span class="avatar">{{ hc_initials|default:"U" }}</span><span>{{ hc_name|default:"User" }}</span></div>
+                {% include "dashboard/_handyman_topbar_actions.html" %}
             </div>
         </header>
 
         <main class="content">
             <h1 class="page-title">Notifications</h1>
-            <p class="page-sub" id="sub">
-                {{ unread_count }} unread · Times shown in Mauritius Time
-            </p>
+            <p class="page-sub" id="sub">{{ unread_count }} unread &middot; Times shown in Mauritius Time</p>
+            <div class="notice" id="err" role="alert" hidden><strong>Could not update your notifications</strong><p>Please check your connection and try again.</p></div>
             <div class="tabs" role="group" aria-label="Filter">
-                <button type="button" class="tab active" data-f="all">
-                    All
-                </button>
-                <button type="button" class="tab" data-f="unread">
-                    Unread
-                </button>
-                <button type="button" class="tab" data-f="appointment">
-                    Appointments
-                </button>
-                <button type="button" class="tab" data-f="job">
-                    Job in progress
-                </button>
-                <button type="button" class="tab" data-f="complaint">
-                    Complaints
-                </button>
-                <button type="button" class="btn-o" id="all"
-                        style="margin-left:auto"
-                        data-url="{% url 'notifications:mark_my_notifications_read' %}">
-                    Mark all as read
-                </button>
+                <button type="button" class="tab active" data-f="all">All</button>
+                <button type="button" class="tab" data-f="unread">Unread</button>
+                <button type="button" class="tab" data-f="appointment">Appointments</button>
+                <button type="button" class="tab" data-f="job">Job in progress</button>
+                <button type="button" class="tab" data-f="complaint">Complaints</button>
+                <button type="button" class="btn-o" id="all" style="margin-left:auto" data-url="{% url 'notifications:mark_my_notifications_read' %}">Mark all as read</button>
             </div>
-            <form id="notification-csrf" hidden>
-                {% csrf_token %}
-            </form>
+            <form id="notification-csrf" hidden>{% csrf_token %}</form>
             <section class="card">
                 <ul style="padding:0;margin:0" id="list">
                     {% for n in notifications %}
-                    <li class="note{% if not n.is_read %} unread{% endif %}"
-                        data-kind="{{ n.kind }}"
-                        data-notification-id="{{ n.id }}">
+                    <li class="note{% if not n.is_read %} unread{% endif %}" data-kind="{{ n.kind }}" data-notification-id="{{ n.id }}">
                         <div>
                             <strong>{{ n.title }}</strong>
                             <p>{{ n.message }}</p>
-                            <small>
-                                {{ n.when }} ·
-                                <span data-notification-state>
-                                    {% if n.is_read %}Read{% else %}Unread{% endif %}
-                                </span>
-                            </small>
+                            <small>{{ n.when }} &middot; <span data-notification-state>{% if n.is_read %}Read{% else %}Unread{% endif %}</span></small>
                         </div>
                         {% if not n.is_read %}
-                        <button type="button"
-                                class="btn-o mark-read"
-                                data-url="{% url 'notifications:mark_my_notification_read' n.id %}">
-                            Mark read
-                        </button>
+                        <button type="button" class="btn-o mark-read" data-url="{% url 'notifications:mark_my_notification_read' n.id %}">Mark read</button>
                         {% endif %}
                     </li>
                     {% endfor %}
                 </ul>
-                <p class="empty" id="none"
-                {% if notifications %}hidden{% endif %}>
-                    Nothing to show here.
-                </p>
+                <p class="empty" id="none" {% if notifications %}hidden{% endif %}>Nothing to show here.</p>
             </section>
         </main>
     </div>
 </div>
 
+<script>
+(function () {   /* header: saved profile name/photo + name menu */
+    var uid = document.body.getAttribute('data-uid') || 'guest';
+    try {   /* show the saved profile name and photo in the header of every page */
+        var pf = JSON.parse(localStorage.getItem('hc:' + uid + ':profile') || 'null');
+        var av = document.querySelector('.user .avatar'), nm = document.querySelector('.user .uname');
+        if (pf && !Array.isArray(pf)) {
+            if (pf.photo && av) { av.textContent = ''; av.style.background = 'url(' + pf.photo + ') center/cover'; }
+            if (pf.first && nm) nm.textContent = (pf.first + ' ' + (pf.last || '')).trim();
+        }
+    } catch (e) {}
+    var um = document.querySelector('.user-menu');   /* name menu: My profile + Log out */
+    if (um) {
+        var ub = um.querySelector('.user'), mn = um.querySelector('.menu');
+        var closeMenu = function () { mn.hidden = true; ub.setAttribute('aria-expanded', 'false'); };
+        ub.addEventListener('click', function (e) {
+            e.stopPropagation(); var open = mn.hidden; mn.hidden = !open; ub.setAttribute('aria-expanded', String(open));
+            if (open) { var f = mn.querySelector('a, button'); if (f) f.focus(); }
+        });
+        document.addEventListener('click', function (e) { if (!um.contains(e.target)) closeMenu(); });
+        document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !mn.hidden) { closeMenu(); ub.focus(); } });
+    }
+})();
+</script>
 <script src="{% static 'js/notification_dropdown.js' %}" defer></script>
-
 <script>
 document.addEventListener('DOMContentLoaded', function () {
-
-    const csrfToken = document.querySelector(
-        '#notification-csrf input[name="csrfmiddlewaretoken"]'
-    ).value;
-
-    const tabs = document.querySelectorAll('.tab');
-    const notes = document.querySelectorAll('#list .note');
+    var csrfToken = document.querySelector('#notification-csrf input[name="csrfmiddlewaretoken"]').value;
+    var tabs = document.querySelectorAll('.tab'), notes = document.querySelectorAll('#list .note');
 
     function applyFilter(filter) {
-        let visible = 0;
-
+        var visible = 0;
         notes.forEach(function (note) {
-
-            const show =
-                filter === 'all' ||
-                (filter === 'unread' &&
-                    note.classList.contains('unread')) ||
-                note.dataset.kind === filter;
-
-            note.hidden = !show;
-
-            if (show) visible++;
+            var show = filter === 'all' || (filter === 'unread' && note.classList.contains('unread')) || note.dataset.kind === filter;
+            note.hidden = !show; if (show) visible++;
         });
-
         document.getElementById('none').hidden = visible > 0;
     }
-
     tabs.forEach(function (tab) {
-
         tab.addEventListener('click', function () {
-
-            tabs.forEach(function (item) {
-                item.classList.remove('active');
-            });
-
-            tab.classList.add('active');
-
-            applyFilter(tab.dataset.f);
+            tabs.forEach(function (t) { t.classList.remove('active'); });
+            tab.classList.add('active'); applyFilter(tab.dataset.f);
         });
     });
 
-    function updateReadState(notificationId = null, all = false) {
+    function updateReadState(notificationId, all) {
         notes.forEach(function (note) {
             if (all || note.dataset.notificationId === String(notificationId)) {
                 note.classList.remove('unread');
-
-                const state = note.querySelector('[data-notification-state]');
-                if (state) {
-                    state.textContent = 'Read';
-                }
-
-                const button = note.querySelector('.mark-read');
-                if (button) {
-                    button.remove();
-                }
+                var state = note.querySelector('[data-notification-state]');
+                if (state) state.textContent = 'Read';
+                var b = note.querySelector('.mark-read');
+                if (b) b.remove();
             }
         });
-
-        const unreadCount = document.querySelectorAll('#list .note.unread').length;
-
-        document.getElementById('sub').textContent =
-            `${unreadCount} unread · Times shown in Mauritius Time`;
-
+        var unreadCount = document.querySelectorAll('#list .note.unread').length;
+        document.getElementById('sub').textContent = unreadCount + ' unread \u00b7 Times shown in Mauritius Time';
         document.getElementById('all').disabled = unreadCount === 0;
-
-        const activeTab = document.querySelector('.tab.active');
+        var activeTab = document.querySelector('.tab.active');
         applyFilter(activeTab ? activeTab.dataset.f : 'all');
     }
 
     async function markRead(button) {
-
-        button.disabled = true;
-
+        button.disabled = true; document.getElementById('err').hidden = true;
         try {
-
-            const response = await fetch(button.dataset.url, {
-                method: 'POST',
-                credentials: 'same-origin',
-                headers: {
-                    'X-CSRFToken': csrfToken
-                }
-            });
-
-            if (!response.ok || response.redirected) {
-                throw new Error('Unable to update notification');
-            }
-
-            const all = button.id === 'all';
-
-            const notificationId = all
-                ? null
-                : button.closest('.note').dataset.notificationId;
-
+            var response = await fetch(button.dataset.url, { method: 'POST', credentials: 'same-origin', headers: { 'X-CSRFToken': csrfToken } });
+            if (!response.ok || response.redirected) throw new Error('Unable to update notification');
+            var all = button.id === 'all';
+            var notificationId = all ? null : button.closest('.note').dataset.notificationId;
             updateReadState(notificationId, all);
-
-            document.dispatchEvent(
-                new CustomEvent('notifications:updated', {
-                    detail: {
-                        notificationId: notificationId,
-                        all: all,
-                        source: 'handyman-page'
-                    }
-                })
-            );
-
+            document.dispatchEvent(new CustomEvent('notifications:updated', {
+                detail: { notificationId: notificationId, all: all, source: 'handyman-page' }
+            }));
         } catch (error) {
-
-            alert('Unable to update notifications. Please try again.');
-            button.disabled = false;
+            document.getElementById('err').hidden = false; button.disabled = false;
         }
     }
-
-    document.querySelectorAll('.mark-read').forEach(function (button) {
-
-        button.addEventListener('click', function () {
-            markRead(button);
-        });
+    document.querySelectorAll('.mark-read').forEach(function (b) { b.addEventListener('click', function () { markRead(b); }); });
+    document.getElementById('all').addEventListener('click', function () { markRead(this); });
+    document.addEventListener('notifications:updated', function (event) {   /* keep the list in sync with the bell dropdown */
+        if (!event.detail || event.detail.source !== 'dropdown') return;
+        updateReadState(event.detail.notificationId, event.detail.all);
     });
-
-    document.getElementById('all').addEventListener('click', function () {
-        markRead(this);
-    });
-
-    document.addEventListener('notifications:updated', function (event) {
-        if (!event.detail || event.detail.source !== 'dropdown') {
-            return;
-        }
-
-        updateReadState(
-            event.detail.notificationId,
-            event.detail.all
-        );
-    });
-
     applyFilter('all');
 });
 </script>
+
+
+</body>
+</html>

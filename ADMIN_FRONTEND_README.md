@@ -1,6 +1,6 @@
 ﻿# Admin pages (frontend)
 
-This file lists the admin pages built so far. **The admin frontend is still in progress:** a few parts still require backend integration: Manage Skills (adding, editing and deciding skills are still demos) and **Send Final Material Quotation** on Payment Status.
+This file lists the admin pages built so far. **The admin frontend is still in progress:** a few parts still require backend integration: Manage Skills (adding, editing and deciding skills are still demos).
 
 No pages use sample data any more. **Service Quotations**, **Material Quotations**, **Private Feedback**, **Reports**, **Complaints**, **Work Progress**, **Manage Users** (with Registration Verification), **Appointments**, **Service Requests** and **Admin Profile** (see their sections below) are connected to their respective apps; appointment/request actions are persisted by the bookings backend.
 
@@ -17,9 +17,8 @@ python manage.py seed_demo
 ```
 It creates:
 - demo users: one admin (`demo_admin`), customers and handymen, all with the password `demo12345`
-- labour estimates to review, approved and waiting for the handyman
-- labour quotations in every status (draft, sent, changes requested, accepted, paid, declined, cancelled)
-- material purchase requests in every stage (admin review, rejected, with customer, changes requested, declined, approved, paid), with receipt images waiting for review and approved
+- requests the handymen accepted that are still waiting for their quotation
+- Service Quotations (labour, material lines and the processing fee) in every status: sent, changes asked, revised to version 2, approved, paid, declined and cancelled, with receipt images waiting for review and approved
 - customer reviews (to assess, approved, rejected)
 - complaints in every status (pending, in progress with private messages and a file, resolved with an outcome)
 - jobs in every status, created on different days in the last two months and linked to the demo requests (so the report shows quotation amounts and payment states)
@@ -63,11 +62,12 @@ The full list of names is in the comment at the top of each template. The connec
 - **Customer Details** – `customer`: name, initials, id, registered, email, phone, address, status (`Active` or `Suspended`), counts (submitted, completed, pending, cancelled), requests (id, title, status, state, url).
 - **Handyman Profile** – `handyman`: name, initials, id, email, phone, areas, availability, status, verified, registered, completed, assigned, skills, services, reports_url.
 - **Admin Profile** – `admin`: name, initials, email, role, status, from the logged-in user. **Save changes** saves the full name and email.
-- **Labour estimates tab** – `estimates` (`LabourEstimate` list). The Review pop-up posts to the payments approve and revision views.
-- **Quotations tab** – `quotations` (`Quotation` list, labour quotations).
+- **Quotations tab** – `quotations` (`Quotation` list: the handymen's Service Quotations, latest version of each, and the older labour quotations).
+- **Earlier estimates tab** – `estimates` (`LabourEstimate` list, only estimates from the earlier process). The Review pop-up posts to the payments approve and revision views.
 - **Create Service Quotation** – `form`, `service_request`, `estimate`.
 - **Revise Service Quotation** – `form`, `quotation`.
-- **Service Quotation Details** – `quotation`, `other` (the material quotation of the same request) and `request_payment` (payment state of the whole request).
+- **Service Quotation Details (Service Quotation, view only)** – `quotation`, `lines`, `versions`, `latest`, `purchase`, `receipts` (`quotation_admin_service.html`).
+- **Service Quotation Details (older labour or material quotation)** – `quotation`, `other` (the material quotation of the same request) and `request_payment` (payment state of the whole request).
 - **Material Quotations overview** – `purchase_requests` (each with `request`, `handyman`, `quotation`, and from the view `receipt_list`, `receipts_waiting`, `approved_total`, `difference`, `ready_to_schedule`).
 - **Private Feedback list** – `reviews`, `selected_status`, and `pending_count`, `approved_count`, `rejected_count`.
 - **Feedback Details** – `review`. Approve and Reject post to `reviews:approve_review` and `reviews:reject_review`.
@@ -90,17 +90,21 @@ The full list of names is in the comment at the top of each template. The connec
 Job `status` is `assigned`, `in_progress`, `completed` or `delayed` (`delayed` comes from `job.is_delayed`).
 
 ## Service Quotations (connected to the backend)
-Built on the existing `payments` pages, so they use the real views, forms and models. Labour quotations only; material quotations are a separate section. Needs an account with `role = 'admin'`.
+Built on the existing `payments` pages, so they use the real views, forms and models. Needs an account with `role = 'admin'`.
+
+**How it works now (automated quotations):** the handyman prices the job in **one Service Quotation** (labour, material lines at cost, and the processing fee added to labour only) and it goes **straight to the customer**. The customer approves, declines or asks for changes; changes go to the handyman, who sends a **new version** (the old one is kept as "Replaced"). Notifications are sent automatically. The administrator's pages are **view only** for these quotations: there is nothing to prepare, send or notify, and the admin can still cancel one. The rules are in `payments/quotations.py`; the full write-up is in `QUOTATION_REWORK_REPORT.md`.
 
 | Page | URL | Template |
 |---|---|---|
-| Labour estimates tab (Review pop-up) | `/payments/estimates/` | `payments/estimate_list.html` |
-| Quotations tab | `/payments/quotations/` | `payments/quotation_list.html` |
-| Create Service Quotation | `/payments/quotations/new/<request_id>/?estimate=<id>` | `payments/quotation_form.html` |
-| Revise Service Quotation | `/payments/quotations/<id>/edit/` | `payments/quotation_edit.html` (new) |
-| Service Quotation Details (customer-response prompts, link to the material quotation) | `/payments/quotations/<id>/` | `payments/quotation_admin_detail.html` |
+| Quotations tab (default) | `/payments/quotations/` | `payments/quotation_list.html` |
+| Earlier estimates tab (Review pop-up, earlier process only) | `/payments/estimates/` | `payments/estimate_list.html` |
+| Service Quotation Details (lines, fee, versions; view only) | `/payments/quotations/<id>/` | `payments/quotation_admin_service.html` (new) |
+| Older quotation details (earlier process) | `/payments/quotations/<id>/` | `payments/quotation_admin_detail.html` |
+| Create / Revise (earlier process only) | `/payments/quotations/new/<request_id>/?estimate=<id>`, `/payments/quotations/<id>/edit/` | `payments/quotation_form.html`, `payments/quotation_edit.html` |
 
-CSS and JS are in `static/payments/`. The sidebar link **Service Quotations** points to `payments:estimate_list`.
+CSS and JS are in `static/payments/`. The sidebar link **Service Quotations** points to `payments:quotation_list`.
+
+**Earlier process:** requests that started with an estimate reviewed by the administrator (and the demo data made that way) still finish that way: Review, Prepare Quotation, Revise, Send and Notify Handyman work only for those. They are refused for a request that has a Service Quotation.
 
 **Changes in `payments/views.py`:**
 - `quotation_edit` renders `quotation_edit.html` instead of the shared `form_page.html` (still used by the handyman forms), and **Send to Customer** on Revise saves and sends in one step.
@@ -108,7 +112,7 @@ CSS and JS are in `static/payments/`. The sidebar link **Service Quotations** po
 
 **Demo data:** see "Demo data" at the top (`python manage.py seed_demo`).
 
-**Still needed from the backend**
+**Still needed from the backend** (items 1, 3 and 7 are done for Service Quotations: the handyman revises, lines, fee, note and sent date are stored, and sending and answers notify automatically; they remain for the earlier process only)
 1. **Back to the handyman after a customer revision (FR-A-9 part A):** when the customer asks for changes, the admin should send them to the handyman, who updates the estimate; then the admin revises and re-issues the quotation. Now `LabourEstimate.request_revision` only works on a **submitted** estimate, so an approved one cannot be reopened. Details and the customer-response pop-up show a greyed-out **Ask Handyman to Update** button for this (marked `BACKEND`). Until then, **Revise is locked** for a quotation with a revision request, so the handyman step cannot be skipped: the Revise buttons, Save Draft and Send to Customer are greyed out, and `quotation_edit` refuses the POST (test `test_customer_revision_waits_for_the_handyman`). Unlock them once the handyman's updated estimate exists. This applies to material quotations too.
 2. **A single-estimate page** (`estimates/<id>/`) for a full Review Labour Estimate page; for now the review is a pop-up on the list.
 3. **Not stored yet:** line items (quantity, unit cost), the admin margin, estimate documents, a "response required by" date for revision requests, a note to customer, a decline reason and a "closed" status.
@@ -130,6 +134,8 @@ Built on the existing `payments` pages (same layout and pieces as Service Quotat
 7. Once both are paid, **Schedule Appointment** opens the service schedule page.
 
 There are only two quotations per request: the service (labour) quotation and the material quotation. All steps work now.
+
+**Service Quotations:** materials are now lines on the handyman's single Service Quotation, so there is no separate material request to review. A purchase record is kept in step with those lines so receipts still work; the overview and the Quotations tab show only the **materials part** of the Service Quotation (`material_total`), and Payment Status checks the receipts against it. Once the handyman clicks **All receipts uploaded** and every receipt is reviewed, the system sends the **Final Material Quotation** (the actual cost, one line per approved receipt) to the customer by itself, even when the cost is the same. There is no button for it; Issue Invoice opens only after it is sent, and the invoice bills labour + fee + the actual material cost.
 
 | Page | URL | Template |
 |---|---|---|
@@ -223,21 +229,20 @@ The admin pages stay in the admin portal (the jobs app's own `job_list.html` and
 | Work Progress Overview | `/admin-portal/work-progress/` | `jobs/admin_work_progress.html` |
 | Job Progress Details | `/admin-portal/work-progress/<id>/` | `jobs/admin_job_progress.html` |
 | Daily Work Reports | `/admin-portal/work-progress/<id>/reports/` | `jobs/admin_daily_reports.html` |
-| Work Evidence (latest report) | `/admin-portal/work-progress/<id>/evidence/` | `jobs/admin_work_evidence.html` |
+| Work Evidence (all job photographs) | `/admin-portal/work-progress/<id>/evidence/` | `jobs/admin_work_evidence.html` |
 | Work Evidence (one report) | `/admin-portal/work-progress/<id>/evidence/<report id>/` | `jobs/admin_work_evidence.html` |
 
 - The overview lists every job except cancelled ones. `status` is `assigned`, `in_progress`, `completed` or `delayed` (`delayed` comes from `job.is_delayed`, not a stored status).
 - Progress is the latest report's `percent_complete` (0 with no report, 100 once the job is completed).
 - The timeline is built from `created_at`, the first `TimeLog`, each `ProgressReport`, a missed due date, `completed_at` and the flag. Only the assignment and the latest 3 events are shown, so it fits one screen; every report is on Daily Work Reports.
-- `WorkEvidence` belongs to the job, not to a report, so a report's photos are the ones uploaded on the report's day. Photos open through `jobs:evidence_file`.
+- `WorkEvidence` belongs to a job and can be explicitly linked to a `ProgressReport` through the optional `report` foreign key. Report-specific photo counts and galleries use this direct relationship rather than the upload date. General job evidence displays all photographs, including those without a linked report. Photos open through `jobs:evidence_file`.
 - The notes card shows `completion_notes` once the job is completed, and the report's details before that.
 - **Flag Submission** / **Remove Flag** posts `reason` to `jobs:flag`.
 
 **Change in `jobs/views.py`:** `flag_job` goes back to the page in the form's `next` field (only addresses on this site). Without `next` it goes to `jobs:detail` as before, so the shared pages and the tests are unchanged.
 
 **Still needed from the backend**
-1. `WorkEvidence` has no link to a `ProgressReport`, so photos are matched to a report by upload day. A `report` field on `WorkEvidence` would make this exact.
-
+1. Historical work evidence created before the report relationship was introduced remains unassigned. These photographs are accessible through the general job evidence page but are not included in report-specific photo counts.
 ## Admin Profile (connected to the backend)
 | Page | URL | Template |
 |---|---|---|
@@ -341,4 +346,4 @@ Built from the low-fi (FR-A-4) and high-fi (screens 15 to 20), in the `bookings`
 
 ## Integration notes
 1. **Lists:** search, filters and page buttons work in the browser on the rows sent. If you paginate on the server, send one page at a time and swap the page buttons for links. The search box on the page must then search on the server too.
-2. **Payment Status** (`/admin-portal/payments/<request id>/`, `accounts_admin:payment_status`) shows what a request has paid and still owes. The Receipts pop-up on Material Quotations and the "Full Offline Payment Required" pop-up on Schedule Service link to it.
+2. **Payment Status** (`/admin-portal/payments/<request id>/`, `accounts_admin:payment_status`) shows what a request has paid and still owes. The Receipts pop-up on Material Quotations and the "Full Offline Payment Required" pop-up on Schedule Service link to it. For a Service Quotation with materials it also shows the Final Material Quotation the system sent (`final_note`).

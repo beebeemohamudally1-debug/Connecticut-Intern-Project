@@ -9,9 +9,10 @@ This view only READS the database (admin only).
 BACKEND (payments):
   - No materials: a material request with estimated cost 0 means "no materials needed" (team rule,
     see materials_state). No request yet means the page waits for one.
-  - Invoice.issue_job does not check the receipts yet, so the invoice is only held back on this page.
-  - There is no action that changes an accepted material quotation to the receipts total, so
-    "Send Final Material Quotation" is a demo button.
+  - Service Quotation: the final material quotation is sent by the system (payments/quotations.py,
+    send_final_if_ready) once the handyman has uploaded every receipt and each one is reviewed. This page
+    shows it; Invoice.issue_job refuses to bill materials without it.
+  - Older material quotations (made before Service Quotations) are still only held back on this page.
 """
 from decimal import Decimal
 from urllib.parse import urlencode
@@ -22,19 +23,27 @@ from django.urls import reverse
 from bookings.models import ServiceRequest
 from dashboard.permissions import role_required
 from payments.models import Invoice, MaterialPurchaseRequest, MaterialReceipt, Quotation
+from payments.quotations import final_waiting_for
 
 from .admin_views import _person_name
 
 QUOTE_LABEL = {
     Quotation.DRAFT: 'Draft', Quotation.SENT: 'Awaiting customer', Quotation.REVISION_REQUESTED: 'Changes requested',
     Quotation.REVISED: 'Revised, not sent', Quotation.ACCEPTED: 'Accepted', Quotation.DECLINED: 'Declined',
-    Quotation.CANCELLED: 'Cancelled',
+    Quotation.CANCELLED: 'Cancelled', Quotation.REPLACED: 'Replaced',
 }
 
 
 def _latest(quotes, kind):
-    """The newest quotation of this kind that still counts (not cancelled), or None."""
-    return next((q for q in quotes if q.quotation_type == kind and q.status != Quotation.CANCELLED), None)
+    """The newest quotation of this kind that still counts (not cancelled or replaced), or None."""
+    return next((q for q in quotes if q.quotation_type == kind
+                 and q.status not in (Quotation.CANCELLED, Quotation.REPLACED)), None)
+
+
+def _service_quotation(sr):
+    """The request's live Service Quotation (the handyman's single quotation), or None."""
+    return (sr.quotations.filter(quotation_type=Quotation.SERVICE)
+            .exclude(status__in=[Quotation.CANCELLED, Quotation.REPLACED]).order_by('-created_at').first())
 
 
 def _money(value):
@@ -53,6 +62,15 @@ def materials_state(sr):
       none      -> the latest request has estimated cost 0: the job is labour only
       waiting   -> no request yet, or the last one was rejected
     """
+    service = _service_quotation(sr)
+    if service is not None:
+        # Service Quotation: the materials are lines on the same quotation (no separate request)
+        if service.materials_amount > 0:
+            purchase = sr.material_requests.order_by('-created_at').first()
+            return {'state': 'requested', 'label': 'Materials on the quotation',
+                    'purchase_id': purchase.pk if purchase else None, 'note': ''}
+        return {'state': 'none', 'label': 'No materials on the quotation', 'purchase_id': None,
+                'note': 'The quotation has no materials, so the job is labour only.'}
     purchase = (sr.material_requests.order_by('-created_at').first()
                 if hasattr(sr, 'material_requests') else None)
     if purchase and purchase.estimated_cost == 0 and purchase.status != MaterialPurchaseRequest.FORWARDED:
@@ -72,6 +90,11 @@ def payment_status(request, request_id):
     sr = get_object_or_404(ServiceRequest.objects.select_related('customer'), pk=request_id)
     quotes = list(sr.quotations.select_related('payment').order_by('-created_at'))
     labour, material = _latest(quotes, Quotation.LABOUR), _latest(quotes, Quotation.MATERIAL)
+    service = _latest(quotes, Quotation.SERVICE)
+    if service:
+        # One Service Quotation: labour, fee and materials together. Its materials part is checked
+        # against the receipts in place of a separate material quotation.
+        labour, material = service, None
     purchase = (MaterialPurchaseRequest.objects.filter(request=sr).prefetch_related('receipts')
                 .order_by('-created_at').first())
     receipts = list(purchase.receipts.order_by('created_at')) if purchase else []
@@ -79,6 +102,10 @@ def payment_status(request, request_id):
     waiting = sum(1 for r in receipts if r.status == MaterialReceipt.SUBMITTED)
     mats = materials_state(sr)          # requested / none / waiting (see materials_state)
     materials_used = mats['state'] == 'requested'
+    # The quotation the receipts are checked against, and its materials amount
+    mat_quote = service if service else material
+    mat_amount = (service.materials_amount if service else material.total_amount) if mat_quote else Decimal('0')
+    final = getattr(service, 'final_material', None) if service else None
 
     # ---------- Checklist before payment (each: label, detail, ok) ----------
     checks = []
@@ -90,37 +117,57 @@ def payment_status(request, request_id):
     elif purchase.status == MaterialPurchaseRequest.SUBMITTED:
         checks.append(('Materials', 'Material request waiting for your review', False))
     else:
-        material_ok = bool(material and material.status == Quotation.ACCEPTED)
-        checks.append(('Material quotation accepted',
-                       QUOTE_LABEL.get(material.status, material.get_status_display()) if material else 'Not prepared yet',
-                       material_ok))
+        if not service:
+            material_ok = bool(material and material.status == Quotation.ACCEPTED)
+            checks.append(('Material quotation accepted',
+                           QUOTE_LABEL.get(material.status, material.get_status_display()) if material else 'Not prepared yet',
+                           material_ok))
         if not receipts:
             detail, ok = 'Waiting for the handyman to upload them', False
         elif waiting:
             detail, ok = f'{waiting} waiting for your review', False
+        elif service and final_waiting_for(purchase) and not final:
+            detail, ok = final_waiting_for(purchase), False
         elif not approved_total:
             detail, ok = 'No receipt approved', False
         else:
             detail, ok = f'Approved: {_money(approved_total)}', True
         checks.append(('Receipts approved', detail, ok))
-        same = bool(material and ok and material.total_amount == approved_total)
-        if material and ok and not same:
-            detail = f'Quoted {_money(material.total_amount)}, receipts {_money(approved_total)}'
+        if service:
+            # Sent by the system once every receipt is reviewed (always, even when the cost is the same)
+            if final:
+                detail = f'Sent {final.sent_at:%d %b %Y}: {_money(final.total_amount)}'
+            else:
+                detail = 'Sent by the system once every receipt is reviewed'
+            checks.append(('Final material quotation sent', detail, bool(final)))
         else:
-            detail = 'Matches the approved receipts' if same else 'After the receipts are approved'
-        checks.append(('Material quotation at the actual cost', detail, same))
+            same = bool(mat_quote and ok and mat_amount == approved_total)
+            if mat_quote and ok and not same:
+                detail = f'Quoted {_money(mat_amount)}, receipts {_money(approved_total)}'
+            else:
+                detail = 'Matches the approved receipts' if same else 'After the receipts are approved'
+            checks.append(('Material quotation at the actual cost', detail, same))
     ready = all(ok for _, _, ok in checks)
 
     # ---------- Quotations and payments ----------
     rows, owed, paid = [], Decimal('0'), Decimal('0')
-    for q, title in ((labour, 'Service quotation'), (material if materials_used else None, 'Material quotation')):
+    for q, title in ((labour, 'Service quotation'), (material if materials_used else None, 'Material quotation'),
+                     (final, 'Final material quotation')):
         if not q:
             continue
         accepted = q.status == Quotation.ACCEPTED
         if accepted:
-            owed += q.total_amount
+            owed += q.amount_due          # Service Quotation: labour + fee + the actual material cost once sent
             if q.is_paid:
                 paid += q.payment.amount
+        if q.is_final:
+            rows.append({
+                'title': title, 'ref': f'Q-{q.pk}', 'amount': _money(q.total_amount),
+                'status': 'Paid' if q.is_paid else 'Sent to customer', 'tone': 'paid' if q.is_paid else 'ok',
+                'paid_on': 'Paid with the service quotation' if q.is_paid else 'Actual material cost, nothing to accept',
+                'url': reverse('payments:quotation_detail_admin', args=[q.based_on_id]),
+            })
+            continue
         rows.append({
             'title': title, 'ref': f'Q-{q.pk}', 'amount': _money(q.total_amount),
             'status': 'Paid' if q.is_paid else QUOTE_LABEL.get(q.status, q.get_status_display()),
@@ -168,14 +215,14 @@ def payment_status(request, request_id):
             'date': f'{r.created_at:%d %b %Y}', 'image': r.image.url if r.image else '', 'note': r.admin_note,
         } for r in receipts],
         'approved_total': _money(approved_total),
-        'material_total': _money(material.total_amount) if material and materials_used else '',
-        'difference': (_money(material.total_amount - approved_total)
-                       if material and materials_used and receipts and not waiting else ''),
-        # Send Final Material Quotation: once every receipt is approved, before the invoice. Shown even when
-        # the total is the same, as a confirmation to the customer (same_cost: nothing changes)
-        'can_update': bool(material and material.status == Quotation.ACCEPTED and not material.is_paid
-                           and receipts and not waiting and approved_total and not invoice),
-        'same_cost': bool(material and material.total_amount == approved_total),
+        'material_total': _money(mat_amount) if mat_quote and materials_used else '',
+        'difference': (_money(mat_amount - approved_total)
+                       if mat_quote and materials_used and receipts and not waiting else ''),
+        # Service Quotation: where the automatic final material quotation stands (one sentence)
+        'final_note': ((f'Final material quotation sent to the customer on {final.sent_at:%d %b %Y}.' if final
+                        else 'Final material quotation not sent yet: '
+                        + (final_waiting_for(purchase) or 'it is on its way.').lower())
+                       if service and purchase and materials_used else ''),
         'schedule_url': (reverse('accounts_admin:appointment_schedule', args=['service']) + f'?request={sr.pk}'
                          if all_paid else ''),
         'invoice': inv,

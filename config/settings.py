@@ -85,6 +85,7 @@ TEMPLATES = [
                 'customer_portal.context.unread',
                 'accounts.context.public_nav',
                 'payments.context.handyman_subscription',
+                'dashboard.context_processors.handyman_user',
             ],
         },
     },
@@ -128,7 +129,7 @@ AUTH_PASSWORD_VALIDATORS = [
 
 LANGUAGE_CODE = 'en-us'
 
-TIME_ZONE = 'UTC'
+TIME_ZONE = 'Indian/Mauritius'
 
 USE_I18N = True
 
@@ -159,3 +160,7 @@ LOGIN_URL = 'accounts:login'
 # Administrators who still use this password (or have must_change_password set) are forced to
 # choose a new one, confirmed by a one-time code, on their first sign-in at /admin-portal/login.
 ADMIN_DEFAULT_PASSWORD = 'demo12345'
+
+# Material purchase requests up to this amount (MUR) go straight to the customer for approval;
+# larger ones are held for the administrator first (payments.models.material_review_limit).
+MATERIAL_REVIEW_LIMIT = '10000.00'

@@ -272,7 +272,10 @@ class ReviewTests(TestCase):
         self.client.force_login(self.admin_user)
 
         response = self.client.post(
-            reverse('reviews:reject_review', args=[review.pk])
+            reverse('reviews:reject_review', args=[review.pk]),
+            {
+                'assessment_note': 'Feedback contains inappropriate language.'
+            }
         )
 
         review.refresh_from_db()
@@ -280,6 +283,11 @@ class ReviewTests(TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertEqual(review.status, Review.REJECTED)
         self.assertEqual(review.assessed_by, self.admin_user)
+        self.assertIsNotNone(review.assessed_at)
+        self.assertEqual(
+            review.assessment_note,
+            'Feedback contains inappropriate language.'
+        )
 
     def test_customer_cannot_approve_review(self):
         review = self.create_review()
@@ -367,3 +375,131 @@ class ReviewTests(TestCase):
 
         review.refresh_from_db()
         self.assertEqual(review.status, Review.PENDING)
+
+    def test_admin_can_approve_review_with_note(self):
+        review = self.create_review()
+        self.client.force_login(self.admin_user)
+
+        response = self.client.post(
+            reverse('reviews:approve_review', args=[review.pk]),
+            {
+                'assessment_note': '  Feedback verified.  '
+            }
+        )
+
+        review.refresh_from_db()
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(review.status, Review.APPROVED)
+        self.assertEqual(
+            review.assessment_note,
+            'Feedback verified.'
+        )
+
+    def test_admin_can_approve_review_without_note(self):
+        review = self.create_review()
+        self.client.force_login(self.admin_user)
+
+        response = self.client.post(
+            reverse('reviews:approve_review', args=[review.pk]),
+            {'assessment_note': ''}
+        )
+
+        review.refresh_from_db()
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(review.status, Review.APPROVED)
+        self.assertEqual(review.assessment_note, '')
+
+    def test_rejection_requires_reason(self):
+        review = self.create_review()
+        self.client.force_login(self.admin_user)
+
+        response = self.client.post(
+            reverse('reviews:reject_review', args=[review.pk]),
+            {'assessment_note': ''}
+        )
+
+        review.refresh_from_db()
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(review.status, Review.PENDING)
+        self.assertEqual(review.assessment_note, '')
+        self.assertIsNone(review.assessed_by)
+        self.assertIsNone(review.assessed_at)
+
+    def test_rejection_cannot_use_whitespace_reason(self):
+        review = self.create_review()
+        self.client.force_login(self.admin_user)
+
+        response = self.client.post(
+            reverse('reviews:reject_review', args=[review.pk]),
+            {'assessment_note': '   '}
+        )
+
+        review.refresh_from_db()
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(review.status, Review.PENDING)
+        self.assertEqual(review.assessment_note, '')
+
+    def test_assessment_note_cannot_exceed_max_length(self):
+        review = self.create_review()
+        self.client.force_login(self.admin_user)
+
+        for action in ['approve_review', 'reject_review']:
+            with self.subTest(action=action):
+                response = self.client.post(
+                    reverse(
+                        f'reviews:{action}',
+                        args=[review.pk]
+                    ),
+                    {'assessment_note': 'A' * 1001}
+                )
+
+                review.refresh_from_db()
+
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(review.status, Review.PENDING)
+                self.assertEqual(review.assessment_note, '')
+                self.assertIsNone(review.assessed_by)
+                self.assertIsNone(review.assessed_at)
+
+    def test_saved_assessment_note_displayed_to_admin(self):
+        review = self.create_review()
+        self.client.force_login(self.admin_user)
+
+        self.client.post(
+            reverse('reviews:approve_review', args=[review.pk]),
+            {'assessment_note': 'Internal assessment verified.'}
+        )
+
+        response = self.client.get(
+            reverse('reviews:review_detail', args=[review.pk])
+        )
+
+        self.assertContains(
+            response,
+            'Internal assessment verified.'
+        )
+
+    def test_assessment_note_not_displayed_to_customer(self):
+        review = self.create_review()
+        self.client.force_login(self.admin_user)
+
+        self.client.post(
+            reverse('reviews:reject_review', args=[review.pk]),
+            {'assessment_note': 'Confidential assessment reason.'}
+        )
+
+        self.client.force_login(self.customer)
+
+        response = self.client.get(
+            reverse('reviews:my_reviews')
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(
+            response,
+            'Confidential assessment reason.'
+        )
