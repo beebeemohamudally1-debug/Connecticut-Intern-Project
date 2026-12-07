@@ -10,6 +10,7 @@
     <p class="sub">Quotation accepted on {{ invoice.labour_quotation.responded_at|date:"d/m/Y" }}.
       {% if invoice.status == 'paid' %}This invoice has been paid in full.{% else %}Pay the full amount before the deadline.{% endif %}</p>
   </div>
+  <a class="btn o" href="{% url 'payments:invoice_pdf' invoice.pk %}">View / save PDF</a>
   {% if invoice.status == 'paid' %}<span class="b">Paid</span>
   {% elif invoice.is_overdue %}<span class="b ye">Overdue</span>
   {% else %}<span class="b ye">Awaiting payment</span>{% endif %}

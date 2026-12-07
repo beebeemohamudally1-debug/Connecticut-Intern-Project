@@ -1,11 +1,18 @@
 from django.urls import path
+from django.contrib.auth.decorators import login_required
 from .payout_urls import urlpatterns as payout_urlpatterns
 from .subscription_urls import urlpatterns as subscription_urlpatterns
-from . import alert_views, views
+from . import alert_views, pdf_views, views
 
 app_name = 'payments'
 
 urlpatterns = [
+    # View or save a PDF copy of an existing payment document
+    path('documents/quotations/<int:pk>.pdf', login_required(pdf_views.quotation_pdf), name='quotation_pdf'),
+    path('documents/invoices/<int:pk>.pdf', login_required(pdf_views.invoice_pdf), name='invoice_pdf'),
+    path('documents/receipts/<int:pk>.pdf', login_required(pdf_views.receipt_pdf), name='receipt_pdf'),
+    path('documents/payments/<int:pk>.pdf', login_required(pdf_views.payment_pdf), name='payment_pdf'),
+    path('documents/payouts/<int:pk>.pdf', login_required(pdf_views.payout_pdf), name='payout_pdf'),
     # administrator: labour estimates
     path('estimates/', views.estimate_list, name='estimate_list'),
     path('estimates/<int:pk>/action/', views.estimate_action, name='estimate_action'),

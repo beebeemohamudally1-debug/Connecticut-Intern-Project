@@ -16,7 +16,7 @@
 {% url 'payments:my_quotations' as u_list %}
 <div class="cp-head">
   <div><h1>Review your quotation</h1><p>Request {{ quotation.request.reference }} · {{ quotation.get_quotation_type_display }} quotation</p></div>
-  <div class="cp-head-actions"><a class="cp-btn is-light" href="{{ u_list }}"><svg class="cp-ic" aria-hidden="true"><use href="#i-arrow-left"/></svg>All quotations</a></div>
+  <div class="cp-head-actions"><a class="cp-btn is-light" href="{% url 'payments:quotation_pdf' quotation.pk %}">View / save PDF</a><a class="cp-btn is-light" href="{{ u_list }}"><svg class="cp-ic" aria-hidden="true"><use href="#i-arrow-left"/></svg>All quotations</a></div>
 </div>
 
 {% if quotation.status == 'sent' %}

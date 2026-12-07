@@ -9,12 +9,12 @@
   <div class="cp-head-actions">{% if u_inv %}<a class="cp-btn is-light" href="{{ u_inv }}">Invoices &amp; receipts</a>{% endif %}</div></div>
 <section class="cp-panel">
   <div class="cp-table-wrap"><table class="cp-table is-stack" data-hook="payment-table">
-    <thead><tr><th scope="col">Request</th><th scope="col" class="is-num">Amount (MUR)</th><th scope="col">Date</th><th scope="col">Method</th><th scope="col">Reference</th></tr></thead>
+    <thead><tr><th scope="col">Request</th><th scope="col" class="is-num">Amount (MUR)</th><th scope="col">Date</th><th scope="col">Method</th><th scope="col">Reference</th><th scope="col">Document</th></tr></thead>
     <tbody>
     {% for p in payments %}
-      <tr><td data-label="Request">{{ p.quotation.request.reference }}</td><td class="is-num is-strong" data-label="Amount">{{ p.amount }}</td><td data-label="Date">{{ p.date_received }}</td><td data-label="Method">{{ p.get_method_display }}</td><td data-label="Reference">{{ p.reference|default:"-" }}</td></tr>
+      <tr><td data-label="Request">{{ p.quotation.request.reference }}</td><td class="is-num is-strong" data-label="Amount">{{ p.amount }}</td><td data-label="Date">{{ p.date_received }}</td><td data-label="Method">{{ p.get_method_display }}</td><td data-label="Reference">{{ p.reference|default:"-" }}</td><td><a href="{% url 'payments:payment_pdf' p.pk %}">View / save PDF</a></td></tr>
     {% empty %}
-      <tr class="cp-empty-row"><td colspan="5">No payments recorded yet.</td></tr>
+      <tr class="cp-empty-row"><td colspan="6">No payments recorded yet.</td></tr>
     {% endfor %}
     </tbody>
   </table></div>

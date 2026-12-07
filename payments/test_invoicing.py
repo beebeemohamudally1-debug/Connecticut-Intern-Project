@@ -138,6 +138,25 @@ class InvoiceFlowTests(TestCase):
         self.assertEqual(self.client.get(reverse('payments:invoice_detail', args=[invoice.pk])).status_code, 404)
         self.assertEqual(self.client.get(reverse('payments:receipt_detail', args=[invoice.receipt.pk])).status_code, 404)
 
+    def test_customer_can_view_quotation_invoice_and_receipt_pdfs(self):
+        invoice = self.issue()
+        self.pay(invoice, '12500.00', clear=True)
+        self.client.force_login(self.customer)
+        for name, pk in [('quotation_pdf', self.labour.pk), ('invoice_pdf', invoice.pk),
+                         ('receipt_pdf', invoice.receipt.pk), ('payment_pdf', self.labour.payment.pk)]:
+            response = self.client.get(reverse(f'payments:{name}', args=[pk]))
+            self.assertEqual(response.status_code, 200, name)
+            self.assertEqual(response['Content-Type'], 'application/pdf', name)
+            self.assertTrue(response.content.startswith(b'%PDF-'), name)
+
+    def test_customer_cannot_view_another_customers_payment_pdfs(self):
+        invoice = self.issue()
+        self.pay(invoice, '12500.00', clear=True)
+        self.client.force_login(self.other)
+        for name, pk in [('quotation_pdf', self.labour.pk), ('invoice_pdf', invoice.pk),
+                         ('receipt_pdf', invoice.receipt.pk), ('payment_pdf', self.labour.payment.pk)]:
+            self.assertEqual(self.client.get(reverse(f'payments:{name}', args=[pk])).status_code, 403, name)
+
     def test_customer_cannot_open_admin_pages(self):
         self.client.login(username='cust1', password=PASSWORD)
         self.assertEqual(self.client.get(reverse('payments:invoice_list')).status_code, 403)
