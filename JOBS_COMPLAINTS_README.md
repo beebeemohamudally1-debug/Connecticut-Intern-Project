@@ -36,3 +36,85 @@
 - **Bookings / quotations**: `Job.request_ref` is a plain text field for now. Once `bookings.ServiceRequest` exists, replace it with a ForeignKey. Jobs should be created after payment is cleared and the appointment is set. Until then, create them in Django admin.
 - **Payments**: the handyman's "waiting for payout" and "finished work" steps are here. Uploading proof of payment (FR-H-6.3) belongs to the payments app.
 - `LOGIN_URL` is not set yet. Set it once the accounts login page exists.
+
+## Time and Location Capture
+
+### Functionality
+- Records server-generated timestamps at every clock-in and clock-out.
+- Captures latitude, longitude and location accuracy for each visit.
+- Supports multiple visits within the same job.
+- Prevents duplicate clock-ins and invalid clock-outs.
+- Requires valid location data before recording a visit.
+- Captures final clock-out location when completing an active visit.
+- Preserves historical visit records.
+- Calculates total working duration across completed visits.
+
+### Database
+The existing TimeLog model has been extended with six fields:
+- clock_in_latitude
+- clock_in_longitude
+- clock_in_accuracy
+- clock_out_latitude
+- clock_out_longitude
+- clock_out_accuracy
+
+Existing timestamps and historical records are preserved.
+Location fields are nullable for backward compatibility.
+
+### Handyman Portal Integration
+
+| URL name | Purpose |
+|---|---|
+| jobs:clock_in | Record arrival time and location |
+| jobs:clock_out | Record departure time and location |
+| jobs:complete | Complete the job and close an active visit |
+
+All actions require POST requests, CSRF protection and
+appropriate handyman permissions.
+
+Required location payload:
+- latitude
+- longitude
+- accuracy (metres)
+
+Location is required for job completion only when an active
+visit needs to be closed.
+
+Reusable JavaScript:
+`static/jobs/js/geolocation.js`
+
+Forms requiring location capture must include the
+`data-capture-location` attribute and submit to the
+appropriate Jobs endpoint.
+
+The redesigned Handyman Portal must use real Job records
+and connect its action buttons to these existing endpoints.
+No separate time-tracking backend is required.
+
+### Admin Monitoring
+The Admin Job Progress Details page displays:
+- Total visits and completed visits.
+- Total working duration.
+- Active visit status.
+- Clock-in and clock-out timestamps.
+- Coordinates and location accuracy for each visit.
+- Google Maps links for recorded locations.
+
+### Timezone
+Timestamps are stored in UTC and displayed in Mauritius
+local time using Indian/Mauritius.
+
+### Limitations
+- Browser location permission is required.
+- Geolocation requires HTTPS or localhost.
+- Continuous background location tracking is not implemented.
+- Historical records without location data remain unchanged.
+- Browser coordinates do not independently verify physical presence.
+- Integration with the redesigned Handyman Portal remains pending.
+
+### Testing
+- Clock-in and clock-out verified through browser testing.
+- Admin visit history visually verified.
+- Location validation and access permissions tested.
+- Multiple visits and working duration calculations tested.
+- All 421 project tests passed.
