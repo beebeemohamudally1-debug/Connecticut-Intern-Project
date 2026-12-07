@@ -23,7 +23,9 @@ from jobs.models import Job, ProgressReport, TimeLog, WorkEvidence
 from reviews.models import Review
 from payments.models import (Invoice, InvoicePayment, LabourEstimate, MaterialPurchaseRequest, MaterialReceipt,
                              Payment, Quotation, Receipt)
-from payments.quotations import revise_service_quotation, send_final_if_ready, submit_service_quotation
+from payments.quotations import (answer_higher_cost, return_held, revise_service_quotation, send_final_if_ready,
+                                 send_higher_cost, submit_service_quotation)
+from services.models import Service
 
 User = get_user_model()
 BASE = 'http://127.0.0.1:8000'
@@ -94,7 +96,7 @@ class Command(BaseCommand):
         Payment.objects.filter(quotation__request__customer__username__startswith='demo_').delete()
         MaterialReceipt.objects.filter(purchase_request__request__customer__username__startswith='demo_').delete()
         MaterialPurchaseRequest.objects.filter(**demo).delete()
-        Quotation.objects.filter(**demo).update(previous=None, based_on=None)   # versions and finals point to each other
+        Quotation.objects.filter(**demo).update(previous=None, based_on=None, extra_for=None)   # versions, finals and higher costs point to each other
         Quotation.objects.filter(**demo).delete()
         LabourEstimate.objects.filter(**demo).delete()
         demo_complaints = Complaint.objects.filter(submitted_by__username__startswith='demo_')
@@ -235,6 +237,8 @@ class Command(BaseCommand):
                                        method='bank_transfer', reference=f'DEMO-{invoice.number}', clear=True)
                 quote.refresh_from_db()
             self.ids[key]['quotation'] = quote.pk
+        self.held_quotations(admin, customers, handymen)
+        self.higher_costs(admin, customers, handymen)
 
         # Private feedback: completed jobs with customer reviews (pending, approved, rejected)
         reviews = [
@@ -618,6 +622,98 @@ class Command(BaseCommand):
         return ContentFile(buf.getvalue(), name=name)
 
     # -------------------------------------------------------------------- links
+    def held_quotations(self, admin, customers, handymen):
+        """Quotation checks: one held quotation for each reason, and one the admin returned to the handyman.
+        Gives a usual price range and keywords to the catalogue services (Manage Services) when the admin
+        has not set them yet; these are rough demo values for the team to replace."""
+        ranges = {'Tap replacement': ('500', '4000', 'tap, mixer, valve, washer'),
+                  'Pipe leak repair': ('800', '6000', 'leak, pipe, fitting, joint, plumbing'),
+                  'Socket and switch repair': ('300', '3000', 'socket, switch, plug, outlet'),
+                  'Light fitting installation': ('500', '5000', 'light, lamp, fitting, bulb, wiring'),
+                  'Air conditioner installation': ('3000', '25000', 'aircon, air conditioner, unit, split, install'),
+                  'Air conditioner servicing': ('800', '5000', 'aircon, service, clean, filter, gas'),
+                  'Refrigerator repair': ('800', '8000', 'fridge, refrigerator, freezer, cooling'),
+                  'Washing machine repair': ('800', '7000', 'washing machine, drum, motor, drain'),
+                  'Door and lock repair': ('500', '6000', 'door, lock, hinge, handle, key'),
+                  'Furniture assembly': ('500', '5000', 'furniture, assemble, wardrobe, bed, table'),
+                  'Shelf installation': ('400', '4000', 'shelf, shelves, bracket, wall'),
+                  'Home deep cleaning': ('1500', '10000', 'clean, cleaning, house, rooms'),
+                  'Post-renovation cleaning': ('2500', '15000', 'clean, dust, renovation, debris'),
+                  'Electrical repair': ('500', '8000', 'electrical, wiring, breaker, power, fault'),
+                  'Hedge trimming': ('500', '4000', 'hedge, trim, bush, garden'),
+                  'Lawn mowing': ('400', '3000', 'lawn, grass, mow, garden'),
+                  'Exterior painting': ('5000', '60000', 'paint, exterior, wall, facade'),
+                  'Interior wall painting': ('2000', '30000', 'paint, wall, room, ceiling'),
+                  'Drain unblocking': ('500', '4000', 'drain, blocked, sink, toilet, pipe'),
+                  'Water heater installation': ('2500', '20000', 'water heater, geyser, solar, hot water')}
+        services = {}
+        for name, (low, high, words) in ranges.items():
+            svc = Service.objects.filter(name=name).first()
+            if svc is None:
+                continue
+            if svc.price_min is None and svc.price_max is None:
+                svc.price_min, svc.price_max = Decimal(low), Decimal(high)
+                svc.keywords = svc.keywords or words
+                svc.save(update_fields=['price_min', 'price_max', 'keywords'])
+            services[name] = svc
+        # (key, category, service, customer, handyman, labour, work to be done, parts or areas)
+        rows = [('held_price', 'Plumbing', 'Tap replacement', 0, 0, '6000',
+                 'Replace the kitchen mixer tap and both isolating valves', 'Kitchen sink'),
+                ('held_short', 'Electrical', 'Socket and switch repair', 1, 1, '900', 'Fix socket', 'Kitchen'),
+                ('held_mismatch', 'Plumbing', 'Pipe leak repair', 2, 0, '1500',
+                 'Paint the bedroom walls with two coats of emulsion', 'Bedroom'),
+                ('returned', 'Electrical', 'Light fitting installation', 3, 1, '350',
+                 'Install the new ceiling light in the hallway and test it', 'Hallway ceiling')]
+        for key, category, service, c, h, labour, work, parts in rows:
+            svc = services.get(service)
+            if svc is None:
+                continue
+            req = ServiceRequest.objects.create(
+                customer=customers[c], service_category=category, problem_description=f'Demo request: {service}.',
+                service_address='12 Royal Road, Port Louis', contact_name=customers[c].get_full_name(),
+                contact_phone='5 123 4567', preferred_date=date(2026, 11, 25), preferred_slot='morning',
+                status='assigned')
+            ServiceRequestAssignment.objects.create(service_request=req, handyman=handymen[h],
+                                                    status='accepted', sent_by=admin, responded_at=timezone.now())
+            quote = submit_service_quotation(handymen[h], req, work_to_do=work, parts_or_areas=parts,
+                                             labour_amount=labour, service=svc)
+            if key == 'returned' and quote.status == 'held':
+                return_held(admin, quote, 'The price looks too low for a new light. Please check the labour and '
+                                          'add the fitting if you are supplying it.')
+            self.ids[key] = {'request': req.pk, 'quotation': quote.pk}
+
+    def higher_costs(self, admin, customers, handymen):
+        """Higher material cost, sent by the handyman before buying: one waiting for the customer, one approved
+        (the handyman can buy and upload receipts), one declined (the request is cancelled)."""
+        svc = Service.objects.filter(name='Tap replacement').first()
+        materials = [{'description': 'Mixer tap', 'quantity': '1', 'unit_price': '850'},
+                     {'description': 'Isolating valve', 'quantity': '2', 'unit_price': '150'}]
+        dearer = [{'description': 'Mixer tap', 'quantity': '1', 'unit_price': '1050'},
+                  {'description': 'Isolating valve', 'quantity': '2', 'unit_price': '175'}]
+        for key, c, h in (('higher_waiting', 0, 0), ('higher_approved', 1, 0), ('higher_declined', 2, 0)):
+            req = ServiceRequest.objects.create(
+                customer=customers[c], service_category='Plumbing', problem_description='Demo request: Tap replacement.',
+                service_address='12 Royal Road, Port Louis', contact_name=customers[c].get_full_name(),
+                contact_phone='5 123 4567', preferred_date=date(2026, 12, 15), preferred_slot='morning',
+                status='assigned', materials_provider=ServiceRequest.MATERIALS_HANDYMAN)
+            ServiceRequestAssignment.objects.create(service_request=req, handyman=handymen[h],
+                                                    status='accepted', sent_by=admin, responded_at=timezone.now())
+            quote = submit_service_quotation(handymen[h], req, work_to_do='Replace the kitchen mixer tap and both isolating valves',
+                                             parts_or_areas='Kitchen sink', labour_amount='1200', materials=materials,
+                                             service=svc)
+            if quote.status != 'sent':
+                continue
+            quote.accept(customers[c])
+            purchase = MaterialPurchaseRequest.objects.get(quotation=quote)
+            extra = send_higher_cost(handymen[h], purchase, materials=dearer,
+                                     reason='The hardware shop raised its prices: the mixer tap is now MUR 1,050 '
+                                            'and each valve MUR 175.')
+            if key == 'higher_approved':
+                answer_higher_cost(customers[c], extra, 'accept')
+            elif key == 'higher_declined':
+                answer_higher_cost(customers[c], extra, 'decline')
+            self.ids[key] = {'request': req.pk, 'quotation': quote.pk, 'higher': extra.pk}
+
     def print_links(self):
         quotes = {}
         for key, service in [('sent', 'Ceiling fan installation'), ('changes', 'Wall painting'),
@@ -640,6 +736,21 @@ class Command(BaseCommand):
                            ('paid', 'Paid'), ('declined', 'Declined'), ('cancelled', 'Cancelled')]:
             if key in quotes:
                 out(f'  {label + ":":30} {BASE}/payments/quotations/{quotes[key].pk}/')
+        held = Quotation.objects.filter(request__customer__username__startswith='demo_', status__in=['held', 'returned'])
+        if held.exists():
+            out('\nQuotation checks (held for the admin, or returned to the handyman)')
+            for q in held.order_by('created_at'):
+                label = f"{'Returned' if q.status == 'returned' else 'Held'}, {q.service.name if q.service else ''}:"
+                out(f'  {label:30} {BASE}/payments/quotations/{q.pk}/')
+        higher = (Quotation.objects.filter(request__customer__username__startswith='demo_', quotation_type='extra')
+                  .exclude(status='replaced').order_by('created_at'))
+        if higher.exists():
+            out('\nHigher material cost (sent by the handyman before buying)')
+            out(f'  Handyman, log in as demo_marcus:  {BASE}/payments/handyman/materials/')
+            for q in higher:
+                label = {'sent': 'Waiting for the customer', 'accepted': 'Approved, buy now',
+                         'declined': 'Declined, request cancelled'}.get(q.status, q.get_status_display())
+                out(f'  {label + " (" + q.request.customer.username + "):":42} {BASE}/payments/my/quotations/{q.pk}/')
         if 'accepted' in quotes:
             out('\nPayment Status (approve the last receipt: the final material quotation is sent by itself)')
             out(f'  {BASE}/admin-portal/payments/{quotes["accepted"].request_id}/')

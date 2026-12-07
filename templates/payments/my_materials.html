@@ -5,18 +5,18 @@
 {% block extra_head %}<link rel="stylesheet" href="{% static 'payments/css/handyman_quotations.css' %}">{% endblock %}
 {% block content %}
 <h1 class="page-title">My materials</h1>
-<p class="page-sub">The materials on your quotations. Once the customer approves the quotation, buy them, upload each receipt here, then click All receipts uploaded.</p>
+<p class="page-sub">The materials on your quotations. Once the customer approves the quotation, check the prices before buying. If they cost more, click Materials cost more and wait for the customer. Then buy, upload each receipt here and click All receipts uploaded.</p>
 {% include "payments/_messages.html" %}
 <div class="card">
   <div class="tw">
     <table>
-      <thead><tr><th>Request</th><th>Materials</th><th>Quoted (MUR)</th><th>Quotation</th><th>Receipts</th><th></th></tr></thead>
+      <thead><tr><th>Request</th><th>Materials</th><th>Approved (MUR)</th><th>Quotation</th><th>Receipts</th><th></th></tr></thead>
       <tbody>
       {% for p in purchases %}
         <tr>
           <th scope="row" style="white-space:nowrap">{{ p.request.reference }}</th>
           <td>{{ p.items|linebreaksbr }}</td>
-          <td>{{ p.estimated_cost|floatformat:"2g" }}</td>
+          <td>{% if p.cost %}{{ p.cost.approved|floatformat:"2g" }}{% if p.cost.approved != p.quotation.materials_amount %}<div class="muted small">Quoted {{ p.quotation.materials_amount|floatformat:"2g" }}</div>{% endif %}{% else %}{{ p.estimated_cost|floatformat:"2g" }}{% endif %}</td>
           <td>
             {% if p.quotation.is_service %}
                 {% with q=p.quotation %}
@@ -36,6 +36,12 @@
                     <span class="muted small">· Quotation {{ p.quotation.get_status_display|lower }}</span>
                 {% endif %}
             {% endif %}
+            {% with h=p.cost.higher %}{% if h %}<div class="small" style="margin-top:6px"><strong>Higher cost MUR {{ h.total_amount|floatformat:"2g" }}:</strong>
+              {% if h.status == 'sent' %}<span class="pill pending">Waiting for the customer</span>
+              {% elif h.status == 'accepted' %}<span class="pill approved">Approved: buy now</span>
+              {% elif h.status == 'revision_requested' %}<span class="pill revision_requested">Changes asked</span><div class="muted">Customer: {{ h.customer_note }}</div>
+              {% elif h.status == 'declined' %}<span class="pill rejected">Declined: request cancelled</span>
+              {% elif h.status == 'cancelled' %}<span class="pill completed">Withdrawn</span>{% endif %}</div>{% endif %}{% endwith %}
             {% if p.admin_note and p.status == 'revision_requested' or p.admin_note and p.status == 'rejected' %}<div class="muted small">Admin: {{ p.admin_note }}</div>{% endif %}
           </td>
           <td>
@@ -43,12 +49,16 @@
               <div class="small">MUR {{ r.amount_spent|floatformat:"2g" }} <span class="pill {{ r.status }}">{{ r.get_status_display }}</span>{% if r.admin_note %}<div class="muted">Admin: {{ r.admin_note }}</div>{% endif %}</div>
             {% empty %}<span class="muted small">None</span>{% endfor %}
             {% if p.quotation.final_material %}<div class="small"><strong>Final quotation sent:</strong> MUR {{ p.quotation.final_material.total_amount|floatformat:"2g" }}</div>
-            {% elif p.receipts_done_at %}<div class="muted small">All receipts uploaded{% if p.replacements_needed %}. Upload a new receipt for the rejected one.{% else %}. Waiting for the administrator.{% endif %}</div>{% endif %}
+            {% elif p.cost.over %}<div class="hq-warn small" role="note">Your receipts are MUR {{ p.cost.over|floatformat:"2g" }} over the approved amount. The customer pays only the approved MUR {{ p.cost.approved|floatformat:"2g" }}.</div>{% endif %}
+            {% if p.quotation.final_material %}{% elif p.receipts_done_at %}<div class="muted small">All receipts uploaded{% if p.replacements_needed %}. Upload a new receipt for the rejected one.{% else %}. Waiting for the administrator.{% endif %}</div>{% endif %}
           </td>
           <td>
             {% if p.status == 'revision_requested' %}<a class="btn s" href="{% url 'payments:material_request_resubmit' p.pk %}">Revise request</a>{% endif %}
             {% if p.quotation %}<a class="btn s" href="{% url 'payments:quotation_pdf' p.quotation.pk %}">View / save PDF</a>{% endif %}
             {% if p.quotation and p.quotation.is_service %}
+              {% if p.cost.can_send %}<a class="btn-o s" href="{% url 'payments:higher_cost_send' p.pk %}">Materials cost more</a>{% endif %}
+              {% with h=p.cost.higher %}{% if h.status == 'revision_requested' %}<a class="btn s" href="{% url 'payments:higher_cost_revise' h.pk %}">Edit and resend</a>{% endif %}
+              {% if h.status == 'sent' or h.status == 'revision_requested' %}<form method="post" action="{% url 'payments:higher_cost_withdraw' h.pk %}" style="margin-top:6px">{% csrf_token %}<button class="btn-o s" type="submit">Withdraw</button></form>{% endif %}{% endwith %}
               {% if not p.upload_issue %}<a class="btn s" href="{% url 'payments:receipt_upload' p.pk %}">Upload receipt</a>{% endif %}
               {% if p.quotation.status == 'accepted' and not p.receipts_done_at and not p.quotation.final_material and p.receipts.all %}
               <form method="post" action="{% url 'payments:receipts_done' p.pk %}" style="margin-top:6px" data-done-form data-ref="{{ p.request.reference }}">{% csrf_token %}

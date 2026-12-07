@@ -11,7 +11,7 @@
     {% for q in quotations %}
       <tr>
         <td data-label="Request">{{ q.request.reference }}</td>
-        <td data-label="Type">{% if q.is_final %}Final materials{% elif q.is_service %}Service{% else %}{{ q.get_quotation_type_display }}{% endif %}{% if q.revision_number > 1 %} · v{{ q.revision_number }}{% endif %}</td>
+        <td data-label="Type">{% if q.is_final %}Final materials{% elif q.is_extra %}Higher material cost{% elif q.is_service %}Service{% else %}{{ q.get_quotation_type_display }}{% endif %}{% if q.revision_number > 1 %} · v{{ q.revision_number }}{% endif %}</td>
         <td class="is-num is-strong" data-label="Total">{{ q.total_amount }}</td>
         <td data-label="Status">{% if q.is_final %}{% include "customer/_badge.html" with tone="info" label="For your information" %}{% elif q.status == 'accepted' %}{% include "customer/_badge.html" with tone="ok" label=q.get_status_display %}{% elif q.status == 'declined' or q.status == 'cancelled' %}{% include "customer/_badge.html" with tone="bad" label=q.get_status_display %}{% elif q.status == 'sent' %}{% include "customer/_badge.html" with tone="warn" label="Pending approval" %}{% else %}{% include "customer/_badge.html" with tone="info" label=q.get_status_display %}{% endif %}</td>
         <td data-label="Payment">{% if q.is_paid %}{% include "customer/_badge.html" with tone="ok" label="Paid" %}{% else %}{% include "customer/_badge.html" with tone="warn" label="Unpaid" %}{% endif %}</td>

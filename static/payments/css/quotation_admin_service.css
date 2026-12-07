@@ -14,3 +14,17 @@
 .qs-lines td:nth-child(2){padding-right:12px}
 .qs-versions th,.qs-versions td{padding-right:16px}
 .qs-versions td:last-child{padding-right:0;text-align:right}
+/* Quotation checks: held or returned box */
+.qs-check{display:flex;justify-content:space-between;align-items:flex-start;gap:20px;margin-bottom:16px;border-left:4px solid var(--orange,#f26b38)}
+.qs-check h2{margin:0 0 4px}
+.qs-check .mut{margin:0}
+.qs-reasons{margin:8px 0 0;padding-left:18px;font-size:13px}
+.qs-reasons li{margin:3px 0}
+.qs-check-btns{display:flex;gap:10px;flex-shrink:0}
+.qs-check-btns form{margin:0}
+.qs-label{display:block;font-size:13px;font-weight:600;margin:12px 0 6px}
+.qs-text{width:100%;box-sizing:border-box;resize:vertical}
+@media(max-width:760px){.qs-check{flex-direction:column}.qs-check-btns{flex-wrap:wrap}}
+.qd-pill.is-held,.qd-pill.is-returned{background:#FFEFE6;color:#B4471A}
+.qs-higher td:first-child,.qs-higher .n{white-space:nowrap}
+.qs-higher td:last-child{text-align:left}

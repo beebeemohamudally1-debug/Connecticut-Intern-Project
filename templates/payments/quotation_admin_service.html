@@ -8,7 +8,11 @@
   Context: quotation (with request, request.customer, labour_estimate), lines (QuotationLine: labour, material,
   fee), versions (every version, newest first), latest (the newest version), purchase (the material purchase
   record kept in step with the material lines, or None), receipts (its receipts), q.final_material (the final
-  material quotation the system sent once the receipts were reviewed, if any).
+  material quotation the system sent once the receipts were reviewed, if any), higher_costs (the higher material
+  costs the handyman sent before buying, newest first), approved_materials (the material amount now approved).
+  Quotation checks: when a check failed (q.status 'held', reasons in q.hold_reason_list) the quotation waits
+  here. Approve and Send, or Return to Handyman with a reason, post to payments:quotation_check. Returned:
+  q.admin_note says why; the handyman sends a new version, which is checked again.
   Older labour and material quotations still use quotation_admin_detail.html.
 {% endcomment %}
 
@@ -27,7 +31,7 @@
   <div>
     <h1>Service Quotation Details</h1>
     <p class="sub">Q-{{ q.pk }} &bull; {{ q.request.reference }} &bull; version {{ q.revision_number }} &bull;
-      <span class="qd-pill is-{{ q.status }}{% if q.is_paid %} is-paid{% endif %}">{% if q.status == 'sent' %}Awaiting customer{% elif q.status == 'revision_requested' %}Changes requested{% elif q.status == 'replaced' %}Replaced{% elif q.is_paid %}Paid{% else %}{{ q.get_status_display }}{% endif %}</span>
+      <span class="qd-pill is-{{ q.status }}{% if q.is_paid %} is-paid{% endif %}">{% if q.status == 'held' %}Held for your check{% elif q.status == 'returned' %}Returned to handyman{% elif q.status == 'sent' %}Awaiting customer{% elif q.status == 'revision_requested' %}Changes requested{% elif q.status == 'replaced' %}Replaced{% elif q.is_paid %}Paid{% else %}{{ q.get_status_display }}{% endif %}</span>
     </p>
   </div>
   {% if messages %}<div class="qd-msg" role="status">{% include "payments/_messages.html" %}</div>{% endif %}
@@ -36,6 +40,30 @@
     {% if q.status != 'cancelled' and q.status != 'declined' and q.status != 'replaced' and not q.is_paid %}<button class="btn o" type="button" data-open="modal-cancel">Cancel</button>{% endif %}
   </div>
 </div>
+
+{% if q.status == 'held' %}
+<section class="card qs-check" aria-labelledby="qs-check-t">
+  <div>
+    <h2 id="qs-check-t">Held for your check</h2>
+    <p class="mut">The customer has not seen this quotation yet. A check failed:</p>
+    <ul class="qs-reasons">{% for r in q.hold_reason_list %}<li>{{ r }}</li>{% endfor %}</ul>
+  </div>
+  <div class="qs-check-btns">
+    <form method="post" action="{% url 'payments:quotation_check' q.pk %}">{% csrf_token %}
+      <button class="btn o qs-main" type="submit" name="action" value="approve">Approve and Send</button>
+    </form>
+    <button class="btn o" type="button" data-open="modal-return">Return to Handyman</button>
+  </div>
+</section>
+{% elif q.status == 'returned' %}
+<section class="card qs-check" aria-label="Returned to the handyman">
+  <div>
+    <h2>Returned to the handyman</h2>
+    <p class="mut">{% if q.checked_by %}{% firstof q.checked_by.get_full_name q.checked_by.username %} returned it{% else %}Returned{% endif %} on {{ q.checked_at|date:"d M Y" }}. The handyman sends a new version, which is checked again.</p>
+    <p class="qd-asked"><strong>Reason:</strong> {{ q.admin_note }}</p>
+  </div>
+</section>
+{% endif %}
 
 {% if latest.pk != q.pk %}
 <p class="qs-note">This is an earlier version. <a class="qd-link" href="{% url 'payments:quotation_detail_admin' latest.pk %}">Open version {{ latest.revision_number }}</a></p>
@@ -73,17 +101,19 @@
       <p class="qd-to">{% firstof customer.get_full_name customer.username %}</p>
       <p class="mut qd-job">{{ q.request.reference }} &bull; {{ q.request.service_category|default:"Service request" }}</p>
       <p class="mut qd-job">Priced by {% if handyman %}{% firstof handyman.get_full_name handyman.username %}{% else %}-{% endif %}</p>
+      {% if q.service %}<p class="mut qd-job">Service: {{ q.service.name }}{% if q.service.price_min is not None or q.service.price_max is not None %} (usual MUR {{ q.service.price_min|floatformat:"0g"|default:"0" }} to {{ q.service.price_max|floatformat:"0g"|default:"any" }}){% endif %}</p>{% endif %}
     </section>
 
     <section class="card">
       <h2>Customer Response</h2>
       <dl class="qd-resp">
-        <div><dt>Status</dt><dd>{% if q.status == 'sent' %}Awaiting response{% elif q.status == 'revision_requested' %}Asked for changes{% elif q.status == 'replaced' %}Replaced by a newer version{% else %}{{ q.get_status_display }}{% endif %}</dd></div>
+        <div><dt>Status</dt><dd>{% if q.status == 'held' %}Not sent yet (held for your check){% elif q.status == 'returned' %}Not sent (returned to the handyman){% elif q.status == 'sent' %}Awaiting response{% elif q.status == 'revision_requested' %}Asked for changes{% elif q.status == 'replaced' %}Replaced by a newer version{% else %}{{ q.get_status_display }}{% endif %}</dd></div>
         <div><dt>Sent on</dt><dd>{{ q.sent_at|date:"d M Y"|default:"-" }}</dd></div>
+        {% if q.checked_by and q.status != 'returned' %}<div><dt>Checked by</dt><dd>{% firstof q.checked_by.get_full_name q.checked_by.username %}, {{ q.checked_at|date:"d M Y" }}</dd></div>{% endif %}
         <div><dt>Answered on</dt><dd>{{ q.responded_at|date:"d M Y"|default:"-" }}</dd></div>
         <div><dt>Payment</dt><dd>{% if q.is_paid %}Paid {{ q.payment.date_received|date:"d M Y" }}{% elif q.status == 'accepted' %}Not paid yet{% else %}-{% endif %}</dd></div>
         {% if purchase %}<div><dt>Material receipts</dt><dd>{% if receipts %}{{ receipts|length }} uploaded &bull; <a class="qd-link" href="{% url 'accounts_admin:payment_status' q.request.pk %}">Check them</a>{% else %}{% if q.status == 'accepted' %}Waiting for the handyman{% else %}After the customer approves{% endif %}{% endif %}</dd></div>{% endif %}
-        {% if q.final_material %}<div><dt>Final material quotation</dt><dd>MUR {{ q.final_material.total_amount|floatformat:"2g" }} &bull; sent {{ q.final_material.sent_at|date:"d M Y" }}</dd></div>{% endif %}
+        {% if q.final_material %}<div><dt>Final material quotation</dt><dd>MUR {{ q.final_material.total_amount|floatformat:"2g" }} &bull; sent {{ q.final_material.sent_at|date:"d M Y" }}{% if q.final_material.materials_amount > q.final_material.total_amount %} (receipts MUR {{ q.final_material.materials_amount|floatformat:"2g" }}, above the approved amount){% endif %}</dd></div>{% endif %}
       </dl>
       {% if q.customer_note %}<p class="qd-asked"><strong>Customer asked:</strong> {{ q.customer_note }}</p>{% endif %}
       {% if q.status == 'revision_requested' %}<p class="mut qs-small">The handyman was told and sends the new version. Nothing to do here.</p>{% endif %}
@@ -91,25 +121,65 @@
   </div>
 </div>
 
+{% if higher_costs %}
+<section class="card qd-activity" id="higher-cost">
+  <h2>Higher Material Cost</h2>
+  <p class="mut qs-small">Sent by the handyman before buying, when the materials cost more than quoted. The customer approves, asks for changes or declines (the request is cancelled). Nothing to do here. Approved materials now: MUR {{ approved_materials|floatformat:"2g" }}.</p>
+  <table class="qd-table qs-versions qs-higher">
+    <thead><tr><th>Sent</th><th class="n">New materials</th><th class="n">More</th><th>Status</th><th>Reason</th><th>Customer asked</th></tr></thead>
+    <tbody>
+      {% for h in higher_costs %}
+      <tr>
+        <td>{{ h.sent_at|date:"d M Y"|default:"-" }}</td>
+        <td class="n">MUR {{ h.materials_amount|floatformat:"2g" }}</td>
+        <td class="n">MUR {{ h.total_amount|floatformat:"2g" }}</td>
+        <td><span class="qd-pill is-{{ h.status }}">{% if h.status == 'sent' %}Awaiting customer{% elif h.status == 'cancelled' %}Withdrawn{% elif h.status == 'declined' %}Declined, request cancelled{% else %}{{ h.get_status_display }}{% endif %}</span></td>
+        <td>{{ h.handyman_note }}</td>
+        <td>{{ h.customer_note|default:"-" }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
 {% if versions|length > 1 %}
 <section class="card qd-activity">
   <h2>Versions</h2>
   <table class="qd-table qs-versions">
-    <thead><tr><th>Version</th><th>Sent</th><th class="n">Total</th><th>Status</th><th>Customer asked</th><th></th></tr></thead>
+    <thead><tr><th>Version</th><th>Sent</th><th class="n">Total</th><th>Status</th><th>Changes asked</th><th></th></tr></thead>
     <tbody>
       {% for v in versions %}
       <tr>
         <td>{{ v.revision_number }}{% if v.pk == q.pk %} <span class="mut">(this one)</span>{% endif %}</td>
         <td>{{ v.sent_at|date:"d M Y"|default:"-" }}</td>
         <td class="n">MUR {{ v.total_amount|floatformat:"2g" }}</td>
-        <td>{% if v.status == 'replaced' %}Replaced{% elif v.status == 'sent' %}Awaiting customer{% elif v.status == 'revision_requested' %}Changes requested{% else %}{{ v.get_status_display }}{% endif %}</td>
-        <td>{{ v.customer_note|default:"-"|truncatechars:70 }}</td>
+        <td>{% if v.status == 'replaced' %}Replaced{% elif v.status == 'held' %}Held for your check{% elif v.status == 'returned' %}Returned to handyman{% elif v.status == 'sent' %}Awaiting customer{% elif v.status == 'revision_requested' %}Changes requested{% else %}{{ v.get_status_display }}{% endif %}</td>
+        <td>{% firstof v.customer_note|truncatechars:70 v.admin_note|truncatechars:70 "-" %}</td>
         <td>{% if v.pk != q.pk %}<a class="btn o s" href="{% url 'payments:quotation_detail_admin' v.pk %}">View</a>{% endif %}</td>
       </tr>
       {% endfor %}
     </tbody>
   </table>
 </section>
+{% endif %}
+
+{# ---------- Return a held quotation to the handyman (POST payments:quotation_check) ---------- #}
+{% if q.status == 'held' %}
+<dialog class="qd-modal" id="modal-return" aria-labelledby="rt-title">
+  <form method="post" action="{% url 'payments:quotation_check' q.pk %}">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="return">
+    <h2 id="rt-title">Return to the handyman?</h2>
+    <p class="mut">The customer will not see this version. Say what {% if handyman %}{% firstof handyman.get_full_name handyman.username %}{% else %}the handyman{% endif %} should change; they send a new version, which is checked again.</p>
+    <label class="qs-label" for="rt-note">Reason</label>
+    <textarea class="in qs-text" id="rt-note" name="note" rows="3" required maxlength="1000"></textarea>
+    <div class="qd-btns">
+      <button class="btn o" type="button" data-close>Keep It</button>
+      <button class="btn o qs-main" type="submit">Return to Handyman</button>
+    </div>
+  </form>
+</dialog>
 {% endif %}
 
 {# ---------- Cancel (POST payments:quotation_cancel) ---------- #}

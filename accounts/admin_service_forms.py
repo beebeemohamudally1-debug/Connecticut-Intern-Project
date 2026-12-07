@@ -27,7 +27,7 @@ class ServiceForm(forms.ModelForm):
 
     class Meta:
         model = Service
-        fields = ['name', 'category', 'description', 'image']
+        fields = ['name', 'category', 'description', 'image', 'price_min', 'price_max', 'keywords']
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
 
@@ -61,6 +61,16 @@ class ServiceForm(forms.ModelForm):
 
         name = cleaned_data.get('name')
         category = cleaned_data.get('category')
+
+        # Usual price range, used by the quotation checks
+        price_min = cleaned_data.get('price_min')
+        price_max = cleaned_data.get('price_max')
+        for field in ('price_min', 'price_max'):
+            value = cleaned_data.get(field)
+            if value is not None and value < 0:
+                self.add_error(field, 'The price cannot be negative.')
+        if price_min is not None and price_max is not None and price_min > price_max:
+            self.add_error('price_max', 'The highest price must be more than the lowest price.')
 
         if name and category:
             existing = Service.objects.filter(

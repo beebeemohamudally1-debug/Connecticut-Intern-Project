@@ -39,6 +39,13 @@ class Service(models.Model):
         blank=True,
     )
     is_active = models.BooleanField(default=True)
+    # Quotation checks (payments/quotations.py): a quotation whose total is outside this range is held
+    # for the administrator. Empty: the price is not checked for this service.
+    price_min = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    price_max = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    # Extra words that describe this service (comma separated), used with the name and description to
+    # check that a quotation's description matches the service
+    keywords = models.CharField(max_length=255, blank=True)
 
     objects = ServiceQuerySet.as_manager()
 

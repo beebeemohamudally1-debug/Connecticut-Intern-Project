@@ -67,3 +67,6 @@
 .hq-modal-icon{display:inline-flex;align-items:center;justify-content:center;width:48px;height:48px;font-size:24px;font-weight:700;border-radius:50%;background:#FFE6D5;color:#8A3A0B}
 .hq-modal-actions{display:flex;justify-content:center;gap:12px;margin-top:24px;padding-top:24px;border-top:1px solid var(--line)}
 @media(max-width:560px){.hq-modal-actions{flex-direction:column-reverse}.hq-modal-actions button{width:100%}}
+.hq-reasons{margin:6px 0 0;padding-left:18px;font-size:13px}
+.hq-reasons li{margin:2px 0}
+.hq-warn{margin-top:6px;padding:8px 10px;border-radius:8px;background:#fdf0d8;color:#7a4a00}
