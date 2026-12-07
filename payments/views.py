@@ -6,7 +6,9 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils import timezone
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
 from bookings.models import ServiceRequest, ServiceRequestAssignment
@@ -55,6 +57,35 @@ def _form_page(request, form, *, title, subtitle='', base, nav, button='Save', b
         'nav_page': nav, 'button': button, 'back_url': back, 'extra': extra,
         'role': request.user.role,
     })
+
+
+def _next_or(request, default, *args):
+    """Go back to the handyman page the form was opened from (?next=), if it is on this site; else `default`."""
+    nxt = request.POST.get('next') or request.GET.get('next') or ''
+    if nxt and url_has_allowed_host_and_scheme(nxt, allowed_hosts={request.get_host()}, require_https=request.is_secure()):
+        return redirect(nxt)
+    return redirect(default, *args)
+
+
+def _send_purchase_request(request, purchase):
+    """Send a submitted or revised purchase request straight to the customer, or hold it for the administrator."""
+    from notifications.services import notify_admins, notify_user
+    reason = purchase.hold_reason()
+    try:
+        quotation = None if reason else purchase.send_to_customer()
+    except ValidationError as error:
+        quotation, reason = None, ' '.join(error.messages)
+    ref = purchase.request.reference
+    if quotation is not None:
+        notify_user(purchase.request.customer, 'quotation', 'Material cost to approve',
+                    f'{ref} · MUR {quotation.total_amount} for materials. Please approve it before the handyman buys them.',
+                    url=reverse('payments:quotation_detail', args=[quotation.pk]))
+        messages.success(request, 'Material request sent to the customer for approval. Buy the materials only after they approve.')
+    else:
+        notify_admins('quotation', 'Material request to check',
+                      f'{ref} · MUR {purchase.estimated_cost} for materials. {reason}',
+                      url=reverse('payments:admin_materials'))
+        messages.success(request, f'Material request sent to the administrator to check first. {reason}')
 
 
 def _handyman_has_accepted(user, service_request):
@@ -403,7 +434,7 @@ def estimate_resubmit(request, pk):
     if request.method == 'POST' and form.is_valid():
         if _run(request, lambda: estimate.resubmit(request.user, form.cleaned_data['amount'], form.cleaned_data['breakdown']),
                 'Revised estimate sent.'):
-            return redirect('payments:my_estimates')
+            return _next_or(request, 'payments:my_estimates')
     customer_q = next((q for q in estimate.quotations.order_by('-created_at') if q.customer_note), None)
     notes = []
     if estimate.admin_note:
@@ -427,14 +458,19 @@ def material_request_submit(request, request_id):
     if not _handyman_has_accepted(request.user, service_request):
         raise PermissionDenied
     form = MaterialRequestForm(request.POST or None)
+    extra = ''
+    if service_request.materials_provider == ServiceRequest.MATERIALS_CUSTOMER:
+        extra = ('The customer said they provide the materials. Use this only if their materials are wrong or not enough, '
+                 'and explain why in the list.')
     if request.method == 'POST' and form.is_valid():
         purchase = form.save(commit=False)
         purchase.request, purchase.handyman = service_request, request.user
         purchase.save()
-        messages.success(request, 'Purchase request sent to the administrator.')
-        return redirect('payments:my_materials')
+        _send_purchase_request(request, purchase)
+        return _next_or(request, 'payments:my_materials')
     return _form_page(request, form, title='Material purchase request', subtitle=f'Request {service_request.reference}',
-                      base='dashboard/handyman_base.html', nav='materials', button='Send request', back='payments:my_materials')
+                      base='dashboard/handyman_base.html', nav='materials', button='Send request', back='payments:my_materials',
+                      extra=extra)
 
 @role_required('handyman')
 def material_request_resubmit(request, pk):
@@ -445,10 +481,13 @@ def material_request_resubmit(request, pk):
     # A separate instance, so validating the form does not change `purchase` (same trick as estimate_resubmit)
     form = MaterialRequestForm(request.POST or None, instance=MaterialPurchaseRequest.objects.get(pk=pk))
     if request.method == 'POST' and form.is_valid():
-        if _run(request, lambda: purchase.resubmit(request.user, form.cleaned_data['items'],
-                                                   form.cleaned_data['estimated_cost']),
-                'Revised request sent.'):
-            return redirect('payments:my_materials')
+        try:
+            purchase.resubmit(request.user, form.cleaned_data['items'], form.cleaned_data['estimated_cost'])
+        except ValidationError as error:
+            messages.error(request, ' '.join(error.messages))
+        else:
+            _send_purchase_request(request, purchase)
+            return _next_or(request, 'payments:my_materials')
     extra = f"Administrator's note: {purchase.admin_note}" if purchase.admin_note else ''
     return _form_page(request, form, title='Revise material request', subtitle=f'Request {purchase.request.reference}',
                       base='dashboard/handyman_base.html', nav='materials', button='Send revised request',
@@ -471,7 +510,7 @@ def receipt_upload(request, pk):
             _form_error(form, error)
         else:
             messages.success(request, 'Receipt uploaded for review.')
-            return redirect('payments:my_materials')
+            return _next_or(request, 'payments:my_materials')
     return _form_page(request, form, title='Upload receipt', subtitle=f'Request {purchase.request.reference}',
                       base='dashboard/handyman_base.html', nav='materials', button='Upload receipt', back='payments:my_materials')
 

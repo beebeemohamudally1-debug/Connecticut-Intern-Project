@@ -10,6 +10,7 @@
     service_address*    -> service_address      contact_name* -> contact_name      contact_phone* -> contact_phone
     preferred_date*     -> preferred_date (YYYY-MM-DD)   preferred_slot* -> preferred_slot  ('morning' | 'afternoon')
     access_notes        -> (new column)
+    materials_provider* -> materials_provider ('customer' | 'handyman')
   CONTEXT (all optional):
     values  dict of previously posted values (repopulates the form after a validation error)
     errors  dict {field_name: "message"}  and  form_error "message"
@@ -47,6 +48,7 @@
       <div class="cp-field"><span class="cp-label">Photos</span>
         <label class="cp-upload" data-cp-upload data-max-mb="10"><svg class="cp-ic" aria-hidden="true"><use href="#i-image"/></svg><span>Add photos · JPG or PNG, up to 5, 10 MB each</span><span class="cp-upload-names"></span><input type="file" name="attachments" accept=".jpg,.jpeg,.png" multiple></label>
         {% if errors.attachments %}<p class="cp-error">{{ errors.attachments }}</p>{% endif %}</div>
+      <div class="cp-field"><label for="f-mat">Materials <span class="cp-req" aria-hidden="true">*</span></label><select class="cp-select" id="f-mat" name="materials_provider" required data-step="1"{% if errors.materials_provider %} aria-invalid="true"{% endif %}><option value="">Who provides the materials?</option><option value="customer"{% if values.materials_provider == 'customer' %} selected{% endif %}>I will provide the materials</option><option value="handyman"{% if values.materials_provider == 'handyman' %} selected{% endif %}>The handyman buys them, I repay</option></select>{% if errors.materials_provider %}<p class="cp-error">{{ errors.materials_provider }}</p>{% endif %}<span class="cp-tiny">If the handyman buys them, you approve the material cost before anything is bought.</span></div>
     </section>
     <section class="cp-panel" aria-labelledby="cp-s2"><h2 id="cp-s2">Where and when?</h2>
       <div class="cp-field"><label for="f-addr">Service address <span class="cp-req" aria-hidden="true">*</span></label><input class="cp-input" id="f-addr" name="service_address" value="{{ values.service_address }}" autocomplete="street-address" required data-step="2" placeholder="Street, town"{% if errors.service_address %} aria-invalid="true"{% endif %}>{% if errors.service_address %}<p class="cp-error">{{ errors.service_address }}</p>{% endif %}</div>
