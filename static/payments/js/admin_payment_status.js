@@ -1,6 +1,6 @@
-/* Payment Status (admin): pop-ups, the receipt Reject form and the demo form.
+/* Payment Status (admin): pop-ups and the receipt Reject form.
    [data-open] opens a <dialog>, [data-close] closes it. Reject uses the receipt's own URL
-   (data-receipt) and needs a reason. Forms with data-demo save nothing yet. */
+   (data-receipt) and needs a reason. */
 (function () {
   var rejectForm = document.querySelector('[data-reject-form]');
 
@@ -18,16 +18,6 @@
   document.querySelectorAll('dialog').forEach(function (d) {
     d.querySelectorAll('[data-close]').forEach(function (b) { b.addEventListener('click', function () { d.close(); }); });
     d.addEventListener('click', function (e) { if (e.target === d) d.close(); });
-  });
-
-  var msg = document.querySelector('[data-demo-msg]');
-  document.querySelectorAll('form[data-demo]').forEach(function (form) {
-    form.addEventListener('submit', function (e) {
-      e.preventDefault();
-      var d = form.closest('dialog');
-      if (d) d.close();
-      if (msg) { msg.firstElementChild.textContent = form.getAttribute('data-demo'); msg.hidden = false; }
-    });
   });
 })();
 

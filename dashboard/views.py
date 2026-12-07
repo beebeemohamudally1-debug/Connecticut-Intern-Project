@@ -1,4 +1,5 @@
 from django.shortcuts import render
+from django.urls import reverse
 from zoneinfo import ZoneInfo
 from django.utils import timezone
 from notifications.models import Notification
@@ -19,129 +20,218 @@ def _handyman_page(name, template):
     return view
 
 
-handyman_dashboard = _handyman_page('handyman_dashboard', 'dashboard/handyman_dashboard.html')
+report_customer = _handyman_page('report_customer', 'dashboard/handyman_report_customer.html')
 
+
+# ------------------------------------------------------------------ handyman work pages (real data)
+# These pages only read. Every button posts to the existing endpoints (bookings.handyman_respond,
+# jobs.clock_in / clock_out / report / evidence / complete / payout, payments estimate / material /
+# receipt pages) with ?next= or a hidden `next`, so the handyman comes back to the same page.
 
 @role_required('handyman')
-def assigned_jobs(request):
-    """Assigned Jobs: every request this handyman accepted, from acceptance until the job is completed,
-    with its stage and the next thing to do. Finished jobs move to Job Completion."""
+def handyman_dashboard(request):
     from bookings.models import ServiceRequestAssignment
-    offers = (ServiceRequestAssignment.objects
-              .filter(handyman=request.user, status=ServiceRequestAssignment.STATUS_ACCEPTED)
-              .exclude(service_request__status='cancelled')
-              .select_related('service_request', 'service_request__customer').order_by('-responded_at', '-sent_at'))
-    rows = [r for r in (_assigned_row(o.service_request, request.user) for o in offers) if r]
-    return render(request, 'dashboard/handyman_assigned_jobs.html', {'rows': rows})
-
-
-def _assigned_row(sr, handyman):
-    """One accepted request: stage pill, filter group ('action', 'waiting', 'scheduled', 'in_progress'), next step."""
-    from django.urls import reverse
     from jobs.models import Job
-    from payments.models import Invoice, LabourEstimate, Quotation
+    from payments.payouts import handyman_earnings
+    from .handyman_work import work_for
 
-    job = sr.jobs.filter(handyman=handyman).exclude(status=Job.CANCELLED).order_by('-created_at').first()
-    if job and job.status == Job.COMPLETED:
-        return None
-    quote = (sr.quotations.filter(quotation_type=Quotation.LABOUR)
-             .exclude(status__in=[Quotation.DRAFT, Quotation.CANCELLED]).order_by('-created_at').first())
-    estimate = sr.labour_estimates.filter(handyman=handyman).order_by('-created_at').first()
-    open_job = reverse('jobs:detail', args=[job.pk]) if job else ''
-    new_estimate = reverse('payments:estimate_submit', args=[sr.pk])
-    if job and job.status == Job.IN_PROGRESS:
-        stage = ('in_progress', 'In progress', 'in_progress', 'Continue', open_job, False)
-    elif job:
-        stage = ('scheduled', 'Scheduled', 'scheduled', 'Open job', open_job, False)
-    elif quote and quote.status == Quotation.ACCEPTED:
-        paid = sr.invoices.filter(invoice_type=Invoice.JOB, status=Invoice.PAID).exists()
-        stage = (('approved', 'Paid · ready to schedule', 'waiting', '', '', False) if paid else
-                 ('pending', 'Awaiting customer payment', 'waiting', '', '', False))
-    elif quote and quote.status == Quotation.REVISION_REQUESTED:
-        stage = ('pending', 'Customer asked for a revision', 'waiting', '', '', False)
-    elif quote and quote.status == Quotation.DECLINED:
-        stage = ('declined', 'Customer declined the quotation', 'waiting', '', '', False)
-    elif quote:
-        stage = ('pending', 'Quotation sent · waiting for customer', 'waiting', '', '', False)
-    elif estimate and estimate.status == LabourEstimate.REVISION_REQUESTED:
-        stage = ('pending', 'Admin asked you to revise the estimate', 'action', 'Revise estimate',
-                 reverse('payments:estimate_resubmit', args=[estimate.pk]), True)
-    elif estimate and estimate.status == LabourEstimate.REJECTED:
-        stage = ('declined', 'Estimate rejected', 'action', 'Submit new estimate', new_estimate, True)
-    elif estimate and estimate.status == LabourEstimate.APPROVED:
-        stage = ('approved', 'Estimate approved · quotation being prepared', 'waiting', '', '', False)
-    elif estimate:
-        stage = ('pending', 'Estimate with admin for review', 'waiting', '', '', False)
-    else:
-        stage = ('pending', 'Accepted · estimate needed', 'action', 'Submit estimate', new_estimate, True)
-    tone, label, group, action, url, primary = stage
-
-    if job and job.scheduled_start:
-        from django.utils import timezone
-        when = timezone.localtime(job.scheduled_start).strftime('%b %d · %H:%M')
-    elif sr.preferred_date:
-        when = f"Preferred {sr.preferred_date:%b %d}" + (f" · {sr.get_preferred_slot_display()}" if sr.preferred_slot else '')
-    else:
-        when = 'Not scheduled yet'
-    title = (sr.problem_description or '').split('\n\n', 1)
-    customer = sr.contact_name or sr.customer.get_full_name() or sr.customer.username
-    return {'reference': sr.reference, 'customer': customer,
-            'service': title[0][:60] if len(title) > 1 else (sr.service_category or 'Service request'),
-            'category': sr.service_category, 'address': sr.service_address, 'when': when,
-            'amount': f'MUR {quote.total_amount:,.0f}' if quote else '—',
-            'tone': tone, 'label': label, 'group': group, 'action': action, 'url': url, 'primary': primary}
-
+    works = work_for(request.user)
+    new_requests = (ServiceRequestAssignment.objects
+                    .filter(handyman=request.user, status=ServiceRequestAssignment.STATUS_SENT)
+                    .select_related('service_request').order_by('-sent_at'))
+    today = timezone.localdate()
+    active = [w for w in works if not w.job or w.job.is_open]
+    in_progress = [w for w in works if w.job and w.job.status == Job.IN_PROGRESS]
+    done_month = [w for w in works if w.job and w.job.status == Job.COMPLETED and w.job.completed_at
+                  and timezone.localtime(w.job.completed_at).date().replace(day=1) == today.replace(day=1)]
+    # What needs the handyman now, most urgent first
+    todo = []
+    for a in new_requests:
+        todo.append(('New request to answer', f'{a.service_request.reference} · {a.service_request.service_category or "Service request"}',
+                     reverse('dashboard:job_requests')))
+    for w in works:
+        if w.can_revise_estimate:
+            todo.append(('Revise your labour estimate', f'{w.ref} · {w.estimate.admin_note}',
+                         reverse('payments:estimate_resubmit', args=[w.estimate.pk])))
+        elif w.can_send_estimate and not w.job:
+            todo.append(('Send your labour estimate', f'{w.ref} · {w.title}', reverse('dashboard:assigned_jobs') + f'?job={w.key}'))
+        for p in w.purchases:
+            if p.can_revise:
+                todo.append(('Revise a material request', f'{w.ref} · {p.obj.admin_note}',
+                             reverse('payments:material_request_resubmit', args=[p.obj.pk])))
+        for p in w.receipts_missing:
+            todo.append(('Upload the receipt for approved materials', f'{w.ref} · MUR {p.obj.estimated_cost}',
+                         reverse('payments:receipt_upload', args=[p.obj.pk])))
+        if w.job and w.job.status == Job.ASSIGNED and w.job.scheduled_start and timezone.localtime(w.job.scheduled_start).date() <= today:
+            todo.append(('Start the job today', f'{w.ref} · {w.address}', reverse('dashboard:assigned_jobs') + f'?job={w.key}'))
+    upcoming = sorted([w for w in works if w.job and w.job.status == Job.ASSIGNED and w.job.scheduled_start],
+                      key=lambda w: w.job.scheduled_start)
+    return render(request, 'dashboard/handyman_dashboard.html', {
+        'stats': {'new': new_requests.count(), 'active': len(active), 'in_progress': len(in_progress),
+                  'done_month': len(done_month)},
+        'todo': todo[:8],
+        'upcoming': upcoming[:4],
+        'materials': [(w, p) for w in works if not w.job or w.job.is_open for p in w.purchases][-6:],
+        'earnings': handyman_earnings(request.user),
+        'recent': Notification.objects.filter(recipient=request.user).order_by('-created_at')[:5],
+    })
 
 
 @role_required('handyman')
 def job_requests(request):
-    """Job Requests: the requests customers sent to this handyman, with Accept and Decline."""
-    from bookings.handymen import forward_block
     from bookings.models import ServiceRequestAssignment
-    from jobs.models import Job
-
-    offers = (ServiceRequestAssignment.objects.filter(handyman=request.user)
-              .select_related('service_request', 'service_request__customer')
-              .prefetch_related('service_request__attachments').order_by('-sent_at'))
-    cards = [_request_card(o, request.user, Job) for o in offers]
-    waiting = [c for c in cards if c['open']]
+    assignments = (ServiceRequestAssignment.objects.filter(handyman=request.user)
+                   .select_related('service_request', 'service_request__customer')
+                   .prefetch_related('service_request__attachments').order_by('-sent_at'))
     return render(request, 'dashboard/handyman_job_requests.html', {
-        'waiting': waiting, 'answered': [c for c in cards if not c['open']][:10],
-        'can_accept': not forward_block(request.user)})
+        'new': [a for a in assignments if a.status == ServiceRequestAssignment.STATUS_SENT],
+        'answered': [a for a in assignments if a.status != ServiceRequestAssignment.STATUS_SENT][:20],
+    })
 
 
-_SLOTS = {'morning': 'Morning · 09:00–12:00', 'afternoon': 'Afternoon · 13:00–17:00'}
-_ANSWER = {'accepted': ('approved', 'Accepted'), 'rejected': ('declined', 'Declined'),
-           'withdrawn': ('declined', 'Withdrawn')}
+@role_required('handyman')
+def assigned_jobs(request):
+    from .handyman_work import pick, work_for
+    works = work_for(request.user, statuses={'none', 'assigned'})
+    return render(request, 'dashboard/handyman_assigned_jobs.html', {
+        'works': works, 'current': pick(works, request.GET.get('job')),
+    })
 
 
-def _request_card(offer, handyman, Job):
-    sr = offer.service_request
-    parts = (sr.problem_description or '').split('\n\n', 1)
-    title, body = (parts[0], parts[1]) if len(parts) > 1 else ('', parts[0])
-    notes = ''
-    if '\nAccess notes: ' in body:
-        body, notes = body.split('\nAccess notes: ', 1)
-    tone, label = _ANSWER.get(offer.status, ('pending', 'Waiting for your answer'))
-    customer = sr.contact_name or sr.customer.get_full_name() or sr.customer.username
-    history = Job.objects.filter(customer=sr.customer, handyman=handyman, status=Job.COMPLETED).order_by('-completed_at')
-    when = 'No preferred date'
-    if sr.preferred_date:
-        when = f"{sr.preferred_date:%a, %d %b %Y}" + (f" · {_SLOTS[sr.preferred_slot]}" if sr.preferred_slot in _SLOTS else '')
-    return {'pk': offer.pk, 'open': offer.status == 'sent', 'tone': tone, 'label': label,
-            'title': title or sr.service_category or 'Service request', 'category': sr.service_category,
-            'reference': sr.reference, 'sent_at': offer.sent_at, 'customer': customer,
-            'initials': ''.join(w[0] for w in customer.split()[:2]).upper(),
-            'phone': sr.contact_phone, 'address': sr.service_address or 'No address given',
-            'description': body.strip(), 'access_notes': notes.strip(), 'when': when,
-            'photos': sr.attachments.all(), 'note': offer.response_note,
-            'history': [{'name': j.service_name, 'date': j.completed_at} for j in history[:3]],
-            'history_count': history.count()}
+@role_required('handyman')
+def job_in_progress(request):
+    from jobs.forms import CompletionForm, EvidenceForm, ProgressReportForm
+    from .handyman_work import job_extras, pick, work_for
+    works = work_for(request.user, statuses={'in_progress'})
+    current = pick(works, request.GET.get('job'))
+    ctx = {'works': works, 'current': current}
+    if current:
+        extras = job_extras(current.job)
+        ctx.update(extras)
+        ctx['report_form'] = ProgressReportForm(instance=extras['today_report'])
+        ctx['evidence_form'] = EvidenceForm(job=current.job)
+        ctx['complete_form'] = CompletionForm()
+    return render(request, 'dashboard/handyman_job_in_progress.html', ctx)
 
-job_in_progress = _handyman_page('job_in_progress', 'dashboard/handyman_job_in_progress.html')
-job_completed = _handyman_page('job_completed', 'dashboard/handyman_job_completed.html')
-report_customer = _handyman_page('report_customer', 'dashboard/handyman_report_customer.html')
-handyman_profile = _handyman_page('handyman_profile', 'dashboard/handyman_profile.html')
+
+@role_required('handyman')
+def job_completed(request):
+    from .handyman_work import job_extras, pick, work_for
+    works = work_for(request.user, statuses={'completed'})
+    works.sort(key=lambda w: w.job.completed_at or w.job.updated_at, reverse=True)
+    current = pick(works, request.GET.get('job'))
+    ctx = {'works': works, 'current': current}
+    if current:
+        ctx.update(job_extras(current.job))
+        from django.core.exceptions import ObjectDoesNotExist
+        try:
+            ctx['review'] = current.job.review
+        except ObjectDoesNotExist:      # no review yet
+            ctx['review'] = None
+    return render(request, 'dashboard/handyman_job_completed.html', ctx)
+
+
+def _handyman_profile_data(user):
+    """Read-only data for the My Profile page, taken from the existing models (nothing is saved here).
+
+    - profile: name, phone, region, About me (HandymanProfile.bio) and account status
+    - skills: approved skills (HandymanProfile.skills)
+    - requests: skill requests (bookings.HandymanProfileRequest, request_type = skill)
+    - history: completed jobs (jobs.Job) with the customer's rating and comment once the review is approved
+    - catalog / categories: active skills and categories for the "Request a skill" form
+    """
+    from django.core.exceptions import ObjectDoesNotExist
+    from accounts.models import HandymanProfile
+    from bookings.models import HandymanProfileRequest
+    from jobs.models import Job
+    from reviews.models import Review
+    from services.models import ServiceCategory, Skill
+
+    tz = ZoneInfo('Indian/Mauritius')
+
+    def day(value):
+        if not value:
+            return ''
+        if hasattr(value, 'hour'):
+            value = timezone.localtime(value, tz)
+        return value.strftime('%d %b %Y').lstrip('0')
+
+    profile = HandymanProfile.objects.filter(user=user).first()
+    skills = []
+    if profile is not None:
+        skills = [{'name': s.name, 'category': s.category.name if s.category else ''}
+                  for s in profile.skills.select_related('category').order_by('name')]
+
+    skill_category = dict(Skill.objects.filter(category__isnull=False).values_list('name', 'category__name'))
+    status_label = {
+        HandymanProfileRequest.STATUS_PENDING: 'Pending review',
+        HandymanProfileRequest.STATUS_APPROVED: 'Approved',
+        HandymanProfileRequest.STATUS_REJECTED: 'Rejected',
+    }
+    requests = []
+    for r in HandymanProfileRequest.objects.filter(
+            handyman=user, request_type=HandymanProfileRequest.TYPE_SKILL).order_by('-submitted_at'):
+        name = r.requested_value or r.current_value
+        requests.append({
+            'id': f'SKR-{100 + r.pk}',   # same reference format as the admin skill pages
+            'skill': name,
+            'action': r.get_action_display(),
+            'category': skill_category.get(name, ''),
+            'why': r.reason,
+            'submitted': day(r.submitted_at),
+            'status': status_label.get(r.status, r.get_status_display()),
+            'note': r.admin_note,
+            'server': True,
+        })
+
+    jobs = Job.objects.filter(handyman=user)
+    history = []
+    for job in jobs.filter(status=Job.COMPLETED).select_related('customer').order_by('-completed_at', '-created_at')[:50]:
+        try:
+            review = job.review
+        except ObjectDoesNotExist:
+            review = None
+        approved = review is not None and review.status == Review.APPROVED
+        history.append({
+            'id': job.reference,
+            'title': job.service_name,
+            'customer': job.customer.get_full_name() or job.customer.get_username(),
+            'date': day(job.completed_at or job.updated_at),
+            'stars': review.rating if approved else 0,
+            'text': review.comment if approved else '',
+            'reviewed': review is not None,
+        })
+
+    return {
+        'profile': {
+            'first': user.first_name,
+            'last': user.last_name,
+            'phone': user.phone or '',
+            'region': user.region.name if user.region_id else '',
+            'about': profile.bio if profile is not None else '',
+            'status': profile.status if profile is not None else '',
+            'status_label': profile.get_status_display() if profile is not None else 'Not registered',
+        },
+        'skills': skills,
+        'requests': requests,
+        'history': history,
+        'stats': {
+            'assigned': jobs.filter(status__in=Job.OPEN_STATUSES).count(),
+            'completed': jobs.filter(status=Job.COMPLETED).count(),
+        },
+        'catalog': [[s.name, s.category.name if s.category else 'Other']
+                    for s in Skill.objects.filter(is_active=True).select_related('category').order_by('name')],
+        'categories': list(ServiceCategory.objects.filter(is_active=True).order_by('name')
+                           .values_list('name', flat=True)),
+    }
+
+
+@role_required('handyman')
+def handyman_profile(request):
+    return render(request, 'dashboard/handyman_profile.html', {
+        'profile_data': _handyman_profile_data(request.user),
+    })
+
 
 
 @role_required('handyman')

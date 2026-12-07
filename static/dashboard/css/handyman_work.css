@@ -1,0 +1,75 @@
+/* HandyConnect handyman work pages (Dashboard, Job Requests, Assigned Jobs, Job In Progress, Job Completion).
+   Loaded after handyman_base.css; uses its colours (--navy, --orange, --line ...) and its .card/.btn/.pill. */
+
+/* list of jobs on the left, the chosen job on the right */
+.wk{display:grid;grid-template-columns:300px 1fr;gap:18px;align-items:start}
+.wk-list{display:flex;flex-direction:column;gap:10px}
+.wk-item{display:block;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;color:inherit;text-decoration:none}
+.wk-item:hover{border-color:var(--orange)}
+.wk-item.on{border-color:var(--orange);box-shadow:inset 3px 0 0 var(--orange)}
+.wk-item strong{display:block;font-size:14px;margin:2px 0 4px}
+.wk-item small{display:block;color:var(--muted);font-size:12px;margin-bottom:8px}
+.ref{font-size:11px;font-weight:600;letter-spacing:.04em;color:var(--muted)}
+
+/* job detail */
+.jd-head{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap;margin-bottom:14px}
+.jd-head h2{font-size:20px;margin:2px 0 4px}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px 18px;margin:0 0 4px}
+.facts dt{font-size:11px;color:var(--muted);margin-bottom:2px}
+.facts dd{margin:0;font-size:13px;font-weight:600}
+.desc{white-space:pre-line;font-size:13px;color:var(--ink);margin:12px 0 0}
+.sec{border-top:1px solid var(--line);margin-top:18px;padding-top:16px}
+.sec h3{font-size:14px;margin:0 0 10px;display:flex;align-items:center;gap:8px}
+.btns{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:12px}
+.btns form{margin:0}
+a.btn,a.btn-o{text-decoration:none}
+.btn.danger{background:var(--card);color:var(--danger);border:1px solid #f3c4bf}
+
+/* materials */
+.mat-who{display:flex;gap:12px;align-items:flex-start;background:var(--info);border-radius:10px;padding:12px 14px;margin-bottom:12px}
+.mat-who strong{display:block;font-size:13px}
+.mat-who p{margin:4px 0 0;color:var(--muted);font-size:12px}
+.mat-who.hm{background:#fff4ee}
+.mat{border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-bottom:10px}
+.mat-top{display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap}
+.mat-top b{font-size:13px}
+.mat p{margin:6px 0 0;font-size:12px;color:var(--muted);white-space:pre-line}
+.rcpt{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.rcpt span{font-size:11px;background:var(--tag);border-radius:999px;padding:3px 10px}
+.steps{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px;padding:0;list-style:none;font-size:11px;color:var(--muted)}
+.steps li{background:var(--tag);border-radius:999px;padding:3px 10px}
+.steps li.on{background:#dcf3e5;color:var(--green);font-weight:600}
+
+/* forms on these pages (jobs.forms use class="in") */
+.wk-form label{display:block;font-weight:600;font-size:12px;margin:0 0 6px}
+.wk-form .in,.wk-form select,.wk-form textarea,.wk-form input[type=file]{width:100%;font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin-bottom:12px}
+.wk-form .in:focus,.wk-form select:focus,.wk-form textarea:focus{border-color:var(--orange);outline:none;box-shadow:0 0 0 3px rgba(242,107,56,.15)}
+.wk-form .two{display:grid;grid-template-columns:1fr 160px;gap:12px}
+
+/* time, progress, photos */
+.clock{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;background:var(--info);border-radius:10px;padding:12px 14px}
+.clock strong{font-size:13px}
+.logs{list-style:none;margin:10px 0 0;padding:0;font-size:12px;color:var(--muted)}
+.logs li{padding:4px 0;border-bottom:1px dashed var(--line)}
+.photos{display:grid;grid-template-columns:repeat(auto-fill,minmax(90px,1fr));gap:8px}
+.photos a{display:block;aspect-ratio:1;border-radius:8px;overflow:hidden;background:var(--tag)}
+.photos img{width:100%;height:100%;object-fit:cover;display:block}
+.reports{list-style:none;margin:0;padding:0}
+.reports li{padding:10px 0;border-bottom:1px solid var(--line);font-size:13px}
+.reports li:last-child{border:0}
+.reports small{color:var(--muted)}
+
+/* dashboard */
+.todo{list-style:none;margin:0;padding:0}
+.todo li{border-bottom:1px solid var(--line)}
+.todo li:last-child{border:0}
+.todo a{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:11px 0;color:inherit;text-decoration:none}
+.todo a:hover strong{color:var(--orange-dark)}
+.todo strong{display:block;font-size:13px}
+.todo small{color:var(--muted);font-size:12px}
+.money{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.money div{background:var(--tag);border-radius:10px;padding:10px 12px}
+.money span{display:block;font-size:11px;color:var(--muted)}
+.money b{font-size:16px}
+
+@media (max-width:1023px){.wk{grid-template-columns:1fr}.wk-form .two{grid-template-columns:1fr}}

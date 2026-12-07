@@ -27,9 +27,10 @@ def _require_admin(user):
 def service_payment_readiness(service_request):
     """Require paid labour and, when issued, accepted and paid material quotations."""
     quotes = list(service_request.quotations.exclude(
-        status__in=[Quotation.CANCELLED, Quotation.DECLINED]
+        status__in=[Quotation.CANCELLED, Quotation.DECLINED, Quotation.REPLACED]
     ).select_related('payment').order_by('-created_at'))
-    labour = next((q for q in quotes if q.quotation_type == Quotation.LABOUR), None)
+    # A Service Quotation holds labour and materials together, so it counts as the labour quotation
+    labour = next((q for q in quotes if q.quotation_type in (Quotation.SERVICE, Quotation.LABOUR)), None)
     material = next((q for q in quotes if q.quotation_type == Quotation.MATERIAL), None)
 
     checks = {

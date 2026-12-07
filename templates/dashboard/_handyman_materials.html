@@ -1,0 +1,58 @@
+{% comment %}
+  Materials for one job (Work `w` from dashboard/handyman_work.py), used on Assigned Jobs, Job In Progress and
+  Job Completion. `back` is the page to return to after a form (sent as ?next=).
+
+  Rules shown here come from the backend:
+  - who provides the materials: ServiceRequest.materials_provider, chosen by the customer on the request form
+  - a material request goes straight to the customer (no fee); above MATERIAL_REVIEW_LIMIT, or when the request
+    already has a material quotation, it waits for the admin (MaterialPurchaseRequest.send_to_customer / hold_reason)
+  - receipts can be uploaded only after the customer approved the cost (MaterialReceipt.clean)
+{% endcomment %}
+<section class="sec" aria-labelledby="mat-{{ w.key }}">
+    <h3 id="mat-{{ w.key }}">Materials</h3>
+    <div class="mat-who{% if w.provider == 'handyman' %} hm{% endif %}">
+        <div>
+            <strong>{{ w.provider_label }}</strong>
+            {% if not readonly %}<p>{{ w.materials_hint }}</p>{% endif %}
+        </div>
+    </div>
+    {% if not readonly and w.job.status != 'completed' %}
+    <ol class="steps" aria-label="Before you buy">
+        <li class="on">1. Send the material request</li>
+        <li{% if w.purchases %} class="on"{% endif %}>2. Customer approves the cost</li>
+        <li>3. Buy, then upload the receipt</li>
+        <li>4. Admin checks the receipt</li>
+    </ol>
+    {% endif %}
+
+    {% for p in w.purchases %}
+    <div class="mat">
+        <div class="mat-top">
+            <b>MUR {{ p.obj.estimated_cost }}</b>
+            <span class="pill {{ p.tone }}">{{ p.label }}</span>
+        </div>
+        <p>{{ p.obj.items }}</p>
+        {% if p.obj.admin_note %}<p><strong>Admin:</strong> {{ p.obj.admin_note }}</p>{% endif %}
+        {% if p.quotation and p.quotation.customer_note %}<p><strong>Customer:</strong> {{ p.quotation.customer_note }}</p>{% endif %}
+        {% if p.receipts %}
+        <div class="rcpt">
+            {% for r in p.receipts %}<span>Receipt MUR {{ r.amount_spent }} &middot; {{ r.get_status_display }}{% if r.admin_note %}: {{ r.admin_note }}{% endif %}</span>{% endfor %}
+        </div>
+        {% endif %}
+        {% if not readonly %}
+        <div class="btns">
+            {% if p.can_upload_receipt %}<a class="btn" href="{% url 'payments:receipt_upload' p.obj.pk %}?next={{ back|urlencode }}">Upload receipt</a>{% endif %}
+            {% if p.can_revise %}<a class="btn" href="{% url 'payments:material_request_resubmit' p.obj.pk %}?next={{ back|urlencode }}">Revise request</a>{% endif %}
+        </div>
+        {% endif %}
+    </div>
+    {% empty %}
+    <p class="muted small">No material requests for this job{% if w.provider == 'customer' %}: the customer brings the materials{% endif %}.</p>
+    {% endfor %}
+
+    {% if not readonly and w.material_url and w.job.status != 'completed' %}
+    <div class="btns">
+        <a class="btn-o" href="{{ w.material_url }}?next={{ back|urlencode }}">{% if w.provider == 'customer' %}Customer's materials not enough? Request materials{% else %}Request materials{% endif %}</a>
+    </div>
+    {% endif %}
+</section>

@@ -1,39 +1,78 @@
 {% extends "dashboard/handyman_base.html" %}
+{% load static %}
 {% block title %}My materials | HandyConnect{% endblock %}
 {% block page %}materials{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'payments/css/handyman_quotations.css' %}">{% endblock %}
 {% block content %}
-<h1 class="page-title">My material requests</h1>
-<p class="page-sub">Purchase requests and receipts. You can upload a receipt once the customer accepts the material quotation.</p>
+<h1 class="page-title">My materials</h1>
+<p class="page-sub">The materials on your quotations. Once the customer approves the quotation, buy them, upload each receipt here, then click All receipts uploaded.</p>
 {% include "payments/_messages.html" %}
 <div class="card">
   <div class="tw">
     <table>
-      <thead><tr><th>Request</th><th>Materials</th><th>Estimate (MUR)</th><th>Status</th><th>Receipts</th><th></th></tr></thead>
+      <thead><tr><th>Request</th><th>Materials</th><th>Quoted (MUR)</th><th>Quotation</th><th>Receipts</th><th></th></tr></thead>
       <tbody>
       {% for p in purchases %}
         <tr>
-          <th scope="row">{{ p.request.reference }}</th>
-          <td>{{ p.items|truncatechars:50 }}</td>
+          <th scope="row" style="white-space:nowrap">{{ p.request.reference }}</th>
+          <td>{{ p.items|linebreaksbr }}</td>
           <td>{{ p.estimated_cost|floatformat:"2g" }}</td>
           <td>
-            <span class="pill {{ p.status }}">{{ p.get_status_display }}</span>{% if p.quotation %} <span class="muted small">· Quotation {{ p.quotation.get_status_display|lower }}</span>{% endif %}
+            {% if p.quotation.is_service %}
+                {% with q=p.quotation %}
+                    {% include "payments/_handyman_quote_pill.html" %}
+                {% endwith %}
+            {% else %}
+                <span class="pill {{ p.status }}">
+                    {% if p.status == 'submitted' %}
+                        With the admin to check
+                    {% elif p.status == 'forwarded' %}
+                        Sent to customer
+                    {% else %}
+                        {{ p.get_status_display }}
+                    {% endif %}
+                </span>
+                {% if p.quotation %}
+                    <span class="muted small">· Quotation {{ p.quotation.get_status_display|lower }}</span>
+                {% endif %}
+            {% endif %}
             {% if p.admin_note and p.status == 'revision_requested' or p.admin_note and p.status == 'rejected' %}<div class="muted small">Admin: {{ p.admin_note }}</div>{% endif %}
           </td>
           <td>
             {% for r in p.receipts.all %}
               <div class="small">MUR {{ r.amount_spent|floatformat:"2g" }} <span class="pill {{ r.status }}">{{ r.get_status_display }}</span>{% if r.admin_note %}<div class="muted">Admin: {{ r.admin_note }}</div>{% endif %}</div>
             {% empty %}<span class="muted small">None</span>{% endfor %}
+            {% if p.quotation.final_material %}<div class="small"><strong>Final quotation sent:</strong> MUR {{ p.quotation.final_material.total_amount|floatformat:"2g" }}</div>
+            {% elif p.receipts_done_at %}<div class="muted small">All receipts uploaded{% if p.replacements_needed %}. Upload a new receipt for the rejected one.{% else %}. Waiting for the administrator.{% endif %}</div>{% endif %}
           </td>
           <td>
             {% if p.status == 'revision_requested' %}<a class="btn s" href="{% url 'payments:material_request_resubmit' p.pk %}">Revise</a>{% endif %}
-            {% if p.quotation.status == 'accepted' %}<a class="btn s" href="{% url 'payments:receipt_upload' p.pk %}">Upload receipt</a>{% endif %}
+            {% if p.quotation.is_service %}
+              {% if not p.upload_issue %}<a class="btn s" href="{% url 'payments:receipt_upload' p.pk %}">Upload receipt</a>{% endif %}
+              {% if p.quotation.status == 'accepted' and not p.receipts_done_at and not p.quotation.final_material and p.receipts.all %}
+              <form method="post" action="{% url 'payments:receipts_done' p.pk %}" style="margin-top:6px" data-done-form data-ref="{{ p.request.reference }}">{% csrf_token %}
+                <button class="btn s o" type="submit">All receipts uploaded</button>
+              </form>{% endif %}
+            {% elif p.quotation.status == 'accepted' and not p.quotation.is_paid %}<a class="btn s" href="{% url 'payments:receipt_upload' p.pk %}">Upload receipt</a>{% endif %}
           </td>
         </tr>
       {% empty %}
-        <tr><td colspan="6" class="empty">No material requests yet.</td></tr>
+        <tr><td colspan="6" class="empty">No materials yet. Materials you add to a quotation show here.</td></tr>
       {% endfor %}
       </tbody>
     </table>
   </div>
 </div>
+
+{# ---------- Confirm "All receipts uploaded" (static/payments/js/my_materials.js) ---------- #}
+<dialog class="hq-modal" id="hq-done-dialog" aria-labelledby="hq-done-t">
+  <span class="hq-modal-icon" aria-hidden="true">!</span>
+  <h2 id="hq-done-t">All receipts uploaded?</h2>
+  <p>Check that every receipt for <strong data-ref></strong> is uploaded. After this you can only replace a receipt the administrator rejects.</p>
+  <div class="hq-modal-actions">
+    <button type="button" class="btn o" data-no>Cancel</button>
+    <button type="button" class="btn" data-yes>Yes, all uploaded</button>
+  </div>
+</dialog>
+<script src="{% static 'payments/js/my_materials.js' %}"></script>
 {% endblock %}

@@ -140,7 +140,8 @@ def new_request(request):
     if request.method == 'POST':
         v = {k: request.POST.get(k, '').strip() for k in (
             'service_category', 'region', 'handyman', 'title', 'problem_description', 'service_address',
-            'contact_name', 'contact_phone', 'preferred_date', 'preferred_slot', 'access_notes')}
+            'contact_name', 'contact_phone', 'preferred_date', 'preferred_slot', 'access_notes',
+            'materials_provider')}
         err = {}
         for k, msg in (('service_category', 'Choose a category.'), ('region', 'Choose your region.'),
                        ('title', 'Give your request a short title.'),
@@ -151,6 +152,8 @@ def new_request(request):
                 err[k] = msg
         if v['contact_phone'] and len(re.sub(r'\D', '', v['contact_phone'])) < 8:
             err['contact_phone'] = 'Enter a valid phone number.'
+        if v['materials_provider'] not in dict(ServiceRequest.MATERIALS_CHOICES):
+            err['materials_provider'] = 'Tell us who will provide the materials.'
         if v['preferred_slot'] and v['preferred_slot'] not in _SLOT:
             err['preferred_slot'] = 'Choose a session.'
         pd = None
@@ -182,7 +185,8 @@ def new_request(request):
                     customer=request.user, chosen_handyman=chosen['user'],
                     service_category=v['service_category'], problem_description=desc,
                     service_address=v['service_address'], contact_name=v['contact_name'], contact_phone=v['contact_phone'],
-                    contact_email=request.user.email, preferred_date=pd, preferred_slot=v['preferred_slot'])
+                    contact_email=request.user.email, preferred_date=pd, preferred_slot=v['preferred_slot'],
+                    materials_provider=v['materials_provider'])
                 send_request(sr, customer_url=reverse('customer_portal:request_submitted', args=[sr.pk]))
                 save_photos(sr, files)
         except OSError:                                                   # NEW

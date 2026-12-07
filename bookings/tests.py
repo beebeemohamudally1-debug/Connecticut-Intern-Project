@@ -173,14 +173,13 @@ class BookingWorkflowTests(TestCase):
         self.client.force_login(self.handyman)
         self.assertRedirects(self.client.get(reverse('bookings:handyman_requests')), reverse('dashboard:job_requests'))
         page = self.client.get(reverse('dashboard:job_requests'))
-        self.assertEqual([c['reference'] for c in page.context['waiting']], [self.request.reference])
-        self.assertContains(page, 'Repair a leaking sink')
+        self.assertEqual([a.service_request.reference for a in page.context['new']], [self.request.reference])
         self.assertContains(page, 'Job Requests')
         response = self.client.post(reverse('bookings:handyman_respond', args=[offer.pk]), {'action': 'accept'})
         self.assertRedirects(response, reverse('dashboard:job_requests'))
         page = self.client.get(reverse('dashboard:job_requests'))
-        self.assertEqual(page.context['waiting'], [])
-        self.assertEqual(page.context['answered'][0]['label'], 'Accepted')
+        self.assertEqual(page.context['new'], [])
+        self.assertEqual(page.context['answered'][0].status, ServiceRequestAssignment.STATUS_ACCEPTED)
 
     def test_customer_request_page_follows_the_handyman_answer(self):
         self.make_eligible(self.handyman)
@@ -206,16 +205,14 @@ class BookingWorkflowTests(TestCase):
         offer = send_request(self.request)
         self.client.force_login(self.handyman)
         url = reverse('dashboard:assigned_jobs')
-        self.assertEqual(self.client.get(url).context['rows'], [])
+        self.assertEqual(self.client.get(url).context['works'], [])
         respond_to_assignment(offer, self.handyman, True)
-        row = self.client.get(url).context['rows'][0]
-        self.assertEqual((row['reference'], row['group'], row['action']), (self.request.reference, 'action', 'Submit estimate'))
-        self.assertEqual(row['url'], reverse('payments:estimate_submit', args=[self.request.pk]))
+        work = self.client.get(url).context['works'][0]
+        self.assertEqual((work.sr, work.stage[0]), (self.request, 'Send your labour estimate'))
         LabourEstimate.objects.create(request=self.request, handyman=self.handyman, amount=1000,
                                       breakdown='Fix leak')
-        row = self.client.get(url).context['rows'][0]
-        self.assertEqual((row['group'], row['label']), ('waiting', 'Estimate with admin for review'))
-        self.assertContains(self.client.get(url), 'data-group="waiting"', count=1)
+        work = self.client.get(url).context['works'][0]
+        self.assertEqual(work.stage[0], 'Estimate with the admin')
 
     def test_send_refuses_an_ineligible_handyman(self):
         with self.assertRaises(ValidationError):

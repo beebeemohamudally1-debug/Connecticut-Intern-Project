@@ -65,7 +65,7 @@
 .ps-mini { display: flex; gap: 22px; margin: 0; }
 .ps-mini dt { font-size: 11px; font-weight: 600; text-transform: uppercase; color: #73839A; }
 .ps-mini dd { margin: 2px 0 0; font-size: 14px; font-weight: 700; color: var(--navy); }
-.ps-update { margin-left: auto; height: 36px; padding: 0 14px; font: inherit; font-size: 13px; cursor: pointer; }
+.ps-final { margin: 0 0 10px; font-size: 13px; }
 .ps-more { margin: 8px 0 0; font-size: 13px; }
 
 /* Reject pop-up */
