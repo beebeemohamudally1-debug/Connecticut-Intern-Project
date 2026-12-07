@@ -50,13 +50,7 @@
         <select class="cp-select" id="f-region" name="region" required data-step="1"{% if errors.region %} aria-invalid="true"{% endif %}><option value="">Choose your region</option>{% for a in service_areas %}<option{% if values.region == a %} selected{% endif %}>{{ a }}</option>{% endfor %}</select>
         {% if errors.region %}<p class="cp-error">{{ errors.region }}</p>{% endif %}</div>
       <fieldset class="cp-picks"><legend class="cp-label">Available handymen · highest rated first <span class="cp-req" aria-hidden="true">*</span></legend>
-        {% for h in handymen %}<label class="cp-pick" data-categories="{{ h.categories|join:'|' }}" data-regions="{{ h.regions|join:'|' }}">
-          <input type="radio" name="handyman" value="{{ h.id }}"{% if values.handyman == h.id %} checked{% endif %}>
-          <span class="cp-avatar is-lg" aria-hidden="true">{{ h.initials }}</span>
-          <span class="cp-pick-text"><strong>{{ h.name }}</strong>
-            <span class="cp-small">{% if h.reviews %}★ {{ h.rating|floatformat:1 }} · {{ h.reviews }} review{{ h.reviews|pluralize }}{% else %}No reviews yet{% endif %} · {{ h.categories|join:", " }}</span>
-            {% if h.bio %}<span class="cp-small">{{ h.bio|truncatechars:110 }}</span>{% endif %}</span></label>
-        {% endfor %}
+        {% include "bookings/_handyman_picks.html" %}
         <p class="cp-small" data-cp-picker-empty{% if handymen %} hidden{% endif %}>No handyman is available right now.</p>
       </fieldset>
       <p class="cp-error" data-cp-picker-error{% if not errors.handyman %} hidden{% endif %}>{{ errors.handyman }}</p>
@@ -78,9 +72,9 @@
   </form>
   <aside class="cp-stack" aria-label="Guidance">
     <section class="cp-panel"><h2>You choose who helps</h2>
-      <p class="cp-text-muted">Every handyman listed is approved and currently subscribed. An administrator reviews your request and forwards it to the one you pick.</p>
+      <p class="cp-text-muted">Every handyman listed is approved and currently subscribed. Your request goes straight to the one you pick.</p>
       <dl class="cp-details"><div class="cp-detail"><dt>Verified</dt><dd>Skills checked</dd></div><div class="cp-detail"><dt>Service areas</dt><dd>Across Mauritius</dd></div></dl></section>
-    <div class="cp-notice"><svg class="cp-ic" aria-hidden="true"><use href="#i-info"/></svg><div><strong>You’re in control</strong><p>Admin reviews the request and sends a fixed MUR quotation. Accept or decline before paying offline.</p></div></div>
+    <div class="cp-notice"><svg class="cp-ic" aria-hidden="true"><use href="#i-info"/></svg><div><strong>You’re in control</strong><p>After your handyman accepts, you get a fixed MUR quotation. Accept or decline before paying offline.</p></div></div>
     <section class="cp-panel"><h2>Need urgent help?</h2><p class="cp-small">For an active flood, shut off your water supply first. This platform is not an emergency response service.</p>{% if support_phone %}<strong>Support: {{ support_phone }}</strong>{% endif %}</section>
   </aside>
 </div>

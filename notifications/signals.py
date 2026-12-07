@@ -55,14 +55,16 @@ def notify_on_service_request_created(sender, instance, created, **kwargs):
             or f'SR-{1000 + service_request.pk}'
         )
 
+        chosen = service_request.chosen_handyman
         notify_admins(
             notification_type='service_request',
             title='New Service Request',
             message=(
                 f'Service request {reference} '
                 f'for {service_category} has been received.'
+                + (f' Chosen handyman: {chosen.get_full_name() or chosen.username}.' if chosen else '')
             ),
-            url=''
+            url=reverse('bookings:admin_request_detail', args=[request_id])
         )
 
     transaction.on_commit(create_notification)

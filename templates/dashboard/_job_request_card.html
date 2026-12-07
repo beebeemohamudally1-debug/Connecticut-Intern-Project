@@ -1,0 +1,31 @@
+{% comment %} One request sent to this handyman. r: see dashboard.views._request_card {% endcomment %}
+<article class="req">
+  <div class="req-head">
+    <div><h3>{{ r.title }}</h3><p class="muted small">{{ r.reference }}{% if r.category %} &middot; {{ r.category }}{% endif %} &middot; Requested {{ r.sent_at|timesince }} ago</p></div>
+    <span class="pill {{ r.tone }}">{{ r.label }}</span>
+  </div>
+  <div class="req-body">
+    <div>
+      <div class="cust-row"><span class="avatar">{{ r.initials }}</span><strong>{{ r.customer }}</strong>{% if r.phone %}<span class="muted small">&nbsp;&middot; {{ r.phone }}</span>{% endif %}</div>
+      <p class="addr">&#9679; {{ r.address }}</p>
+      <p class="desc">{{ r.description|linebreaksbr }}</p>
+      {% if r.access_notes %}<p class="muted small">Access: {{ r.access_notes }}</p>{% endif %}
+      {% if r.photos %}<div class="req-photos">{% for p in r.photos %}<a href="{% url 'bookings:attachment_file' p.pk %}" target="_blank" rel="noopener"><img src="{% url 'bookings:attachment_file' p.pk %}" alt="Photo {{ forloop.counter }} from the customer"></a>{% endfor %}</div>{% endif %}
+    </div>
+    <aside class="history">
+      <div class="history-head"><strong>Service history</strong><span>{{ r.history_count }} completed</span></div>
+      <ul>{% for h in r.history %}<li><strong>{{ h.name }}</strong><span>{{ h.date|date:"M d, Y" }} &middot; Completed</span></li>{% empty %}<li>No previous jobs with you.</li>{% endfor %}</ul>
+    </aside>
+  </div>
+  <div class="req-foot">
+    <div class="when"><strong>{{ r.when }}</strong><span>{% if r.open %}Fixed quotation is prepared after you accept{% elif r.note %}Your note: {{ r.note }}{% endif %}</span></div>
+    {% if r.open %}
+    <form method="post" action="{% url 'bookings:handyman_respond' r.pk %}" class="req-actions" style="flex-wrap:wrap;align-items:center">
+      {% csrf_token %}
+      <label class="req-note"><span class="sr-only">Note for {{ r.reference }} (optional)</span><textarea name="note" rows="1" maxlength="500" placeholder="Note (optional), e.g. why you decline"></textarea></label>
+      <button class="btn-o" type="submit" name="action" value="reject">&#10005; Decline</button>
+      <button class="btn" type="submit" name="action" value="accept"{% if not can_accept %} disabled title="Your profile must be approved and your subscription active"{% endif %}>&#10003; Accept</button>
+    </form>
+    {% endif %}
+  </div>
+</article>

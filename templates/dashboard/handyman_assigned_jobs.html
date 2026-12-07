@@ -74,14 +74,22 @@
 
         <main class="content">
 <h1 class="page-title">Assigned jobs</h1>
-<p class="page-sub">Start a job when you arrive. Finished jobs move to Job Completion.</p>
+<p class="page-sub">Every request you accepted, from estimate to work day. Finished jobs move to Job Completion.</p>
 <div class="tabs" role="group" aria-label="Filter">
-    <button class="tab active" data-f="all">All</button><button class="tab" data-f="scheduled">Scheduled</button><button class="tab" data-f="in_progress">In progress</button>
+    <button class="tab active" data-f="all" aria-pressed="true">All</button><button class="tab" data-f="action" aria-pressed="false">Needs your action</button><button class="tab" data-f="waiting" aria-pressed="false">Waiting</button><button class="tab" data-f="scheduled" aria-pressed="false">Scheduled</button><button class="tab" data-f="in_progress" aria-pressed="false">In progress</button>
 </div>
 <section class="card"><div class="tw"><table>
     <thead><tr><th>Job / customer</th><th>Service</th><th>Appointment</th><th>Amount</th><th>Status</th><th></th></tr></thead>
-    <tbody id="rows" data-url="{% url 'dashboard:job_in_progress' %}"></tbody>
-</table></div><p class="empty" id="none" hidden>No jobs here.</p></section>
+    <tbody id="rows">
+    {% for r in rows %}<tr data-group="{{ r.group }}">
+        <th>{{ r.reference }} &middot; {{ r.customer }}<br><span class="muted small">{{ r.address }}</span></th>
+        <td>{{ r.service }}{% if r.category %}<br><span class="muted small">{{ r.category }}</span>{% endif %}</td>
+        <td>{{ r.when }}</td><td>{{ r.amount }}</td>
+        <td><span class="pill {{ r.tone }}">{{ r.label }}</span></td>
+        <td>{% if r.url %}<a class="{% if r.primary %}btn{% else %}btn-o{% endif %}" href="{{ r.url }}">{{ r.action }}</a>{% endif %}</td>
+    </tr>{% endfor %}
+    </tbody>
+</table></div><p class="empty" id="none"{% if rows %} hidden{% endif %}>{% if rows %}No jobs here.{% else %}No assigned jobs yet. Requests you accept on Job Requests appear here.{% endif %}</p></section>
 </main>
     </div>
 </div>
@@ -158,34 +166,18 @@
 </script>
 <script>
 (function () {
-    var body = document.getElementById('rows'), f = 'all', url = body.dataset.url;
-    function cell(tr, t, tag) { var c = HC.el(tag || 'td', '', t); tr.appendChild(c); return c; }
-    function render() {
-        var jobs = HC.get('jobs').filter(function (j) { return j.status !== 'completed' && (f === 'all' || j.status === f); });
-        body.innerHTML = ''; document.getElementById('none').hidden = jobs.length > 0;
-        jobs.forEach(function (j) {
-            var tr = document.createElement('tr');
-            cell(tr, j.id + ' \u00b7 ' + j.customer, 'th'); cell(tr, j.service); cell(tr, j.slot); cell(tr, 'MUR ' + j.amount);
-            var s = cell(tr, ''); s.appendChild(HC.el('span', 'pill ' + j.status, j.status === 'scheduled' ? 'Scheduled' : 'In progress'));
-            var a = cell(tr, '');
-            if (j.status === 'scheduled') {
-                var b = HC.el('button', 'btn', 'Start job'); b.type = 'button';
-                b.onclick = function () {
-                    var all = HC.get('jobs'); all.forEach(function (x) { if (x.id === j.id) x.status = 'in_progress'; });
-                    HC.set('jobs', all);
-                    location.href = url + '?job=' + j.id;
-                };
-                a.appendChild(b);
-            } else { var l = HC.el('a', 'btn-o', 'Continue'); l.href = url + '?job=' + j.id; a.appendChild(l); }
-            body.appendChild(tr);
-        });
-    }
+    var rows = document.querySelectorAll('#rows tr'), none = document.getElementById('none');
     Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (t) {
         t.onclick = function () {
-            document.querySelector('.tab.active').classList.remove('active'); t.classList.add('active'); f = t.dataset.f; render();
+            var old = document.querySelector('.tab.active'); old.classList.remove('active'); old.setAttribute('aria-pressed', 'false');
+            t.classList.add('active'); t.setAttribute('aria-pressed', 'true');
+            var shown = 0;
+            Array.prototype.forEach.call(rows, function (r) {
+                var ok = t.dataset.f === 'all' || r.dataset.group === t.dataset.f; r.hidden = !ok; if (ok) shown++;
+            });
+            if (rows.length) none.hidden = shown > 0;
         };
     });
-    render();
 })();
 </script>
 <script src="{% static 'js/notification_dropdown.js' %}" defer></script>

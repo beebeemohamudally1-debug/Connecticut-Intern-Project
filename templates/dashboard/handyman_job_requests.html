@@ -12,6 +12,10 @@
     <link rel="stylesheet" href="{% static 'css/notification_dropdown.css' %}">
 
 <style>
+    .req-msg{background:#dcf3e5;color:#1d6b3f;border-radius:8px;padding:10px 14px;font-size:12px;margin:0 0 14px}
+    .req-msg.is-bad{background:#fdecec;color:#a33}
+    .req-photos{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.req-photos img{width:64px;height:64px;object-fit:cover;border-radius:8px}
+    .req-note{margin:0;flex:1;min-width:200px}.req-note textarea{margin:0;min-height:42px}
     .notification-dropdown > .bell {
         background: transparent;
         border: 0;
@@ -92,11 +96,12 @@
                         <a class="tab" href="{% url 'dashboard:job_completed' %}">Work history</a>
                     </nav>
                     <section class="card">
-                        <div class="req-title"><h2>Available work requests</h2><span class="pill-new" id="new-count"></span></div>
+                        <div class="req-title"><h2>Available work requests</h2><span class="pill-new">{% if waiting %}{{ waiting|length }} new request{{ waiting|length|pluralize }}{% else %}No new requests{% endif %}</span></div>
                         <p class="muted small req-sub">Review customer details and service history before accepting a job.</p>
-                        <p class="sr-only" id="live" aria-live="polite"></p>
-                        <div id="list"></div><p class="empty" id="none" hidden>No new requests. You&rsquo;re all caught up.</p>
-                        <div id="past-wrap" hidden><h3 class="past-h">Answered</h3><div id="past"></div></div>
+                        {% for m in messages %}<p class="req-msg{% if m.level_tag == 'error' %} is-bad{% endif %}" role="status">{{ m }}</p>{% endfor %}
+                        {% if not can_accept and waiting %}<p class="req-msg is-bad">You can accept new requests once your profile is approved and your subscription is active. <a href="{% url 'payments:my_subscription' %}">My Subscription</a></p>{% endif %}
+                        {% for r in waiting %}{% include "dashboard/_job_request_card.html" %}{% empty %}<p class="empty">No new requests. You&rsquo;re all caught up.</p>{% endfor %}
+                        {% if answered %}<div><h3 class="past-h">Answered</h3>{% for r in answered %}{% include "dashboard/_job_request_card.html" %}{% endfor %}</div>{% endif %}
                     </section>
                 </div>
                 <div class="stack">
@@ -240,49 +245,7 @@
     $('cal-prev').onclick = function () { shift(-7); }; $('cal-next').onclick = function () { shift(7); };
     function refreshAll() { stats(); calWeek(); calList(); }
 
-    var RICH = {
-        'MJO-1051': { ago: '12 minutes ago', address: '48 Royal Road, Rose Hill, Mauritius', desc: 'The bathroom tap keeps dripping even when fully closed. Please check the washer and replace it if needed.',
-            history: [['Kitchen drain cleaning', 'Sep 18, 2026'], ['Water heater servicing', 'Jun 04, 2026']] },
-        'MJO-1052': { ago: '35 minutes ago', address: '16 Palm Avenue, Quatre Bornes, Mauritius', desc: 'Install a new ceiling fan in the living room. The fan is supplied and an existing electrical point is available.',
-            history: [['Light fixture replacement', 'Aug 12, 2026'], ['Electrical socket repair', 'Mar 21, 2026']] }
-    };
-    function card(r, answered) {
-        var x = Object.assign({ ago: 'just now', address: 'Address shared once you accept', desc: 'The customer will share more details once you accept.', history: [] }, RICH[r.id] || {});
-        var c = HC.el('article', 'req'), h = HC.el('div', 'req-head'), t = HC.el('div');
-        t.appendChild(HC.el('h3', '', r.service)); t.appendChild(HC.el('p', 'muted small', r.id + ' \u00b7 Requested ' + x.ago)); h.appendChild(t);
-        h.appendChild(HC.el('span', 'pill ' + (answered ? r.state : 'pending'), answered ? (r.state === 'approved' ? 'Approved' : 'Declined') : 'Pending approval')); c.appendChild(h);
-        var body = HC.el('div', 'req-body'), l = HC.el('div'), cu = HC.el('div', 'cust-row');
-        cu.appendChild(HC.el('span', 'avatar', r.customer.split(' ').map(function (w) { return w[0]; }).slice(0, 2).join(''))); cu.appendChild(HC.el('strong', '', r.customer)); l.appendChild(cu);
-        l.appendChild(HC.el('p', 'addr', '\u25CF ' + x.address)); l.appendChild(HC.el('p', 'desc', x.desc)); body.appendChild(l);
-        var hs = HC.el('aside', 'history'), hh = HC.el('div', 'history-head'); hh.appendChild(HC.el('strong', '', 'Service history')); hh.appendChild(HC.el('span', '', x.history.length + ' completed')); hs.appendChild(hh);
-        var ul = HC.el('ul'); x.history.forEach(function (e) { var li = HC.el('li'); li.appendChild(HC.el('strong', '', e[0])); li.appendChild(HC.el('span', '', e[1] + ' \u00b7 Completed')); ul.appendChild(li); });
-        if (!x.history.length) ul.appendChild(HC.el('li', '', 'No previous jobs with you.')); hs.appendChild(ul); body.appendChild(hs); c.appendChild(body);
-        var f = HC.el('div', 'req-foot'), w = HC.el('div', 'when'); w.appendChild(HC.el('strong', '', r.slot)); w.appendChild(HC.el('span', '', 'Customer budget: MUR ' + r.amount)); f.appendChild(w);
-        if (!answered) {
-            var a = HC.el('div', 'req-actions');
-            [['declined', '\u2715 Decline', 'btn-o'], ['approved', '\u2713 Approve', 'btn']].forEach(function (b) { var e = HC.el('button', b[2], b[1]); e.type = 'button'; e.onclick = function () { answer(r.id, b[0]); }; a.appendChild(e); });
-            f.appendChild(a);
-        }
-        c.appendChild(f); return c;
-    }
-    function answer(id, state) {
-        var reqs = HC.get('requests'), jobs = HC.get('jobs'), name = '';
-        reqs.forEach(function (r) {
-            if (r.id !== id) return; r.state = state; name = r.service;
-            if (state === 'approved') {
-                jobs.push({ id: r.id, customer: r.customer, service: r.service, slot: r.slot, status: 'scheduled', amount: r.amount }); HC.set('jobs', jobs);
-            }
-        });
-        HC.set('requests', reqs); $('live').textContent = name + (state === 'approved' ? ' approved.' : ' declined.'); render(); refreshAll();
-    }
-    function render() {
-        var reqs = HC.get('requests'), open = reqs.filter(function (r) { return r.state === 'pending'; }), done = reqs.filter(function (r) { return r.state !== 'pending'; });
-        $('list').innerHTML = $('past').innerHTML = '';
-        open.forEach(function (r) { $('list').appendChild(card(r, false)); }); done.forEach(function (r) { $('past').appendChild(card(r, true)); });
-        $('none').hidden = open.length > 0; $('past-wrap').hidden = done.length === 0;
-        $('new-count').textContent = open.length ? open.length + (open.length === 1 ? ' new request' : ' new requests') : 'No new requests';
-    }
-    greet(); render(); refreshAll();
+    greet(); refreshAll();
 })();
 </script>
 <script src="{% static 'js/notification_dropdown.js' %}" defer></script>

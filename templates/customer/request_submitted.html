@@ -5,13 +5,13 @@
     req {reference, title, status_label, status_tone, description, category, handyman, address, preferred_visit, attachment, access_notes, submitted_at, url}
     requests  [{reference, service, requested_at, status_label, status_tone, next_label, next_url}]
 {% endcomment %}
-{% block title %}Request submitted | HandyConnect{% endblock %}
+{% block title %}{{ req.reference }} | HandyConnect{% endblock %}
 {% block page %}customer-request-submitted{% endblock %}
 {% block content %}
 {% url 'customer_portal:requests' as u_requests %}
 <div class="cp-head"><div><h1>Your request is in good hands.</h1><p>{{ req.reference|default:"Your request" }}{% if req.submitted_at %} · Submitted {{ req.submitted_at }}{% endif %}</p></div></div>
-<div class="cp-banner" data-hook="confirmation"><span class="cp-banner-ic"><svg class="cp-ic" aria-hidden="true"><use href="#i-check"/></svg></span>
-  <div class="cp-banner-text"><strong>Request submitted successfully</strong><p>We’re reviewing your request. Expect a fixed MUR quotation within one business day.</p></div>
+<div class="cp-banner is-{{ banner.tone }}" data-hook="confirmation"><span class="cp-banner-ic"><svg class="cp-ic" aria-hidden="true"><use href="#{{ banner.icon }}"/></svg></span>
+  <div class="cp-banner-text"><strong>{{ banner.title }}</strong><p>{{ banner.text }}</p></div>
   <a class="cp-btn is-light" href="{{ u_requests }}">View all requests</a></div>
 <div class="cp-cols is-main-side">
   <section class="cp-panel" aria-labelledby="cp-rq-h"><div class="cp-panel-row"><h2 id="cp-rq-h">{{ req.title|default:"Your request" }}</h2>{% include "customer/_badge.html" with tone=req.status_tone|default:"warn" label=req.status_label|default:"Awaiting quote" %}</div>
@@ -23,17 +23,35 @@
       {% if req.preferred_visit %}<div class="cp-detail"><dt>Preferred visit</dt><dd>{{ req.preferred_visit }}</dd></div>{% endif %}
       {% if req.photos %}<div class="cp-detail"><dt>Photos</dt><dd>{% include "bookings/_request_photos.html" with photos=req.photos %}</dd></div>{% endif %}
       {% if req.access_notes %}<div class="cp-detail"><dt>Access instructions</dt><dd>{{ req.access_notes }}</dd></div>{% endif %}
-    </dl></section>
+    </dl>
+    {% if req.answer_note %}<p class="cp-small">Their note: &ldquo;{{ req.answer_note }}&rdquo;</p>{% endif %}
+    </section>
   <section class="cp-panel"><h2>What happens next?</h2>
     <div class="cp-timeline">
-      <div class="cp-mile is-done"><svg class="cp-ic" aria-hidden="true"><use href="#i-check-circle"/></svg><div><strong>Request received</strong><span>{{ req.submitted_at|default:"Just now" }} · Your details are saved</span></div></div>
-      <div class="cp-mile is-now"><svg class="cp-ic" aria-hidden="true"><use href="#i-clock"/></svg><div><strong>Administrator review</strong><span>We check the scope and forward it to your chosen handyman.</span></div></div>
-      <div class="cp-mile"><svg class="cp-ic" aria-hidden="true"><use href="#i-circle"/></svg><div><strong>Review your quotation</strong><span>You’ll receive an alert when pricing is ready.</span></div></div>
-      <div class="cp-mile"><svg class="cp-ic" aria-hidden="true"><use href="#i-circle"/></svg><div><strong>Confirm your appointment</strong><span>Accept, pay offline, then await admin confirmation.</span></div></div>
+      {% for s in steps %}<div class="cp-mile{% if s.state != 'todo' %} is-{{ s.state }}{% endif %}"><svg class="cp-ic" aria-hidden="true"><use href="#{% if s.state == 'done' %}i-check-circle{% elif s.state == 'now' %}i-clock{% elif s.state == 'bad' %}i-x-circle{% else %}i-circle{% endif %}"/></svg><div><strong>{{ s.title }}</strong><span>{{ s.text }}</span></div></div>
+      {% endfor %}
     </div></section>
 </div>
+{% if can_choose %}
+<section class="cp-panel" id="choose" aria-labelledby="cp-ch-h"><h2 id="cp-ch-h">Choose another handyman</h2>
+  <p class="cp-panel-sub">{% if waited %}No answer after {{ response_hours }} hours. Choosing someone else withdraws the first offer.{% else %}Pick someone else and the request is sent to them straight away.{% endif %}</p>
+  <form method="post" action="{% url 'bookings:choose_handyman' req.pk %}" class="cp-stack" data-hook="choose-handyman">
+    {% csrf_token %}<input type="hidden" name="service_category" value="{{ category }}">
+    <div data-cp-picker class="cp-stack">
+      <div class="cp-field"><label for="f-region">Region</label>
+        <select class="cp-select" id="f-region" name="region" required><option value="">Choose your region</option>{% for a in regions %}<option{% if region == a %} selected{% endif %}>{{ a }}</option>{% endfor %}</select></div>
+      <fieldset class="cp-picks"><legend class="cp-label">Available handymen · highest rated first</legend>
+        {% include "bookings/_handyman_picks.html" %}
+        <p class="cp-small" data-cp-picker-empty{% if handymen %} hidden{% endif %}>No other handyman is available right now.</p>
+      </fieldset>
+      <p class="cp-error" data-cp-picker-error hidden></p>
+    </div>
+    <div><button class="cp-btn is-primary" type="submit"{% if not handymen %} disabled{% endif %}>Send to this handyman</button></div>
+  </form>
+</section>
+{% endif %}
 {% if requests %}
-<section class="cp-panel"><h2>Your requests</h2><p class="cp-panel-sub">All your home projects, one clear view.</p>
+<section class="cp-panel"><h2>Your other requests</h2><p class="cp-panel-sub">All your home projects, one clear view.</p>
   <div class="cp-table-wrap"><table class="cp-table is-stack"><thead><tr><th scope="col">Request</th><th scope="col">Service</th><th scope="col">Date requested</th><th scope="col">Status</th><th scope="col">Next step</th></tr></thead>
   <tbody>{% for r in requests %}<tr><td data-label="Request">{{ r.reference }}</td><td data-label="Service">{{ r.service }}</td><td data-label="Requested">{{ r.requested_at }}</td><td data-label="Status">{% include "customer/_badge.html" with tone=r.status_tone label=r.status_label %}</td><td data-label="Next step"><a class="cp-link" href="{{ r.next_url|default:'#' }}">{{ r.next_label|default:"View request" }}</a></td></tr>{% endfor %}</tbody></table></div></section>
 {% endif %}

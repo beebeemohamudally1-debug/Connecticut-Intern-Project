@@ -70,7 +70,7 @@ class RequestPhotoTests(TestCase):
     def test_photos_are_saved_with_the_request(self):
         r = self.submit([png('a.png'), png('b.png')])
         sr = ServiceRequest.objects.get(customer=self.customer)
-        self.assertRedirects(r, reverse('customer_portal:request_submitted', args=[sr.pk]),
+        self.assertRedirects(r, reverse('customer_portal:request_submitted', args=[sr.pk]) + '?sent=1',
                              fetch_redirect_response=False)
         photos = list(sr.attachments.all())
         self.assertEqual(len(photos), 2)

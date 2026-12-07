@@ -80,7 +80,7 @@
       {% elif page.state == 'review' %}Forward the request to the selected handyman.
       {% elif page.state == 'forwarded' %}Waiting for {{ page.handyman }} to accept or reject the request.
       {% elif page.state == 'accepted' %}{{ page.quotation_step.0 }}
-      {% elif page.state == 'rejected' %}Notify the customer: they can choose another handyman and resubmit.
+      {% elif page.state == 'rejected' %}The customer has been told to choose another handyman.
       {% elif page.state == 'booked' %}The service is booked.{% if page.job_url %} Follow the work in Work Progress.{% endif %}
       {% elif page.state == 'completed' %}The job is completed.
       {% else %}This request was cancelled.{% endif %}
@@ -92,7 +92,6 @@
     {% elif page.state == 'review' and page.handyman_pk %}<button class="btn o sr-main" type="button" data-open="modal-forward">Forward Request</button>
     {% elif page.state == 'review' %}<button class="btn o sr-main" type="button" disabled title="The customer must choose a handyman first">Forward Request</button>
     {% elif page.state == 'accepted' and page.quotation_step.2 %}<a class="btn o sr-main" href="{{ page.quotation_step.2 }}">{{ page.quotation_step.1 }}</a>
-    {% elif page.state == 'rejected' %}<button class="btn o sr-main" type="button" data-open="modal-notify">Notify Customer</button>
     {% endif %}
     {% if page.state == 'booked' and page.appointment_url %}<a class="btn soft-blue" href="{{ page.appointment_url }}">View Appointment</a>{% endif %}
     {% if page.state == 'booked' or page.state == 'completed' %}{% if page.job_url %}<a class="btn soft-blue" href="{{ page.job_url }}">View Job</a>{% endif %}{% endif %}
@@ -122,7 +121,7 @@
 </dialog>
 {% endif %}
 
-{# ---------- Decline request: before a handyman has it (needs review, or the handyman rejected it) ---------- #}
+{# ---------- Decline request: any time before a handyman accepts ---------- #}
 {% if page.decline_url %}
 <dialog class="ql-modal" id="modal-decline" aria-labelledby="dc-title">
   <form method="post" action="{{ page.decline_url }}">
@@ -161,32 +160,18 @@
 </dialog>
 {% endif %}
 
-{# ---------- Handyman rejected (19) and Notify customer (20) ---------- #}
+{# ---------- Handyman rejected (19) ---------- #}
 {% if page.state == 'rejected' %}
 <dialog class="ql-modal" id="modal-rejected" aria-labelledby="rj-title"{% if page.show_response %} data-auto-open{% endif %}>
   <div class="sr-body">
     <span class="sr-icon is-red" aria-hidden="true">!</span>
     <h2 id="rj-title" class="sr-center">Handyman Rejected</h2>
     <p class="sr-center">{{ page.handyman }} declined {{ page.ref }}: {{ page.response.details }}</p>
-    <p class="mut sr-center">Notify the customer to select another handyman.</p>
+    <p class="mut sr-center">The customer has been told to choose another handyman.</p>
     <div class="ql-btns">
       <button class="btn o" type="button" data-close>Close</button>
-      <button class="btn soft-red" type="button" data-close data-open="modal-notify">Notify Customer</button>
     </div>
   </div>
-</dialog>
-<dialog class="ql-modal" id="modal-notify" aria-labelledby="nt-title">
-  <form method="post" action="{{ page.notify_url }}">
-    {% csrf_token %}
-    <span class="sr-icon is-red" aria-hidden="true">!</span>
-    <h2 id="nt-title" class="sr-center">Notify Customer?</h2>
-    <p class="sr-center">Inform {{ page.customer }} that {{ page.handyman }} rejected {{ page.ref }}.</p>
-    <p class="mut sr-center">The customer can choose another handyman and resubmit.</p>
-    <div class="ql-btns">
-      <button class="btn o" type="button" data-close>Close</button>
-      <button class="btn soft-red" type="submit">Send Notification</button>
-    </div>
-  </form>
 </dialog>
 {% endif %}
 {% endblock %}

@@ -6,14 +6,16 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from accounts.models import User
+from accounts.models import HandymanProfile, User
 from jobs.models import Job
 from notifications.models import Notification
 from payments.models import Invoice, Payment, Quotation
+from payments.subscriptions import HandymanSubscription
+from services.models import ServiceArea, ServiceCategory
 
 from .models import Appointment, AppointmentEvent, ServiceRequest, ServiceRequestAssignment
 from .services import (
-    cancel_appointment, confirm_appointment, create_appointment_proposal,
+    can_choose_another, cancel_appointment, confirm_appointment, create_appointment_proposal, send_request,
     decline_request, forward_request, propose_reschedule, respond_to_appointment,
     respond_to_assignment, service_payment_readiness,
 )
@@ -28,6 +30,15 @@ class BookingWorkflowTests(TestCase):
         self.other_handyman = User.objects.create_user('handyman2', password='pw', role='handyman')
         self.admin = User.objects.create_user('admin', password='pw', role='admin', is_staff=True)
         self.request = self.make_request()
+
+    def make_eligible(self, *handymen):
+        category = ServiceCategory.objects.get_or_create(name='Plumbing')[0]
+        area = ServiceArea.objects.get_or_create(name='Moka')[0]
+        for handyman in handymen:
+            profile = HandymanProfile.objects.create(user=handyman, status=HandymanProfile.STATUS_ACTIVE)
+            profile.categories.add(category)
+            profile.service_areas.add(area)
+            HandymanSubscription.objects.create(handyman=handyman, expires_on=timezone.localdate() + timedelta(days=30))
 
     def make_request(self, **overrides):
         values = {
@@ -66,6 +77,7 @@ class BookingWorkflowTests(TestCase):
         return quote
 
     def test_customer_can_submit_and_only_see_own_requests(self):
+        self.make_eligible(self.handyman)
         self.client.force_login(self.customer)
         response = self.client.post(reverse('bookings:create_request'), {
             'service_category': 'Electrical',
@@ -77,7 +89,7 @@ class BookingWorkflowTests(TestCase):
             'chosen_handyman': self.handyman.pk,
         })
         created = ServiceRequest.objects.get(service_category='Electrical')
-        self.assertRedirects(response, reverse('bookings:my_request_detail', args=[created.pk]))
+        self.assertRedirects(response, reverse('customer_portal:request_submitted', args=[created.pk]) + '?sent=1')
         self.assertEqual(created.customer, self.customer)
         self.assertTrue(created.reference.startswith('SR-'))
         self.assertEqual(created.status, ServiceRequest.STATUS_SUBMITTED)
@@ -110,18 +122,116 @@ class BookingWorkflowTests(TestCase):
             respond_to_assignment(assignment, self.handyman, False)
 
     def test_decline_allows_customer_to_choose_a_different_handyman(self):
+        self.make_eligible(self.handyman, self.other_handyman)
         assignment = forward_request(self.request, self.admin)
         respond_to_assignment(assignment, self.handyman, False, 'Unavailable')
+        self.assertTrue(Notification.objects.filter(recipient=self.customer, title='Choose another handyman').exists())
         self.client.force_login(self.customer)
+        url = reverse('customer_portal:request_submitted', args=[self.request.pk])
+        self.assertRedirects(self.client.get(reverse('bookings:my_request_detail', args=[self.request.pk])), url)
+        self.assertContains(self.client.get(url), 'handyman declined your request')
+        self.assertEqual([c['name'] for c in self.client.get(url).context['handymen']], ['handyman2'])
         response = self.client.post(reverse('bookings:choose_handyman', args=[self.request.pk]), {
-            'handyman': self.other_handyman.pk,
+            'handyman': self.other_handyman.pk, 'region': 'Moka',
         })
-        self.assertRedirects(response, reverse('bookings:my_request_detail', args=[self.request.pk]))
+        self.assertRedirects(response, url + '#choose')
         self.request.refresh_from_db()
         self.assertEqual(self.request.chosen_handyman, self.other_handyman)
-        self.assertEqual(self.request.status, ServiceRequest.STATUS_REVIEWING)
+        self.assertEqual(self.request.status, ServiceRequest.STATUS_SUBMITTED)
+        offer = ServiceRequestAssignment.objects.get(service_request=self.request, handyman=self.other_handyman)
+        self.assertEqual(offer.status, ServiceRequestAssignment.STATUS_SENT)
+        self.assertIsNone(offer.sent_by)
+
+    def test_unanswered_offer_can_be_replaced_only_after_24_hours(self):
+        self.make_eligible(self.handyman, self.other_handyman)
+        first = send_request(self.request)
+        self.client.force_login(self.customer)
+        choose = reverse('bookings:choose_handyman', args=[self.request.pk])
+        data = {'handyman': self.other_handyman.pk, 'region': 'Moka'}
+        self.assertFalse(can_choose_another(self.request))
+        self.client.post(choose, data)
+        self.assertEqual(ServiceRequestAssignment.objects.count(), 1)
+
+        ServiceRequestAssignment.objects.filter(pk=first.pk).update(sent_at=timezone.now() - timedelta(hours=25))
+        self.assertTrue(can_choose_another(self.request))
+        listing = self.client.get(reverse('customer_portal:requests'))
+        self.assertContains(listing, 'Choose another handyman')
+        self.client.post(choose, data)
+        first.refresh_from_db()
+        self.assertEqual(first.status, ServiceRequestAssignment.STATUS_WITHDRAWN)
+        self.assertTrue(Notification.objects.filter(recipient=self.handyman, title='Request withdrawn').exists())
+        self.assertEqual(ServiceRequestAssignment.objects.get(handyman=self.other_handyman).status,
+                         ServiceRequestAssignment.STATUS_SENT)
+        with self.assertRaises(ValidationError):
+            respond_to_assignment(first, self.handyman, True)
+
+    def test_sidebar_job_requests_page_lists_and_answers_real_requests(self):
+        self.make_eligible(self.handyman)
+        offer = send_request(self.request)
+        note = Notification.objects.get(recipient=self.handyman, title='New service request')
+        self.assertEqual(note.url, reverse('dashboard:job_requests'))
+        self.client.force_login(self.handyman)
+        self.assertRedirects(self.client.get(reverse('bookings:handyman_requests')), reverse('dashboard:job_requests'))
+        page = self.client.get(reverse('dashboard:job_requests'))
+        self.assertEqual([c['reference'] for c in page.context['waiting']], [self.request.reference])
+        self.assertContains(page, 'Repair a leaking sink')
+        self.assertContains(page, 'Job Requests')
+        response = self.client.post(reverse('bookings:handyman_respond', args=[offer.pk]), {'action': 'accept'})
+        self.assertRedirects(response, reverse('dashboard:job_requests'))
+        page = self.client.get(reverse('dashboard:job_requests'))
+        self.assertEqual(page.context['waiting'], [])
+        self.assertEqual(page.context['answered'][0]['label'], 'Accepted')
+
+    def test_customer_request_page_follows_the_handyman_answer(self):
+        self.make_eligible(self.handyman)
+        offer = send_request(self.request)
+        url = reverse('customer_portal:request_submitted', args=[self.request.pk])
+        self.client.force_login(self.customer)
+        page = self.client.get(url)
+        self.assertEqual(page.context['req']['status_label'], 'Waiting for handyman')
+        self.assertNotContains(page, 'Request submitted successfully')
+        self.assertContains(self.client.get(url + '?sent=1'), 'Request submitted successfully')
+        respond_to_assignment(offer, self.handyman, True)
+        note = Notification.objects.get(recipient=self.customer, title='Handyman accepted your request')
+        self.assertEqual(note.url, url)
+        page = self.client.get(url)
+        self.assertEqual(page.context['req']['status_label'], 'Handyman accepted')
+        self.assertEqual(page.context['banner']['title'], 'handyman accepted your request')
+        self.assertEqual(page.context['steps'][1]['state'], 'done')
+        self.assertContains(self.client.get(reverse('customer_portal:requests')), 'Handyman accepted')
+
+    def test_accepted_requests_appear_on_assigned_jobs_with_next_step(self):
+        from payments.models import LabourEstimate
+        self.make_eligible(self.handyman)
+        offer = send_request(self.request)
+        self.client.force_login(self.handyman)
+        url = reverse('dashboard:assigned_jobs')
+        self.assertEqual(self.client.get(url).context['rows'], [])
+        respond_to_assignment(offer, self.handyman, True)
+        row = self.client.get(url).context['rows'][0]
+        self.assertEqual((row['reference'], row['group'], row['action']), (self.request.reference, 'action', 'Submit estimate'))
+        self.assertEqual(row['url'], reverse('payments:estimate_submit', args=[self.request.pk]))
+        LabourEstimate.objects.create(request=self.request, handyman=self.handyman, amount=1000,
+                                      breakdown='Fix leak')
+        row = self.client.get(url).context['rows'][0]
+        self.assertEqual((row['group'], row['label']), ('waiting', 'Estimate with admin for review'))
+        self.assertContains(self.client.get(url), 'data-group="waiting"', count=1)
+
+    def test_send_refuses_an_ineligible_handyman(self):
+        with self.assertRaises(ValidationError):
+            send_request(self.request)
+        self.assertFalse(ServiceRequestAssignment.objects.exists())
+
+    def test_ineligible_handyman_can_decline_but_not_accept(self):
         assignment = forward_request(self.request, self.admin)
-        self.assertEqual(assignment.handyman, self.other_handyman)
+        self.client.force_login(self.handyman)
+        respond = reverse('bookings:handyman_respond', args=[assignment.pk])
+        self.client.post(respond, {'action': 'accept'})
+        assignment.refresh_from_db()
+        self.assertEqual(assignment.status, ServiceRequestAssignment.STATUS_SENT)
+        self.client.post(respond, {'action': 'reject'})
+        assignment.refresh_from_db()
+        self.assertEqual(assignment.status, ServiceRequestAssignment.STATUS_REJECTED)
 
     def test_only_admin_can_forward_and_duplicate_forward_is_rejected(self):
         with self.assertRaises(ValidationError):
@@ -142,10 +252,19 @@ class BookingWorkflowTests(TestCase):
         self.assertEqual(self.request.status, ServiceRequest.STATUS_CANCELLED)
         note = Notification.objects.get(recipient=self.customer, title='Request declined')
         self.assertIn('Outside our service area', note.message)
-        forwarded = self.make_request()
-        forward_request(forwarded, self.admin)
+        # still allowed while the handyman has not answered; the offer is withdrawn
+        sent = self.make_request()
+        offer = forward_request(sent, self.admin)
+        self.assertTrue(self.client.get(reverse('bookings:admin_request_detail', args=[sent.pk])).context['page']['decline_url'])
+        decline_request(sent, self.admin)
+        offer.refresh_from_db()
+        self.assertEqual(offer.status, ServiceRequestAssignment.STATUS_WITHDRAWN)
+        self.assertTrue(Notification.objects.filter(recipient=self.handyman, title='Request withdrawn').exists())
+        # not once the handyman has accepted
+        taken = self.make_request()
+        self.accepted_assignment(taken)
         with self.assertRaises(ValidationError):
-            decline_request(forwarded, self.admin)
+            decline_request(taken, self.admin)
 
     def test_admin_declines_after_handyman_rejects(self):
         assignment = forward_request(self.request, self.admin)

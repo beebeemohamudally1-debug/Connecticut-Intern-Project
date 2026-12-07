@@ -15,15 +15,15 @@ from dashboard.permissions import role_required
 from jobs.models import Job
 from notifications.services import notify_admins
 from payments.models import LabourEstimate, Quotation, request_payment_state
-from payments.subscriptions import has_active_subscription
 from services.models import Service
 
 from .forms import ServiceRequestForm
+from .handymen import forward_block as _forward_block, other_handymen as _other_handymen
 from .models import (Appointment, HandymanProfileRequest, ServiceRequest, ServiceRequestAssignment, ServiceRequestAttachment)
 from .services import (
-    cancel_appointment, confirm_appointment, create_appointment_proposal,
+    can_choose_another, cancel_appointment, change_handyman, confirm_appointment, create_appointment_proposal,
     decline_request, forward_request, notify_customer_rejection, propose_reschedule,
-    respond_to_appointment, respond_to_assignment,
+    respond_to_appointment, respond_to_assignment, send_request,
 )
 
 # Page state -> label shown in the list and on the details page
@@ -66,16 +66,6 @@ def _chosen(sr, latest):
     if latest and sr.status != ServiceRequest.STATUS_REVIEWING:
         return latest.handyman, False
     return sr.chosen_handyman, False
-
-
-def _forward_block(handyman):
-    """Why the request cannot be forwarded to this handyman ('' when it can): not approved, or no paid subscription."""
-    if handyman is None:
-        return 'none'
-    if not (handyman.is_active and not getattr(handyman, 'is_suspended', False)
-            and HandymanProfile.objects.filter(user=handyman, status=HandymanProfile.STATUS_ACTIVE).exists()):
-        return 'approval'
-    return '' if has_active_subscription(handyman) else 'subscription'
 
 
 def _preferred(sr):
@@ -214,8 +204,8 @@ def admin_request_detail(request, pk):
         'subscriptions_url': reverse('payments:subscription_list'),
         'forward_url': reverse('bookings:admin_forward_request', args=[sr.pk]),
         'notify_url': reverse('bookings:admin_notify_rejection', args=[sr.pk]),
-        # Decline: only before a handyman has the request (needs review, or the handyman rejected it)
-        'decline_url': reverse('bookings:admin_decline_request', args=[sr.pk]) if state in ('review', 'rejected') else '',
+        # Decline: any time before a handyman accepts
+        'decline_url': reverse('bookings:admin_decline_request', args=[sr.pk]) if state in ('review', 'forwarded', 'rejected') else '',
         # Accepted: the next step is the labour estimate / service quotation
         'quotation_step': _quotation_step(sr) if state == 'accepted' else None,
         'appointment_url': reverse('accounts_admin:appointment_detail', args=[appointment.pk]) if appointment else '',
@@ -290,61 +280,49 @@ def create_request(request):
             with transaction.atomic():
                 service_request.full_clean()
                 service_request.save()
+                send_request(service_request)
         except ValidationError as error:
             form.add_error(None, ' '.join(error.messages))
         else:
-            messages.success(request, f'Request {service_request.reference} was submitted.')
-            return redirect('bookings:my_request_detail', pk=service_request.pk)
+            messages.success(request, f'Request {service_request.reference} was sent to your chosen handyman.')
+            return redirect(reverse('customer_portal:request_submitted', args=[service_request.pk]) + '?sent=1')
     return render(request, 'bookings/request_form.html', {'form': form})
 
 
 @login_required
 def my_request_detail(request, pk):
+    """Old address of a customer's request: the request page lives in the customer portal now."""
     if request.user.role != 'customer':
         raise PermissionDenied
-    sr = get_object_or_404(_requests(), pk=pk, customer=request.user)
-    latest = _latest(sr)
-    appointment = sr.appointments.exclude(status=Appointment.STATUS_CANCELLED).order_by('-created_at').first()
-    can_choose = bool(latest and latest.status == ServiceRequestAssignment.STATUS_REJECTED)
-    handymen = User.objects.filter(role='handyman', is_active=True).exclude(
-        service_request_assignments__service_request=sr,
-    ).order_by('first_name', 'last_name', 'username') if can_choose else User.objects.none()
-    return render(request, 'bookings/my_request_detail.html', {
-        'service_request': sr, 'latest_assignment': latest, 'can_choose': can_choose,
-        'handymen': handymen, 'appointment': appointment,
-    })
+    get_object_or_404(ServiceRequest, pk=pk, customer=request.user)
+    return redirect('customer_portal:request_submitted', pk=pk)
 
 
 @require_POST
 @login_required
-@transaction.atomic
 def choose_another_handyman(request, pk):
     if request.user.role != 'customer':
         raise PermissionDenied
-    sr = get_object_or_404(ServiceRequest.objects.select_for_update(), pk=pk, customer=request.user)
-    latest = sr.handyman_responses.order_by('-sent_at', '-pk').first()
-    if not latest or latest.status != ServiceRequestAssignment.STATUS_REJECTED:
-        messages.error(request, 'You can choose another handyman after the current handyman declines.')
-        return redirect('bookings:my_request_detail', pk=pk)
-    handyman = get_object_or_404(User, pk=request.POST.get('handyman'), role='handyman', is_active=True)
-    if sr.handyman_responses.filter(handyman=handyman).exists():
-        messages.error(request, 'That handyman has already received this request. Choose another one.')
-        return redirect('bookings:my_request_detail', pk=pk)
-    sr.chosen_handyman = handyman
-    sr.status = ServiceRequest.STATUS_REVIEWING
-    sr.save(update_fields=['chosen_handyman', 'status', 'updated_at'])
-    messages.success(request, 'Your new handyman choice was saved. The administrator will forward your request.')
-    return redirect('bookings:my_request_detail', pk=pk)
+    sr = get_object_or_404(ServiceRequest, pk=pk, customer=request.user)
+    region = request.POST.get('region', '')
+    chosen = next((c for c in _other_handymen(sr)
+                   if c['id'] == request.POST.get('handyman') and region in c['regions']), None)
+    if chosen is None:
+        messages.error(request, 'Choose a region and one of the handymen listed for it.')
+    else:
+        try:
+            change_handyman(sr, chosen['user'])
+            messages.success(request, f"{sr.reference} was sent to {chosen['name']}.")
+        except ValidationError as error:
+            messages.error(request, ' '.join(error.messages))
+    return redirect(reverse('customer_portal:request_submitted', args=[pk]) + '#choose')
 
 
 @login_required
 def handyman_requests(request):
     if request.user.role != 'handyman':
         raise PermissionDenied
-    assignments = ServiceRequestAssignment.objects.filter(
-        handyman=request.user,
-    ).select_related('service_request', 'service_request__customer').order_by('-sent_at')
-    return render(request, 'bookings/handyman_requests.html', {'assignments': assignments})
+    return redirect('dashboard:job_requests')   # old links and notifications land on the sidebar page
 
 
 @require_http_methods(['GET', 'POST'])
@@ -483,13 +461,16 @@ def handyman_respond(request, pk):
     action = request.POST.get('action')
     if action not in ('accept', 'reject'):
         messages.error(request, 'Choose accept or decline.')
+    elif action == 'accept' and _forward_block(request.user):
+        messages.error(request, 'You cannot take new requests until your profile is approved and your '
+                       'subscription is active. You can still decline.')
     else:
         try:
             respond_to_assignment(assignment, request.user, action == 'accept', request.POST.get('note', ''))
             messages.success(request, 'Your response was sent.')
         except ValidationError as error:
             messages.error(request, ' '.join(error.messages))
-    return redirect('bookings:handyman_requests')
+    return redirect('dashboard:job_requests')
 
 
 @login_required

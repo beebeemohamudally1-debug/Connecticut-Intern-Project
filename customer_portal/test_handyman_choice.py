@@ -6,6 +6,7 @@ from django.urls import reverse
 from accounts.models import HandymanProfile, User
 from bookings.models import ServiceRequest, ServiceRequestAssignment
 from jobs.models import Job
+from notifications.models import Notification
 from payments.subscriptions import HandymanSubscription
 from reviews.models import Review
 from services.models import ServiceArea, ServiceCategory
@@ -59,12 +60,29 @@ class ChooseHandymanTests(TestCase):
         self.assertEqual(page.context['req']['description'], 'The kitchen tap leaks.')
         self.assertEqual(page.context['req']['access_notes'], 'Blue gate')
 
-    def test_admin_can_forward_to_the_chosen_handyman(self):
-        self.post()
+    def test_request_goes_straight_to_the_chosen_handyman(self):
+        admin = self.user('boss', 'admin', is_staff=True)
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.post()
         sr = ServiceRequest.objects.get()
-        self.client.force_login(self.user('boss', 'admin', is_staff=True))
-        self.client.post(reverse('bookings:admin_forward_request', args=[sr.pk]))
-        self.assertEqual(ServiceRequestAssignment.objects.get(service_request=sr).handyman, self.anna)
+        offer = ServiceRequestAssignment.objects.get(service_request=sr)
+        self.assertEqual((offer.handyman, offer.status, offer.sent_by), (self.anna, 'sent', None))
+        self.assertEqual(sr.status, ServiceRequest.STATUS_SUBMITTED)
+        self.assertEqual(Notification.objects.filter(recipient=self.anna).count(), 1)
+        self.assertEqual(Notification.objects.get(recipient=self.customer).url + '?sent=1', response.url)
+        note = Notification.objects.get(recipient=admin)
+        self.assertIn('anna', note.message)
+        self.assertEqual(note.url, reverse('bookings:admin_request_detail', args=[sr.pk]))
+
+    def test_old_request_page_sends_and_lists_only_eligible_handymen(self):
+        self.handyman('lapsed', days=-1)
+        url = reverse('bookings:create_request')
+        listed = self.client.get(url).context['form'].fields['chosen_handyman'].queryset
+        self.assertEqual({u.username for u in listed}, {'anna', 'bruno'})
+        self.client.post(url, {'service_category': 'Plumbing', 'problem_description': 'Leak',
+                               'service_address': '1 Road', 'contact_name': 'Pat', 'contact_phone': '57123456',
+                               'chosen_handyman': self.anna.pk})
+        self.assertEqual(ServiceRequestAssignment.objects.get().handyman, self.anna)
 
     def test_a_handyman_is_required(self):
         self.assert_refused(handyman='')
