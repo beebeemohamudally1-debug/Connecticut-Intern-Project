@@ -263,7 +263,7 @@ class SubscriptionPagesTests(TestCase):
         response = self.client.post(reverse('payments:invoice_record_payment', args=[invoice.pk]), {
             'amount': '1500.00', 'date_received': self.today.isoformat(),
             'reference': 'TRF-9', 'token': str(uuid.uuid4())})
-        print('STATUS', response.status_code)
+        
         if response.status_code == 200:
             print('FORM ERRORS', response.context['form'].errors.as_json())
         self.assertTrue(has_active_subscription(self.handyman))
@@ -272,6 +272,10 @@ class SubscriptionPagesTests(TestCase):
         self.login('kevin')
         invoice.refresh_from_db()
         self.assertEqual(self.client.get(reverse('payments:subscription_receipt', args=[invoice.receipt.pk])).status_code, 200)
+        invoice_pdf = self.client.get(reverse('payments:invoice_pdf', args=[invoice.pk]))
+        receipt_pdf = self.client.get(reverse('payments:receipt_pdf', args=[invoice.receipt.pk]))
+        self.assertTrue(invoice_pdf.content.startswith(b'%PDF-'))
+        self.assertTrue(receipt_pdf.content.startswith(b'%PDF-'))
         self.assertContains(self.client.get(reverse('payments:my_subscription')), 'Active')
 
     def test_another_handyman_cannot_open_the_receipt(self):

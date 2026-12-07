@@ -9,6 +9,7 @@
     <h1>Inspection fee</h1>
     <p class="sub">The handyman needs to see the job on site before giving a price.</p>
   </div>
+  <a class="btn o" href="{% url 'payments:invoice_pdf' invoice.pk %}">View / save PDF</a>
   <span class="b{% if invoice.status != 'paid' %} ye{% endif %}">{{ invoice.status_label }}</span>
 </div>
 <div class="g2">

@@ -16,6 +16,14 @@ from decimal import Decimal
 BASE_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
+# Optional branding for generated payment PDFs. Set the BRN/VAT values and logo path
+# for the operating company before issuing customer-facing documents.
+PAYMENT_DOCUMENT_COMPANY_NAME = 'HandyConnect'
+PAYMENT_DOCUMENT_LOGO = ''
+PAYMENT_DOCUMENT_FOOTER = 'HandyConnect'
+COMPANY_BRN = 'Not configured'
+COMPANY_VAT_NUMBER = 'Not configured'
+
 
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
@@ -131,7 +139,7 @@ AUTH_PASSWORD_VALIDATORS = [
 
 LANGUAGE_CODE = 'en-us'
 
-TIME_ZONE = 'UTC'
+TIME_ZONE = 'Indian/Mauritius'
 
 USE_I18N = True
 
@@ -162,3 +170,7 @@ LOGIN_URL = 'accounts:login'
 # Administrators who still use this password (or have must_change_password set) are forced to
 # choose a new one, confirmed by a one-time code, on their first sign-in at /admin-portal/login.
 ADMIN_DEFAULT_PASSWORD = 'demo12345'
+
+# Material purchase requests up to this amount (MUR) go straight to the customer for approval;
+# larger ones are held for the administrator first (payments.models.material_review_limit).
+MATERIAL_REVIEW_LIMIT = '10000.00'

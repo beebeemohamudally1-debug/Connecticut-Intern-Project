@@ -5,6 +5,7 @@ from django.core.exceptions import ValidationError, PermissionDenied
 from django.db import transaction
 from django.db.models import Prefetch
 from django.http import FileResponse, Http404, JsonResponse
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -91,8 +92,8 @@ def _quotation_step(sr):
     Returns (text, button label, url, stage); no button while the admin can only wait. Estimates open
     their own pop-up on the Labour estimates tab (#est-<id>). stage is the short label on the list page.
     """
-    quote = (sr.quotations.filter(quotation_type=Quotation.LABOUR).exclude(status=Quotation.CANCELLED)
-             .order_by('-created_at').first())
+    quote = (sr.quotations.filter(quotation_type__in=[Quotation.SERVICE, Quotation.LABOUR])
+             .exclude(status__in=[Quotation.CANCELLED, Quotation.REPLACED]).order_by('-created_at').first())
     if quote:
         quote_url = reverse('payments:quotation_detail_admin', args=[quote.pk])
         if quote.status == Quotation.ACCEPTED:
@@ -109,7 +110,8 @@ def _quotation_step(sr):
                     reverse('accounts_admin:appointment_schedule', args=['service']) + f'?request={sr.pk}', 'Ready to schedule')
         text = {
             Quotation.DRAFT: 'The service quotation is saved as a draft. Send it to the customer.',
-            Quotation.REVISION_REQUESTED: 'The customer asked for changes to the quotation.',
+            Quotation.REVISION_REQUESTED: ("The customer asked for changes. Waiting for the handyman's new version."
+                                           if quote.is_service else 'The customer asked for changes to the quotation.'),
             Quotation.DECLINED: 'The customer declined the quotation.',
         }.get(quote.status, "The quotation is with the customer. Waiting for their answer.")
         stage = {Quotation.DRAFT: 'Quote draft', Quotation.REVISION_REQUESTED: 'Quote changes asked',
@@ -123,7 +125,7 @@ def _quotation_step(sr):
         if inspection:
             return ('Inspection ' + inspection.get_status_display().lower() + ". The handyman sends the labour estimate after the visit.",
                     'View Inspection', reverse('accounts_admin:appointment_detail', args=[inspection.pk]), 'Inspection')
-        return ("Waiting for the handyman's labour estimate. If they need to see the job first, schedule an inspection.",
+        return ("Waiting for the handyman's quotation. If they need to see the job first, schedule an inspection.",
                 'Schedule Inspection', reverse('accounts_admin:appointment_schedule', args=['inspection']) + f'?request={sr.pk}',
                 'Awaiting estimate')
     estimate_url = reverse('payments:estimate_list') + f'#est-{est.pk}'
@@ -489,6 +491,9 @@ def handyman_respond(request, pk):
             messages.success(request, 'Your response was sent.')
         except ValidationError as error:
             messages.error(request, ' '.join(error.messages))
+    nxt = request.POST.get('next', '')   # back to the handyman dashboard page the form came from
+    if nxt and url_has_allowed_host_and_scheme(nxt, allowed_hosts={request.get_host()}, require_https=request.is_secure()):
+        return redirect(nxt)
     return redirect('bookings:handyman_requests')
 
 

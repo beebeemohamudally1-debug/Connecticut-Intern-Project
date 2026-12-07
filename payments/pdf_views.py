@@ -1,0 +1,108 @@
+"""Access-controlled PDF endpoints for existing payment documents."""
+
+from django.core.exceptions import PermissionDenied
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
+
+from .models import Invoice, Payment, Quotation, Receipt
+from .pdf_documents import payment_document_pdf
+from .payouts import HandymanPayout
+
+
+def _user_lines(user):
+    name = user.get_full_name().strip() or user.get_username()
+    return [name, user.email] if user.email else [name]
+
+
+def _allow_admin_or_customer(user, customer):
+    if user.role != 'admin' and user.pk != customer.pk:
+        raise PermissionDenied
+
+
+def quotation_pdf(request, pk):
+    quotation = get_object_or_404(
+        Quotation.objects.select_related('request', 'request__customer'), pk=pk,
+    )
+    if quotation.status == Quotation.DRAFT:
+        raise PermissionDenied
+    _allow_admin_or_customer(request.user, quotation.request.customer)
+    label = 'Material Quotation' if quotation.quotation_type == Quotation.MATERIAL else 'Service Quotation'
+    return payment_document_pdf(
+        label, f'Q-{quotation.pk}', timezone.localtime(quotation.created_at).date(),
+        _user_lines(quotation.request.customer),
+        [(label, quotation.total_amount), ('Total', quotation.total_amount)],
+        quotation.work_description, quotation.get_status_display(),
+    )
+
+
+def invoice_pdf(request, pk):
+    invoice = get_object_or_404(
+        Invoice.objects.select_related('request__customer', 'subscription__handyman'), pk=pk,
+    )
+    customer = invoice.subscription.handyman if invoice.is_subscription else invoice.request.customer
+    _allow_admin_or_customer(request.user, customer)
+    rows = []
+    description = invoice.reason
+    if invoice.is_subscription:
+        rows.append(('Handyman subscription', invoice.total_amount))
+        description = f'{invoice.get_subscription_plan_display() if invoice.subscription_plan else "Subscription"} plan'
+    elif invoice.is_inspection:
+        rows.append(('Inspection fee', invoice.total_amount))
+    else:
+        rows.append(('Labour', invoice.labour_amount))
+        if invoice.materials_amount:
+            rows.append(('Materials', invoice.materials_amount))
+    rows.append(('Total', invoice.total_amount))
+    confirmed = invoice.confirmed_total
+    if confirmed:
+        rows += [('Confirmed payments', confirmed), ('Balance due', invoice.balance)]
+    return payment_document_pdf(
+        'Invoice', invoice.number, invoice.issued_at.date(), _user_lines(customer), rows,
+        description, invoice.get_status_display(),
+    )
+
+
+def receipt_pdf(request, pk):
+    receipt = get_object_or_404(
+        Receipt.objects.select_related('invoice__request__customer', 'invoice__subscription__handyman', 'payment'), pk=pk,
+    )
+    invoice = receipt.invoice
+    customer = invoice.subscription.handyman if invoice.is_subscription else invoice.request.customer
+    _allow_admin_or_customer(request.user, customer)
+    return payment_document_pdf(
+        'Payment Receipt', receipt.number, receipt.issued_at.date(), _user_lines(customer),
+        [('Amount received', receipt.amount or receipt.payment.amount),
+         ('Balance remaining after this payment', receipt.balance_after),
+         ('Total', receipt.amount or receipt.payment.amount)],
+        f'Invoice {invoice.number} (total MUR {invoice.total_amount:,.2f}); {receipt.payment.get_method_display()} payment'
+        + (f'; reference {receipt.payment.reference}' if receipt.payment.reference else ''),
+        'Cleared',
+    )
+
+
+def payment_pdf(request, pk):
+    payment = get_object_or_404(
+        Payment.objects.select_related('quotation__request__customer'), pk=pk,
+    )
+    customer = payment.quotation.request.customer
+    _allow_admin_or_customer(request.user, customer)
+    return payment_document_pdf(
+        'Payment Record', f'PAY-{payment.pk}', payment.date_received, _user_lines(customer),
+        [('Payment received', payment.amount), ('Total', payment.amount)],
+        f'Quotation Q-{payment.quotation_id}; {payment.get_method_display()} payment'
+        + (f'; reference {payment.reference}' if payment.reference else ''),
+        'Recorded',
+    )
+
+
+def payout_pdf(request, pk):
+    payout = get_object_or_404(HandymanPayout.objects.select_related('job', 'handyman'), pk=pk)
+    if request.user.role != 'admin' and request.user.pk != payout.handyman_id:
+        raise PermissionDenied
+    return payment_document_pdf(
+        'Handyman Payout Statement', payout.number, payout.date_paid, _user_lines(payout.handyman),
+        [('Labour', payout.labour_amount), ('Materials', payout.materials_amount), ('Total', payout.amount)],
+        f'Job {payout.job.reference} - {payout.job.service_name}; {payout.get_method_display()} payment'
+        + (f'; reference {payout.reference}' if payout.reference else ''),
+        payout.get_status_display(),
+    )

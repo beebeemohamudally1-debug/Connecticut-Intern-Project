@@ -27,7 +27,8 @@
     {% endfor %}
     {% endif %}
     <div style="display:flex;gap:12px;margin-top:24px">
-      <button class="btn" type="button" onclick="window.print()">Print receipt</button>
+      <a class="btn" href="{% url 'payments:receipt_pdf' receipt.pk %}">View / save PDF</a>
+      <button class="btn o" type="button" onclick="window.print()">Print receipt</button>
       {% if is_admin %}<a class="btn o" href="{% url 'payments:invoice_list' %}">Back to invoices</a>{% else %}<a class="btn o" href="{% url 'payments:my_invoices' %}">Back to my invoices</a>{% endif %}
     </div>
   </div>

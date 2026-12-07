@@ -7,6 +7,7 @@
     <div class="lab">{% if is_admin %}Admin · Payouts{% else %}Handyman · Earnings{% endif %}</div>
     <h1>Payout {{ payout.number }}</h1>
   </div>
+  <a class="btn o" href="{% url 'payments:payout_pdf' payout.pk %}">View / save PDF</a>
   <span class="b {% if payout.is_confirmed %}gr{% else %}ye{% endif %}">{{ payout.get_status_display }}</span>
 </div>
 {% include "payments/_messages.html" %}

@@ -27,6 +27,7 @@
       {% if invoice.status == 'issued' and invoice.payment_state == 'partial' %}<span class="mut">· MUR {{ invoice.balance|floatformat:"2g" }} left</span>{% endif %}
       {% for receipt in invoice.receipts.all %}<a href="{% url 'payments:receipt_detail' receipt.pk %}">{{ receipt.number }}</a> {% endfor %}
       {% if invoice.status == 'issued' %}<a href="{% url 'payments:invoice_record_payment' invoice.pk %}">Confirm payment</a>{% endif %}
+      <a href="{% url 'payments:invoice_pdf' invoice.pk %}">View / save PDF</a>
     </span>
   </div>
   {% empty %}

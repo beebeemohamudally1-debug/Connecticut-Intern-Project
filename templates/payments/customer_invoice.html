@@ -10,6 +10,7 @@
     <p class="sub">Quotation accepted on {{ invoice.labour_quotation.responded_at|date:"d/m/Y" }}.
       {% if invoice.status == 'paid' %}This invoice has been paid in full.{% elif confirmed %}Part of this invoice is paid. Pay the remaining balance before the deadline.{% else %}Pay by bank transfer before the deadline. You can pay in more than one transfer.{% endif %}</p>
   </div>
+  <a class="btn o" href="{% url 'payments:invoice_pdf' invoice.pk %}">View / save PDF</a>
   <span class="b{% if invoice.status != 'paid' %} ye{% endif %}">{{ invoice.status_label }}</span>
 </div>
 <div class="g2">

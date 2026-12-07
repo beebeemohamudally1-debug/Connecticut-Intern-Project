@@ -9,7 +9,7 @@
   <div class="cp-head-actions">{% if u_inv %}<a class="cp-btn is-light" href="{{ u_inv }}">Invoices &amp; receipts</a>{% endif %}</div></div>
 <section class="cp-panel">
   <div class="cp-table-wrap"><table class="cp-table is-stack" data-hook="payment-table">
-    <thead><tr><th scope="col">Request</th><th scope="col">Date</th><th scope="col" class="is-num">Amount (MUR)</th><th scope="col">Bank reference</th><th scope="col">Status</th><th scope="col">Receipt</th></tr></thead>
+    <thead><tr><th scope="col">Request</th><th scope="col">Date</th><th scope="col" class="is-num">Amount (MUR)</th><th scope="col">Bank reference</th><th scope="col">Status</th><th scope="col">Receipt</th><th scope="col">PDF</th></tr></thead>
     <tbody>
     {% for r in rows %}
       <tr>
@@ -19,9 +19,10 @@
         <td data-label="Bank reference">{{ r.reference }}</td>
         <td data-label="Status">{{ r.status_label }}</td>
         <td data-label="Receipt">{% if r.receipt %}<a href="{% url 'payments:receipt_detail' r.receipt.pk %}">{{ r.receipt.number }}</a> <span class="mut">· MUR {{ r.balance_after|floatformat:"2g" }} left</span>{% else %}-{% endif %}</td>
+        <td data-label="PDF">{% if r.receipt %}<a href="{% url 'payments:receipt_pdf' r.receipt.pk %}">View / save PDF</a>{% elif r.kind == 'quotation' %}<a href="{% url 'payments:payment_pdf' r.pk %}">View / save PDF</a>{% else %}-{% endif %}</td>
       </tr>
     {% empty %}
-      <tr class="cp-empty-row"><td colspan="6">No payments recorded yet.</td></tr>
+      <tr class="cp-empty-row"><td colspan="7">No payments recorded yet.</td></tr>
     {% endfor %}
     </tbody>
   </table></div>

@@ -96,11 +96,9 @@ Admin reviews request and sends it to one or more handymen
         ↓
 Handyman accepts an assignment
         ↓
-Handyman submits labour estimate and may submit material request
+Handyman sends one Service Quotation (labour, materials, fee); it goes straight to the customer
         ↓
-Admin reviews estimate/material request and creates/sends quotations
-        ↓
-Customer accepts quotations; admin records offline payment(s)
+Customer approves, declines or asks for changes (the handyman sends a new version); admin records offline payment(s)
         ↓
 Admin schedules/ confirms Appointment
         ↓
@@ -119,9 +117,12 @@ The core sequence is now connected across the request, payment, appointment, and
 
 `payments` provides the richest downstream connection to booking records:
 
-- `LabourEstimate` belongs to a `ServiceRequest` and a handyman. An admin can approve, reject, or request a revision; a handyman can resubmit after a revision request.
+- `LabourEstimate` belongs to a `ServiceRequest` and a handyman. An admin can approve, reject, or request a revision; a handyman can resubmit after a revision request. It also has `work_to_do` and `parts_or_areas` fields for the labour part of the new Service Quotation (no hours).
 - `MaterialPurchaseRequest` belongs to a request and a handyman. It can be forwarded by an admin as a material quotation or rejected. Material receipts can be uploaded and reviewed.
-- `Quotation` belongs to a request and has a type (`labour` or `material`), fixed total in MUR, work description, status, revision count, and customer response fields. It supports sent/accepted/declined/revision-requested states.
+- `Quotation` belongs to a request and has a type, fixed total in MUR, work description, status, revision count, and customer response fields. It supports sent/accepted/declined/revision-requested states. Type `service` is the new single quotation the handyman sends, with labour, material and fee lines; `labour` and `material` are the older separate quotations, kept so existing records, payments and invoices still work. Each quotation stores `labour_amount`, `fee_percent`, `fee_amount` and `materials_amount` (their sum is `total_amount`), an optional `handyman_note`, `sent_at`, and `previous` (the version it replaced). Status `replaced` marks an earlier version kept for history.
+- `QuotationLine` is one line of a quotation: labour, a material item or the processing fee, with description, quantity, unit price and total. Migration 0008 gave every older quotation its lines.
+- `processing_fee_percent()` returns the fee added to labour (15% by default, or `PROCESSING_FEE_PERCENT` in settings.py until the Settings page exists).
+- `payments/quotations.py` holds the Service Quotation rules: `submit_service_quotation` (handyman sends; fee added to labour; sent to the customer), `revise_service_quotation` (new version after the customer asks for changes), the notifications, and `fill_missing_lines` for quotations made the earlier way. Requests that started with an estimate reviewed by the administrator still finish the earlier way.
 - `Payment` is a one-to-one full offline payment record for a quotation, with amount, date, cash/bank transfer method, optional reference, and recording administrator. Model validation requires the amount to equal the full quotation total.
 
 Role-guarded routes are defined in `payments/urls.py` for admin estimate/quotation/payment management, handyman estimates/material purchases/receipts, and customer quotations/payment history. These flows rely on an accepted service-request assignment for some handyman actions.

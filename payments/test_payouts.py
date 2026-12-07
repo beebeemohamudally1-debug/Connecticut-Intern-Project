@@ -239,6 +239,19 @@ class PayoutViewTests(PayoutBase):
         self.assertEqual(r.status_code, 302)
         self.assertEqual(HandymanPayout.objects.get().amount, Decimal('8850.00'))
 
+    def test_admin_and_paid_handyman_can_view_payout_pdf(self):
+        payout = self.pay(self.make_job(receipt=False))
+        url = reverse('payments:payout_pdf', args=[payout.pk])
+        self.login(self.handyman)
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response['Content-Type'], 'application/pdf')
+        self.assertTrue(response.content.startswith(b'%PDF-'))
+        self.login(self.other_handyman)
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.login(self.admin)
+        self.assertTrue(self.client.get(url).content.startswith(b'%PDF-'))
+
     def test_form_shows_the_rule_error_and_saves_nothing(self):
         job = self.make_job()
         self.login(self.admin)
