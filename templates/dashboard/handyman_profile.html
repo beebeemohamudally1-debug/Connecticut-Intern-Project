@@ -7,60 +7,25 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap">
+    <link rel="stylesheet" href="{% static 'dashboard/css/handyman_base.css' %}">
     <link rel="stylesheet" href="{% static 'dashboard/css/handyman_profile.css' %}">
     <link rel="stylesheet" href="{% static 'dashboard/css/handyman_theme.css' %}">
     <link rel="stylesheet" href="{% static 'css/notification_dropdown.css' %}">
-    <style>.notification-dropdown > .bell{background:transparent;border:0;padding:0;cursor:pointer}</style>
 </head>
 <body data-page="profile" data-uid="{{ hc_uid|default:'guest' }}">
 <div class="layout">
 
-    <aside class="sidebar">
-        <a class="brand" href="{% url 'dashboard:handyman_dashboard' %}">
-            <span class="brand-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg></span>
-            HandyConnect
-        </a>
-        <div class="workspace"><span>Workspace</span><strong>Handyman Dashboard</strong></div>
-
-        <nav class="nav" aria-label="Main">
-            <a href="{% url 'dashboard:handyman_dashboard' %}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>Dashboard</a>
-            <a href="{% url 'dashboard:assigned_jobs' %}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2M2 13h20"/></svg>Assigned Jobs</a>
-            <a href="{% url 'dashboard:job_requests' %}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.8 4H7.2a2 2 0 0 0-1.7 1.1z"/></svg>Job Requests</a>
-            <a href="{% url 'dashboard:job_in_progress' %}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>Job In Progress</a>
-            <a href="{% url 'dashboard:job_completed' %}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M8 12l3 3 5-6"/></svg>Job Completion</a>
-            <a href="{% url 'payments:my_estimates' %}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></svg>My Estimates</a>
-            <a href="{% url 'payments:my_materials' %}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8l-9-5-9 5v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>My Materials</a>
-            <a href="{% url 'dashboard:notifications' %}">
-    <svg width="16" height="16" viewBox="0 0 24 24"
-         fill="none" stroke="currentColor" stroke-width="2"
-         stroke-linecap="round" stroke-linejoin="round"
-         aria-hidden="true">
-        <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/>
-        <path d="M13.7 21a2 2 0 0 1-3.4 0"/>
-    </svg>
-    Notifications
-</a>
-            <a href="{% url 'payments:my_subscription' %}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg>My Subscription</a>
-        </nav>
-
-        <a class="help-card" href="{% url 'dashboard:report_customer' %}">
-            <strong>Need a hand?</strong>
-            <span>File a complaint or contact the admin directly.</span>
-            <b>Go to complaints &rarr;</b>
-        </a>
-        <p class="copyright">HandyConnect &copy; 2026</p>
-    </aside>
+    {% include "dashboard/_handyman_sidebar.html" %}
 
     <div class="main">
         <header class="topbar">
-            <div class="crumbs"><a href="{% url 'dashboard:handyman_dashboard' %}">Handyman workspace</a> / My Profile</div>
+            <div class="crumbs"><a href="{% url 'dashboard:handyman_dashboard' %}">Handyman Dashboard</a> / My Profile</div>
             <div class="topbar-right">
-                {% url 'dashboard:notifications' as handyman_notifications_url %}
-                {% include "notifications/_dropdown.html" with bell_class="bell" badge_class="badge" notifications_url=handyman_notifications_url %}
-                <div class="user-menu"><button type="button" class="user" aria-haspopup="menu" aria-expanded="false" aria-controls="user-menu-list"><span class="avatar">{{ hc_initials|default:"U" }}</span><span class="uname">{{ hc_name|default:"User" }}</span><svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button><div class="menu" id="user-menu-list" role="menu" hidden><p class="menu-who"><strong>{{ hc_name|default:"User" }}</strong><span>{{ request.user.email }}</span></p><hr><a role="menuitem" href="{% url 'dashboard:handyman_profile' %}">My profile</a><form method="post" action="{% url 'accounts:logout' %}">{% csrf_token %}<button type="submit" role="menuitem" class="out">Log out</button></form></div></div>
+                {% include "dashboard/_handyman_topbar_actions.html" %}
             </div>
         </header>
 
+        {{ profile_data|json_script:"hc-profile-data" }}
         <main class="content" id="main" data-first="{{ request.user.first_name }}" data-last="{{ request.user.last_name }}" data-user="{{ request.user.get_username }}" data-email="{{ request.user.email }}" data-phone="{{ request.user.phone|default:'' }}" data-region="{{ request.user.region|default:'' }}">
             <h1 class="page-title">My profile</h1>
             <p class="page-sub">Manage your details, skills and work history. The administrator reviews every new skill.</p>
@@ -69,7 +34,7 @@
             <section class="card pf-head" aria-label="Profile overview">
                 <div class="pf-id">
                     <span class="avatar xl" id="head-av" aria-hidden="true"></span>
-                    <div><h2 id="head-name"></h2><p class="muted" id="head-sub"></p><span class="b gr">Active</span></div>
+                    <div><h2 id="head-name"></h2><p class="muted" id="head-sub"></p><span class="b {% if profile_data.profile.status == 'ACTIVE' %}gr{% elif profile_data.profile.status == 'REJECTED' %}re{% else %}ye{% endif %}">{{ profile_data.profile.status_label }}</span></div>
                 </div>
                 <dl class="pf-stats">
                     <div><dt>Approved skills</dt><dd id="st-skills">0</dd></div>
@@ -105,7 +70,7 @@
 
                         <div class="row2">
                             <div><label class="field" for="f-first">First name <i>*</i></label><input class="input" id="f-first" name="first_name" autocomplete="given-name" required><p class="err" id="e-first" hidden></p></div>
-                            <div><label class="field" for="f-last">Surname <i>*</i></label><input class="input" id="f-last" name="last_name" autocomplete="family-name" required><p class="err" id="e-last" hidden></p></div>
+                            <div><label class="field" for="f-last">Last name <i>*</i></label><input class="input" id="f-last" name="last_name" autocomplete="family-name" required><p class="err" id="e-last" hidden></p></div>
                         </div>
                         <div class="row2">
                             <div><label class="field" for="f-user">Username</label><input class="input ro" id="f-user" name="username" readonly aria-describedby="h-reg"></div>
@@ -114,14 +79,14 @@
                         <p class="muted small hint" id="h-reg">Username and email come from your registration. Ask the administrator if they need to change.</p>
                         <div class="row2">
                             <div><label class="field" for="f-phone">Phone</label><input class="input" id="f-phone" name="phone" type="tel" autocomplete="tel" placeholder="+230 5xxx xxxx"><p class="err" id="e-phone" hidden></p></div>
-                            <div><label class="field" for="f-region">Service area</label><input class="input" id="f-region" name="region" placeholder="e.g. Plaines Wilhems"></div>
+                            <div><label class="field" for="f-region">Region</label><input class="input" id="f-region" name="region" placeholder="e.g. Plaines Wilhems"></div>
                         </div>
                         <div class="row2">
                             <div><label class="field" for="f-exp">Years of experience</label><input class="input" id="f-exp" name="experience" type="number" min="0" max="60" inputmode="numeric"><p class="err" id="e-exp" hidden></p></div>
                             <div><label class="field" for="f-avail">Availability</label>
                                 <select class="input" id="f-avail" name="availability"><option>Weekdays</option><option>Weekends</option><option>Weekdays and weekends</option><option>On request</option></select></div>
                         </div>
-                        <label class="field" for="f-about">About you</label>
+                        <label class="field" for="f-about">About me</label>
                         <textarea id="f-about" name="about" rows="4" maxlength="400" placeholder="Tell customers about your work, experience and the jobs you enjoy."></textarea>
                         <p class="muted small count"><span id="about-n">0</span>/400</p>
                         <button class="btn big" type="submit">Save changes</button>
@@ -131,14 +96,14 @@
                     <div class="stack">
                         <section class="card">
                             <h2>Account summary</h2>
-                            <div class="row"><span>Account status</span><strong class="state ok">Active</strong></div>
+                            <div class="row"><span>Account status</span><strong class="state{% if profile_data.profile.status == 'ACTIVE' %} ok{% endif %}">{{ profile_data.profile.status_label }}</strong></div>
                             <div class="row"><span>Assigned jobs</span><strong id="sum-assigned">0</strong></div>
                             <div class="row"><span>Completed jobs</span><strong id="sum-done">0</strong></div>
                             <div class="row"><span>Registered</span><strong>{{ request.user.date_joined|date:"j M Y" }}</strong></div>
                         </section>
                         <section class="card">
                             <h2>Registration details</h2>
-                            <p class="muted small">Your name, username and email were recorded when you registered. Updating your name or photo here also updates the top bar.</p>
+                            <p class="muted small">Your name, username and email were recorded when you registered. Changes you save here are kept on this device and update the top bar; they are not sent to the server yet.</p>
                         </section>
                     </div>
                 </form>
@@ -146,6 +111,14 @@
 
             <!-- ================= Skills ================= -->
             <section id="tab-skills" role="tabpanel" aria-labelledby="t-skills" hidden>
+                <section class="card sk-sum" aria-label="Skill summary">
+                    <dl class="pf-stats">
+                        <div><dt>Approved skills</dt><dd id="ss-ok">0</dd></div>
+                        <div><dt>Pending requests</dt><dd id="ss-pend">0</dd></div>
+                        <div><dt>Rejected requests</dt><dd id="ss-rej">0</dd></div>
+                        <div><dt>Withdrawn requests</dt><dd id="ss-wd">0</dd></div>
+                    </dl>
+                </section>
                 <div class="grid2">
                     <div class="stack">
                         <section class="card">
@@ -160,6 +133,7 @@
                     <section class="card">
                         <h2>Request a new skill</h2>
                         <p class="muted small lead">Pick a skill approved by the administrator, or add your own. The administrator reviews every request before it joins your profile.</p>
+                        <p class="muted small">Sending requests from this page is not connected to the server yet: a request you send here is kept on this device only.</p>
                         <form id="s-form" method="post" action="" enctype="multipart/form-data" novalidate>
                             {% csrf_token %}
                             <label class="field" for="s-pick">Skill <i>*</i></label>
@@ -179,7 +153,7 @@
                             <label class="field" for="s-file">Licence or certificate (optional)</label>
                             <input class="input" id="s-file" name="evidence" type="file" accept="image/*,application/pdf">
                             <p class="err" id="e-file" hidden></p>
-                            <button class="btn big" type="submit">Send request to admin</button>
+                            <button class="btn big" type="submit">Save request</button>
                             <button class="btn-o big" type="button" id="s-clear">Clear</button>
                         </form>
                     </section>
@@ -190,26 +164,23 @@
             <section id="tab-history" role="tabpanel" aria-labelledby="t-history" hidden>
                 <section class="card">
                     <div class="card-head"><h2>Reference work history</h2><span class="b" id="wh-count"></span></div>
-                    <p class="muted small lead">Completed jobs and customer references that administrators and customers can rely on.</p>
+                    <p class="muted small lead">Your completed jobs, with the customer&rsquo;s rating and comment once the administrator has approved the review.</p>
                     <ul class="refs" id="wh-list"></ul>
                 </section>
             </section>
 
             <!-- ================= Subscription ================= -->
             <section id="tab-plan" role="tabpanel" aria-labelledby="t-plan" hidden>
-                <div class="notice info"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
-                    <div><strong>Plans are being finalised</strong><p>This is a preview. Subscription options and prices will be confirmed with the team, so nothing here can be selected yet.</p></div></div>
-                <div class="plans">
-                    <section class="card plan current"><span class="b gr">Current plan</span><h2>Free listing</h2><p class="price">MUR 0 <small>/ month</small></p>
-                        <ul class="ticks"><li>Profile visible to customers</li><li>Receive job requests</li><li>Standard support</li></ul>
-                        <button class="btn-o big" type="button" disabled aria-disabled="true">Current plan</button></section>
-                    <section class="card plan"><span class="b">Coming soon</span><h2>Pro</h2><p class="price">To be confirmed</p>
-                        <ul class="ticks"><li>Priority in search results</li><li>Featured profile badge</li><li>Priority support</li></ul>
-                        <button class="btn big" type="button" disabled aria-disabled="true">Not available yet</button></section>
-                    <section class="card plan"><span class="b">Coming soon</span><h2>Premium</h2><p class="price">To be confirmed</p>
-                        <ul class="ticks"><li>Everything in Pro</li><li>Monthly performance report</li><li>Early access to new features</li></ul>
-                        <button class="btn big" type="button" disabled aria-disabled="true">Not available yet</button></section>
-                </div>
+                {# Subscription comes from the payments app (teammate module): status from the hc_subscription context, #}
+                {# plans, invoices and payment on the existing My Subscription page. Nothing is changed here. #}
+                <section class="card">
+                    <div class="card-head"><h2>Subscription</h2><span class="b {% if hc_subscription.is_active %}gr{% else %}ye{% endif %}">{{ hc_subscription.state_label|default:"Not subscribed" }}</span></div>
+                    <div class="row"><span>Listing</span><strong>{% if hc_subscription.is_active %}Visible in search{% else %}Hidden, no new requests{% endif %}</strong></div>
+                    <div class="row"><span>Paid until</span><strong>{% if hc_subscription.expires_on %}{{ hc_subscription.expires_on|date:"j M Y" }}{% else %}&ndash;{% endif %}</strong></div>
+                    {% if hc_subscription.days_left is not None %}<div class="row"><span>Days left</span><strong>{{ hc_subscription.days_left }}</strong></div>{% endif %}
+                    {% if hc_subscription.show_banner %}<p class="muted small">{{ hc_subscription.banner_title }} {{ hc_subscription.banner_text }}</p>{% endif %}
+                    <a class="btn big" href="{% url 'payments:my_subscription' %}">Open my subscription</a>
+                </section>
             </section>
 
             <footer class="page-foot"><span>Secure workspace &middot; Your information stays private</span><span><a href="{% url 'accounts:help_center' %}">Help center</a> &middot; <a href="{% url 'accounts:privacy' %}">Privacy policy</a></span></footer>
@@ -297,18 +268,21 @@
 (function () {
     function $(id) { return document.getElementById(id); }
     var M = $('main'), SRV = { first: M.dataset.first, last: M.dataset.last, user: M.dataset.user, email: M.dataset.email, phone: M.dataset.phone, region: M.dataset.region };
-    var CATEGORIES = ['Plumbing', 'Electrical', 'Masonry', 'Carpentry', 'Painting', 'Tiling', 'Roofing', 'HVAC', 'Other'];
-    var CATALOG = [['Plumbing', 'Plumbing'], ['Masonry', 'Masonry'], ['Electrical wiring', 'Electrical'], ['Carpentry', 'Carpentry'], ['Painting', 'Painting'], ['Tiling', 'Tiling'], ['Roofing', 'Roofing'], ['Air conditioning', 'HVAC']];
-    var REFS = [
-        { title: 'Bathroom faucet replacement', who: 'Daniel Brooks', date: 'Sep 12, 2026', stars: 5, text: 'Neat work and arrived on time. The faucet has not leaked since.' },
-        { title: 'Water heater servicing', who: 'Olivia Brown', date: 'Jun 04, 2026', stars: 5, text: 'Explained the problem clearly and left the area clean.' },
-        { title: 'Wall repair and plastering', who: 'Ethan Williams', date: 'Mar 21, 2026', stars: 4, text: 'Good finish. Took a little longer than planned.' }
-    ];
-    if (!HC.get('profileInit').length) {
-        HC.set('skills', [{ name: 'Plumbing', category: 'Plumbing' }, { name: 'Masonry', category: 'Masonry' }]);
-        HC.set('skillRequests', [{ id: 'SKR-252', skill: 'House wiring', category: 'Electrical', why: 'Five years of house wiring work and a valid electrician licence.', submitted: '23 Nov 2026', status: 'Pending review', note: '' }]);
-        HC.set('profileInit', [1]);
-    }
+    /* Read-only data from the server (dashboard.views._handyman_profile_data): approved skills, skill requests,
+       completed jobs with approved reviews, job counts, and the active skill catalogue. */
+    var SD = {};
+    try { SD = JSON.parse(document.getElementById('hc-profile-data').textContent) || {}; } catch (e) {}
+    var SP = SD.profile || {};
+    ['first', 'last', 'phone', 'region', 'about'].forEach(function (k) { if (SP[k]) SRV[k] = SP[k]; });
+    var CATEGORIES = (SD.categories && SD.categories.length) ? SD.categories.slice() : ['Plumbing', 'Electrical', 'Masonry', 'Carpentry', 'Painting', 'Tiling', 'Roofing', 'HVAC'];
+    if (CATEGORIES.indexOf('Other') < 0) CATEGORIES.push('Other');
+    var CATALOG = (SD.catalog && SD.catalog.length) ? SD.catalog : [['Plumbing', 'Plumbing'], ['Masonry', 'Masonry'], ['Electrical wiring', 'Electrical'], ['Carpentry', 'Carpentry'], ['Painting', 'Painting'], ['Tiling', 'Tiling'], ['Roofing', 'Roofing'], ['Air conditioning', 'HVAC']];
+    var SKILLS = SD.skills || [];            /* approved skills (server) */
+    var SERVER_REQ = SD.requests || [];      /* skill requests recorded on the server */
+    /* Requests sent from this page are kept on this device until a backend view saves them (UI only). */
+    function localReqs() { return HC.get('skillRequestsUi'); }
+    function allReqs() { return localReqs().slice().reverse().concat(SERVER_REQ); }
+    function isPending(r) { return r.status === 'Pending review'; }
     function prof() { var p = HC.get('profile'); return Array.isArray(p) ? {} : p; }
     function val(k) { var p = prof(); return p[k] !== undefined ? p[k] : (SRV[k] || ''); }
 
@@ -337,10 +311,13 @@
         if (hv) paintAvatar(hv, p.photo); if (hn) hn.textContent = name;
     }
     function counts() {
-        var jobs = HC.get('jobs'), done = jobs.filter(function (j) { return j.status === 'completed'; }).length;
-        $('st-skills').textContent = HC.get('skills').length; $('st-pend').textContent = HC.get('skillRequests').filter(function (r) { return r.status === 'Pending review'; }).length;
-        $('st-done').textContent = $('sum-done').textContent = done + REFS.length;
-        $('sum-assigned').textContent = jobs.filter(function (j) { return j.status !== 'completed'; }).length;
+        var st = SD.stats || {}, rq = allReqs();
+        function n(status) { return rq.filter(function (r) { return r.status === status; }).length; }
+        $('st-skills').textContent = $('ss-ok').textContent = SKILLS.length;
+        $('st-pend').textContent = $('ss-pend').textContent = n('Pending review');
+        $('ss-rej').textContent = n('Rejected'); $('ss-wd').textContent = n('Withdrawn');
+        $('st-done').textContent = $('sum-done').textContent = st.completed || 0;
+        $('sum-assigned').textContent = st.assigned || 0;
     }
 
     /* ---------- profile form ---------- */
@@ -360,7 +337,7 @@
         ok = err('e-exp', !ex || (+ex >= 0 && +ex <= 60) ? '' : 'Enter a number from 0 to 60.') && ok;
         if (!ok) { var bad = document.querySelector('#p-form .err:not([hidden])'); if (bad) bad.previousElementSibling.focus(); return; }
         var p = prof(); p.first = $('f-first').value.trim(); p.last = $('f-last').value.trim(); p.phone = ph; p.region = $('f-region').value.trim(); p.exp = ex; p.avail = $('f-avail').value; p.about = $('f-about').value.trim();
-        HC.set('profile', p); paintHead(); toast('Profile saved', 'Your details were updated.');
+        HC.set('profile', p); paintHead(); toast('Profile saved on this device', 'Your details were updated here and in the top bar.');
     };
 
     /* ---------- profile picture ---------- */
@@ -387,7 +364,7 @@
     /* ---------- skills ---------- */
     function badge(txt, cls) { return HC.el('span', 'b ' + (cls || ''), txt); }
     function takenNames() {
-        return HC.get('skills').map(function (s) { return s.name.toLowerCase(); }).concat(HC.get('skillRequests').filter(function (r) { return r.status === 'Pending review'; }).map(function (r) { return r.skill.toLowerCase(); }));
+        return SKILLS.map(function (s) { return s.name.toLowerCase(); }).concat(allReqs().filter(isPending).map(function (r) { return (r.skill || '').toLowerCase(); }));
     }
     function buildPick() {
         var sel = $('s-pick'), taken = takenNames(), keep = sel.value; sel.innerHTML = '';
@@ -408,24 +385,25 @@
     $('s-clear').onclick = clearSkill;
 
     function renderSkills() {
-        var sk = HC.get('skills'), rq = HC.get('skillRequests').slice().reverse(), ul = $('sk-list'), rl = $('rq-list');
+        var sk = SKILLS, rq = allReqs(), ul = $('sk-list'), rl = $('rq-list');
         $('sk-count').textContent = sk.length + ' skill' + (sk.length === 1 ? '' : 's'); ul.innerHTML = '';
         if (!sk.length) ul.appendChild(HC.el('li', 'mut', 'No approved skills yet. Request one on the right.'));
         sk.forEach(function (s) {
             var li = HC.el('li'), l = HC.el('span', 'skill'); l.innerHTML = '<svg class="dia" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9 9-9 9-9-9z"/><path d="M12 8l4 4-4 4-4-4z"/></svg>';
-            l.appendChild(document.createTextNode(s.name)); l.appendChild(HC.el('small', 'muted', s.category)); li.appendChild(l); li.appendChild(badge('Approved', 'gr')); ul.appendChild(li);
+            l.appendChild(document.createTextNode(s.name)); l.appendChild(HC.el('small', 'muted', s.category || '')); li.appendChild(l); li.appendChild(badge('Approved', 'gr')); ul.appendChild(li);
         });
-        var pend = rq.filter(function (r) { return r.status === 'Pending review'; }).length; $('rq-count').textContent = pend + ' pending'; rl.innerHTML = '';
+        var pend = rq.filter(isPending).length; $('rq-count').textContent = pend + ' pending'; rl.innerHTML = '';
         if (!rq.length) rl.appendChild(HC.el('li', 'mut', 'No skill requests yet.'));
         rq.forEach(function (r) {
             var li = HC.el('li'), t = HC.el('div', 'rq'); t.appendChild(HC.el('strong', '', r.skill));
-            t.appendChild(HC.el('small', 'muted', r.id + ' \u00b7 ' + r.category + ' \u00b7 ' + r.submitted + (r.note ? ' \u00b7 ' + r.note : ''))); li.appendChild(t);
+            var bits = [r.id]; if (r.action && r.action !== 'Add') bits.push(r.action); if (r.category) bits.push(r.category); bits.push(r.submitted); if (r.note) bits.push(r.note); if (!r.server) bits.push('on this device only');
+            t.appendChild(HC.el('small', 'muted', bits.join(' \u00b7 '))); li.appendChild(t);
             var side = HC.el('div', 'rq-side'), cls = r.status === 'Approved' ? 'gr' : r.status === 'Rejected' ? 're' : r.status === 'Withdrawn' ? '' : 'ye'; side.appendChild(badge(r.status, cls));
-            if (r.status === 'Pending review') {
+            if (isPending(r) && !r.server) {   /* no backend to withdraw a server request yet */
                 var w = HC.el('button', 'link-btn', 'Withdraw'); w.type = 'button'; w.setAttribute('aria-label', 'Withdraw request ' + r.id);
                 w.onclick = function () {
                     ask({ title: 'Withdraw this request?', text: r.id + ' \u00b7 ' + r.skill + ' will no longer be reviewed.', yes: 'Withdraw request', no: 'Keep it' }).then(function (ok) {
-                        if (!ok) return; var all = HC.get('skillRequests'); all.forEach(function (x) { if (x.id === r.id) x.status = 'Withdrawn'; }); HC.set('skillRequests', all);
+                        if (!ok) return; var all = localReqs(); all.forEach(function (x) { if (x.id === r.id) x.status = 'Withdrawn'; }); HC.set('skillRequestsUi', all);
                         renderSkills(); buildPick(); counts(); toast('Request withdrawn', r.id + ' was withdrawn.');
                     });
                 }; side.appendChild(w);
@@ -444,26 +422,28 @@
         ok = err('e-file', f && !(/^image\//.test(f.type) || f.type === 'application/pdf') ? 'Attach an image or PDF.' : f && f.size > 10 * 1048576 ? 'The file is over 10 MB.' : '') && ok;
         if (!ok) { var bad = document.querySelector('#s-form .err:not([hidden])'); if (bad) bad.previousElementSibling.focus(); return; }
         var cat = $('s-cat').value;
-        ask({ title: 'Send this skill request?', text: name + ' (' + cat + ') will be sent to the administrator for review. You can withdraw it while it is pending.', yes: 'Send request' }).then(function (go) {
+        ask({ title: 'Save this skill request?', text: name + ' (' + cat + ') will be saved on this device for now. You can withdraw it while it is pending.', yes: 'Save request' }).then(function (go) {
             if (!go) return;
-            var all = HC.get('skillRequests'), n = Math.max.apply(null, all.map(function (r) { return parseInt(r.id.slice(4), 10) || 0; }).concat([252])) + 1, id = 'SKR-' + n;
+            var all = localReqs(), n = Math.max.apply(null, all.map(function (r) { return parseInt(String(r.id).replace(/\D/g, ''), 10) || 0; }).concat([0])) + 1, id = 'Draft ' + n;
             all.push({ id: id, skill: name, category: cat, why: why, evidence: f ? f.name : '', submitted: new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Indian/Mauritius' }), status: 'Pending review', note: '' });
-            HC.set('skillRequests', all);
+            HC.set('skillRequestsUi', all);
             clearSkill(); buildPick(); renderSkills();
-            ask({ kind: 'ok', title: 'Request sent', text: id + ' is with the administrator. You will see the decision here and in Notifications.', yes: 'Done', single: true });
+            ask({ kind: 'ok', title: 'Request saved', text: id + ' is saved on this device. It reaches the administrator once sending requests is connected to the server.', yes: 'Done', single: true });
         });
     };
 
     /* ---------- work history ---------- */
     function renderHistory() {
-        var jobs = HC.get('jobs').filter(function (j) { return j.status === 'completed'; }), ul = $('wh-list'); ul.innerHTML = '';
-        function item(title, who, date, stars, text) {
-            var li = HC.el('li'), h = HC.el('div', 'ref-top'); h.appendChild(HC.el('strong', '', title)); h.appendChild(HC.el('span', 'stars', stars ? '\u2605'.repeat(stars) + '\u2606'.repeat(5 - stars) : 'Awaiting feedback'));
-            li.appendChild(h); li.appendChild(HC.el('p', 'muted small', who + ' \u00b7 ' + date)); if (text) li.appendChild(HC.el('p', 'ref-text', '\u201C' + text + '\u201D')); ul.appendChild(li);
-        }
-        jobs.forEach(function (j) { item(j.service, j.customer + ' \u00b7 ' + j.id, j.completedAt || j.slot, 0, ''); });
-        REFS.forEach(function (r) { item(r.title, r.who, r.date, r.stars, r.text); });
-        $('wh-count').textContent = (jobs.length + REFS.length) + ' jobs';
+        var jobs = SD.history || [], ul = $('wh-list'); ul.innerHTML = '';
+        jobs.forEach(function (j) {
+            var li = HC.el('li'), h = HC.el('div', 'ref-top'); h.appendChild(HC.el('strong', '', j.title));
+            h.appendChild(HC.el('span', 'stars', j.stars ? '\u2605'.repeat(j.stars) + '\u2606'.repeat(5 - j.stars) : (j.reviewed ? 'Review pending approval' : 'Awaiting feedback')));
+            li.appendChild(h); li.appendChild(HC.el('p', 'muted small', j.customer + ' \u00b7 ' + j.id + (j.date ? ' \u00b7 ' + j.date : '')));
+            if (j.text) li.appendChild(HC.el('p', 'ref-text', '\u201C' + j.text + '\u201D'));
+            ul.appendChild(li);
+        });
+        if (!jobs.length) ul.appendChild(HC.el('li', 'mut', 'No completed jobs yet. Finished jobs and customer reviews will appear here.'));
+        $('wh-count').textContent = jobs.length + ' job' + (jobs.length === 1 ? '' : 's');
     }
 
     /* ---------- tabs (arrow keys, #hash) ---------- */

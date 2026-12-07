@@ -1,0 +1,14 @@
+{% comment %}
+  Shared right-hand side of the handyman top bar: notification bell + profile menu.
+  Each page keeps its own breadcrumb and puts this inside <div class="topbar-right">.
+
+  - Bell: the shared, database-driven dropdown (notifications/_dropdown.html + js/notification_dropdown.js):
+    unread count, mark one read, mark all read, "View all" opens dashboard:notifications.
+  - Profile menu: My Profile -> dashboard:handyman_profile, Logout -> POST accounts:logout with CSRF.
+  - The hidden form makes sure the csrftoken cookie exists for the dropdown's POST requests.
+    It has no id, so it never clashes with a page's own ids.
+{% endcomment %}
+{% url 'dashboard:notifications' as handyman_notifications_url %}
+{% include "notifications/_dropdown.html" with bell_class="bell" badge_class="badge" notifications_url=handyman_notifications_url %}
+<form hidden>{% csrf_token %}</form>
+<div class="user-menu"><button type="button" class="user" aria-haspopup="menu" aria-expanded="false" aria-controls="user-menu-list"><span class="avatar">{{ hc_initials|default:"U" }}</span><span class="uname">{{ hc_name|default:"User" }}</span><svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button><div class="menu" id="user-menu-list" role="menu" hidden><p class="menu-who"><strong>{{ hc_name|default:"User" }}</strong><span>{{ request.user.email }}</span></p><hr><a role="menuitem" href="{% url 'dashboard:handyman_profile' %}">My Profile</a><form method="post" action="{% url 'accounts:logout' %}">{% csrf_token %}<button type="submit" role="menuitem" class="out">Logout</button></form></div></div>

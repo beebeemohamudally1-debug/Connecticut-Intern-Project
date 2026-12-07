@@ -18,7 +18,24 @@
           <td>{{ p.items|linebreaksbr }}</td>
           <td>{{ p.estimated_cost|floatformat:"2g" }}</td>
           <td>
-            {% if p.quotation.is_service %}{% with q=p.quotation %}{% include "payments/_handyman_quote_pill.html" %}{% endwith %}{% else %}<span class="pill {{ p.status }}">{{ p.get_status_display }}</span>{% if p.quotation %} <span class="muted small">· Quotation {{ p.quotation.get_status_display|lower }}</span>{% endif %}{% endif %}
+            {% if p.quotation.is_service %}
+                {% with q=p.quotation %}
+                    {% include "payments/_handyman_quote_pill.html" %}
+                {% endwith %}
+            {% else %}
+                <span class="pill {{ p.status }}">
+                    {% if p.status == 'submitted' %}
+                        With the admin to check
+                    {% elif p.status == 'forwarded' %}
+                        Sent to customer
+                    {% else %}
+                        {{ p.get_status_display }}
+                    {% endif %}
+                </span>
+                {% if p.quotation %}
+                    <span class="muted small">· Quotation {{ p.quotation.get_status_display|lower }}</span>
+                {% endif %}
+            {% endif %}
             {% if p.admin_note and p.status == 'revision_requested' or p.admin_note and p.status == 'rejected' %}<div class="muted small">Admin: {{ p.admin_note }}</div>{% endif %}
           </td>
           <td>
