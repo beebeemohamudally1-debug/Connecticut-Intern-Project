@@ -16,6 +16,14 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
+# Optional branding for generated payment PDFs. Set the BRN/VAT values and logo path
+# for the operating company before issuing customer-facing documents.
+PAYMENT_DOCUMENT_COMPANY_NAME = 'HandyConnect'
+PAYMENT_DOCUMENT_LOGO = ''
+PAYMENT_DOCUMENT_FOOTER = 'HandyConnect'
+COMPANY_BRN = 'Not configured'
+COMPANY_VAT_NUMBER = 'Not configured'
+
 
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/

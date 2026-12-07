@@ -20,8 +20,8 @@
 {% block content %}
 {% url 'payments:my_quotations' as u_list %}
 <div class="cp-head">
-  <div><h1>{% if quotation.is_final %}Your material cost{% else %}Review your quotation{% endif %}</h1><p>Request {{ quotation.request.reference }} · {% if quotation.is_final %}Final material quotation{% elif quotation.is_service %}Service quotation{% else %}{{ quotation.get_quotation_type_display }} quotation{% endif %}</p></div>
-  <div class="cp-head-actions"><a class="cp-btn is-light" href="{{ u_list }}"><svg class="cp-ic" aria-hidden="true"><use href="#i-arrow-left"/></svg>All quotations</a></div>
+  <div><h1>{% if quotation.is_final %}Your material cost{% else %}Review your quotation{% endif %}</h1><p>Request {{ quotation.request.reference }} ? {% if quotation.is_final %}Final material quotation{% elif quotation.is_service %}Service quotation{% else %}{{ quotation.get_quotation_type_display }} quotation{% endif %}</p></div>
+  <div class="cp-head-actions"><a class="cp-btn is-light" href="{% url 'payments:quotation_pdf' quotation.pk %}">View / save PDF</a><a class="cp-btn is-light" href="{{ u_list }}"><svg class="cp-ic" aria-hidden="true"><use href="#i-arrow-left"/></svg>All quotations</a></div>
 </div>
 
 {% if quotation.is_final %}

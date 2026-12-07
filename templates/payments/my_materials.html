@@ -46,14 +46,15 @@
             {% elif p.receipts_done_at %}<div class="muted small">All receipts uploaded{% if p.replacements_needed %}. Upload a new receipt for the rejected one.{% else %}. Waiting for the administrator.{% endif %}</div>{% endif %}
           </td>
           <td>
-            {% if p.status == 'revision_requested' %}<a class="btn s" href="{% url 'payments:material_request_resubmit' p.pk %}">Revise</a>{% endif %}
-            {% if p.quotation.is_service %}
+            {% if p.status == 'revision_requested' %}<a class="btn s" href="{% url 'payments:material_request_resubmit' p.pk %}">Revise request</a>{% endif %}
+            {% if p.quotation %}<a class="btn s" href="{% url 'payments:quotation_pdf' p.quotation.pk %}">View / save PDF</a>{% endif %}
+            {% if p.quotation and p.quotation.is_service %}
               {% if not p.upload_issue %}<a class="btn s" href="{% url 'payments:receipt_upload' p.pk %}">Upload receipt</a>{% endif %}
               {% if p.quotation.status == 'accepted' and not p.receipts_done_at and not p.quotation.final_material and p.receipts.all %}
               <form method="post" action="{% url 'payments:receipts_done' p.pk %}" style="margin-top:6px" data-done-form data-ref="{{ p.request.reference }}">{% csrf_token %}
                 <button class="btn s o" type="submit">All receipts uploaded</button>
               </form>{% endif %}
-            {% elif p.quotation.status == 'accepted' and not p.quotation.is_paid %}<a class="btn s" href="{% url 'payments:receipt_upload' p.pk %}">Upload receipt</a>{% endif %}
+            {% elif p.quotation and p.quotation.status == 'accepted' and not p.quotation.is_paid %}<a class="btn s" href="{% url 'payments:receipt_upload' p.pk %}">Upload receipt</a>{% endif %}
           </td>
         </tr>
       {% empty %}

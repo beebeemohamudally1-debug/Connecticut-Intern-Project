@@ -23,6 +23,7 @@
 {% if invoice %}
 <div class="card">
   <h2>Pay invoice {{ invoice.number }}</h2>
+  <p><a class="btn o" href="{% url 'payments:invoice_pdf' invoice.pk %}">View / save PDF</a></p>
   <dl class="facts">
     <div><dt>Amount</dt><dd>MUR {{ invoice.total_amount|floatformat:"2g" }}</dd></div>
     <div><dt>Pay before</dt><dd>{{ invoice.due_date|date:"d/m/Y" }}{% if invoice.is_overdue %} (overdue){% endif %}</dd></div>
@@ -73,7 +74,7 @@
           <td>{{ r.invoice.get_subscription_plan_display }}</td>
           <td>{{ r.invoice.period_start|date:"d/m/Y" }} to {{ r.invoice.period_end|date:"d/m/Y" }}</td>
           <td>MUR {{ r.payment.amount|floatformat:"2g" }}</td>
-          <td>{{ r.payment.cleared_at|date:"d/m/Y" }}</td>
+          <td>{{ r.payment.cleared_at|date:"d/m/Y" }} · <a href="{% url 'payments:receipt_pdf' r.pk %}">PDF</a></td>
         </tr>
       {% empty %}
         <tr><td colspan="5" class="empty">No payments yet.</td></tr>
