@@ -35,6 +35,9 @@ class LabourEstimate(models.Model):
     handyman = models.ForeignKey(User, on_delete=models.PROTECT, related_name='labour_estimates')
     amount = models.DecimalField(max_digits=10, decimal_places=2)          # MUR
     breakdown = models.TextField(blank=True)
+    # Service Quotation: the labour part in separate fields (no hours)
+    work_to_do = models.TextField(blank=True)
+    parts_or_areas = models.TextField(blank=True)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default=SUBMITTED)
     admin_note = models.TextField(blank=True)
     reviewed_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='estimates_reviewed')
@@ -77,10 +80,17 @@ class LabourEstimate(models.Model):
 
 # ============================================================ quotations
 class Quotation(models.Model):
-    """One fixed customer-facing quotation in MUR, either labour or material."""
+    """A customer-facing quotation in MUR.
+
+    SERVICE: the one quotation the handyman sends, with labour, material and fee lines (QuotationLine).
+    FINAL: the final material quotation the system sends once the material receipts are approved: the
+    actual material cost, one line per receipt. The customer only reads it (nothing to accept).
+    LABOUR and MATERIAL: the older separate quotations made by the administrator, kept so
+    existing records, payments and invoices still work."""
 
     DRAFT, SENT, REVISION_REQUESTED, REVISED = 'draft', 'sent', 'revision_requested', 'revised'
     ACCEPTED, DECLINED, CANCELLED = 'accepted', 'declined', 'cancelled'
+    REPLACED = 'replaced'          # an earlier version of a Service Quotation, kept for history
     STATUS_CHOICES = [
         (DRAFT, 'Draft'),
         (SENT, 'Sent to customer'),
@@ -89,9 +99,11 @@ class Quotation(models.Model):
         (ACCEPTED, 'Accepted'),
         (DECLINED, 'Declined'),
         (CANCELLED, 'Cancelled'),
+        (REPLACED, 'Replaced by a newer version'),
     ]
-    LABOUR, MATERIAL = 'labour', 'material'
-    TYPE_CHOICES = [(LABOUR, 'Labour'), (MATERIAL, 'Material')]
+    LABOUR, MATERIAL, SERVICE, FINAL = 'labour', 'material', 'service', 'final'
+    TYPE_CHOICES = [(LABOUR, 'Labour'), (MATERIAL, 'Material'), (SERVICE, 'Service quotation'),
+                    (FINAL, 'Final material quotation')]
 
     request = models.ForeignKey('bookings.ServiceRequest', on_delete=models.PROTECT, related_name='quotations')
     quotation_type = models.CharField(max_length=10, choices=TYPE_CHOICES, default=LABOUR)
@@ -104,6 +116,17 @@ class Quotation(models.Model):
     created_by = models.ForeignKey(User, on_delete=models.PROTECT, related_name='quotations_created')
     created_at = models.DateTimeField(auto_now_add=True)
     responded_at = models.DateTimeField(null=True, blank=True)
+    # Amounts by line (MUR): total_amount = labour_amount + fee_amount + materials_amount
+    labour_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    fee_percent = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
+    fee_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    materials_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    handyman_note = models.TextField(blank=True)       # the handyman's note to the customer
+    sent_at = models.DateTimeField(null=True, blank=True)
+    previous = models.OneToOneField('self', null=True, blank=True, on_delete=models.PROTECT,
+                                    related_name='next_version')    # the version this one replaced
+    based_on = models.OneToOneField('self', null=True, blank=True, on_delete=models.PROTECT,
+                                    related_name='final_material')  # FINAL: the Service Quotation it completes
 
     class Meta:
         constraints = [
@@ -126,7 +149,30 @@ class Quotation(models.Model):
         if self.status == self.REVISED:
             self.revision_number += 1
         self.status = self.SENT
+        self.sent_at = timezone.now()
         self.save()
+
+    @property
+    def is_service(self):
+        return self.quotation_type == self.SERVICE
+
+    @property
+    def is_final(self):
+        return self.quotation_type == self.FINAL
+
+    @property
+    def amount_due(self):
+        """What the customer pays for this quotation. A Service Quotation with a final material quotation is
+        paid at the actual material cost: labour + fee + the final total."""
+        final = getattr(self, 'final_material', None) if self.is_service else None
+        if final is not None:
+            return self.labour_amount + self.fee_amount + final.total_amount
+        return self.total_amount
+
+    @property
+    def handyman(self):
+        """The handyman who priced this quotation, or None (older quotations made by an administrator)."""
+        return self.labour_estimate.handyman if self.labour_estimate_id else None
 
     def update(self, total_amount, work_description):
         if self.status not in (self.DRAFT, self.REVISED):
@@ -165,6 +211,8 @@ class Quotation(models.Model):
         self._respond(by, self.REVISION_REQUESTED, note)
 
     def _respond(self, by, new_status, note=''):
+        if self.is_final:
+            raise ValidationError("The final material quotation is for your information: there is nothing to answer.")
         if self.status != self.SENT:
             raise ValidationError("Only a sent quotation can be answered.")
         if by != self.request.customer:
@@ -178,6 +226,8 @@ class Quotation(models.Model):
     # ---- paid / unpaid state and payment readiness ----
     @property
     def is_paid(self):
+        if self.is_final:          # paid together with its Service Quotation, on the same invoice
+            return self.based_on_id is not None and self.based_on.is_paid
         return hasattr(self, 'payment')
 
     @property
@@ -198,6 +248,34 @@ class Quotation(models.Model):
     @property
     def ready_for_payment(self):
         return not self.readiness_issue
+
+
+def processing_fee_percent():
+    """The processing fee added to labour, in percent. Override with PROCESSING_FEE_PERCENT in
+    settings.py until the Settings page exists."""
+    return Decimal(str(getattr(settings, 'PROCESSING_FEE_PERCENT', '15.00')))
+
+
+class QuotationLine(models.Model):
+    """One line of a quotation: labour, a material item, or the processing fee."""
+
+    LABOUR, MATERIAL, FEE = 'labour', 'material', 'fee'
+    TYPE_CHOICES = [(LABOUR, 'Labour'), (MATERIAL, 'Material'), (FEE, 'Processing fee')]
+
+    quotation = models.ForeignKey(Quotation, on_delete=models.CASCADE, related_name='lines')
+    line_type = models.CharField(max_length=10, choices=TYPE_CHOICES)
+    description = models.TextField()
+    quantity = models.DecimalField(max_digits=8, decimal_places=2, default=1,
+                                   validators=[MinValueValidator(Decimal('0.01'))])
+    unit_price = models.DecimalField(max_digits=10, decimal_places=2, validators=[MinValueValidator(Decimal('0'))])
+    total = models.DecimalField(max_digits=10, decimal_places=2)          # quantity x unit price, in MUR
+    position = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        ordering = ['position', 'id']
+
+    def __str__(self):
+        return f"{self.get_line_type_display()}: {self.description[:40]} - MUR {self.total}"
 
 
 def request_payment_state(service_request):
@@ -242,7 +320,7 @@ class Payment(models.Model):
                 errors['quotation'] = "Payment can only be recorded for an accepted quotation."
             elif q.request.status == 'cancelled':
                 errors['quotation'] = "Payment cannot be recorded for a cancelled request."
-            if self.amount is not None and self.amount != q.total_amount:
+            if self.amount is not None and self.amount != q.amount_due:
                 errors['amount'] = "The amount must equal the full quotation total."
         if self.recorded_by_id and getattr(self.recorded_by, 'role', None) != 'admin':
             errors['recorded_by'] = "Only an administrator can record a payment."
@@ -288,12 +366,39 @@ class MaterialPurchaseRequest(models.Model):
     reviewed_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='material_requests_reviewed')
     reviewed_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+    # Service Quotation: when the handyman said every receipt is uploaded (then only replacements)
+    receipts_done_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ['-created_at']
 
     def __str__(self):
         return f"Material request {self.pk}"
+
+    @property
+    def replacements_needed(self):
+        """Receipts rejected after the handyman finished uploading, not yet replaced by a new upload."""
+        if not self.receipts_done_at:
+            return 0
+        receipts = list(self.receipts.all())
+        rejected = sum(1 for r in receipts if r.status == MaterialReceipt.REJECTED
+                       and r.reviewed_at and r.reviewed_at >= self.receipts_done_at)
+        uploaded_after = sum(1 for r in receipts if r.created_at > self.receipts_done_at)
+        return max(rejected - uploaded_after, 0)
+
+    @property
+    def upload_issue(self):
+        """Why a receipt cannot be uploaded now. Empty text means it can."""
+        quotation = self.quotation
+        if quotation is None or quotation.status != Quotation.ACCEPTED:
+            return "Receipts can be uploaded only after the customer accepts the quotation."
+        if quotation.is_paid:
+            return "This job is already paid."
+        if getattr(quotation, 'final_material', None) is not None:
+            return "The final material quotation has already been sent."
+        if self.receipts_done_at and not self.replacements_needed:
+            return "You said every receipt is uploaded. You can only replace a rejected receipt."
+        return ""
 
     def _check(self, by):
         _require_role(by, 'admin', "Only an administrator can review a purchase request.")
@@ -389,10 +494,12 @@ class MaterialReceipt(models.Model):
         return f"Receipt {self.pk} - MUR {self.amount_spent}"
 
     def clean(self):
-        if self.purchase_request_id:
+        if self.purchase_request_id and self._state.adding:
             quotation = self.purchase_request.quotation
             if quotation is None or quotation.status != Quotation.ACCEPTED:
                 raise ValidationError("Receipts can be uploaded only after the customer accepts the material quotation.")
+            if quotation.is_service and self.purchase_request.upload_issue:
+                raise ValidationError(self.purchase_request.upload_issue)
 
     def _review(self, by, new_status, note=''):
         _require_role(by, 'admin', "Only an administrator can review a receipt.")
@@ -437,12 +544,30 @@ def default_due_date():
 
 
 def invoice_quotations(service_request):
-    """(labour, material) quotations to bill for a request. material may be None."""
+    """(labour, material) quotations to bill for a request. material may be None.
+    A Service Quotation holds labour, fee and materials together, so it is returned as `labour`, with its
+    final material quotation (the actual material cost) as `material` once the system has sent it."""
     quotations = service_request.quotations
+    service = (quotations.filter(quotation_type=Quotation.SERVICE)
+               .exclude(status__in=[Quotation.CANCELLED, Quotation.REPLACED]).order_by('-created_at').first())
+    if service is not None:
+        if service.status != Quotation.ACCEPTED:
+            return None, None
+        return service, getattr(service, 'final_material', None)
     labour = quotations.filter(quotation_type=Quotation.LABOUR, status=Quotation.ACCEPTED).order_by('-created_at').first()
     material = (quotations.filter(quotation_type=Quotation.MATERIAL)
                 .exclude(status__in=[Quotation.CANCELLED, Quotation.DECLINED]).order_by('-created_at').first())
     return labour, material
+
+
+def invoice_amounts(labour, material):
+    """(labour part, materials) in MUR for a job invoice. Service Quotation: labour + fee, and the materials
+    at the actual cost from the final material quotation (none: no materials)."""
+    if labour is None:
+        return Decimal('0'), Decimal('0')
+    if labour.is_service:
+        return labour.labour_amount + labour.fee_amount, (material.total_amount if material else Decimal('0'))
+    return labour.total_amount, (material.total_amount if material else Decimal('0'))
 
 
 class DocumentCounter(models.Model):
@@ -564,17 +689,20 @@ class Invoice(models.Model):
         labour, material = invoice_quotations(service_request)
         if labour is None:
             raise ValidationError("The labour quotation has not been accepted by the customer.")
-        if material is not None and material.status != Quotation.ACCEPTED:
+        if labour.is_service and labour.materials_amount > 0 and material is None:
+            raise ValidationError("The final material quotation has not been sent yet: every material receipt "
+                                  "must be uploaded and approved first.")
+        if material is not None and not material.is_final and material.status != Quotation.ACCEPTED:
             raise ValidationError("The material quotation has not been accepted by the customer yet.")
         for quotation in (labour, material):
             if quotation is not None and quotation.is_paid:
                 raise ValidationError("A quotation on this request has already been paid.")
-        materials = material.total_amount if material else Decimal('0')
+        labour_part, materials = invoice_amounts(labour, material)   # Service: materials at the actual cost
         return cls._create(
             by, service_request, cls.JOB, due_date,
             labour_quotation=labour, material_quotation=material,
-            labour_amount=labour.total_amount, materials_amount=materials,
-            total_amount=labour.total_amount + materials,
+            labour_amount=labour_part, materials_amount=materials,
+            total_amount=labour_part + materials,
             payment_instructions=payment_instructions or default_payment_instructions(),
         )
 
@@ -618,11 +746,11 @@ class Invoice(models.Model):
         if self.invoice_type == self.JOB:
             # Keep the existing payment ledger in step: one Payment per quotation
             for quotation in (self.labour_quotation, self.material_quotation):
-                if quotation is None:
+                if quotation is None or quotation.is_final:     # final: paid with its Service Quotation
                     continue
                 if quotation.is_paid:
                     raise ValidationError("A quotation on this invoice has already been paid.")
-                Payment(quotation=quotation, amount=quotation.total_amount, date_received=payment.date_received,
+                Payment(quotation=quotation, amount=quotation.amount_due, date_received=payment.date_received,
                         method=payment.method, reference=payment.reference, recorded_by=by).save()
         if self.invoice_type == self.SUBSCRIPTION:
             # Paying extends the handyman's listing: the receipt shows the period that is now covered

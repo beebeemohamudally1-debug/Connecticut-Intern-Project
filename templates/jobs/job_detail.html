@@ -1,4 +1,5 @@
 {% extends base_template %}
+{% load static %}
 {% block title %}{{ job.reference }} | HandyConnect{% endblock %}
 {% block page %}jobs{% endblock %}
 {% block content %}
@@ -43,19 +44,93 @@
     {% for t in time_logs %}<tr><td>{{ t.arrived_at|date:"d/m/Y H:i" }}</td><td>{{ t.clocked_out_at|date:"d/m/Y H:i"|default:"On site" }}</td><td>{{ t.hours|default:"-" }}</td></tr>
     {% empty %}<tr><td colspan="3" class="mut">No time recorded.</td></tr>{% endfor %}</tbody></table>
     {% if role == 'handyman' and job.is_open %}
-    <form method="post" style="margin-top:12px">{% csrf_token %}
-      {% if open_log %}<button class="btn o" formaction="{% url 'jobs:clock_out' job.pk %}">Clock out</button>
-      {% else %}<button class="btn" formaction="{% url 'jobs:clock_in' job.pk %}">Record arrival</button>{% endif %}
-    </form>{% endif %}
+
+    <form method="post"
+          action="{% if open_log %}{% url 'jobs:clock_out' job.pk %}{% else %}{% url 'jobs:clock_in' job.pk %}{% endif %}"
+          data-capture-location
+          style="margin-top:12px">
+
+        {% csrf_token %}
+
+        <p class="mut" style="margin-bottom:10px;">
+            Your current location will be recorded
+            with your {% if open_log %}clock-out{% else %}arrival{% endif %} time.
+        </p>
+
+        {% if open_log %}
+
+            <button type="submit" class="btn o">
+                Clock out
+            </button>
+
+        {% else %}
+
+            <button type="submit" class="btn">
+                Record arrival
+            </button>
+
+        {% endif %}
+
+        <p data-location-status
+           role="status"
+           aria-live="polite"
+           style="margin-top:8px;"></p>
+
+    </form>
+
+    {% endif %}
   </div>
 
   {% if role == 'handyman' and job.is_open %}
-  <div class="card"><h2>Today's work report</h2>
-    <form method="post" action="{% url 'jobs:report' job.pk %}">{% csrf_token %}{% include "jobs/_form_fields.html" with form=report_form %}<button class="btn">Save report</button></form></div>
-  <div class="card"><h2>Upload a photo</h2>
-    <form method="post" enctype="multipart/form-data" action="{% url 'jobs:evidence' job.pk %}">{% csrf_token %}{% include "jobs/_form_fields.html" with form=evidence_form %}<button class="btn">Upload</button></form></div>
-  <div class="card"><h2>Finish the job</h2>
-    <form method="post" action="{% url 'jobs:complete' job.pk %}">{% csrf_token %}{% include "jobs/_form_fields.html" with form=complete_form %}<button class="btn accent">Submit as completed</button></form></div>
+
+  <div class="card">
+      <h2>Today's work report</h2>
+      <form method="post" action="{% url 'jobs:report' job.pk %}">
+          {% csrf_token %}
+          {% include "jobs/_form_fields.html" with form=report_form %}
+          <button class="btn">Save report</button>
+      </form>
+  </div>
+
+  <div class="card">
+      <h2>Upload a photo</h2>
+      <form method="post" enctype="multipart/form-data" action="{% url 'jobs:evidence' job.pk %}">
+          {% csrf_token %}
+          {% include "jobs/_form_fields.html" with form=evidence_form %}
+          <button class="btn">Upload</button>
+      </form>
+  </div>
+
+  <div class="card">
+      <h2>Finish the job</h2>
+
+      <form method="post"
+            action="{% url 'jobs:complete' job.pk %}"
+            {% if open_log %}data-capture-location{% endif %}>
+
+          {% csrf_token %}
+
+          {% include "jobs/_form_fields.html" with form=complete_form %}
+
+          {% if open_log %}
+              <p class="mut">
+                  Completing this job will record your final
+                  clock-out time and current location.
+              </p>
+          {% endif %}
+
+          <button type="submit" class="btn accent">
+              Submit as completed
+          </button>
+
+          <p data-location-status
+            role="status"
+            aria-live="polite"
+            style="margin-top:8px;"></p>
+
+      </form>
+  </div>
+
   {% endif %}
 
   {% if role == 'handyman' and job.status == 'completed' %}
@@ -79,5 +154,8 @@
   {% if role != 'admin' %}<div><a class="btn o" href="{% url 'complaints:create' %}?job={{ job.pk }}">Report a problem with this job</a></div>{% endif %}
 </div>
 </div>
+{% endif %}
+{% if role == 'handyman' and job.is_open %}
+<script src="{% static 'jobs/js/geolocation.js' %}" defer></script>
 {% endif %}
 {% endblock %}

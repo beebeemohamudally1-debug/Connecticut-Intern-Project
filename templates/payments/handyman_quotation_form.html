@@ -1,0 +1,89 @@
+{% extends "dashboard/handyman_base.html" %}
+{% load static %}
+{% comment %}
+  Service Quotation form (handyman): new (payments:estimate_submit) or a new version after the customer asked
+  for changes (payments:handyman_quotation_revise).
+  Context: form (ServiceQuotationForm: work_to_do, parts_or_areas, labour_amount, note), rows (material rows:
+  description, quantity, unit_price), service_request, quotation (the version being revised, or None),
+  fee_percent (added to labour only).
+  POST: the form fields plus material_description, material_quantity, material_unit_price (one per row).
+  The totals on the page are a preview worked out in the browser (handyman_quotation_form.js); the server
+  works them out again when the quotation is saved.
+{% endcomment %}
+{% block title %}{% if quotation %}Edit quotation{% else %}New quotation{% endif %} | HandyConnect{% endblock %}
+{% block page %}requests{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'payments/css/handyman_quotations.css' %}">
+<script src="{% static 'payments/js/handyman_quotation_form.js' %}" defer></script>{% endblock %}
+{% block content %}
+<a class="hq-back" href="{% url 'payments:my_estimates' %}">&larr; My quotations</a>
+<h1 class="page-title">{% if quotation %}Edit and resend quotation{% else %}New quotation{% endif %}</h1>
+<p class="page-sub">Request {{ service_request.reference }} &middot; {{ service_request.service_category|default:"Service request" }} &middot; {% firstof service_request.customer.get_full_name service_request.customer.username %}</p>
+{% include "payments/_messages.html" %}
+
+{% if quotation %}
+<div class="hq-ask" role="note"><strong>The customer asked for changes</strong><p>{{ quotation.customer_note|linebreaksbr }}</p></div>
+{% endif %}
+
+<form method="post" class="hq-grid" data-quote-form data-fee="{{ fee_percent|stringformat:'s' }}" novalidate>
+  {% csrf_token %}
+  <div class="hq-stack">
+    {% if form.non_field_errors %}<ul class="errorlist">{% for e in form.non_field_errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
+
+    <section class="card">
+      <h2>Labour</h2>
+      {% for field in form %}{% if field.name != 'note' %}
+      <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+      {{ field }}
+      {% if field.errors %}<ul class="errorlist">{% for e in field.errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
+      {% endif %}{% endfor %}
+    </section>
+
+    <section class="card">
+      <div class="hq-head"><h2>Materials</h2><span class="muted small">Only if you are providing them. At cost, no fee.</span></div>
+      <table class="hq-rows">
+        <thead><tr><th>Item</th><th class="n">Quantity</th><th class="n">Unit price (MUR)</th><th class="n">Total</th><th><span class="sr-only">Remove</span></th></tr></thead>
+        <tbody data-rows>
+          {% for row in rows %}
+          <tr data-row>
+            <td><label class="sr-only" for="md-{{ forloop.counter }}">Item</label><input class="in" id="md-{{ forloop.counter }}" name="material_description" value="{{ row.description|default:'' }}" placeholder="e.g. Mixer tap"></td>
+            <td class="n"><label class="sr-only" for="mq-{{ forloop.counter }}">Quantity</label><input class="in" id="mq-{{ forloop.counter }}" name="material_quantity" type="number" min="1" step="1" placeholder="Qty" value="{{ row.quantity|default:'' }}" inputmode="numeric"></td>
+            <td class="n"><label class="sr-only" for="mp-{{ forloop.counter }}">Unit price</label><input class="in" id="mp-{{ forloop.counter }}" name="material_unit_price" type="number" min="0" step="0.01" placeholder="Unit price" value="{{ row.unit_price|default:'' }}" inputmode="decimal"></td>
+            <td class="n" data-row-total>-</td>
+            <td><button class="hq-x" type="button" data-remove aria-label="Remove this item">&times;</button></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      <button class="btn-o s" type="button" data-add>+ Add item</button>
+    </section>
+
+    <section class="card">
+      <label for="{{ form.note.id_for_label }}">{{ form.note.label }}</label>
+      {{ form.note }}
+    </section>
+  </div>
+
+  <aside class="card hq-sum" aria-label="What the customer will see">
+    <h2>Customer sees</h2>
+    <dl>
+      <div><dt>Labour</dt><dd data-sum="labour">MUR 0.00</dd></div>
+      <div><dt>Processing fee ({{ fee_percent|floatformat:"-2" }}% of labour)</dt><dd data-sum="fee">MUR 0.00</dd></div>
+      <div><dt>Materials (at cost)</dt><dd data-sum="materials">MUR 0.00</dd></div>
+      <div class="hq-total"><dt>Total</dt><dd data-sum="total">MUR 0.00</dd></div>
+    </dl>
+    <p class="muted small">The fee is added to labour only. You receive the labour amount; materials are reimbursed from approved receipts.</p>
+    <button class="btn hq-send" type="submit">{% if quotation %}Send new version{% else %}Send to customer{% endif %}</button>
+    <a class="btn-o hq-send" href="{% if quotation %}{% url 'payments:handyman_quotation_detail' quotation.pk %}{% else %}{% url 'payments:my_estimates' %}{% endif %}">Cancel</a>
+  </aside>
+</form>
+
+<template data-row-template>
+  <tr data-row>
+    <td><input class="in" name="material_description" placeholder="e.g. Mixer tap" aria-label="Item"></td>
+    <td class="n"><input class="in" name="material_quantity" type="number" min="1" step="1" placeholder="Qty" inputmode="numeric" aria-label="Quantity"></td>
+    <td class="n"><input class="in" name="material_unit_price" type="number" min="0" step="0.01" placeholder="Unit price" inputmode="decimal" aria-label="Unit price"></td>
+    <td class="n" data-row-total>-</td>
+    <td><button class="hq-x" type="button" data-remove aria-label="Remove this item">&times;</button></td>
+  </tr>
+</template>
+{% endblock %}

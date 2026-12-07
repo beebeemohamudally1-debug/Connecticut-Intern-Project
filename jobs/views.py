@@ -8,7 +8,13 @@ from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
-from .forms import CompletionForm, EvidenceForm, FlagForm, ProgressReportForm
+from .forms import (
+    CompletionForm,
+    EvidenceForm,
+    FlagForm,
+    ProgressReportForm,
+    LocationForm,
+)
 from .models import Job, ProgressReport, TimeLog, WorkEvidence
 from bookings.models import Appointment, AppointmentEvent, ServiceRequest
 from .permissions import base_template_for, get_role, role_required
@@ -86,32 +92,106 @@ def _own_job(request, pk):
 @require_POST
 @role_required('handyman')
 def clock_in(request, pk):
-    job = _own_job(request, pk)
-    if not job.is_open:
-        messages.error(request, 'This job is no longer open.')
-    elif job.time_logs.filter(clocked_out_at__isnull=True).exists():
-        messages.error(request, 'You are already clocked in on this job.')
-    else:
-        with transaction.atomic():
-            TimeLog.objects.create(job=job, arrived_at=timezone.now())
-            if job.status == Job.ASSIGNED:
-                job.status = Job.IN_PROGRESS
-                job.save(update_fields=['status', 'updated_at'])
-        messages.success(request, 'Arrival time recorded.')
+    with transaction.atomic():
+        job = get_object_or_404(
+            Job.objects.select_for_update(),
+            pk=pk,
+            handyman=request.user,
+        )
+
+        if not job.is_open:
+            messages.error(
+                request,
+                'This job is no longer open.'
+            )
+
+        elif job.time_logs.filter(
+            clocked_out_at__isnull=True
+        ).exists():
+            messages.error(
+                request,
+                'You are already clocked in on this job.'
+            )
+
+        else:
+            form = LocationForm(request.POST)
+
+            if not form.is_valid():
+                messages.error(
+                    request,
+                    'A valid location is required to clock in. '
+                    'Enable location access and try again.'
+                )
+            else:
+                TimeLog.objects.create(
+                    job=job,
+                    arrived_at=timezone.now(),
+                    clock_in_latitude=form.cleaned_data['latitude'],
+                    clock_in_longitude=form.cleaned_data['longitude'],
+                    clock_in_accuracy=form.cleaned_data['accuracy'],
+                )
+
+                if job.status == Job.ASSIGNED:
+                    job.status = Job.IN_PROGRESS
+                    job.save(
+                        update_fields=['status', 'updated_at']
+                    )
+
+                messages.success(
+                    request,
+                    'Arrival time and location recorded successfully.'
+                )
+
     return _back(request, pk)
 
 
 @require_POST
 @role_required('handyman')
 def clock_out(request, pk):
-    job = _own_job(request, pk)
-    log = job.time_logs.filter(clocked_out_at__isnull=True).first()
-    if not log:
-        messages.error(request, 'You are not clocked in on this job.')
-    else:
-        log.clocked_out_at = timezone.now()
-        log.save(update_fields=['clocked_out_at'])
-        messages.success(request, 'Clock-out time recorded.')
+    with transaction.atomic():
+        job = get_object_or_404(
+            Job.objects.select_for_update(),
+            pk=pk,
+            handyman=request.user,
+        )
+
+        log = job.time_logs.filter(
+            clocked_out_at__isnull=True
+        ).first()
+
+        if not log:
+            messages.error(
+                request,
+                'You are not clocked in on this job.'
+            )
+
+        else:
+            form = LocationForm(request.POST)
+
+            if not form.is_valid():
+                messages.error(
+                    request,
+                    'A valid location is required to clock out. '
+                    'Enable location access and try again.'
+                )
+            else:
+                log.clocked_out_at = timezone.now()
+                log.clock_out_latitude = form.cleaned_data['latitude']
+                log.clock_out_longitude = form.cleaned_data['longitude']
+                log.clock_out_accuracy = form.cleaned_data['accuracy']
+
+                log.save(update_fields=[
+                    'clocked_out_at',
+                    'clock_out_latitude',
+                    'clock_out_longitude',
+                    'clock_out_accuracy',
+                ])
+
+                messages.success(
+                    request,
+                    'Clock-out time and location recorded successfully.'
+                )
+
     return _back(request, pk)
 
 
@@ -181,37 +261,89 @@ def upload_evidence(request, pk):
 @require_POST
 @role_required('handyman')
 def complete_job(request, pk):
-    job = _own_job(request, pk)
-    if job.status != Job.IN_PROGRESS:
-        messages.error(request, 'Only a job in progress can be completed. Clock in first.')
-        return _back(request, pk)
-    form = CompletionForm(request.POST, instance=job)
-    if not form.is_valid():
-        messages.error(request, '; '.join(e for errs in form.errors.values() for e in errs))
-        return _back(request, pk)
     with transaction.atomic():
+        job = get_object_or_404(
+            Job.objects.select_for_update(),
+            pk=pk,
+            handyman=request.user,
+        )
+
+        if job.status != Job.IN_PROGRESS:
+            messages.error(
+                request,
+                'Only a job in progress can be completed. Clock in first.'
+            )
+            return _back(request, pk)
+
+        form = CompletionForm(request.POST, instance=job)
+
+        if not form.is_valid():
+            messages.error(
+                request,
+                '; '.join(
+                    e for errs in form.errors.values() for e in errs
+                )
+            )
+            return _back(request, pk)
+
+        open_logs = job.time_logs.filter(
+            clocked_out_at__isnull=True
+        )
+
+        location_form = None
+
+        if open_logs.exists():
+            location_form = LocationForm(request.POST)
+
+            if not location_form.is_valid():
+                messages.error(
+                    request,
+                    'A valid location is required for the final clock-out. '
+                    'Enable location access and try again.'
+                )
+                return _back(request, pk)
+
+        completed_at = timezone.now()
+
         job = form.save(commit=False)
         job.status = Job.COMPLETED
-        job.completed_at = timezone.now()
+        job.completed_at = completed_at
         job.save()
-        job.time_logs.filter(clocked_out_at__isnull=True).update(clocked_out_at=timezone.now())
+
+        if location_form is not None:
+            open_logs.update(
+                clocked_out_at=completed_at,
+                clock_out_latitude=location_form.cleaned_data['latitude'],
+                clock_out_longitude=location_form.cleaned_data['longitude'],
+                clock_out_accuracy=location_form.cleaned_data['accuracy'],
+            )
+
         if job.service_request_id:
             service_request = job.service_request
             service_request.status = ServiceRequest.STATUS_COMPLETED
-            service_request.save(update_fields=['status', 'updated_at'])
+            service_request.save(
+                update_fields=['status', 'updated_at']
+            )
+
             appointments = Appointment.objects.filter(
                 service_request=service_request,
                 handyman=job.handyman,
                 appointment_type=Appointment.TYPE_SERVICE,
                 status=Appointment.STATUS_CONFIRMED,
             )
+
             for appointment in appointments:
                 appointment.status = Appointment.STATUS_COMPLETED
-                appointment.save(update_fields=['status', 'updated_at'])
+                appointment.save(
+                    update_fields=['status', 'updated_at']
+                )
+
                 AppointmentEvent.objects.create(
-                    appointment=appointment, event_type=AppointmentEvent.COMPLETED,
+                    appointment=appointment,
+                    event_type=AppointmentEvent.COMPLETED,
                     actor=request.user,
                 )
+
     job_completed.send(sender=Job, job=job)
     messages.success(request, 'Job submitted as completed. The administrator has been informed.')
     return _back(request, pk)

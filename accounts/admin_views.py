@@ -356,6 +356,15 @@ def work_progress(request):
     services = sorted({r['service'] for r in rows})
     return render(request, 'jobs/admin_work_progress.html', {'page': {'services': services, 'jobs': rows}})
 
+def _format_work_duration(duration):
+    """Format a working duration as hours and minutes."""
+    if duration is None:
+        return 'In progress'
+
+    total_minutes = int(duration.total_seconds() // 60)
+    hours, minutes = divmod(total_minutes, 60)
+
+    return f'{hours}h {minutes:02d}m'
 
 @role_required('admin')
 def job_progress(request, pk):
@@ -366,6 +375,41 @@ def job_progress(request, pk):
     latest = reports[0] if reports else None
     logs = sorted(j.time_logs.all(), key=lambda t: t.arrived_at)
     started = logs[0].arrived_at if logs else None
+    visits = []
+    total_duration = timedelta()
+
+    for number, log in enumerate(logs, start=1):
+        duration = log.duration
+
+        if duration is not None:
+            total_duration += duration
+
+        visits.append({
+            'number': number,
+            'arrived_at': log.arrived_at,
+            'clocked_out_at': log.clocked_out_at,
+
+            'clock_in_latitude': log.clock_in_latitude,
+            'clock_in_longitude': log.clock_in_longitude,
+            'clock_in_accuracy': log.clock_in_accuracy,
+
+            'clock_out_latitude': log.clock_out_latitude,
+            'clock_out_longitude': log.clock_out_longitude,
+            'clock_out_accuracy': log.clock_out_accuracy,
+
+            'has_clock_in_location': (
+                log.clock_in_latitude is not None
+                and log.clock_in_longitude is not None
+            ),
+
+            'has_clock_out_location': (
+                log.clock_out_latitude is not None
+                and log.clock_out_longitude is not None
+            ),
+
+            'duration': _format_work_duration(duration),
+            'is_active': log.clocked_out_at is None,
+        })
     handyman, customer = _person_name(j.handyman), _person_name(j.customer)
 
     timeline = [{'kind': 'assigned', 'title': 'Assigned to handyman', 'when': j.created_at,
@@ -408,6 +452,15 @@ def job_progress(request, pk):
         # ?from=job so the Evidence page's back link returns here
         'evidence_url': reverse('accounts_admin:work_progress_evidence', args=[j.pk]) + '?from=job',
         'payout': _payout_step(j),
+        'visits': visits,
+        'visit_count': len(visits),
+        'completed_visit_count': sum(
+            1 for visit in visits if not visit['is_active']
+        ),
+        'total_work_duration': _format_work_duration(total_duration),
+        'has_active_visit': any(
+            visit['is_active'] for visit in visits
+        ),
     }
     return render(request, 'jobs/admin_job_progress.html', {'job': job})
 
