@@ -47,7 +47,8 @@ class RequestPhotoTests(TestCase):
                 'problem_description': 'The kitchen tap leaks.', 'service_address': '1 Rue Royale',
                 'contact_name': 'Pat Customer', 'contact_phone': '57123456',
                 'preferred_date': (date.today() + timedelta(days=3)).isoformat(),
-                'preferred_slot': 'morning', 'access_notes': '', 'attachments': files}
+                'preferred_slot': 'morning', 'access_notes': '', 'materials_provider': 'customer',
+                'attachments': files}
         return self.client.post(reverse('customer_portal:new_request'), data)
 
     def make_request_with_photo(self):

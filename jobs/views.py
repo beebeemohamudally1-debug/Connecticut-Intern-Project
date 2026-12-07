@@ -142,7 +142,7 @@ def clock_in(request, pk):
                     'Arrival time and location recorded successfully.'
                 )
 
-    return redirect('jobs:detail', pk=pk)
+    return _back(request, pk)
 
 
 @require_POST
@@ -192,7 +192,7 @@ def clock_out(request, pk):
                     'Clock-out time and location recorded successfully.'
                 )
 
-    return redirect('jobs:detail', pk=pk)
+    return _back(request, pk)
 
 
 @require_POST
@@ -201,7 +201,7 @@ def submit_report(request, pk):
     job = _own_job(request, pk)
     if not job.is_open:
         messages.error(request, 'This job is no longer open.')
-        return redirect('jobs:detail', pk=pk)
+        return _back(request, pk)
     today = job.reports.filter(report_date=timezone.localdate()).first()
     form = ProgressReportForm(request.POST, instance=today)
     if form.is_valid():
@@ -213,7 +213,7 @@ def submit_report(request, pk):
     else:
         messages.error(request, 'Report not saved: ' + '; '.join(
             e for errs in form.errors.values() for e in errs))
-    return redirect('jobs:detail', pk=pk)
+    return _back(request, pk)
 
 @require_POST
 @role_required('handyman')
@@ -222,7 +222,7 @@ def upload_evidence(request, pk):
 
     if not job.is_open:
         messages.error(request, 'This job is no longer open.')
-        return redirect('jobs:detail', pk=pk)
+        return _back(request, pk)
 
     form = EvidenceForm(
         request.POST,
@@ -255,7 +255,7 @@ def upload_evidence(request, pk):
             )
         )
 
-    return redirect('jobs:detail', pk=pk)
+    return _back(request, pk)
 
 
 @require_POST
@@ -273,7 +273,7 @@ def complete_job(request, pk):
                 request,
                 'Only a job in progress can be completed. Clock in first.'
             )
-            return redirect('jobs:detail', pk=pk)
+            return _back(request, pk)
 
         form = CompletionForm(request.POST, instance=job)
 
@@ -284,7 +284,7 @@ def complete_job(request, pk):
                     e for errs in form.errors.values() for e in errs
                 )
             )
-            return redirect('jobs:detail', pk=pk)
+            return _back(request, pk)
 
         open_logs = job.time_logs.filter(
             clocked_out_at__isnull=True
@@ -301,7 +301,7 @@ def complete_job(request, pk):
                     'A valid location is required for the final clock-out. '
                     'Enable location access and try again.'
                 )
-                return redirect('jobs:detail', pk=pk)
+                return _back(request, pk)
 
         completed_at = timezone.now()
 
@@ -345,13 +345,8 @@ def complete_job(request, pk):
                 )
 
     job_completed.send(sender=Job, job=job)
-
-    messages.success(
-        request,
-        'Job submitted as completed. The administrator has been informed.'
-    )
-
-    return redirect('jobs:detail', pk=pk)
+    messages.success(request, 'Job submitted as completed. The administrator has been informed.')
+    return _back(request, pk)
 
 
 @require_POST
@@ -371,7 +366,7 @@ def payout_stage(request, pk, stage):
         messages.success(request, 'Job marked as finished work.')
     else:
         messages.error(request, 'That step is not available now.')
-    return redirect('jobs:detail', pk=pk)
+    return _back(request, pk)
 
 
 def _back(request, pk):

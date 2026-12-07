@@ -3,7 +3,12 @@
   Customer quotation review (3 states: pending approval / accepted + offline payment due / revision requested).
   REQUIRED (unchanged): quotation. POST names unchanged: accept, decline, revision (+ note).
   OPTIONAL extras that unlock more of the design (all safe to omit):
-    line_items      [{description, quantity, rate, amount}]   subtotal/extras are shown only when given
+    line_items      [{description, type, quantity, rate, amount}]   subtotal/extras are shown only when given
+    amounts         Service Quotation only: {labour, fee, fee_percent, materials}, shown under the lines
+    earlier_versions Service Quotation only: the versions this one replaced, newest first
+    latest          Service Quotation only: the newest version when an older one is opened, else None
+    final_quotation Service Quotation only: its final material quotation once sent, else None
+    final           Final material quotation only (read only): {quoted, actual, same, to_pay, service}
     extras_note / extras_amount / subtotal
     valid_until, prepared_at, prepared_by
     provider        {name, initials, role_line, experience, completed_jobs, license, verified}
@@ -15,18 +20,24 @@
 {% block content %}
 {% url 'payments:my_quotations' as u_list %}
 <div class="cp-head">
-  <div><h1>Review your quotation</h1><p>Request {{ quotation.request.reference }} · {{ quotation.get_quotation_type_display }} quotation</p></div>
+  <div><h1>{% if quotation.is_final %}Your material cost{% else %}Review your quotation{% endif %}</h1><p>Request {{ quotation.request.reference }} ? {% if quotation.is_final %}Final material quotation{% elif quotation.is_service %}Service quotation{% else %}{{ quotation.get_quotation_type_display }} quotation{% endif %}</p></div>
   <div class="cp-head-actions"><a class="cp-btn is-light" href="{% url 'payments:quotation_pdf' quotation.pk %}">View / save PDF</a><a class="cp-btn is-light" href="{{ u_list }}"><svg class="cp-ic" aria-hidden="true"><use href="#i-arrow-left"/></svg>All quotations</a></div>
 </div>
 
-{% if quotation.status == 'sent' %}
-<div class="cp-notice" data-hook="state-pending"><svg class="cp-ic" aria-hidden="true"><use href="#i-file"/></svg><div><strong>Your quote is ready to review</strong><p>{% if prepared_at %}Prepared {{ prepared_at }}{% endif %}{% if valid_until %} · Valid until {{ valid_until }}.{% endif %} No work starts without your approval.</p></div></div>
+{% if quotation.is_final %}
+<div class="cp-notice{% if quotation.is_paid %} is-ok{% endif %}" data-hook="state-final"><svg class="cp-ic" aria-hidden="true"><use href="#i-file"/></svg><div><strong>{% if quotation.is_paid %}Paid with your invoice{% else %}The actual cost of your materials{% endif %}</strong><p>Your handyman bought the materials and the receipts were checked. {% if final.same %}The cost is the same as your quotation.{% else %}Your quotation said MUR {{ final.quoted }}; the actual cost is MUR {{ final.actual }}.{% endif %} You do not need to answer: it is for your information{% if not quotation.is_paid %}, and it will be on your invoice, paid before the work starts{% endif %}.</p></div></div>
+{% elif quotation.status == 'sent' %}
+<div class="cp-notice" data-hook="state-pending"><svg class="cp-ic" aria-hidden="true"><use href="#i-file"/></svg><div><strong>Your quote is ready to review</strong><p>{% if prepared_at %}Prepared {{ prepared_at }}{% endif %}{% if valid_until %} · Valid until {{ valid_until }}{% endif %}{% if prepared_at or valid_until %}. {% endif %}No work starts without your approval.</p></div></div>
+{% elif quotation.status == 'accepted' and not quotation.is_paid and final_quotation %}
+<div class="cp-notice is-warn" data-hook="state-payment-due"><svg class="cp-ic" aria-hidden="true"><use href="#i-clock"/></svg><div><strong>Quote accepted · offline payment due</strong><p>Your materials were bought and the actual cost was sent to you. <a class="cp-link" href="{% url 'payments:quotation_detail' final_quotation.pk %}">See the final material cost</a></p></div></div>
 {% elif quotation.status == 'accepted' and not quotation.is_paid %}
 <div class="cp-notice is-warn" data-hook="state-payment-due"><svg class="cp-ic" aria-hidden="true"><use href="#i-clock"/></svg><div><strong>Quote accepted · offline payment due</strong><p>Pay the full amount offline. The administrator will record your payment, then your visit is confirmed.</p></div></div>
 {% elif quotation.is_paid %}
 <div class="cp-notice is-ok" data-hook="state-paid"><svg class="cp-ic" aria-hidden="true"><use href="#i-check-circle"/></svg><div><strong>Payment verified</strong><p>Thank you. Your appointment is confirmed.</p></div></div>
 {% elif quotation.status == 'revision_requested' %}
-<div class="cp-notice is-warn" data-hook="state-revision"><svg class="cp-ic" aria-hidden="true"><use href="#i-clock"/></svg><div><strong>Revision requested</strong><p>You asked: “{{ quotation.customer_note }}”. The administrator will send a new quotation.</p></div></div>
+<div class="cp-notice is-warn" data-hook="state-revision"><svg class="cp-ic" aria-hidden="true"><use href="#i-clock"/></svg><div><strong>Revision requested</strong><p>You asked: “{{ quotation.customer_note }}”. {% if quotation.is_service %}Your handyman will send a new version.{% else %}The administrator will send a new quotation.{% endif %}</p></div></div>
+{% elif quotation.status == 'replaced' %}
+<div class="cp-notice"><svg class="cp-ic" aria-hidden="true"><use href="#i-file"/></svg><div><strong>This is an earlier version</strong><p>{% if latest %}It was replaced by version {{ latest.revision_number }}. <a class="cp-link" href="{% url 'payments:quotation_detail' latest.pk %}">Open the latest version</a>{% else %}A newer version replaced it.{% endif %}</p></div></div>
 {% elif quotation.status == 'declined' or quotation.status == 'cancelled' %}
 <div class="cp-notice is-bad"><svg class="cp-ic" aria-hidden="true"><use href="#i-x-circle"/></svg><div><strong>This quotation is {{ quotation.get_status_display|lower }}</strong><p>You can still request new help at any time.</p></div></div>
 {% endif %}
@@ -36,20 +47,37 @@
     <section class="cp-panel" aria-labelledby="cp-q-h">
       <div><h2 id="cp-q-h">Quotation {{ quotation.request.reference }}{% if quotation.revision_number > 1 %} · Revision {{ quotation.revision_number }}{% endif %}</h2>{% if prepared_by %}<p class="cp-small" style="margin-top:4px">Prepared by {{ prepared_by }} · HandyConnect service team</p>{% endif %}</div>
       <div class="cp-panel-row"><h3>{{ quotation.request.service|default:"Included work" }}</h3>
-        {% include "customer/_badge.html" with tone=status_tone|default:"warn" label=quotation.get_status_display %}</div>
-      <p class="cp-text-muted">{{ quotation.work_description|linebreaksbr }}</p>
+        {% if quotation.is_final %}{% include "customer/_badge.html" with tone=status_tone label="For your information" %}{% else %}{% include "customer/_badge.html" with tone=status_tone|default:"warn" label=quotation.get_status_display %}{% endif %}</div>
+      {% if not quotation.is_service and not quotation.is_final %}<p class="cp-text-muted">{{ quotation.work_description|linebreaksbr }}</p>{% endif %}
+      {% if quotation.handyman_note %}<p class="cp-small"><strong>Note from your handyman:</strong> {{ quotation.handyman_note|linebreaksbr }}</p>{% endif %}
       {% if line_items %}
       <div class="cp-table-wrap"><table class="cp-table is-stack" data-hook="line-items">
         <thead><tr><th scope="col">Description</th><th scope="col">Quantity</th><th scope="col" class="is-num">Rate</th><th scope="col" class="is-num">Amount</th></tr></thead>
-        <tbody>{% for li in line_items %}<tr><td data-label="Description">{{ li.description }}</td><td data-label="Quantity">{{ li.quantity }}</td><td class="is-num" data-label="Rate">MUR {{ li.rate }}</td><td class="is-num is-strong" data-label="Amount">MUR {{ li.amount }}</td></tr>{% endfor %}</tbody>
+        <tbody>{% for li in line_items %}<tr><td data-label="Description">{% if li.type %}<span class="cp-tiny">{{ li.type }}</span><br>{% endif %}{{ li.description|linebreaksbr }}</td><td data-label="Quantity">{{ li.quantity }}</td><td class="is-num" data-label="Rate">MUR {{ li.rate }}</td><td class="is-num is-strong" data-label="Amount">MUR {{ li.amount }}</td></tr>{% endfor %}</tbody>
       </table></div>
+      {% if amounts %}<dl class="cp-details" data-hook="amounts">
+        <div class="cp-detail"><dt>Labour</dt><dd>MUR {{ amounts.labour }}</dd></div>
+        <div class="cp-detail"><dt>Processing fee{% if amounts.fee_percent %} ({{ amounts.fee_percent }}% of labour){% endif %}</dt><dd>MUR {{ amounts.fee }}</dd></div>
+        <div class="cp-detail"><dt>Materials (at cost)</dt><dd>MUR {{ amounts.materials }}</dd></div>
+      </dl>{% endif %}
       {% if subtotal %}<dl class="cp-details"><div class="cp-detail"><dt>Subtotal</dt><dd>MUR {{ subtotal }}</dd></div>{% if extras_amount %}<div class="cp-detail"><dt>{{ extras_note|default:"Extras" }}</dt><dd>MUR {{ extras_amount }}</dd></div>{% endif %}</dl>{% endif %}
       {% endif %}
       <hr class="cp-divider">
-      <div class="cp-total"><span>Total to approve</span><strong data-hook="total">MUR {{ quotation.total_amount }}</strong></div>
+      {% if final %}
+      <dl class="cp-details" data-hook="final">
+        <div class="cp-detail"><dt>Materials in your quotation</dt><dd>MUR {{ final.quoted }}</dd></div>
+        <div class="cp-detail"><dt>Actual material cost</dt><dd>MUR {{ final.actual }}</dd></div>
+      </dl>
+      <hr class="cp-divider">
+      <div class="cp-total"><span>Actual material cost</span><strong data-hook="total">MUR {{ quotation.total_amount|floatformat:"2g" }}</strong></div>
+      <p class="cp-tiny">Your invoice is labour, the processing fee and this actual cost: MUR {{ final.to_pay }} in total. <a class="cp-link" href="{% url 'payments:quotation_detail' final.service.pk %}">See your service quotation</a></p>
+      {% else %}
+      <div class="cp-total"><span>Total to approve</span><strong data-hook="total">MUR {{ quotation.total_amount|floatformat:"2g" }}</strong></div>
       <p class="cp-tiny">Fixed total. Scope changes need a new approved quote. Pay offline after acceptance; confirmation follows full payment verification.</p>
+      {% if final_quotation %}<p class="cp-small"><strong>Final material cost:</strong> MUR {{ final_quotation.total_amount|floatformat:"2g" }} from the approved receipts. <a class="cp-link" href="{% url 'payments:quotation_detail' final_quotation.pk %}">View</a></p>{% endif %}
+      {% endif %}
 
-      {% if quotation.status == 'sent' %}
+      {% if quotation.status == 'sent' and not quotation.is_final %}
       <form method="post" class="cp-actions" data-hook="decision">
         {% csrf_token %}
         <button class="cp-btn is-primary" name="accept" value="1" type="submit" data-cp-confirm="Accept this quotation for MUR {{ quotation.total_amount }}? You will then pay offline.">Accept quotation</button>
@@ -63,6 +91,13 @@
       </form>
       {% endif %}
     </section>
+
+    {% if earlier_versions %}
+    <section class="cp-panel" data-hook="versions"><h2>Other versions</h2>
+      <div class="cp-table-wrap"><table class="cp-table is-stack"><thead><tr><th scope="col">Version</th><th scope="col" class="is-num">Total</th><th scope="col">You asked</th><th scope="col"><span class="cp-sr">Action</span></th></tr></thead>
+      <tbody>{% for v in earlier_versions %}<tr><td data-label="Version">{{ v.revision_number }}</td><td class="is-num" data-label="Total">MUR {{ v.total_amount|floatformat:"2g" }}</td><td data-label="You asked">{{ v.customer_note|default:"-" }}</td><td data-label=""><a class="cp-link" href="{% url 'payments:quotation_detail' v.pk %}">View</a></td></tr>{% endfor %}</tbody></table></div>
+    </section>
+    {% endif %}
 
     {% if other_quotations %}
     <section class="cp-panel"><h2>Your other quotations</h2>
@@ -100,7 +135,7 @@
     <section class="cp-panel" data-hook="payment"><h2>Payment</h2>
       <dl class="cp-details">
         <div class="cp-detail"><dt>Status</dt><dd>{% if quotation.is_paid %}Paid{% else %}Unpaid{% endif %}</dd></div>
-        {% if quotation.is_paid %}
+        {% if quotation.is_paid and not quotation.is_final %}
         <div class="cp-detail"><dt>Received</dt><dd>{{ quotation.payment.date_received }}</dd></div>
         <div class="cp-detail"><dt>Method</dt><dd>{{ quotation.payment.get_method_display }}</dd></div>
         {% endif %}

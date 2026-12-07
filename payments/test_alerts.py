@@ -174,7 +174,9 @@ class MaterialResubmitTests(TestCase):
         response = self.client.post(self.url, {'items': 'Cement, sand', 'estimated_cost': '650.00'})
         self.assertRedirects(response, reverse('payments:my_materials'), fetch_redirect_response=False)
         self.purchase.refresh_from_db()
-        self.assertEqual(self.purchase.status, MaterialPurchaseRequest.SUBMITTED)
+        # A revised request under the review limit goes straight to the customer as a material quotation
+        self.assertEqual(self.purchase.status, MaterialPurchaseRequest.FORWARDED)
+        self.assertEqual(self.purchase.quotation.total_amount, Decimal('650.00'))
         self.assertEqual(self.purchase.items, 'Cement, sand')
         self.assertEqual(self.purchase.estimated_cost, Decimal('650.00'))
 
