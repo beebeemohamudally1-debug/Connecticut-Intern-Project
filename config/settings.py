@@ -56,6 +56,7 @@ INSTALLED_APPS = [
     'jobs',
     'complaints',
     'notifications',
+    'helpdesk',
     'reports',
     'reviews',
     'customer_portal',
