@@ -13,8 +13,8 @@
     <div class="f2">
       <div><label>Job reference</label><input class="in" value="{{ service_request.reference }}" readonly></div>
       <div><label>Customer</label><input class="in" value="{{ service_request.customer.get_full_name|default:service_request.customer.username }}" readonly></div>
-      <div><label>Accepted quotation (MUR)</label><input class="in" value="{% if labour %}{{ labour.total_amount|floatformat:'2g' }}{% else %}-{% endif %}" readonly></div>
-      <div><label>Approved materials (MUR)</label><input class="in" value="{% if material %}{{ material.total_amount|floatformat:'2g' }}{% else %}0.00{% endif %}" readonly></div>
+      <div><label>{% if labour.is_service %}Labour and fee (MUR){% else %}Accepted quotation (MUR){% endif %}</label><input class="in" value="{% if labour %}{{ labour_part|floatformat:'2g' }}{% else %}-{% endif %}" readonly></div>
+      <div><label>{% if labour.is_service %}Materials, actual cost (MUR){% else %}Approved materials (MUR){% endif %}</label><input class="in" value="{{ materials|floatformat:'2g' }}" readonly></div>
       <div><label for="{{ form.due_date.id_for_label }}">{{ form.due_date.label }}</label>{{ form.due_date }}{{ form.due_date.errors }}</div>
       <div><label>Total payable (MUR)</label><input class="in" value="{{ total|floatformat:'2g' }}" readonly></div>
     </div>
@@ -29,7 +29,7 @@
     <h2>Summary</h2>
     <div class="row"><span class="mut">Invoice number</span><span>Assigned when issued</span></div>
     <div class="row"><span class="mut">Quotation</span><span>{% if labour %}Accepted {{ labour.responded_at|date:"d/m/Y" }}{% else %}Not accepted{% endif %}</span></div>
-    <div class="row"><span class="mut">Materials</span><span>{% if material %}{% if material.status == 'accepted' %}Accepted{% else %}Not yet accepted ({{ material.get_status_display }}){% endif %}{% else %}No material quotation{% endif %}</span></div>
+    <div class="row"><span class="mut">Materials</span><span>{% if material.is_final %}Final cost sent {{ material.sent_at|date:"d/m/Y" }}{% elif material %}{% if material.status == 'accepted' %}Accepted{% else %}Not yet accepted ({{ material.get_status_display }}){% endif %}{% elif labour.is_service and labour.materials_amount %}Final material quotation not sent yet{% else %}No material quotation{% endif %}</span></div>
     <div class="row"><span class="mut">Status</span><span><span class="b ye">Not issued</span></span></div>
     <p class="sub" style="margin:16px 0 0">The invoice appears in the customer's account once it is issued.</p>
   </div>

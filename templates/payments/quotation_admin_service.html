@@ -1,0 +1,132 @@
+{% extends "base_admin.html" %}
+{% load static %}
+{% comment %}
+  Service Quotations - Service Quotation Details (admin), view only. View: payments.views.quotation_detail_admin
+  (it uses this template when quotation.quotation_type is 'service').
+  The handyman prices the job and the quotation goes straight to the customer, with the processing fee added to
+  labour. The administrator sees it and can cancel it; there is nothing to prepare, send or notify here.
+  Context: quotation (with request, request.customer, labour_estimate), lines (QuotationLine: labour, material,
+  fee), versions (every version, newest first), latest (the newest version), purchase (the material purchase
+  record kept in step with the material lines, or None), receipts (its receipts), q.final_material (the final
+  material quotation the system sent once the receipts were reviewed, if any).
+  Older labour and material quotations still use quotation_admin_detail.html.
+{% endcomment %}
+
+{% block title %}Service Quotation Details | HandyConnect{% endblock %}
+{% block page %}labour-quotes{% endblock %}
+{% block crumb %}Service Quotations{% endblock %}
+
+{% block content %}
+<link rel="stylesheet" href="{% static 'payments/css/quotation_admin_detail.css' %}">
+<link rel="stylesheet" href="{% static 'payments/css/quotation_admin_service.css' %}">
+
+{% with q=quotation customer=quotation.request.customer handyman=quotation.handyman %}
+<a class="back" href="{% url 'payments:quotation_list' %}">&larr; Back to Service Quotations</a>
+
+<div class="bar">
+  <div>
+    <h1>Service Quotation Details</h1>
+    <p class="sub">Q-{{ q.pk }} &bull; {{ q.request.reference }} &bull; version {{ q.revision_number }} &bull;
+      <span class="qd-pill is-{{ q.status }}{% if q.is_paid %} is-paid{% endif %}">{% if q.status == 'sent' %}Awaiting customer{% elif q.status == 'revision_requested' %}Changes requested{% elif q.status == 'replaced' %}Replaced{% elif q.is_paid %}Paid{% else %}{{ q.get_status_display }}{% endif %}</span>
+    </p>
+  </div>
+  {% if messages %}<div class="qd-msg" role="status">{% include "payments/_messages.html" %}</div>{% endif %}
+  <div class="qd-top-actions">
+    {% if q.status == 'accepted' %}<a class="btn o qs-main" href="{% url 'accounts_admin:payment_status' q.request.pk %}">View Payment Status</a>{% endif %}
+    {% if q.status != 'cancelled' and q.status != 'declined' and q.status != 'replaced' and not q.is_paid %}<button class="btn o" type="button" data-open="modal-cancel">Cancel</button>{% endif %}
+  </div>
+</div>
+
+{% if latest.pk != q.pk %}
+<p class="qs-note">This is an earlier version. <a class="qd-link" href="{% url 'payments:quotation_detail_admin' latest.pk %}">Open version {{ latest.revision_number }}</a></p>
+{% endif %}
+
+<div class="qd-top">
+  <section class="card qd-main">
+    <h2>Quotation lines</h2>
+    <table class="qd-table qs-lines">
+      <thead><tr><th>Line</th><th>Description</th><th class="n">Qty</th><th class="n">Unit price</th><th class="n">Total</th></tr></thead>
+      <tbody>
+        {% for line in lines %}
+        <tr>
+          <td><span class="qs-type is-{{ line.line_type }}">{{ line.get_line_type_display }}</span></td>
+          <td>{{ line.description|linebreaksbr }}</td>
+          <td class="n">{{ line.quantity|floatformat:"-2" }}</td>
+          <td class="n">MUR {{ line.unit_price|floatformat:"2g" }}</td>
+          <td class="n">MUR {{ line.total|floatformat:"2g" }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <div class="qd-sum">
+      <div class="qd-row"><span>Labour (handyman)</span><strong>MUR {{ q.labour_amount|floatformat:"2g" }}</strong></div>
+      <div class="qd-row"><span>Processing fee{% if q.fee_percent %} ({{ q.fee_percent|floatformat:"-2" }}% of labour){% endif %}</span><strong>MUR {{ q.fee_amount|floatformat:"2g" }}</strong></div>
+      <div class="qd-row"><span>Materials (at cost)</span><strong>{% if q.materials_amount %}MUR {{ q.materials_amount|floatformat:"2g" }}{% else %}None{% endif %}</strong></div>
+      <div class="qd-total"><span>Customer total</span><strong>MUR {{ q.total_amount|floatformat:"2g" }}</strong></div>
+    </div>
+    {% if q.handyman_note %}<p class="qs-note"><strong>Handyman's note to the customer:</strong> {{ q.handyman_note|linebreaksbr }}</p>{% endif %}
+  </section>
+
+  <div class="qd-right">
+    <section class="card">
+      <h2>Issued To</h2>
+      <p class="qd-to">{% firstof customer.get_full_name customer.username %}</p>
+      <p class="mut qd-job">{{ q.request.reference }} &bull; {{ q.request.service_category|default:"Service request" }}</p>
+      <p class="mut qd-job">Priced by {% if handyman %}{% firstof handyman.get_full_name handyman.username %}{% else %}-{% endif %}</p>
+    </section>
+
+    <section class="card">
+      <h2>Customer Response</h2>
+      <dl class="qd-resp">
+        <div><dt>Status</dt><dd>{% if q.status == 'sent' %}Awaiting response{% elif q.status == 'revision_requested' %}Asked for changes{% elif q.status == 'replaced' %}Replaced by a newer version{% else %}{{ q.get_status_display }}{% endif %}</dd></div>
+        <div><dt>Sent on</dt><dd>{{ q.sent_at|date:"d M Y"|default:"-" }}</dd></div>
+        <div><dt>Answered on</dt><dd>{{ q.responded_at|date:"d M Y"|default:"-" }}</dd></div>
+        <div><dt>Payment</dt><dd>{% if q.is_paid %}Paid {{ q.payment.date_received|date:"d M Y" }}{% elif q.status == 'accepted' %}Not paid yet{% else %}-{% endif %}</dd></div>
+        {% if purchase %}<div><dt>Material receipts</dt><dd>{% if receipts %}{{ receipts|length }} uploaded &bull; <a class="qd-link" href="{% url 'accounts_admin:payment_status' q.request.pk %}">Check them</a>{% else %}{% if q.status == 'accepted' %}Waiting for the handyman{% else %}After the customer approves{% endif %}{% endif %}</dd></div>{% endif %}
+        {% if q.final_material %}<div><dt>Final material quotation</dt><dd>MUR {{ q.final_material.total_amount|floatformat:"2g" }} &bull; sent {{ q.final_material.sent_at|date:"d M Y" }}</dd></div>{% endif %}
+      </dl>
+      {% if q.customer_note %}<p class="qd-asked"><strong>Customer asked:</strong> {{ q.customer_note }}</p>{% endif %}
+      {% if q.status == 'revision_requested' %}<p class="mut qs-small">The handyman was told and sends the new version. Nothing to do here.</p>{% endif %}
+    </section>
+  </div>
+</div>
+
+{% if versions|length > 1 %}
+<section class="card qd-activity">
+  <h2>Versions</h2>
+  <table class="qd-table qs-versions">
+    <thead><tr><th>Version</th><th>Sent</th><th class="n">Total</th><th>Status</th><th>Customer asked</th><th></th></tr></thead>
+    <tbody>
+      {% for v in versions %}
+      <tr>
+        <td>{{ v.revision_number }}{% if v.pk == q.pk %} <span class="mut">(this one)</span>{% endif %}</td>
+        <td>{{ v.sent_at|date:"d M Y"|default:"-" }}</td>
+        <td class="n">MUR {{ v.total_amount|floatformat:"2g" }}</td>
+        <td>{% if v.status == 'replaced' %}Replaced{% elif v.status == 'sent' %}Awaiting customer{% elif v.status == 'revision_requested' %}Changes requested{% else %}{{ v.get_status_display }}{% endif %}</td>
+        <td>{{ v.customer_note|default:"-"|truncatechars:70 }}</td>
+        <td>{% if v.pk != q.pk %}<a class="btn o s" href="{% url 'payments:quotation_detail_admin' v.pk %}">View</a>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
+{# ---------- Cancel (POST payments:quotation_cancel) ---------- #}
+<dialog class="qd-modal" id="modal-cancel" aria-labelledby="cn-title">
+  <form method="post" action="{% url 'payments:quotation_cancel' q.pk %}">
+    {% csrf_token %}
+    <h2 id="cn-title">Cancel this quotation?</h2>
+    <p class="mut">{% firstof customer.get_full_name customer.username %} will no longer be able to accept quotation Q-{{ q.pk }}. This cannot be undone.</p>
+    <div class="qd-btns">
+      <button class="btn o" type="button" data-close>Keep Quotation</button>
+      <button class="btn soft-red" type="submit">Cancel Quotation</button>
+    </div>
+  </form>
+</dialog>
+{% endwith %}
+{% endblock %}
+
+{% block page_js %}
+<script src="{% static 'payments/js/quotation_admin_detail.js' %}?v=2"></script>
+{% endblock %}

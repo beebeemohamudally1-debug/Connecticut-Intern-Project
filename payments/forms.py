@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from django import forms
 
 from .models import (InvoicePayment, LabourEstimate, MaterialPurchaseRequest, MaterialReceipt, Payment, Quotation,
@@ -32,6 +34,21 @@ class QuotationForm(StyledModelForm):
         fields = ['work_description', 'total_amount']
         labels = {'work_description': 'Work included', 'total_amount': 'Fixed total (MUR)'}
         widgets = {'work_description': forms.Textarea(attrs={'rows': 4})}
+
+
+class ServiceQuotationForm(StyledMixin, forms.Form):
+    """The handyman's Service Quotation: the labour part. Material rows are read from the page by the view."""
+    work_to_do = forms.CharField(label='Work to be done', max_length=2000, widget=forms.Textarea(attrs={'rows': 3}))
+    parts_or_areas = forms.CharField(label='Parts or areas involved', max_length=1000,
+                                     widget=forms.Textarea(attrs={'rows': 2}))
+    labour_amount = forms.DecimalField(label='Labour (MUR)', max_digits=10, decimal_places=2,
+                                       min_value=Decimal('0.01'))
+    note = forms.CharField(label='Note to the customer (optional)', required=False, max_length=1000,
+                           widget=forms.Textarea(attrs={'rows': 2}))
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.style_fields()
 
 
 class PaymentForm(StyledModelForm):

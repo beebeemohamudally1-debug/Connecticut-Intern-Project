@@ -33,9 +33,12 @@ urlpatterns = [
     path('handyman/estimates/', views.my_estimates, name='my_estimates'),
     path('handyman/estimates/new/<int:request_id>/', views.estimate_submit, name='estimate_submit'),
     path('handyman/estimates/<int:pk>/revise/', views.estimate_resubmit, name='estimate_resubmit'),
+    path('handyman/quotations/<int:pk>/', views.handyman_quotation_detail, name='handyman_quotation_detail'),
+    path('handyman/quotations/<int:pk>/revise/', views.handyman_quotation_revise, name='handyman_quotation_revise'),
     path('handyman/materials/', views.my_materials, name='my_materials'),
     path('handyman/materials/new/<int:request_id>/', views.material_request_submit, name='material_request_submit'),
     path('handyman/materials/<int:pk>/receipt/', views.receipt_upload, name='receipt_upload'),
+    path('handyman/materials/<int:pk>/receipts-done/', views.receipts_done, name='receipts_done'),
     path('handyman/materials/<int:pk>/revise/', views.material_request_resubmit, name='material_request_resubmit'),
     # customer
     path('my/quotations/', views.my_quotations, name='my_quotations'),

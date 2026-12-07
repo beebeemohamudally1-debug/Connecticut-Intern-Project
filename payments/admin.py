@@ -1,17 +1,23 @@
 from django.contrib import admin
 
 from .models import (DocumentCounter, HandymanSubscription, Invoice, InvoicePayment, LabourEstimate, MaterialPurchaseRequest,
-                     MaterialReceipt, Payment, Quotation, Receipt, SubscriptionReminder)
+                     MaterialReceipt, Payment, Quotation, QuotationLine, Receipt, SubscriptionReminder)
 
 admin.site.register(LabourEstimate)
 admin.site.register(MaterialPurchaseRequest)
 admin.site.register(MaterialReceipt)
 
 
+class QuotationLineInline(admin.TabularInline):
+    model = QuotationLine
+    extra = 0
+
+
 @admin.register(Quotation)
 class QuotationAdmin(admin.ModelAdmin):
     list_display = ('id', 'request', 'quotation_type', 'total_amount', 'status', 'created_at')
     list_filter = ('status', 'quotation_type')
+    inlines = [QuotationLineInline]
 
 
 @admin.register(Payment)
