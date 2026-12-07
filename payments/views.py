@@ -4,6 +4,7 @@ from functools import wraps
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
+from django.db import transaction
 from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -12,8 +13,13 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
 from bookings.models import ServiceRequest, ServiceRequestAssignment
+from notifications.services import notify_admins, notify_user
 
 from .forms import (InspectionInvoiceForm, InvoiceIssueForm, InvoicePaymentForm, LabourEstimateForm,
+                    MaterialReceiptForm, MaterialRequestForm, NoteForm, PaymentForm, QuotationForm)
+from .models import (Invoice, LabourEstimate, MaterialPurchaseRequest, MaterialReceipt, Payment, Quotation, Receipt,
+                     inspection_fee, invoice_quotations, request_payment_state)
+from .alerts import handyman_for, handyman_notified_on
                     MaterialReceiptForm, MaterialRequestForm, NoteForm, PaymentForm, QuotationForm,
                     ServiceQuotationForm)
 from .models import (Invoice, LabourEstimate, MaterialPurchaseRequest, MaterialReceipt, Payment, Quotation,
@@ -107,6 +113,9 @@ def estimate_list(request):
 def estimate_action(request, pk):
     estimate = get_object_or_404(LabourEstimate, pk=pk)
     action, note = request.POST.get('action'), request.POST.get('note', '')
+    if estimate.quotations.filter(status=Quotation.REVISION_REQUESTED).exists():
+        messages.error(request, 'Review this update from its quotation details page.')
+        return redirect('payments:quotation_detail_admin', pk=estimate.quotations.get(status=Quotation.REVISION_REQUESTED).pk)
     if action == 'approve':
         _run(request, lambda: estimate.approve(request.user), 'Estimate approved.')
     elif action == 'reject':
@@ -140,6 +149,10 @@ def quotation_detail_admin(request, pk):
              .exclude(status__in=[Quotation.CANCELLED, Quotation.DECLINED]).order_by('-created_at').first())
     # Material quotation: its receipts are shown on the page too
     purchase = getattr(quotation, 'purchase_request', None) if quotation.quotation_type == Quotation.MATERIAL else None
+    revision_source = purchase or quotation.labour_estimate
+    revision_requested_status = (MaterialPurchaseRequest.REVISION_REQUESTED if purchase
+                                  else LabourEstimate.REVISION_REQUESTED)
+    revision_returned_status = MaterialPurchaseRequest.SUBMITTED if purchase else LabourEstimate.SUBMITTED
     receipts = list(purchase.receipts.all()) if purchase else []
     approved = sum((r.amount_spent for r in receipts if r.status == MaterialReceipt.APPROVED), Decimal('0'))
     return render(request, 'payments/quotation_admin_detail.html', {
@@ -147,6 +160,11 @@ def quotation_detail_admin(request, pk):
         'receipts': receipts, 'receipts_approved': approved,
         'receipts_difference': quotation.total_amount - approved if receipts else None,
         'handyman_notified_on': handyman_notified_on(quotation) if purchase else None,
+        'handyman_update_sent': bool(revision_source and revision_source.status == revision_requested_status),
+        'handyman_update_received': bool(
+            quotation.status == Quotation.REVISION_REQUESTED and revision_source
+            and revision_source.status == revision_returned_status
+        ),
     })
 
 
@@ -203,32 +221,110 @@ def quotation_edit(request, pk):
     if quotation.status not in editable:
         messages.error(request, 'This quotation can no longer be edited.')
         return redirect('payments:quotation_detail_admin', pk=pk)
-    form = QuotationForm(request.POST or None, instance=Quotation.objects.get(pk=pk))
-    if request.method == 'POST' and quotation.status == Quotation.REVISION_REQUESTED:
-        # FR-A-9: the customer's changes go to the handyman first. Until the handyman can send an
-        # updated estimate (not in the backend yet), the admin cannot revise or re-send on their own.
-        messages.error(request, 'Send the changes to the handyman first. Revising is locked until the handyman sends an updated estimate.')
-        return redirect('payments:quotation_edit', pk=pk)
+    purchase = getattr(quotation, 'purchase_request', None) if quotation.quotation_type == Quotation.MATERIAL else None
+    estimate = quotation.labour_estimate if quotation.quotation_type == Quotation.LABOUR else None
+    source = purchase or estimate
+    initial = None
+    if quotation.status == Quotation.REVISION_REQUESTED:
+        returned_status = MaterialPurchaseRequest.SUBMITTED if purchase else LabourEstimate.SUBMITTED
+        if not source or source.status != returned_status:
+            messages.error(request, 'The handyman must send the requested update before you can revise this quotation.')
+            return redirect('payments:quotation_detail_admin', pk=pk)
+        initial = ({'work_description': purchase.items, 'total_amount': purchase.estimated_cost}
+                   if purchase else {'work_description': estimate.breakdown, 'total_amount': quotation.total_amount})
+    form = QuotationForm(request.POST or None, instance=quotation, initial=initial)
     if request.method == 'POST' and form.is_valid():
         total, text = form.cleaned_data['total_amount'], form.cleaned_data['work_description']
         revising = quotation.status == Quotation.REVISION_REQUESTED
-        action = (lambda: quotation.revise(request.user, total, text)) if revising else (lambda: quotation.update(total, text))
-        if 'send' in request.POST:   # Send to Customer: save, then send it in one step
-            action_then_send = action
-            action = lambda: (action_then_send(), quotation.send())
-            done = 'Quotation sent to the customer.'
+        try:
+            with transaction.atomic():
+                quotation.revise(request.user, total, text) if revising else quotation.update(total, text)
+                if 'send' in request.POST:
+                    quotation.send()
+                    _complete_handyman_revision(quotation, request.user)
+        except ValidationError as error:
+            _form_error(form, error)
         else:
-            done = 'Quotation revised. Send it to re-issue it.' if revising else 'Quotation updated.'
-        if _run(request, action, done):
+            done = ('Quotation sent to the customer.' if 'send' in request.POST else
+                    'Quotation revised. Send it to re-issue it.' if revising else 'Quotation updated.')
+            messages.success(request, done)
             return redirect('payments:quotation_detail_admin', pk=pk)
     # Admin layout for Edit / Revise (the shared form_page.html stays for the handyman forms)
-    return render(request, 'payments/quotation_edit.html', {'form': form, 'quotation': quotation})
+    return render(request, 'payments/quotation_edit.html', {
+        'form': form, 'quotation': quotation, 'purchase': purchase, 'estimate': estimate,
+    })
+
+
+def _complete_handyman_revision(quotation, by):
+    """Mark the source estimate/request reviewed after its revised quotation is re-issued."""
+    if quotation.quotation_type == Quotation.LABOUR and quotation.labour_estimate_id:
+        estimate = quotation.labour_estimate
+        if estimate.status == LabourEstimate.SUBMITTED:
+            estimate.approve(by)
+    elif quotation.quotation_type == Quotation.MATERIAL:
+        purchase = getattr(quotation, 'purchase_request', None)
+        if purchase and purchase.status == MaterialPurchaseRequest.SUBMITTED:
+            purchase.complete_revision(by)
+
+
+@role_required('admin')
+@require_POST
+def quotation_send_to_handyman(request, pk):
+    quotation = get_object_or_404(
+        Quotation.objects.select_related('request', 'labour_estimate'), pk=pk
+    )
+    if quotation.status != Quotation.REVISION_REQUESTED:
+        messages.error(request, 'Only a quotation with customer requested changes can be sent to the handyman.')
+        return redirect('payments:quotation_detail_admin', pk=pk)
+    note = (request.POST.get('note') or quotation.customer_note or '').strip()
+    if not note:
+        messages.error(request, 'Add a note explaining what the handyman should update.')
+        return redirect('payments:quotation_detail_admin', pk=pk)
+
+    try:
+        with transaction.atomic():
+            if quotation.quotation_type == Quotation.MATERIAL:
+                purchase = get_object_or_404(MaterialPurchaseRequest, quotation=quotation)
+                purchase.request_revision(request.user, note)
+                handyman, destination = purchase.handyman, 'payments:my_materials'
+            else:
+                estimate = quotation.labour_estimate
+                handyman = estimate.handyman if estimate else handyman_for(quotation)
+                if handyman is None:
+                    raise ValidationError('No handyman is linked to this quotation.')
+                if estimate is None:
+                    estimate = LabourEstimate.objects.create(
+                        request=quotation.request, handyman=handyman,
+                        amount=quotation.total_amount, breakdown=quotation.work_description,
+                    )
+                    quotation.labour_estimate = estimate
+                    quotation.save(update_fields=['labour_estimate'])
+                estimate.request_revision(request.user, note)
+                destination = 'payments:my_estimates'
+            notify_user(
+                handyman, 'quotation', 'Quotation update requested',
+                f'The administrator sent you a quotation update request for '
+                f'{quotation.request.reference}: {note}', reverse(destination),
+            )
+    except ValidationError as error:
+        messages.error(request, ' '.join(error.messages))
+    else:
+        messages.success(request, 'The update request was sent to the handyman.')
+    return redirect('payments:quotation_detail_admin', pk=pk)
 
 
 @role_required('admin')
 @require_POST
 def quotation_send(request, pk):
     quotation = get_object_or_404(Quotation, pk=pk)
+    try:
+        with transaction.atomic():
+            quotation.send()
+            _complete_handyman_revision(quotation, request.user)
+    except ValidationError as error:
+        messages.error(request, ' '.join(error.messages))
+    else:
+        messages.success(request, 'Quotation sent to the customer.')
     if quotation.is_service:
         messages.error(request, 'A Service Quotation is sent automatically when the handyman submits it.')
         return redirect('payments:quotation_detail_admin', pk=pk)
@@ -315,7 +411,12 @@ def material_request_action(request, pk):
     elif action == 'reject':
         _run(request, lambda: purchase.reject(request.user, note), 'Purchase request rejected.')
     elif action == 'revision':
-        _run(request, lambda: purchase.request_revision(request.user, note), 'Sent back to the handyman for changes.')
+        if _run(request, lambda: purchase.request_revision(request.user, note), 'Sent back to the handyman for changes.'):
+            notify_user(
+                purchase.handyman, 'quotation', 'Material request update requested',
+                f'The administrator asked you to revise the material request for '
+                f'{purchase.request.reference}: {note.strip()}', reverse('payments:my_materials'),
+            )
     return redirect('payments:admin_materials')
 
 
@@ -434,6 +535,15 @@ def estimate_resubmit(request, pk):
     if request.method == 'POST' and form.is_valid():
         if _run(request, lambda: estimate.resubmit(request.user, form.cleaned_data['amount'], form.cleaned_data['breakdown']),
                 'Revised estimate sent.'):
+            revision_quotation = estimate.quotations.filter(status=Quotation.REVISION_REQUESTED).first()
+            notify_admins(
+                'quotation', 'Revised labour estimate received',
+                f'{request.user.get_full_name() or request.user.username} resubmitted the labour estimate '
+                f'for {estimate.request.reference}.',
+                reverse('payments:quotation_detail_admin', args=[revision_quotation.pk])
+                if revision_quotation else reverse('payments:estimate_list'),
+            )
+            return redirect('payments:my_estimates')
             return _next_or(request, 'payments:my_estimates')
     customer_q = next((q for q in estimate.quotations.order_by('-created_at') if q.customer_note), None)
     notes = []
@@ -474,14 +584,36 @@ def material_request_submit(request, request_id):
 
 @role_required('handyman')
 def material_request_resubmit(request, pk):
-    purchase = get_object_or_404(MaterialPurchaseRequest, pk=pk, handyman=request.user)
-    if purchase.status != MaterialPurchaseRequest.REVISION_REQUESTED:
-        messages.error(request, 'Only a request with a revision request can be revised.')
-        return redirect('payments:my_materials')
-    # A separate instance, so validating the form does not change `purchase` (same trick as estimate_resubmit)
-    form = MaterialRequestForm(request.POST or None, instance=MaterialPurchaseRequest.objects.get(pk=pk))
+    purchase = get_object_or_404(
+        MaterialPurchaseRequest.objects.select_related('request'),
+        pk=pk, handyman=request.user, status=MaterialPurchaseRequest.REVISION_REQUESTED,
+    )
+    form = MaterialRequestForm(request.POST or None, instance=purchase)
     if request.method == 'POST' and form.is_valid():
         try:
+            with transaction.atomic():
+                purchase.resubmit(
+                    request.user, form.cleaned_data['items'], form.cleaned_data['estimated_cost'],
+                )
+        except ValidationError as error:
+            _form_error(form, error)
+        else:
+            destination = (reverse('payments:quotation_detail_admin', args=[purchase.quotation_id])
+                           if purchase.quotation_id else reverse('payments:admin_materials'))
+            notify_admins(
+                'quotation', 'Revised material request received',
+                f'{request.user.get_full_name() or request.user.username} resubmitted materials '
+                f'for {purchase.request.reference}.',
+                destination,
+            )
+            messages.success(request, 'Revised material request sent to the administrator.')
+            return redirect('payments:my_materials')
+    return _form_page(
+        request, form, title='Revise material request', subtitle=f'Request {purchase.request.reference}',
+        base='dashboard/handyman_base.html', nav='materials', button='Send revised request',
+        back='payments:my_materials', extra=f"Administrator's note: {purchase.admin_note}",
+    )
+
             purchase.resubmit(request.user, form.cleaned_data['items'], form.cleaned_data['estimated_cost'])
         except ValidationError as error:
             messages.error(request, ' '.join(error.messages))

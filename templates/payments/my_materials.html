@@ -46,6 +46,8 @@
             {% elif p.receipts_done_at %}<div class="muted small">All receipts uploaded{% if p.replacements_needed %}. Upload a new receipt for the rejected one.{% else %}. Waiting for the administrator.{% endif %}</div>{% endif %}
           </td>
           <td>
+            {% if p.status == 'revision_requested' %}<a class="btn s" href="{% url 'payments:material_request_resubmit' p.pk %}">Revise request</a>{% endif %}
+            {% if p.quotation and p.quotation.status == 'accepted' %}<a class="btn s" href="{% url 'payments:receipt_upload' p.pk %}">Upload receipt</a>{% endif %}
             {% if p.status == 'revision_requested' %}<a class="btn s" href="{% url 'payments:material_request_resubmit' p.pk %}">Revise</a>{% endif %}
             {% if p.quotation.is_service %}
               {% if not p.upload_issue %}<a class="btn s" href="{% url 'payments:receipt_upload' p.pk %}">Upload receipt</a>{% endif %}

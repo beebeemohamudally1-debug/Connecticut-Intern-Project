@@ -29,12 +29,9 @@
     answer in this browser (localStorage), and from "View response". There is no "closed" status
     or decline reason in the backend, so "Mark as Closed" only stops the prompt opening again.
     Schedule Appointment opens the Schedule Service Appointment page (accounts_admin:appointment_schedule).
-  - Revision (FR-A-9): when the customer asks for changes, the admin sends them to the handyman, the
-    handyman updates the estimate, then the admin revises and re-issues. BACKEND: there is no way to send
-    an approved estimate (or a forwarded material request) back to the handyman yet, so
-    "Ask Handyman to Update" is greyed out, and Revise is locked while the customer's changes wait
-    for the handyman (so the handyman step cannot be skipped). Draft and revised quotations can
-    still be edited.
+  - Revision (FR-A-9): the admin sends customer requested changes to the handyman, reviews the
+    resubmitted estimate/material request, revises the quotation, and reissues it to the customer.
+    Draft and revised quotations can also be edited.
 {% endcomment %}
 
 {% block title %}{% if quotation.quotation_type == 'material' %}Material Quotation{% else %}Service Quotation{% endif %} Details | HandyConnect{% endblock %}
@@ -59,9 +56,10 @@
   {% if messages %}<div class="qd-msg" role="status">{% include "payments/_messages.html" %}</div>{% endif %}
   <div class="qd-top-actions">
     {% if q.status != 'cancelled' and q.status != 'declined' and not q.is_paid %}<button class="btn o" type="button" data-open="modal-cancel">Cancel</button>{% endif %}
-    {% if q.status == 'revision_requested' %}<button class="btn o" type="button" disabled title="Not in the backend yet">Ask Handyman to Update</button>{% endif %}
-    {% if q.status == 'revision_requested' %}<button class="btn o" type="button" disabled title="Locked until the handyman sends the updated estimate (not in the backend yet)">Revise Quotation</button>
-    {% elif q.status == 'draft' or q.status == 'revised' %}<a class="btn o" href="{% url 'payments:quotation_edit' q.pk %}">Revise Quotation</a>{% endif %}
+    {% if q.status == 'revision_requested' and handyman_update_received %}<a class="btn o" href="{% url 'payments:quotation_edit' q.pk %}">Revise Quotation</a>
+    {% elif q.status == 'revision_requested' and handyman_update_sent %}<span class="btn o" aria-live="polite">Waiting for Handyman</span>
+    {% elif q.status == 'revision_requested' %}<button class="btn o" type="button" data-open="modal-response">Ask Handyman to Update</button>{% endif %}
+    {% if q.status == 'draft' or q.status == 'revised' %}<a class="btn o" href="{% url 'payments:quotation_edit' q.pk %}">Revise Quotation</a>{% endif %}
     {% if q.status == 'draft' or q.status == 'revised' %}<button class="btn soft-green" type="button" data-open="modal-send">{% if q.status == 'revised' %}Re-issue to Customer{% else %}Send to Customer{% endif %}</button>{% endif %}
   </div>
 </div>
@@ -172,7 +170,7 @@
       {% endif %}
     {% elif q.status == 'revision_requested' %}
       <div class="qd-rs-box"><p class="qd-rs-label">Requested changes</p><p>{{ q.customer_note|default:"No details given." }}</p></div>
-      <p class="qd-rs-text">Send the changes to the handyman first. Once they update the {% if q.quotation_type == 'material' %}materials and costs{% else %}labour estimate{% endif %}, revise the quotation and send it again.</p>
+      <p class="qd-rs-text">{% if handyman_update_received %}The handyman has sent an update. Review it, revise the quotation, and send it again.{% elif handyman_update_sent %}The request has been sent to the handyman. You can revise and reissue the quotation after they respond.{% else %}Send the customer's requested changes to the handyman. Once they update the {% if q.quotation_type == 'material' %}materials and costs{% else %}labour estimate{% endif %}, revise the quotation and send it again.{% endif %}</p>
     {% else %}
       {# The backend does not store a reason when the customer declines #}
       <div class="qd-rs-box"><p class="qd-rs-label">Reason</p><p class="mut">{{ q.customer_note|default:"No reason given." }}</p></div>
@@ -198,10 +196,17 @@
           {# Notify Handyman: sends a notification to the handyman (payments:quotation_notify_handyman) #}
           {% elif mats.state == 'waiting' %}{% include "payments/_notify_handyman.html" %}{% endif %}
           {% if q.ready_for_payment and other.status == 'accepted' or q.ready_for_payment and q.quotation_type == 'labour' and mats.state == 'none' %}<a class="btn soft-green" href="{% url 'accounts_admin:payment_status' q.request.pk %}" data-seen>Check Payment Status</a>{% endif %}
+        {% elif handyman_update_received %}
+          <a class="btn soft-warn" href="{% url 'payments:quotation_edit' q.pk %}" data-seen>Revise Quotation</a>
+        {% elif handyman_update_sent %}
+          <button class="btn o" type="button" disabled>Waiting for Handyman</button>
         {% else %}
-          {# BACKEND: enable both once the estimate can be sent back to the handyman and comes back updated #}
-          <button class="btn o" type="button" disabled title="Not in the backend yet">Ask Handyman to Update</button>
-          <button class="btn soft-warn" type="button" disabled title="Locked until the handyman sends the updated estimate (not in the backend yet)">Revise Quotation</button>
+          <form method="post" action="{% url 'payments:quotation_send_to_handyman' q.pk %}" class="qd-inline-form">
+            {% csrf_token %}
+            <label for="revision-note-{{ q.pk }}">Instructions for the handyman</label>
+            <textarea class="in" id="revision-note-{{ q.pk }}" name="note" rows="3" required>{{ q.customer_note }}</textarea>
+            <button class="btn soft-warn" type="submit">Ask Handyman to Update</button>
+          </form>
         {% endif %}
       {% endif %}
     </div>
