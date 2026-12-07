@@ -96,8 +96,7 @@ class PaymentViewTests(ViewBase):
         self.login(self.admin)
         self.client.post(self.url, self.pay_data())
         self.login(self.customer)
-        self.assertContains(self.client.get(reverse('payments:payment_history')), '12500')
-
+        self.assertContains(self.client.get(reverse('payments:payment_history')), '12,500.00')
 
 class BookingsContractTests(ViewBase):
     """bookings.Appointment.clean() runs this exact query. Do not rename these names."""
@@ -107,7 +106,7 @@ class BookingsContractTests(ViewBase):
         self.assertFalse(query.exists())
         self.q.accept(self.customer)
         Payment.objects.create(quotation=self.q, amount=Decimal('12500.00'), date_received=date.today(),
-                               method='cash', recorded_by=self.admin)
+                               method='bank_transfer', recorded_by=self.admin)
         self.assertTrue(query.exists())
 
 

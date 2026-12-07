@@ -20,8 +20,7 @@
           <input type="file" name="{{ form.evidence.html_name }}" id="{{ form.evidence.id_for_label }}" accept=".jpg,.jpeg,.png,.pdf"></label>
         {% for e in form.evidence.errors %}<p class="cp-error">{{ e }}</p>{% endfor %}</div>
     </section>
-    {% if form.confirm %}<label class="cp-check">{{ form.confirm }}<span>I confirm this information is accurate to the best of my knowledge.</span></label>{% endif %}
-    <div class="cp-actions"><button class="cp-btn is-primary" type="submit">Submit complaint</button><a class="cp-btn is-light" href="{{ u_list }}">Cancel</a></div>
+    {% if form.confirm %}<label class="cp-check">{{ form.confirm }}<span>I confirm this information is accurate to the best of my knowledge.</span></label>{% for e in form.confirm.errors %}<p class="cp-error">{{ e }}</p>{% endfor %}{% endif %}    <div class="cp-actions"><button class="cp-btn is-primary" type="submit">Submit complaint</button><a class="cp-btn is-light" href="{{ u_list }}">Cancel</a></div>
   </form>
   <aside class="cp-stack">
     <section class="cp-panel"><h2>What happens next?</h2>

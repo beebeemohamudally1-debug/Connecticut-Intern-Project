@@ -3,15 +3,17 @@ from decimal import Decimal
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.core.validators import MinValueValidator
-from django.db import models, transaction
-from django.db.models import F, Q
+from django.core.validators import FileExtensionValidator, MinValueValidator
+from django.db import IntegrityError, models, transaction
+from django.db.models import F, Q, Sum
 from django.utils import timezone
 
 User = settings.AUTH_USER_MODEL
 
 # bookings.Appointment.clean() uses Quotation.ACCEPTED, Quotation.request and the
 # reverse link `payment`. Do not rename them.
+
+BANK_TRANSFER = 'bank_transfer'      # the only method accepted for new customer payments
 
 
 def _require_role(user, role, message):
@@ -208,7 +210,12 @@ def request_payment_state(service_request):
     unpaid = accepted.filter(payment__isnull=True).exists()
     paid = accepted.filter(payment__isnull=False).exists()
     if unpaid:
-        return 'partial' if paid else 'unpaid'
+        if paid:
+            return 'partial'
+        # Money is confirmed against the job invoice, but not the full total yet
+        started = Invoice.objects.filter(request=service_request, invoice_type=Invoice.JOB, status=Invoice.ISSUED,
+                                         payments__status=InvoicePayment.CLEARED).exists()
+        return 'partial' if started else 'unpaid'
     return 'paid'
 
 
@@ -220,6 +227,8 @@ def request_fully_paid(service_request):
 class Payment(models.Model):
     """The full offline payment, recorded by an administrator. No online gateway."""
 
+    # 'Cash' stays here only so payments saved before bank transfers became the only method still show correctly.
+    # The forms offer bank transfer only.
     METHOD_CHOICES = [('cash', 'Cash'), ('bank_transfer', 'Bank transfer')]
 
     # OneToOne means a second full payment for the same quotation is rejected
@@ -260,7 +269,7 @@ class MaterialPurchaseRequest(models.Model):
     as a material quotation, or rejects it."""
 
     SUBMITTED, FORWARDED, REJECTED, REVISION_REQUESTED = 'submitted', 'forwarded', 'rejected', 'revision_requested'
-    
+
     STATUS_CHOICES = [
     (SUBMITTED, 'Submitted'),
     (FORWARDED, 'Forwarded to customer'),
@@ -272,7 +281,7 @@ class MaterialPurchaseRequest(models.Model):
     handyman = models.ForeignKey(User, on_delete=models.PROTECT, related_name='material_requests')
     items = models.TextField()                                              # what to buy
     estimated_cost = models.DecimalField(max_digits=10, decimal_places=2)   # MUR
-    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default=SUBMITTED)    
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default=SUBMITTED)
     admin_note = models.TextField(blank=True)
     quotation = models.OneToOneField(Quotation, null=True, blank=True, on_delete=models.SET_NULL, related_name='purchase_request')
     reviewed_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='material_requests_reviewed')
@@ -377,9 +386,13 @@ class MaterialReceipt(models.Model):
 # An Invoice sits on top of the quotations. It does not replace them:
 #   * a JOB invoice bundles the accepted labour quotation and the accepted material quotation
 #   * an INSPECTION invoice is the fixed fee for a visit before a job can be priced
-# When an administrator clears the full payment, one Payment row is also written for each
+# An invoice can be paid in several bank transfers. The administrator confirms each transfer on its own
+# (InvoicePayment) and every confirmed transfer gets its own Receipt. Invoice.confirmed_total and
+# Invoice.balance are the only place the amounts are worked out, so the invoice page, Payment History
+# and the scheduling pages always agree.
+# When the LAST transfer brings the balance to zero, one Payment row is also written for each
 # quotation, so Quotation.is_paid, request_payment_state() and bookings.Appointment.clean()
-# keep working exactly as before.
+# keep working exactly as before. Those rows are written once, so nothing is counted twice.
 
 def inspection_fee():
     """The fixed inspection fee in MUR. Override with INSPECTION_FEE in settings.py."""
@@ -551,34 +564,149 @@ class Invoice(models.Model):
             total_amount=fee, reason=reason, payment_instructions=default_payment_instructions(),
         )
 
+    # ---- what has been paid: the one place every page reads ----
+    @property
+    def cleared_payments(self):
+        """Confirmed transfers, oldest first."""
+        return self.payments.filter(status=InvoicePayment.CLEARED).order_by('date_received', 'pk')
+
+    @property
+    def pending_payments(self):
+        """Transfers the customer reported that no administrator has confirmed yet."""
+        return self.payments.filter(status=InvoicePayment.PENDING).order_by('created_at', 'pk')
+
+    @property
+    def confirmed_total(self):
+        return self.payments.filter(status=InvoicePayment.CLEARED).aggregate(total=Sum('amount'))['total'] or Decimal('0')
+
+    @property
+    def balance(self):
+        """What the customer still owes: invoice total minus confirmed transfers."""
+        return max(self.total_amount - self.confirmed_total, Decimal('0'))
+
+    @property
+    def payment_state(self):
+        """'unpaid', 'partial', 'paid' or 'cancelled'."""
+        if self.status == self.PAID:
+            return 'paid'
+        if self.status == self.CANCELLED:
+            return 'cancelled'
+        return 'partial' if self.confirmed_total > 0 else 'unpaid'
+
+    @property
+    def status_label(self):
+        state = self.payment_state
+        if state == 'paid':
+            return 'Paid'
+        if state == 'cancelled':
+            return 'Cancelled'
+        if self.is_overdue:
+            return 'Overdue'
+        return 'Partly paid' if state == 'partial' else 'Awaiting payment'
+
+    # Older code asked for "the" payment and "the" receipt of an invoice. These keep it working: they
+    # return the latest one, or raise AttributeError (so hasattr() and templates treat it as missing).
+    @property
+    def invoice_payment(self):
+        payment = self.payments.order_by('-created_at', '-pk').first()
+        if payment is None:
+            raise AttributeError('This invoice has no payment yet.')
+        return payment
+
+    @property
+    def receipt(self):
+        receipt = self.receipts.order_by('-issued_at', '-pk').first()
+        if receipt is None:
+            raise AttributeError('This invoice has no receipt yet.')
+        return receipt
+
     # ---- payment ----
-    def record_payment(self, by, *, amount, date_received, method, reference='', received=True, clear=False):
-        """Save the offline payment. With clear=True the invoice is paid and a receipt is issued."""
+    def confirm_payment(self, by, *, amount, date_received, reference, token=None, submission=None):
+        """Confirm ONE bank transfer and issue its receipt. Returns (payment, created).
+
+        * Only the amount actually received is recorded, so a part payment is fine for a job invoice.
+        * The same `token` (one per page load) can only ever create one payment: a refresh or a double
+          click returns the payment that already exists with created=False.
+        * The same bank reference cannot be confirmed twice on one invoice. Two real transfers of the
+          same amount have different bank references, so they can both be recorded.
+        * `submission` is a transfer the customer reported (pending). It is confirmed instead of
+          creating a second row.
+        """
+        _require_role(by, 'admin', "Only an administrator can confirm a payment.")
+        if token:
+            earlier = InvoicePayment.objects.filter(token=token).first()
+            if earlier is not None:
+                if earlier.invoice_id != self.pk:
+                    raise ValidationError("This confirmation belongs to another invoice.")
+                return earlier, False
+        try:
+            with transaction.atomic():          # the payment and its receipt are saved together or not at all
+                invoice = Invoice.objects.select_for_update().get(pk=self.pk)
+                payment = invoice._confirm(by, amount, date_received, (reference or '').strip(), token, submission)
+        except IntegrityError:
+            earlier = InvoicePayment.objects.filter(token=token).first() if token else None
+            if earlier is not None:
+                return earlier, False           # two clicks at the same moment: the other one won
+            raise ValidationError("A payment with this bank reference is already confirmed for this invoice.")
+        self.refresh_from_db()
+        return payment, True
+
+    def _confirm(self, by, amount, date_received, reference, token, submission):
+        if self.status != self.ISSUED:
+            raise ValidationError("A payment can only be confirmed for an invoice that is awaiting payment.")
+        if amount is None or amount <= 0:
+            raise ValidationError("The amount must be greater than zero.")
+        if amount.as_tuple().exponent < -2:
+            raise ValidationError("The amount can have at most two decimal places.")
+        if date_received is None or date_received > timezone.localdate():
+            raise ValidationError("The transfer date cannot be in the future.")
+        if not reference:
+            raise ValidationError("Enter the bank transfer reference.")
+        if self.payments.filter(status=InvoicePayment.CLEARED, reference__iexact=reference).exists():
+            raise ValidationError("A payment with this bank reference is already confirmed for this invoice.")
+        remaining = self.balance
+        if amount > remaining:
+            raise ValidationError(
+                f"The amount is more than the remaining balance of MUR {remaining:,.2f}. "
+                "Confirm only what this invoice needs; any excess has to be handled as a refund or credit.")
+        if self.invoice_type != self.JOB and amount != remaining:
+            raise ValidationError(f"This invoice must be paid in one transfer of MUR {remaining:,.2f}.")
+        if submission is not None:
+            if submission.invoice_id != self.pk or submission.status != InvoicePayment.PENDING:
+                raise ValidationError("That reported transfer cannot be confirmed.")
+            payment = submission
+        else:
+            payment = InvoicePayment(invoice=self)
+        payment.amount, payment.date_received, payment.reference = amount, date_received, reference
+        payment.method, payment.received = BANK_TRANSFER, True
+        payment.status, payment.recorded_by = InvoicePayment.CLEARED, by
+        payment.cleared_at, payment.token = timezone.now(), token
+        payment.save()
+        balance_after = remaining - amount
+        # The receipt keeps the position on the day it was issued, even after later transfers
+        Receipt.objects.create(invoice=self, payment=payment, number=DocumentCounter.next_number('RCT'),
+                               amount=amount, balance_after=balance_after)
+        if balance_after == 0:
+            self._mark_paid(by, payment)
+        return payment
+
+    def record_payment(self, by, *, amount, date_received, method=BANK_TRANSFER, reference='', received=True, clear=False):
+        """The old entry point, kept so older callers keep working. Use confirm_payment for new code.
+        Whatever `method` is passed, the payment is a bank transfer. Without clear=True the transfer is only
+        saved as 'Awaiting verification' and the balance does not change."""
+        reference = reference or f"{self.number}-{self.payments.count() + 1}"
+        if clear and received:
+            return self.confirm_payment(by, amount=amount, date_received=date_received, reference=reference)[0]
         _require_role(by, 'admin', "Only an administrator can record a payment.")
         if self.status != self.ISSUED:
             raise ValidationError("A payment can only be recorded for an invoice that is awaiting payment.")
-        if amount is None or amount <= 0:
-            raise ValidationError("The amount must be greater than zero.")
-        if clear:
-            if not received:
-                raise ValidationError("Mark the payment as received before clearing it.")
-            if amount != self.total_amount:
-                raise ValidationError("Cleared is available only when the full total is received.")
-        with transaction.atomic():            # a failure while clearing rolls everything back
-            payment = getattr(self, 'invoice_payment', None) or InvoicePayment(invoice=self)
-            payment.amount, payment.date_received = amount, date_received
-            payment.method, payment.reference, payment.received = method, reference, received
-            payment.recorded_by = by
-            payment.status = InvoicePayment.CLEARED if clear else InvoicePayment.PENDING
-            payment.cleared_at = timezone.now() if clear else None
-            payment.save()
-            if clear:
-                self._mark_paid(by, payment)
-        return payment
+        return InvoicePayment.objects.create(invoice=self, amount=amount, date_received=date_received,
+                                             method=BANK_TRANSFER, reference=reference, status=InvoicePayment.PENDING)
 
     def _mark_paid(self, by, payment):
         if self.invoice_type == self.JOB:
-            # Keep the existing payment ledger in step: one Payment per quotation
+            # Keep the existing payment ledger in step: one Payment per quotation, written once, when
+            # the invoice is paid in full
             for quotation in (self.labour_quotation, self.material_quotation):
                 if quotation is None:
                     continue
@@ -592,44 +720,72 @@ class Invoice(models.Model):
             self.save(update_fields=['period_start', 'period_end'])
         self.status = self.PAID
         self.save(update_fields=['status'])
-        Receipt.objects.create(invoice=self, payment=payment, number=DocumentCounter.next_number('RCT'))
 
     def cancel(self, by):
         _require_role(by, 'admin', "Only an administrator can cancel an invoice.")
         if self.status != self.ISSUED:
             raise ValidationError("Only an invoice that is awaiting payment can be cancelled.")
+        if self.cleared_payments.exists():
+            raise ValidationError("Money has already been confirmed on this invoice, so it cannot be cancelled. "
+                                  "Handle the paid amount as a refund or credit first.")
         self.status = self.CANCELLED
         self.save(update_fields=['status'])
 
 
 class InvoicePayment(models.Model):
-    """The offline payment an administrator records against an invoice. It can be saved first
-    and cleared later; clearing needs the full total."""
+    """One bank transfer against an invoice. An invoice can have several.
+
+    PENDING  = the customer reported a transfer (reference and optional proof); nobody has checked the bank yet.
+    CLEARED  = an administrator checked the bank and confirmed the amount actually received."""
 
     PENDING, CLEARED = 'pending', 'cleared'
-    STATUS_CHOICES = [(PENDING, 'Saved, not cleared'), (CLEARED, 'Cleared')]
+    STATUS_CHOICES = [(PENDING, 'Awaiting verification'), (CLEARED, 'Confirmed')]
 
-    invoice = models.OneToOneField(Invoice, on_delete=models.PROTECT, related_name='invoice_payment')
+    invoice = models.ForeignKey(Invoice, on_delete=models.PROTECT, related_name='payments')
     amount = models.DecimalField(max_digits=10, decimal_places=2, validators=[MinValueValidator(Decimal('0.01'))])
     date_received = models.DateField()
-    method = models.CharField(max_length=15, choices=Payment.METHOD_CHOICES)
+    # Old rows keep the method they were saved with (some are 'cash'); new payments are bank transfers
+    method = models.CharField(max_length=15, choices=Payment.METHOD_CHOICES, default=BANK_TRANSFER)
     reference = models.CharField(max_length=60, blank=True)
     received = models.BooleanField(default=True)
     status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=PENDING)
-    recorded_by = models.ForeignKey(User, on_delete=models.PROTECT, related_name='invoice_payments_recorded')
+    # The administrator who confirmed the transfer (empty while it is only reported by the customer)
+    recorded_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.PROTECT, related_name='invoice_payments_recorded')
+    submitted_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    proof = models.FileField(upload_to='transfers/', blank=True,
+                             validators=[FileExtensionValidator(['jpg', 'jpeg', 'png', 'pdf'])])
+    # One-time number made when the confirm page opens. It makes a refresh or double click harmless.
+    token = models.UUIDField(null=True, blank=True, unique=True, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
     cleared_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            # The same bank reference cannot be confirmed twice on one invoice
+            models.UniqueConstraint(
+                fields=['invoice', 'reference'],
+                condition=Q(status='cleared') & ~Q(reference=''),
+                name='one_confirmed_payment_per_bank_reference',
+            ),
+        ]
 
     def __str__(self):
         return f"{self.invoice.number} - MUR {self.amount} ({self.get_status_display()})"
 
+    @property
+    def is_cleared(self):
+        return self.status == self.CLEARED
+
 
 class Receipt(models.Model):
-    """Issued automatically when an invoice payment is cleared."""
+    """Issued automatically for each confirmed transfer. It shows the balance left AFTER that transfer
+    and never changes, so the order in which the customer paid can always be reconstructed."""
 
     number = models.CharField(max_length=20, unique=True, editable=False)
-    invoice = models.OneToOneField(Invoice, on_delete=models.PROTECT, related_name='receipt')
+    invoice = models.ForeignKey(Invoice, on_delete=models.PROTECT, related_name='receipts')
     payment = models.OneToOneField(InvoicePayment, on_delete=models.PROTECT, related_name='receipt')
+    amount = models.DecimalField(max_digits=10, decimal_places=2, default=0)           # received in this transfer
+    balance_after = models.DecimalField(max_digits=10, decimal_places=2, default=0)    # still owing after it
     issued_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -638,5 +794,40 @@ class Receipt(models.Model):
     def __str__(self):
         return f"{self.number} for {self.invoice.number}"
 
+
 from .payouts import HandymanPayout  # noqa: E402,F401
 from .subscriptions import HandymanSubscription, SubscriptionReminder  # noqa: E402,F401
+
+
+class Penalty(models.Model):
+    """A fixed penalty for a missed appointment or inspection, recorded by an administrator."""
+    MISSED_APPOINTMENT, MISSED_INSPECTION = 'missed_appointment', 'missed_inspection'
+    REASON_CHOICES = [(MISSED_APPOINTMENT, 'Missed appointment'), (MISSED_INSPECTION, 'Missed inspection')]
+    UNPAID, PAID = 'unpaid', 'paid'
+    STATUS_CHOICES = [(UNPAID, 'Unpaid'), (PAID, 'Paid')]
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='penalties')
+    request = models.ForeignKey('bookings.ServiceRequest', null=True, blank=True,
+                                on_delete=models.SET_NULL, related_name='penalties')
+    reason = models.CharField(max_length=20, choices=REASON_CHOICES)
+    amount = models.DecimalField(max_digits=10, decimal_places=2)
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=UNPAID)
+    issued_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+')
+    issued_at = models.DateTimeField(default=timezone.now)
+    paid_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-issued_at']
+
+    def __str__(self):
+        return f'{self.user} · {self.get_reason_display()} · MUR {self.amount}'
+
+    @property
+    def is_paid(self):
+        return self.status == self.PAID
+
+    def mark_paid(self):
+        if self.is_paid:
+            raise ValidationError('This penalty is already paid.')
+        self.status, self.paid_at = self.PAID, timezone.now()
+        self.save(update_fields=['status', 'paid_at'])

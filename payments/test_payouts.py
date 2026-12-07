@@ -57,7 +57,7 @@ class PayoutBase(TestCase):
             r.approve(self.admin)
         invoice = Invoice.issue_job(self.admin, sr, timezone.localdate() + timedelta(days=5))
         if pay_invoice:
-            invoice.record_payment(self.admin, amount=invoice.total_amount, date_received=timezone.localdate(), method='cash', clear=True)
+            invoice.record_payment(self.admin, amount=invoice.total_amount, date_received=timezone.localdate(), method='bank_transfer', clear=True)
         job = Job.objects.create(service_request=sr, customer=self.customer, handyman=self.handyman, service_name='Plumbing',
                                  description='Leak', address='1 Main St', status='completed' if completed else 'in_progress')
         return job
@@ -84,7 +84,7 @@ class RecordPayoutTests(PayoutBase):
         job = self.make_job()
         with self.assertRaises(ValidationError):
             HandymanPayout.record(self.handyman, job, labour_amount=Decimal('1'), materials_amount=Decimal('0'),
-                                  date_paid=date.today(), method='cash')
+                                  date_paid=date.today(), method='bank_transfer')
 
     def test_job_must_be_completed(self):
         with self.assertRaises(ValidationError):

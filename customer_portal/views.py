@@ -18,7 +18,7 @@ from bookings.models import Appointment, ServiceRequest
 from dashboard.permissions import role_required
 from jobs.models import Job
 from notifications.models import Notification
-from payments.models import Payment
+from payments.history import customer_payment_rows
 from services.models import ServiceArea, ServiceCategory
 from django.db import transaction
 from bookings.attachments import check_photos, save_photos
@@ -295,9 +295,12 @@ def history(request):
         records.append({'request_ref': r.reference, 'service': _title(r), 'url': row['url'], 'quotation_label': row['quote_label'],
                         'appointment_label': f"AP-{a.pk} · {a.appointment_date.strftime('%b %d')} {'AM' if a.time_slot == 'morning' else 'PM'}" if a else 'Not confirmed',
                         'progress_label': row['status_label']})
-    payments = [{'job_ref': f'{p.quotation.request.reference} · PAY-{p.pk}', 'amount': f'{p.amount:,.0f}',
-                 'paid_label': f"{p.date_received.strftime('%b %d')} · {p.get_method_display()}", 'status_label': 'Paid · Verified', 'status_tone': 'ok'}
-                for p in Payment.objects.filter(quotation__request__customer=request.user).select_related('quotation__request')]
+
+    payments = [{'job_ref': f'{r.request_reference} · {r.code}', 'amount': f'{r.amount:,.0f}',
+                 'paid_label': f"{r.date.strftime('%b %d')} · {r.method}",
+                 'status_label': 'Paid · Verified' if r.confirmed else 'Awaiting verification',
+                 'status_tone': 'ok' if r.confirmed else 'wait'}
+                for r in customer_payment_rows(request.user)]
     feedback = []
     for j in Job.objects.filter(customer=request.user, status=Job.COMPLETED).select_related('review'):
         rv = getattr(j, 'review', None)

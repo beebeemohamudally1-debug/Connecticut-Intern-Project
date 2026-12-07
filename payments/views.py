@@ -1,9 +1,11 @@
+import uuid
 from decimal import Decimal
 from functools import wraps
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
+from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_POST
@@ -11,11 +13,14 @@ from django.views.decorators.http import require_POST
 from bookings.models import ServiceRequest, ServiceRequestAssignment
 
 from .forms import (InspectionInvoiceForm, InvoiceIssueForm, InvoicePaymentForm, LabourEstimateForm,
-                    MaterialReceiptForm, MaterialRequestForm, NoteForm, PaymentForm, QuotationForm)
-from .models import (Invoice, LabourEstimate, MaterialPurchaseRequest, MaterialReceipt, Payment, Quotation, Receipt,
-                     inspection_fee, invoice_quotations, request_payment_state)
+                    MaterialReceiptForm, MaterialRequestForm, NoteForm, PaymentForm, QuotationForm, PenaltyForm,
+                    TransferReportForm)
+from .history import customer_payment_rows
+from .models import (BANK_TRANSFER, Invoice, InvoicePayment, LabourEstimate, MaterialPurchaseRequest, MaterialReceipt, Payment, Quotation, Receipt,
+                     inspection_fee, invoice_quotations, request_payment_state, Penalty)
 from .alerts import handyman_notified_on
 
+from django.conf import settings
 
 def role_required(role):
     """Allow only logged-in users whose `role` matches."""
@@ -379,17 +384,17 @@ def quotation_detail(request, pk):
 
 @role_required('customer')
 def payment_history(request):
-    payments = (Payment.objects.filter(quotation__request__customer=request.user)
-                .select_related('quotation', 'quotation__request').order_by('-date_received'))
-    return render(request, 'payments/payment_history.html', {'payments': payments})
-
+    """Every confirmed (and reported) bank transfer, each with its own receipt. Read from the same
+    invoice payments as the invoice page, so the two always agree."""
+    rows = customer_payment_rows(request.user)
+    return render(request, 'payments/payment_history.html', {'rows': rows, 'payments': rows})
 
 # ======================================================= admin: invoices
 @role_required('admin')
 def invoice_list(request):
-    invoices = Invoice.objects.select_related('request', 'request__customer', 'invoice_payment', 'receipt')
+    invoices = (Invoice.objects.select_related('request', 'request__customer')
+                .prefetch_related('payments', 'receipts'))
     return render(request, 'payments/admin_invoice_list.html', {'invoices': invoices})
-
 
 @role_required('admin')
 def invoice_issue(request, request_id):
@@ -434,31 +439,49 @@ def inspection_invoice_issue(request, request_id):
 
 @role_required('admin')
 def invoice_record_payment(request, pk):
+    """Confirm ONE bank transfer against an invoice. A job invoice can be paid in several transfers;
+    each confirmed transfer gets its own receipt and the balance is worked out from them."""
     invoice = get_object_or_404(Invoice.objects.select_related(
         'request', 'request__customer', 'labour_quotation', 'material_quotation'), pk=pk)
     if invoice.status != Invoice.ISSUED:
         messages.error(request, 'This invoice is not awaiting payment.')
         return redirect('payments:invoice_list')
-    saved = getattr(invoice, 'invoice_payment', None)       # an earlier "save without clearing"
-    initial = {'amount': invoice.total_amount, 'date_received': timezone.localdate(), 'received': 'yes'}
-    if saved:
-        initial.update(amount=saved.amount, date_received=saved.date_received, method=saved.method,
-                       reference=saved.reference, received='yes' if saved.received else 'no')
-    form = InvoicePaymentForm(request.POST or None, initial=initial)
-    if request.method == 'POST' and form.is_valid():
-        data = form.cleaned_data
-        clear = request.POST.get('action') == 'clear'
-        try:
-            invoice.record_payment(request.user, amount=data['amount'], date_received=data['date_received'],
-                                   method=data['method'], reference=data['reference'],
-                                   received=data['received'] == 'yes', clear=clear)
-        except ValidationError as error:
-            _form_error(form, error)
-        else:
-            messages.success(request, 'Payment cleared. The receipt was issued.' if clear else 'Payment saved without clearing.')
-            return redirect('payments:invoice_list')
-    return render(request, 'payments/admin_record_payment.html', {'form': form, 'invoice': invoice})
-
+    if request.method == 'POST':
+        form = InvoicePaymentForm(request.POST)
+        if form.is_valid():
+            data = form.cleaned_data
+            submission = (invoice.pending_payments.filter(pk=data['submission']).first()
+                          if data['submission'] else None)
+            try:
+                payment, created = invoice.confirm_payment(
+                    request.user, amount=data['amount'], date_received=data['date_received'],
+                    reference=data['reference'], token=data['token'], submission=submission)
+            except ValidationError as error:
+                _form_error(form, error)
+            else:
+                receipt = payment.receipt
+                if created:
+                    left = f'MUR {receipt.balance_after:,.2f}' if receipt.balance_after else 'nothing, the invoice is paid in full'
+                    messages.success(request, f'Payment of MUR {payment.amount:,.2f} confirmed. '
+                                              f'Receipt {receipt.number} issued. Still to pay: {left}.')
+                else:
+                    messages.info(request, f'This payment was already confirmed (receipt {receipt.number}). Nothing was added twice.')
+                invoice.refresh_from_db()
+                if invoice.status == Invoice.PAID:
+                    return redirect('payments:invoice_list')
+                return redirect('payments:invoice_record_payment', pk=invoice.pk)      # confirm the next transfer
+    else:
+        submission = invoice.pending_payments.filter(pk=request.GET.get('submission') or 0).first()
+        form = InvoicePaymentForm(initial={
+            'amount': submission.amount if submission else invoice.balance,
+            'date_received': submission.date_received if submission else timezone.localdate(),
+            'reference': submission.reference if submission else '',
+            'token': uuid.uuid4(), 'submission': submission.pk if submission else '',
+        })
+    return render(request, 'payments/admin_record_payment.html', {
+        'form': form, 'invoice': invoice, 'cleared': invoice.cleared_payments.select_related('receipt'),
+        'pending': invoice.pending_payments, 'confirmed': invoice.confirmed_total, 'balance': invoice.balance,
+        'part_payment_allowed': invoice.invoice_type == Invoice.JOB})
 
 @role_required('admin')
 @require_POST
@@ -472,24 +495,102 @@ def invoice_cancel(request, pk):
 @role_required('customer')
 def my_invoices(request):
     invoices = (Invoice.objects.filter(request__customer=request.user).exclude(status=Invoice.CANCELLED)
-                .select_related('request', 'receipt'))
+                .select_related('request').prefetch_related('payments', 'receipts'))
     return render(request, 'payments/customer_invoice_list.html', {'invoices': invoices})
-
 
 @role_required('customer')
 def invoice_detail(request, pk):
     invoice = get_object_or_404(
         Invoice.objects.exclude(status=Invoice.CANCELLED).select_related(
-            'request', 'labour_quotation', 'material_quotation', 'receipt'),
+            'request', 'labour_quotation', 'material_quotation'),
         pk=pk, request__customer=request.user)          # customers only ever see their own
+    form = None
+    if invoice.status == Invoice.ISSUED:
+        # The customer may tell us about a transfer they made (reference and, optionally, proof)
+        form = TransferReportForm(request.POST or None, request.FILES or None, invoice=invoice)
+        if request.method == 'POST' and form.is_valid():
+            data = form.cleaned_data
+            report = InvoicePayment(
+                invoice=invoice, amount=data['amount'], date_received=data['date_sent'], method=BANK_TRANSFER,
+                reference=data['reference'].strip(), status=InvoicePayment.PENDING, submitted_by=request.user)
+            if data.get('proof'):
+                report.proof = data['proof']
+            report.save()
+            messages.success(request, 'Thank you. We will check the bank account and confirm your payment. '
+                                      'Your balance changes once it is confirmed.')
+            return redirect('payments:invoice_detail', pk=invoice.pk)
+    elif request.method == 'POST':
+        messages.error(request, 'This invoice is not awaiting payment.')
+        return redirect('payments:invoice_detail', pk=invoice.pk)
     template = 'payments/customer_inspection_fee.html' if invoice.is_inspection else 'payments/customer_invoice.html'
-    return render(request, template, {'invoice': invoice})
+    return render(request, template, {
+        'invoice': invoice, 'form': form, 'confirmed': invoice.confirmed_total, 'balance': invoice.balance,
+        'cleared': invoice.cleared_payments.select_related('receipt'), 'pending': invoice.pending_payments,
+        'proof_required': bool(getattr(settings, 'PAYMENT_PROOF_REQUIRED', False))})
 
+@login_required
+def receipt_detail(request, pk):
+    """One receipt, for one confirmed transfer. Customers see their own; administrators can see any."""
+    role = getattr(request.user, 'role', None)
+    receipts = Receipt.objects.select_related(
+        'invoice', 'invoice__request', 'invoice__request__customer',
+        'invoice__labour_quotation', 'invoice__material_quotation', 'payment', 'payment__recorded_by')
+    if role == 'admin':
+        receipt = get_object_or_404(receipts, pk=pk)
+    elif role == 'customer':
+        receipt = get_object_or_404(receipts, pk=pk, invoice__request__customer=request.user)   # only their own
+    else:
+        raise PermissionDenied
+    invoice = receipt.invoice
+    return render(request, 'payments/customer_receipt.html', {
+        'receipt': receipt, 'invoice': invoice, 'is_admin': role == 'admin',
+        'base_template': 'base_admin.html' if role == 'admin' else 'base_customer.html',
+        'all_receipts': invoice.receipts.order_by('issued_at', 'pk')})
+
+
+@login_required
+def transfer_proof(request, pk):
+    """The proof file of a reported transfer. Only the customer who sent it and administrators may open it."""
+    payment = get_object_or_404(InvoicePayment.objects.select_related('invoice', 'invoice__request'), pk=pk)
+    role = getattr(request.user, 'role', None)
+    request_ = payment.invoice.request
+    owner = role == 'customer' and request_ is not None and request_.customer_id == request.user.pk
+    if role != 'admin' and not owner:
+        raise PermissionDenied
+    if not payment.proof:
+        raise Http404
+    return FileResponse(payment.proof.open('rb'))
+
+@role_required('admin')
+def penalty_list(request):
+    form = PenaltyForm(request.POST or None)
+    if request.method == 'POST' and form.is_valid():
+        penalty = form.save(commit=False)
+        penalty.amount = settings.PENALTY_AMOUNT
+        penalty.issued_by = request.user
+        penalty.save()
+        messages.success(request, f'Penalty recorded for {penalty.user.get_full_name() or penalty.user.username}.')
+        return redirect('payments:penalty_list')
+    return render(request, 'payments/admin_penalties.html', {
+        'penalties': Penalty.objects.select_related('user', 'request'),
+        'form': form, 'amount': settings.PENALTY_AMOUNT})
+
+@require_POST
+@role_required('admin')
+def penalty_mark_paid(request, pk):
+    penalty = get_object_or_404(Penalty, pk=pk)
+    _run(request, penalty.mark_paid, 'Penalty marked as paid.')
+    return redirect('payments:penalty_list')
 
 @role_required('customer')
-def receipt_detail(request, pk):
-    receipt = get_object_or_404(
-        Receipt.objects.select_related('invoice', 'invoice__request', 'invoice__request__customer',
-                                       'invoice__labour_quotation', 'invoice__material_quotation', 'payment'),
-        pk=pk, invoice__request__customer=request.user)
-    return render(request, 'payments/customer_receipt.html', {'receipt': receipt, 'invoice': receipt.invoice})
+def my_penalties(request):
+    penalties = Penalty.objects.filter(user=request.user).select_related('request')
+    # The keys match what customer_penalties.html already expects, so that template needs no change.
+    return render(request, 'payments/customer_penalties.html', {'penalties': [{
+        'date': timezone.localtime(p.issued_at).date(),
+        'job_reference': p.request.reference if p.request else '-',
+        'reason': p.get_reason_display(),
+        'amount': p.amount,
+        'status_label': p.get_status_display(),
+        'paid': p.is_paid,
+    } for p in penalties]})

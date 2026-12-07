@@ -8,11 +8,9 @@
     <div class="lab">Your invoice</div>
     <h1>Invoice {{ invoice.number }}</h1>
     <p class="sub">Quotation accepted on {{ invoice.labour_quotation.responded_at|date:"d/m/Y" }}.
-      {% if invoice.status == 'paid' %}This invoice has been paid in full.{% else %}Pay the full amount before the deadline.{% endif %}</p>
+      {% if invoice.status == 'paid' %}This invoice has been paid in full.{% elif confirmed %}Part of this invoice is paid. Pay the remaining balance before the deadline.{% else %}Pay by bank transfer before the deadline. You can pay in more than one transfer.{% endif %}</p>
   </div>
-  {% if invoice.status == 'paid' %}<span class="b">Paid</span>
-  {% elif invoice.is_overdue %}<span class="b ye">Overdue</span>
-  {% else %}<span class="b ye">Awaiting payment</span>{% endif %}
+  <span class="b{% if invoice.status != 'paid' %} ye{% endif %}">{{ invoice.status_label }}</span>
 </div>
 <div class="g2">
   <div class="card">
@@ -22,18 +20,21 @@
     <h2 style="margin-top:24px">Materials with receipts</h2>
     <div class="row"><span><i class="th"></i>{{ invoice.material_quotation.work_description|linebreaksbr }}</span><span>MUR {{ invoice.materials_amount|floatformat:"2g" }}</span></div>
     {% endif %}
-    <div class="row t"><span>Total payable</span><span>MUR {{ invoice.total_amount|floatformat:"2g" }}</span></div>
+    <div class="row t"><span>Invoice total</span><span>MUR {{ invoice.total_amount|floatformat:"2g" }}</span></div>
+    <div class="row"><span class="mut">Confirmed so far</span><span>MUR {{ confirmed|floatformat:"2g" }}</span></div>
+    <div class="row t"><span>Still to pay</span><span>MUR {{ balance|floatformat:"2g" }}</span></div>
   </div>
   <div class="card">
     <h2>How to pay</h2>
     <p style="font-size:14px;margin:0 0 12px">{{ invoice.payment_instructions|linebreaksbr }}</p>
     <div class="row"><span class="mut">Reference</span><span>{{ invoice.number }}</span></div>
     <div class="row"><span class="mut">Pay before</span><span>{{ invoice.due_date|date:"d/m/Y" }}</span></div>
-    {% if invoice.receipt %}
-    <p class="sub" style="margin:16px 0 0"><a class="btn" href="{% url 'payments:receipt_detail' invoice.receipt.pk %}">View receipt {{ invoice.receipt.number }}</a></p>
+    {% if invoice.status == 'paid' %}
+    <p class="sub" style="margin:16px 0 0">Paid in full. Your receipts are listed below.</p>
     {% else %}
-    <p class="sub" style="margin:16px 0 0">Your appointment is set once the administrator records your payment as cleared.</p>
+    <p class="sub" style="margin:16px 0 0">Your appointment can be scheduled once the full amount is confirmed by the administrator.</p>
     {% endif %}
   </div>
 </div>
+{% include "payments/_invoice_payments.html" %}
 {% endblock %}
