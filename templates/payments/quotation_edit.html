@@ -3,10 +3,8 @@
 {% comment %}
   Service Quotations - Revise Service Quotation (admin). View: payments.views.quotation_edit
   Context: form (QuotationForm: work_description, total_amount), quotation.
-  Draft or revised: Edit (quotation.update). Revision requested: Revise (quotation.revise).
-  Note to handyman / Send to Handyman (service and material): when the customer asks for changes, the
-  admin sends them to the handyman first, and sends the quotation to the customer after the handyman
-  replies (FR-A-9). Shown but not connected yet (needs a backend update).
+  Draft or revised: Edit (quotation.update). Revision requested: Revise (quotation.revise), after
+  the handyman resubmits the requested estimate or material list.
   Save Draft saves it; Send to Customer saves it and then sends it (quotation.send), then the
   view goes back to the Details page.
   The margin % is only used on the page to work out the total (there is no margin field).
@@ -27,7 +25,7 @@
 <div class="bar">
   <div>
     <h1>Revise {% if q.quotation_type == 'material' %}Material Quotation{% else %}Service Quotation{% endif %}</h1>
-    <p class="sub">{% if q.status == 'revision_requested' %}Send the customer's changes to the handyman first. When the handyman replies, update the quotation and send it to the customer.{% else %}Change the {% if q.quotation_type == 'material' %}materials{% else %}work{% endif %} or the total, then send it to the customer.{% endif %}</p>
+    <p class="sub">Update the {% if q.quotation_type == 'material' %}materials{% else %}work{% endif %} or total, then save the revision or send it to the customer.</p>
   </div>
   {% if messages %}<div class="qf-msg" role="status">{% include "payments/_messages.html" %}</div>{% endif %}
 </div>
@@ -98,36 +96,18 @@
       <div><dt>Service</dt><dd>{{ q.request.service_category|default:"-" }}</dd></div>
       <div><dt>Quotation status</dt><dd>{% if q.status == 'revision_requested' %}Changes requested{% elif q.status == 'revised' %}Revised, not sent{% else %}Draft{% endif %}</dd></div>
     </dl>
-    {% comment %}
-      NOT CONNECTED YET: the backend cannot send an approved labour estimate or a forwarded material
-      request back to the handyman. It needs to allow it when the customer asks for changes (for
-      example saved in labour_estimate.admin_note / the purchase request). See ADMIN_FRONTEND_README.md.
-    {% endcomment %}
-    <label class="qf-hnote" for="qf-hnote">
-      <h2 class="re-docs-title">{% if q.status == 'revision_requested' %}1. Send the changes to the handyman{% else %}Note to handyman <em>(optional)</em>{% endif %}</h2>
-      <textarea class="in" id="qf-hnote" rows="3" placeholder="Ask the handyman to change the {% if q.quotation_type == 'material' %}materials or their cost{% else %}work or the labour cost{% endif %}..."{% if q.quotation_type == 'material' and not mat or q.quotation_type == 'labour' and not est %} disabled{% endif %}>{% if q.status == 'revision_requested' and q.customer_note %}The customer asked: {{ q.customer_note }}{% endif %}</textarea>
-    </label>
-    <div class="qf-hnote-foot">
-      <p class="mut">Not connected yet: needs a backend update.</p>
-      <button class="btn soft-warn" type="button" disabled>Send to Handyman</button>
-    </div>
+    {% if q.status == 'revision_requested' %}<p class="qf-asked"><strong>Handyman update:</strong> {{ mat.admin_note|default:est.admin_note|default:"Resubmitted estimate and quotation details are ready for review." }}</p>{% endif %}
   </aside>
 
   <section class="card re-next">
     <div>
       <h2>{% if q.status == 'revision_requested' %}2. After the handyman replies{% else %}Next Action{% endif %}</h2>
-      <p class="mut">{% if q.status == 'revision_requested' %}Available once the handyman sends the updated estimate (not in the backend yet).{% else %}Check the total, then save a draft or send the quotation to the customer.{% endif %}</p>
+      <p class="mut">Check the total, then save a draft or send the quotation to the customer.</p>
     </div>
     <div class="re-actions">
       <button class="btn soft-blue" type="button" data-open="preview">Preview</button>
-      {% if q.status == 'revision_requested' %}
-      {# BACKEND: unlock once the handyman's updated estimate exists (the view refuses it too) #}
-      <button class="btn soft-warn" type="button" disabled>Save Draft</button>
-      <button class="btn soft-green" type="button" disabled>Send to Customer</button>
-      {% else %}
       <button class="btn soft-warn" type="submit" name="draft" value="1" data-submit>Save Draft</button>
       <button class="btn soft-green" type="button" data-send>Send to Customer</button>
-      {% endif %}
     </div>
   </section>
 </form>

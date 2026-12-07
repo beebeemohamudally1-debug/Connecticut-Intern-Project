@@ -1,11 +1,18 @@
 from django.urls import path
+from django.contrib.auth.decorators import login_required
 from .payout_urls import urlpatterns as payout_urlpatterns
 from .subscription_urls import urlpatterns as subscription_urlpatterns
-from . import alert_views, views
+from . import alert_views, pdf_views, views
 
 app_name = 'payments'
 
 urlpatterns = [
+    # View or save a PDF copy of an existing payment document
+    path('documents/quotations/<int:pk>.pdf', login_required(pdf_views.quotation_pdf), name='quotation_pdf'),
+    path('documents/invoices/<int:pk>.pdf', login_required(pdf_views.invoice_pdf), name='invoice_pdf'),
+    path('documents/receipts/<int:pk>.pdf', login_required(pdf_views.receipt_pdf), name='receipt_pdf'),
+    path('documents/payments/<int:pk>.pdf', login_required(pdf_views.payment_pdf), name='payment_pdf'),
+    path('documents/payouts/<int:pk>.pdf', login_required(pdf_views.payout_pdf), name='payout_pdf'),
     # administrator: labour estimates
     path('estimates/', views.estimate_list, name='estimate_list'),
     path('estimates/<int:pk>/action/', views.estimate_action, name='estimate_action'),
@@ -15,6 +22,7 @@ urlpatterns = [
     path('quotations/<int:pk>/', views.quotation_detail_admin, name='quotation_detail_admin'),
     path('quotations/<int:pk>/edit/', views.quotation_edit, name='quotation_edit'),
     path('quotations/<int:pk>/send/', views.quotation_send, name='quotation_send'),
+    path('quotations/<int:pk>/send-to-handyman/', views.quotation_send_to_handyman, name='quotation_send_to_handyman'),
     path('quotations/<int:pk>/cancel/', views.quotation_cancel, name='quotation_cancel'),
     path('quotations/<int:quotation_id>/pay/', views.payment_record, name='payment_record'),
     path('quotations/<int:pk>/notify-handyman/', alert_views.quotation_notify_handyman, name='quotation_notify_handyman'),
@@ -37,6 +45,7 @@ urlpatterns = [
     path('handyman/quotations/<int:pk>/revise/', views.handyman_quotation_revise, name='handyman_quotation_revise'),
     path('handyman/materials/', views.my_materials, name='my_materials'),
     path('handyman/materials/new/<int:request_id>/', views.material_request_submit, name='material_request_submit'),
+    path('handyman/materials/<int:pk>/revise/', views.material_request_resubmit, name='material_request_resubmit'),
     path('handyman/materials/<int:pk>/receipt/', views.receipt_upload, name='receipt_upload'),
     path('handyman/materials/<int:pk>/receipts-done/', views.receipts_done, name='receipts_done'),
     path('handyman/materials/<int:pk>/revise/', views.material_request_resubmit, name='material_request_resubmit'),

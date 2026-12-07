@@ -67,7 +67,14 @@ class LabourEstimate(models.Model):
         self._review(by, self.REJECTED, note)
 
     def request_revision(self, by, note):
-        self._review(by, self.REVISION_REQUESTED, note)
+        _require_role(by, 'admin', "Only an administrator can review an estimate.")
+        if self.status not in (self.SUBMITTED, self.APPROVED):
+            raise ValidationError("Only a submitted or approved estimate can be sent back for revision.")
+        if not (note or '').strip():
+            raise ValidationError("Please give the handyman a revision note.")
+        self.status, self.admin_note = self.REVISION_REQUESTED, note.strip()
+        self.reviewed_by, self.reviewed_at = by, timezone.now()
+        self.save()
 
     def resubmit(self, by, amount, breakdown):
         if by != self.handyman:
@@ -348,19 +355,16 @@ class MaterialPurchaseRequest(models.Model):
     Receipts can only be uploaded once the customer has accepted the material quotation."""
 
     SUBMITTED, FORWARDED, REJECTED, REVISION_REQUESTED = 'submitted', 'forwarded', 'rejected', 'revision_requested'
-    
     STATUS_CHOICES = [
-    (SUBMITTED, 'Submitted'),
-    (FORWARDED, 'Forwarded to customer'),
-    (REJECTED, 'Rejected'),
-    (REVISION_REQUESTED, 'Revision requested'),
+        (SUBMITTED, 'Submitted'), (FORWARDED, 'Forwarded to customer'),
+        (REJECTED, 'Rejected'), (REVISION_REQUESTED, 'Revision requested'),
     ]
 
     request = models.ForeignKey('bookings.ServiceRequest', on_delete=models.PROTECT, related_name='material_requests')
     handyman = models.ForeignKey(User, on_delete=models.PROTECT, related_name='material_requests')
     items = models.TextField()                                              # what to buy
     estimated_cost = models.DecimalField(max_digits=10, decimal_places=2)   # MUR
-    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default=SUBMITTED)    
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default=SUBMITTED)
     admin_note = models.TextField(blank=True)
     quotation = models.OneToOneField(Quotation, null=True, blank=True, on_delete=models.SET_NULL, related_name='purchase_request')
     reviewed_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='material_requests_reviewed')
@@ -404,6 +408,8 @@ class MaterialPurchaseRequest(models.Model):
         _require_role(by, 'admin', "Only an administrator can review a purchase request.")
         if self.status != self.SUBMITTED:
             raise ValidationError("Only a submitted purchase request can be reviewed.")
+        if self.quotation_id:
+            raise ValidationError("This material request already has a quotation. Review the quotation revision instead.")
 
     def hold_reason(self):
         """Why this request must wait for the administrator. Empty text means it can go straight to the customer."""
@@ -456,19 +462,32 @@ class MaterialPurchaseRequest(models.Model):
         self.save()
 
     def request_revision(self, by, note):
-        self._check(by)
+        _require_role(by, 'admin', "Only an administrator can review a purchase request.")
+        is_unquoted_request = self.status == self.SUBMITTED and not self.quotation_id
+        is_customer_revision = (self.status == self.FORWARDED and self.quotation_id
+                                and self.quotation.status == Quotation.REVISION_REQUESTED)
+        if not (is_unquoted_request or is_customer_revision):
+            raise ValidationError("Only a submitted request or a customer-requested quotation revision can be sent back.")
         if not (note or '').strip():
-            raise ValidationError("Please give a reason.")
-        self.status, self.admin_note = self.REVISION_REQUESTED, note
+            raise ValidationError("Please give the handyman a revision note.")
+        self.status, self.admin_note = self.REVISION_REQUESTED, note.strip()
         self.reviewed_by, self.reviewed_at = by, timezone.now()
         self.save()
 
     def resubmit(self, by, items, estimated_cost):
         if by != self.handyman:
-            raise ValidationError("Only the handyman who made the request can revise it.")
+            raise ValidationError("Only the handyman who made this request can revise it.")
         if self.status != self.REVISION_REQUESTED:
-            raise ValidationError("Only a request with a revision request can be resubmitted.")
-        self.items, self.estimated_cost, self.status = items, estimated_cost, self.SUBMITTED
+            raise ValidationError("Only a material request with a revision request can be resubmitted.")
+        self.items, self.estimated_cost = items, estimated_cost
+        self.status = self.SUBMITTED
+        self.save()
+    def complete_revision(self, by):
+        _require_role(by, 'admin', "Only an administrator can review a purchase request.")
+        if self.status != self.SUBMITTED or not self.quotation_id:
+            raise ValidationError("Only a resubmitted material request can complete its revision.")
+        self.status = self.FORWARDED
+        self.reviewed_by, self.reviewed_at = by, timezone.now()
         self.save()
 
 class MaterialReceipt(models.Model):

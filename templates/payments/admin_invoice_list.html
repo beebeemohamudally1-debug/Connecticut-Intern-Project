@@ -25,6 +25,7 @@
     <span>MUR {{ invoice.total_amount|floatformat:"2g" }}
       <span class="b{% if invoice.status == 'issued' %} ye{% endif %}">{% if invoice.is_overdue %}Overdue{% else %}{{ invoice.get_status_display }}{% endif %}</span>
       {% if invoice.status == 'issued' %}<a href="{% url 'payments:invoice_record_payment' invoice.pk %}">Record payment</a>{% endif %}
+      <a href="{% url 'payments:invoice_pdf' invoice.pk %}">View / save PDF</a>
     </span>
   </div>
   {% empty %}
