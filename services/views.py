@@ -79,7 +79,7 @@ def service_results(request):
     for p in qs[:30]:
         name = p.user.get_full_name() or p.user.username
         parts = name.split()
-        pros.append({'name': name, 'initials': ''.join(w[0] for w in (parts[:1] + parts[-1:])).upper()[:2],
+        pros.append({'id': p.user_id, 'name': name, 'initials': ''.join(w[0] for w in (parts[:1] + parts[-1:])).upper()[:2],
                      'summary': p.bio or 'Verified professional on HandyConnect.', 'verified': True})
     cat_obj = ServiceCategory.objects.filter(name__iexact=category).first()
     skills = Skill.objects.filter(is_active=True, **({'category': cat_obj} if cat_obj else {}))
