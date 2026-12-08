@@ -233,7 +233,6 @@ def handyman_profile(request):
     })
 
 
-
 @role_required('handyman')
 def notifications(request):
     items = Notification.objects.filter(
