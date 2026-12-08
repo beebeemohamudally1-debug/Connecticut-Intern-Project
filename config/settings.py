@@ -171,6 +171,9 @@ LOGIN_URL = 'accounts:login'
 # choose a new one, confirmed by a one-time code, on their first sign-in at /admin-portal/login.
 ADMIN_DEFAULT_PASSWORD = 'demo12345'
 
+# After this many hours without an answer, the customer may choose another handyman.
+HANDYMAN_RESPONSE_HOURS = 24
+
 # Material purchase requests up to this amount (MUR) go straight to the customer for approval;
 # larger ones are held for the administrator first (payments.models.material_review_limit).
 MATERIAL_REVIEW_LIMIT = '10000.00'

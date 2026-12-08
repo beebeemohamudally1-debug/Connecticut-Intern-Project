@@ -1,6 +1,7 @@
 """Transactional service-request and appointment workflow operations."""
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.urls import reverse
@@ -12,6 +13,7 @@ from notifications.models import Notification
 from notifications.services import notify_admins
 from payments.models import Quotation
 
+from .handymen import forward_block
 from .models import Appointment, AppointmentEvent, ServiceRequest, ServiceRequestAssignment
 
 
@@ -54,6 +56,82 @@ def _notify(user, notification_type, title, message, url):
     )
 
 
+def _name(user):
+    return user.get_full_name() or user.username
+
+
+@transaction.atomic
+def send_request(service_request, customer_url=''):
+    """Send a request straight to the handyman the customer chose; no administrator step.
+    The request stays 'submitted' until the handyman accepts."""
+    sr = ServiceRequest.objects.select_for_update().select_related('chosen_handyman', 'customer').get(
+        pk=service_request.pk)
+    if sr.status in (ServiceRequest.STATUS_CANCELLED, ServiceRequest.STATUS_COMPLETED,
+                     ServiceRequest.STATUS_BOOKED):
+        raise ValidationError('This request cannot be sent in its current state.')
+    handyman = sr.chosen_handyman
+    if forward_block(handyman):
+        raise ValidationError('That handyman cannot take new requests. Choose another one.')
+    if sr.handyman_responses.filter(handyman=handyman).exists():
+        raise ValidationError('That handyman has already received this request. Choose another one.')
+    assignment = ServiceRequestAssignment(service_request=sr, handyman=handyman,
+                                          status=ServiceRequestAssignment.STATUS_SENT)
+    assignment.full_clean()
+    assignment.save()
+    sr.status = service_request.status = ServiceRequest.STATUS_SUBMITTED
+    sr.save(update_fields=['status', 'updated_at'])
+    _notify(handyman, 'service_request', 'New service request',
+            f'{sr.reference} is ready for your response.', reverse('dashboard:job_requests'))
+    _notify(sr.customer, 'service_request', 'Your service request was sent',
+            f'{sr.reference} was sent to {_name(handyman)}. You will be told when they answer.',
+            customer_url or reverse('customer_portal:request_submitted', args=[sr.pk]))
+    return assignment
+
+
+def can_choose_another(service_request):
+    """True when the customer may pick someone else: the last handyman declined, or has not
+    answered within HANDYMAN_RESPONSE_HOURS."""
+    if service_request.status in (ServiceRequest.STATUS_CANCELLED, ServiceRequest.STATUS_COMPLETED,
+                                  ServiceRequest.STATUS_BOOKED):
+        return False
+    latest = service_request.handyman_responses.order_by('-sent_at', '-pk').first()
+    if latest is None:
+        return False
+    if latest.status == ServiceRequestAssignment.STATUS_REJECTED:
+        return True
+    if latest.status != ServiceRequestAssignment.STATUS_SENT:
+        return False
+    return latest.sent_at <= timezone.now() - timedelta(hours=settings.HANDYMAN_RESPONSE_HOURS)
+
+
+@transaction.atomic
+def change_handyman(service_request, handyman):
+    """The customer picks another handyman. An unanswered offer is withdrawn and the new one is sent at once."""
+    sr = ServiceRequest.objects.select_for_update().get(pk=service_request.pk)
+    if not can_choose_another(sr):
+        raise ValidationError('You can choose another handyman after the current one declines, or has not '
+                              f'answered within {settings.HANDYMAN_RESPONSE_HOURS} hours.')
+    if sr.handyman_responses.filter(handyman=handyman).exists():
+        raise ValidationError('That handyman has already received this request. Choose another one.')
+    _withdraw_open_offers(sr, f'The customer chose another handyman for {sr.reference}.')
+    sr.chosen_handyman = handyman
+    sr.save(update_fields=['chosen_handyman', 'updated_at'])
+    assignment = send_request(sr)
+    notify_admins('service_request', 'Customer chose another handyman',
+                  f'{sr.reference} was sent to {_name(handyman)}.',
+                  reverse('bookings:admin_request_detail', args=[sr.pk]))
+    return assignment
+
+
+def _withdraw_open_offers(sr, message):
+    """Withdraw every unanswered offer on this request and tell those handymen."""
+    for offer in sr.handyman_responses.select_related('handyman').filter(status=ServiceRequestAssignment.STATUS_SENT):
+        offer.status = ServiceRequestAssignment.STATUS_WITHDRAWN
+        offer.save(update_fields=['status'])
+        _notify(offer.handyman, 'service_request', 'Request withdrawn', message,
+                reverse('dashboard:job_requests'))
+
+
 @transaction.atomic
 def forward_request(service_request, admin_user):
     _require_admin(admin_user)
@@ -85,7 +163,7 @@ def forward_request(service_request, admin_user):
     _notify(
         handyman, 'service_request', 'New service request',
         f'{service_request.reference} is ready for your response.',
-        reverse('bookings:handyman_requests'),
+        reverse('dashboard:job_requests'),
     )
     return assignment
 
@@ -113,13 +191,18 @@ def respond_to_assignment(assignment, handyman, accept, note=''):
         _notify(
             sr.customer, 'service_request', 'Handyman accepted your request',
             f'{handyman.get_full_name() or handyman.username} accepted {sr.reference}.',
-            reverse('bookings:my_request_detail', args=[sr.pk]),
+            reverse('customer_portal:request_submitted', args=[sr.pk]),
         )
     else:
         notify_admins(
             'service_request', 'Handyman declined a request',
             f'{handyman.get_full_name() or handyman.username} declined {sr.reference}.',
             reverse('bookings:admin_request_detail', args=[sr.pk]) + '?response=1',
+        )
+        _notify(
+            sr.customer, 'service_request', 'Choose another handyman',
+            f'The handyman declined {sr.reference}. Please choose another handyman.',
+            reverse('customer_portal:request_submitted', args=[sr.pk]),
         )
     return assignment
 
@@ -132,31 +215,27 @@ def notify_customer_rejection(service_request):
     _notify(
         service_request.customer, 'service_request', 'Choose another handyman',
         f'The handyman declined {service_request.reference}. Please choose another handyman.',
-        reverse('bookings:my_request_detail', args=[service_request.pk]),
+        reverse('customer_portal:request_submitted', args=[service_request.pk]),
     )
 
 
 @transaction.atomic
 def decline_request(service_request, admin_user, reason=''):
-    """The admin declines a request before a handyman has it (spam, duplicate, service not offered...).
-    Any assignment still waiting for an answer is withdrawn, so no handyman can accept the declined request."""
+    """The admin declines a request before a handyman accepts it (spam, duplicate, service not offered...).
+    Any offer still waiting for an answer is withdrawn, so no handyman can accept the declined request."""
     _require_admin(admin_user)
     sr = ServiceRequest.objects.select_for_update().select_related('customer').get(pk=service_request.pk)
-    latest = sr.handyman_responses.order_by('-sent_at', '-pk').first()
     if sr.status in (ServiceRequest.STATUS_CANCELLED, ServiceRequest.STATUS_COMPLETED, ServiceRequest.STATUS_BOOKED) \
-            or sr.handyman_responses.filter(status=ServiceRequestAssignment.STATUS_ACCEPTED).exists() \
-            or (latest and latest.status == ServiceRequestAssignment.STATUS_SENT
-                and latest.handyman_id == sr.chosen_handyman_id):
-        raise ValidationError('This request can only be declined before a handyman has it.')
-    sr.handyman_responses.filter(status=ServiceRequestAssignment.STATUS_SENT).update(
-        status=ServiceRequestAssignment.STATUS_WITHDRAWN)
+            or sr.handyman_responses.filter(status=ServiceRequestAssignment.STATUS_ACCEPTED).exists():
+        raise ValidationError('This request can only be declined before a handyman accepts it.')
+    _withdraw_open_offers(sr, f'{sr.reference} was declined by the administrator.')
     sr.status = ServiceRequest.STATUS_CANCELLED
     sr.save(update_fields=['status', 'updated_at'])
     reason = (reason or '').strip()[:300]
     _notify(
         sr.customer, 'service_request', 'Request declined',
         f'{sr.reference} was declined by the administrator.' + (f' Reason: {reason}' if reason else ''),
-        reverse('bookings:my_request_detail', args=[sr.pk]),
+        reverse('customer_portal:request_submitted', args=[sr.pk]),
     )
     return sr
 

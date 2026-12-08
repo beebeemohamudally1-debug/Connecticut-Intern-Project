@@ -22,16 +22,49 @@ from payments.history import customer_payment_rows
 from services.models import ServiceArea, ServiceCategory
 from django.db import transaction
 from bookings.attachments import check_photos, save_photos
+from bookings.handymen import handyman_choices, other_handymen
+from bookings.models import ServiceRequestAssignment as Offer
+from django.conf import settings
+from bookings.services import can_choose_another, send_request
 
 # ---------------------------------------------------------------- helpers
 _STATUS = {
-    'requested': ('Awaiting quote', 'warn'), 'submitted': ('Awaiting quote', 'warn'),
+    'requested': ('Awaiting quote', 'warn'), 'submitted': ('Waiting for handyman', 'warn'),
     'reviewing': ('Under review', 'info'), 'assigned': ('Matching a professional', 'info'),
     'booked': ('Scheduled', 'info'), 'completed': ('Completed', 'ok'), 'cancelled': ('Cancelled', 'bad'),
 }
 _APPT = {'pending': ('Pending', 'warn'), 'confirmed': ('Scheduled', 'info'),
          'cancelled': ('Cancelled', 'bad'), 'completed': ('Completed', 'ok')}
 _SLOT = {'morning': 'Morning · 09–12', 'afternoon': 'Afternoon · 13–17'}
+
+
+def _latest_offer(sr):
+    return sr.handyman_responses.select_related('handyman').order_by('-sent_at', '-pk').first()
+
+
+def _shown_quote(sr):
+    """The latest quotation the customer was sent: held or returned ones (quotation checks) stay hidden."""
+    return (sr.quotations.exclude(status__in=['draft', 'held', 'returned'])
+            .exclude(quotation_type__in=['final', 'extra'])
+            .exclude(status='replaced', sent_at__isnull=True).order_by('-created_at').first())
+
+
+def _progress(sr, offer):
+    """Status label and tone, from the request and the handyman's answer."""
+    if sr.status in ('booked', 'completed', 'cancelled') or offer is None:
+        return _STATUS.get(sr.status, (sr.get_status_display(), 'info'))
+    if offer.status == Offer.STATUS_ACCEPTED:
+        q = _shown_quote(sr)
+        if q and q.status == 'sent':
+            return 'Quotation ready', 'warn'
+        if q and q.status == 'accepted':
+            return 'Quotation accepted', 'ok'
+        return 'Handyman accepted', 'ok'
+    if offer.status == Offer.STATUS_REJECTED:
+        return 'Declined · choose another', 'bad'
+    if offer.status == Offer.STATUS_SENT:
+        return 'Waiting for handyman', 'warn'
+    return _STATUS.get(sr.status, (sr.get_status_display(), 'info'))
 
 
 def _title(req):
@@ -50,14 +83,14 @@ def _initials(user):
 
 
 def _row(req):
-    label, tone = _STATUS.get(req.status, (req.get_status_display(), 'info'))
-    # The latest quotation the customer was sent: held or returned ones (quotation checks) stay hidden
-    q = (req.quotations.exclude(status__in=['draft', 'held', 'returned']).exclude(quotation_type__in=['final', 'extra'])
-         .exclude(status='replaced', sent_at__isnull=True).order_by('-created_at').first())
+    label, tone = _progress(req, _latest_offer(req))
+    q = _shown_quote(req)
     preparing = q is None and req.quotations.filter(status__in=['held', 'returned']).exists()
     higher = req.quotations.filter(quotation_type='extra', status='sent').first()   # higher material cost to answer
     job = req.jobs.first()
-    if higher:
+    if can_choose_another(req):
+        next_label, next_url = 'Choose another handyman', reverse('customer_portal:request_submitted', args=[req.pk]) + '#choose'
+    elif higher:
         next_label, next_url = 'Review higher cost', reverse('payments:quotation_detail', args=[higher.pk])
     elif q and q.status == 'sent':
         next_label, next_url = 'Review quotation', reverse('payments:quotation_detail', args=[q.pk])
@@ -105,21 +138,24 @@ def requests_list(request):
         qs = qs.filter(status=status)
     return render(request, 'customer/requests.html', {
         'requests': [_row(r) for r in qs], 'f': request.GET,
-        'status_choices': [('requested', 'Awaiting quote'), ('reviewing', 'Under review'), ('assigned', 'Matching'),
+        'status_choices': [('requested', 'Awaiting quote'), ('submitted', 'Waiting for handyman'), ('reviewing', 'Declined · choose another'), ('assigned', 'Handyman accepted'),
                            ('booked', 'Scheduled'), ('completed', 'Completed'), ('cancelled', 'Cancelled')]})
 
 
 @role_required('customer')
 def new_request(request):
     cats = list(ServiceCategory.objects.filter(is_active=True).values_list('name', flat=True))
-    ctx = {'categories': cats, 'values': {}, 'errors': {}, 'service_areas': list(ServiceArea.objects.filter(is_active=True).values_list('name', flat=True))}
+    areas = list(ServiceArea.objects.filter(is_active=True).values_list('name', flat=True))
+    handymen = handyman_choices()
+    ctx = {'categories': cats, 'values': {}, 'errors': {}, 'service_areas': areas, 'handymen': handymen}
     if request.method == 'POST':
         v = {k: request.POST.get(k, '').strip() for k in (
-            'service_category', 'service_type', 'title', 'problem_description', 'service_address',
+            'service_category', 'region', 'handyman', 'title', 'problem_description', 'service_address',
             'contact_name', 'contact_phone', 'preferred_date', 'preferred_slot', 'access_notes',
             'materials_provider')}
         err = {}
-        for k, msg in (('service_category', 'Choose a category.'), ('title', 'Give your request a short title.'),
+        for k, msg in (('service_category', 'Choose a category.'), ('region', 'Choose your region.'),
+                       ('title', 'Give your request a short title.'),
                        ('problem_description', 'Describe the issue.'), ('service_address', 'Enter the service address.'),
                        ('contact_name', 'Enter a contact name.'), ('contact_phone', 'Enter a contact number.'),
                        ('preferred_slot', 'Choose a session.')):
@@ -138,6 +174,12 @@ def new_request(request):
                 err['preferred_date'] = 'Choose a date from today onwards.'
         except ValueError:
             err['preferred_date'] = 'Choose a preferred date.'
+        chosen = next((h for h in handymen if h['id'] == v['handyman']), None)
+        if not v['handyman']:
+            err['handyman'] = 'Choose a handyman.'
+        elif (chosen is None or v['service_category'] not in chosen['categories']
+                or v['region'] not in chosen['regions']):
+            err['handyman'] = 'That handyman is not available for this category and region. Choose another.'
         files = request.FILES.getlist('attachments')                      # NEW
         photo_error = check_photos(files)                                 # NEW
         if photo_error:                                                   # NEW
@@ -146,46 +188,136 @@ def new_request(request):
             ctx.update(values=v, errors=err, form_error='Please fix the highlighted fields.')
             return render(request, 'customer/new_request.html', ctx)
         desc = v['title'] + '\n\n' + v['problem_description']
-        if v['service_type']:
-            desc += f"\n\nService type: {v['service_type']}"
         if v['access_notes']:
             desc += f"\nAccess notes: {v['access_notes']}"
         try:                                                              # NEW: the request and its photos together
             with transaction.atomic():
                 sr = ServiceRequest.objects.create(
-                    customer=request.user, service_category=v['service_category'], problem_description=desc,
+                    customer=request.user, chosen_handyman=chosen['user'],
+                    service_category=v['service_category'], problem_description=desc,
                     service_address=v['service_address'], contact_name=v['contact_name'], contact_phone=v['contact_phone'],
                     contact_email=request.user.email, preferred_date=pd, preferred_slot=v['preferred_slot'],
                     materials_provider=v['materials_provider'])
+                send_request(sr, customer_url=reverse('customer_portal:request_submitted', args=[sr.pk]))
                 save_photos(sr, files)
         except OSError:                                                   # NEW
             ctx.update(values=v, form_error='Your request was not sent.',
                        errors={'attachments': 'Your photos could not be saved. Please choose them again and try again.'})
             return render(request, 'customer/new_request.html', ctx)
-        for admin in User.objects.filter(role='admin', is_active=True):
-            Notification.objects.create(recipient=admin, notification_type='service_request', title='New service request',
-                                        message=f'{sr.reference} · {v["title"]}', url=reverse('bookings:admin_request_detail', args=[sr.pk]))
-        Notification.objects.create(recipient=request.user, notification_type='service_request',
-                                    title='Your service request was received',
-                                    message=f'{sr.reference} · Admin will review your request and send a fixed quotation.',
-                                    url=reverse('customer_portal:request_submitted', args=[sr.pk]))
-        return redirect('customer_portal:request_submitted', pk=sr.pk)
+        return redirect(reverse('customer_portal:request_submitted', args=[sr.pk]) + '?sent=1')
     ctx['initial_category'] = request.GET.get('category', '')
-    ctx['values'] = {'contact_name': request.user.get_full_name(), 'contact_phone': request.user.phone, 'service_address': request.user.address}
+    ctx['values'] = {'contact_name': request.user.get_full_name(), 'contact_phone': request.user.phone, 'service_address': request.user.address,
+                     'region': request.user.region.name if request.user.region else '',
+                     'handyman': request.GET.get('handyman', '')}
     return render(request, 'customer/new_request.html', ctx)
 
 @role_required('customer')
 def request_submitted(request, pk):
+    """The customer's request page: details, where it stands, and choosing another handyman when allowed."""
     sr = get_object_or_404(ServiceRequest, pk=pk, customer=request.user)
-    label, tone = _STATUS.get(sr.status, (sr.get_status_display(), 'info'))
+    offer = _latest_offer(sr)
+    label, tone = _progress(sr, offer)
     body = (sr.problem_description or '').split('\n\n', 1)
-    req = { 'photos': sr.attachments.all(),
+    text = body[1] if len(body) > 1 else body[0]
+    notes = re.search(r'\nAccess notes: (.*)\Z', text, re.S)
+    chosen = sr.chosen_handyman
+    name = (chosen.get_full_name() or chosen.username) if chosen else 'your handyman'
+    choose = can_choose_another(sr)
+    submitted = timezone.localtime(sr.created_at).strftime('%B %d, %Y at %I:%M %p')
+    req = { 'pk': sr.pk, 'photos': sr.attachments.all(), 'handyman': name if chosen else '',
+            'access_notes': notes.group(1) if notes else '',
             'reference': sr.reference, 'title': _title(sr), 'status_label': label, 'status_tone': tone,
-            'description': body[1].split('\n\nService type')[0] if len(body) > 1 else body[0], 'category': sr.service_category,
-            'address': sr.service_address, 'submitted_at': timezone.localtime(sr.created_at).strftime('%B %d, %Y at %I:%M %p'),
+            'description': re.split(r'\n+(?=Service type: |Access notes: )', text)[0], 'category': sr.service_category,
+            'address': sr.service_address, 'submitted_at': submitted,
+            'answer_note': offer.response_note if offer and offer.status == Offer.STATUS_REJECTED else '',
             'preferred_visit': f"{_fmt(sr.preferred_date)} · {_SLOT.get(sr.preferred_slot, '')}" if sr.preferred_date else ''}
-    others = ServiceRequest.objects.filter(customer=request.user)[:5]
-    return render(request, 'customer/request_submitted.html', {'req': req, 'requests': [_row(r) for r in others]})
+    others = ServiceRequest.objects.filter(customer=request.user).exclude(pk=sr.pk)[:5]
+    region = request.user.region.name if request.user.region else ''
+    return render(request, 'customer/request_submitted.html', {
+        'req': req, 'requests': [_row(r) for r in others],
+        'heading': _heading(sr, offer),
+        'banner': _banner(sr, offer, name, choose, request.GET.get('sent') == '1'),
+        'steps': _steps(sr, offer, name, submitted),
+        'can_choose': choose, 'waited': bool(choose and offer and offer.status == Offer.STATUS_SENT),
+        'handymen': other_handymen(sr) if choose else [], 'category': sr.service_category or 'Any',
+        'regions': ServiceArea.objects.filter(is_active=True).values_list('name', flat=True), 'region': region,
+        'response_hours': settings.HANDYMAN_RESPONSE_HOURS})
+
+
+def _heading(sr, offer):
+    """The page heading, matching where the request stands."""
+    if sr.status == 'cancelled':
+        return 'This request was cancelled.'
+    if sr.status == 'completed':
+        return 'This job is complete.'
+    if offer and offer.status == Offer.STATUS_REJECTED:
+        return 'This handyman declined your request.'
+    return 'Your request is in good hands.'
+
+
+def _banner(sr, offer, name, choose, just_sent):
+    """The top message: tone ('ok' green, 'warn' amber, 'bad' red), icon, title, text."""
+    if sr.status == 'cancelled':
+        return {'tone': 'bad', 'icon': 'i-x-circle', 'title': 'This request was cancelled', 'text': 'Start a new request whenever you are ready.'}
+    if sr.status == 'completed':
+        return {'tone': 'ok', 'icon': 'i-check', 'title': 'Job completed', 'text': 'Thanks for using HandyConnect.'}
+    if sr.status == 'booked':
+        return {'tone': 'ok', 'icon': 'i-calendar', 'title': 'Your service is booked', 'text': 'See Appointments for the date and time.'}
+    if offer and offer.status == Offer.STATUS_ACCEPTED:
+        q = _shown_quote(sr)
+        if q and q.status == 'sent':
+            return {'tone': 'warn', 'icon': 'i-alert', 'title': 'Your quotation is ready',
+                    'text': f'{name} has sent a fixed MUR price. Review it and accept it to book your visit.',
+                    'action': ('Review quotation', reverse('payments:quotation_detail', args=[q.pk]))}
+        if q and q.status == 'accepted':
+            return {'tone': 'ok', 'icon': 'i-check', 'title': 'Quotation accepted',
+                    'text': 'Next, pay offline and we will confirm your appointment.',
+                    'action': ('View quotation', reverse('payments:quotation_detail', args=[q.pk]))}
+        return {'tone': 'ok', 'icon': 'i-check', 'title': f'{name} accepted your request',
+                'text': 'Your fixed MUR quotation comes next. We will alert you when it is ready.'}
+    if offer and offer.status == Offer.STATUS_REJECTED:
+        return {'tone': 'bad', 'icon': 'i-alert', 'title': f'{name} declined your request',
+                'text': 'Choose another handyman below and we will send it to them straight away.'}
+    if choose:
+        return {'tone': 'warn', 'icon': 'i-clock', 'title': f'No answer from {name} yet',
+                'text': 'You can wait, or choose another handyman below.'}
+    if just_sent:
+        return {'tone': 'ok', 'icon': 'i-check', 'title': 'Request submitted successfully',
+                'text': f'It has been sent to {name}. Your quotation follows after the handyman accepts.'}
+    return {'tone': 'warn', 'icon': 'i-clock', 'title': f'Waiting for {name} to answer',
+            'text': 'We will alert you as soon as they accept or decline.'}
+
+
+def _steps(sr, offer, name, submitted):
+    """The timeline. Each step: state 'done' | 'now' | 'todo' | 'bad', title, text."""
+    accepted = bool(offer and offer.status == Offer.STATUS_ACCEPTED) or sr.status in ('booked', 'completed')
+    q = _shown_quote(sr)
+    quoted = bool(q and q.status == 'accepted')
+    if accepted:
+        answer = ('done', f'{name} accepted', timezone.localtime(offer.responded_at).strftime('%B %d, %Y') if offer and offer.responded_at else 'Accepted')
+    elif offer and offer.status == Offer.STATUS_REJECTED:
+        answer = ('bad', f'{name} declined', 'Choose another handyman.')
+    else:
+        answer = ('now', 'Handyman response', f'Waiting for {name} to accept or decline.')
+    received = {'state': 'done', 'title': 'Request received', 'text': f'{submitted} · Your details are saved'}
+    if sr.status == 'cancelled':
+        # Only what already happened, then the cancellation: nothing further is coming
+        steps = [received]
+        if accepted or (offer and offer.status == Offer.STATUS_REJECTED):
+            steps.append({'state': 'done' if accepted else 'bad', 'title': answer[1], 'text': answer[2] if accepted else 'Declined.'})
+        if quoted:
+            steps.append({'state': 'done', 'title': 'Quotation accepted', 'text': 'Accepted.'})
+        steps.append({'state': 'bad', 'title': 'Request cancelled',
+                      'text': f"{timezone.localtime(sr.updated_at).strftime('%B %d, %Y')} · No further steps."})
+        return steps
+    return [
+        received,
+        {'state': answer[0], 'title': answer[1], 'text': answer[2]},
+        {'state': 'done' if quoted else ('now' if accepted else 'todo'), 'title': 'Review your quotation',
+         'text': 'Accepted.' if quoted else ('Your quotation is ready to review.' if q and q.status == 'sent' else 'You’ll receive an alert when pricing is ready.')},
+        {'state': 'done' if sr.status in ('booked', 'completed') else ('now' if quoted else 'todo'),
+         'title': 'Confirm your appointment', 'text': 'Accept, pay offline, then await admin confirmation.'},
+    ]
 
 
 # ---------------------------------------------------------------- appointments

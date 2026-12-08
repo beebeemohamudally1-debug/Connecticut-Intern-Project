@@ -147,6 +147,11 @@
 .cp-banner-text { flex: 1; min-width: 0; }
 .cp-banner-text strong { display: block; font-size: 22px; line-height: 1.3; color: var(--cp-green); }
 .cp-banner-text p { margin-top: 6px; font-size: 14px; }
+.cp-banner.is-warn { background: #FDF3E1; }
+.cp-banner.is-warn .cp-banner-ic, .cp-banner.is-warn .cp-banner-text strong { color: #9A5B00; }
+.cp-banner.is-bad { background: #FDECEC; }
+.cp-banner.is-bad .cp-banner-ic, .cp-banner.is-bad .cp-banner-text strong { color: #A33; }
+.cp-mile.is-bad .cp-ic { color: #C0392B; }
 
 /* Django messages */
 .cp-msgs { display: flex; flex-direction: column; gap: 8px; }
@@ -322,6 +327,15 @@
 .cp-pro-side strong { font-size: 20px; line-height: 1.3; }
 .cp-chips { display: flex; flex-wrap: wrap; gap: 10px; }
 .cp-check-list { display: flex; flex-direction: column; gap: 12px; }
+
+/* ---------- New request: handyman picker ---------- */
+.cp-picks { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.cp-picks legend { margin-bottom: 10px; }
+.cp-pick { display: flex; align-items: center; gap: 14px; padding: 14px 16px; border: 1px solid var(--cp-line); border-radius: 12px; background: #fff; cursor: pointer; }
+.cp-pick[hidden] { display: none; }
+.cp-pick:hover { border-color: var(--cp-navy); }
+.cp-pick:has(input:checked) { border-color: var(--cp-navy); box-shadow: 0 0 0 1px var(--cp-navy); }
+.cp-pick-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 
 /* ---------- Print (receipt / summary) ---------- */
 @media print {
