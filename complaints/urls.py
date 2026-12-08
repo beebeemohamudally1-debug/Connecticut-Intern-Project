@@ -12,4 +12,5 @@ urlpatterns = [
     path('<int:pk>/enquiry/', views.complaint_enquiry, name='enquiry'),
     path('<int:pk>/resolution/', views.complaint_resolution, name='resolution'),
     path('evidence/<int:pk>/file/', views.evidence_file, name='evidence_file'),
+    path('<int:pk>/internal-note/', views.complaint_internal_note, name='internal_note'),
 ]

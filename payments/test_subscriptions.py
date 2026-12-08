@@ -1,3 +1,4 @@
+import uuid
 from datetime import timedelta
 from decimal import Decimal
 
@@ -127,7 +128,7 @@ class SubscriptionRulesTests(TestCase):
     def test_cannot_change_plan_while_a_payment_is_being_processed(self):
         invoice = self.sub.subscribe('monthly', by=self.handyman)
         invoice.record_payment(self.admin, amount=Decimal('500.00'), date_received=self.today,
-                               method='cash', reference='', received=True, clear=False)
+                               method='bank_transfer', reference='', received=True, clear=False)
         with self.assertRaises(ValidationError):
             self.sub.subscribe('yearly', by=self.handyman)
 
@@ -259,9 +260,12 @@ class SubscriptionPagesTests(TestCase):
         self.login('adm')
         self.assertEqual(self.client.get(reverse('payments:invoice_record_payment', args=[invoice.pk])).status_code, 200)
         self.assertEqual(self.client.get(reverse('payments:invoice_list')).status_code, 200)
-        self.client.post(reverse('payments:invoice_record_payment', args=[invoice.pk]), {
-            'amount': '1500.00', 'date_received': self.today.isoformat(), 'method': 'bank_transfer',
-            'reference': 'TRF-9', 'received': 'yes', 'action': 'clear'})
+        response = self.client.post(reverse('payments:invoice_record_payment', args=[invoice.pk]), {
+            'amount': '1500.00', 'date_received': self.today.isoformat(),
+            'reference': 'TRF-9', 'token': str(uuid.uuid4())})
+        
+        if response.status_code == 200:
+            print('FORM ERRORS', response.context['form'].errors.as_json())
         self.assertTrue(has_active_subscription(self.handyman))
 
         self.client.logout()
@@ -277,7 +281,7 @@ class SubscriptionPagesTests(TestCase):
     def test_another_handyman_cannot_open_the_receipt(self):
         sub = HandymanSubscription.for_handyman(self.handyman)
         invoice = sub.subscribe('monthly', by=self.handyman)
-        invoice.record_payment(self.admin, amount=invoice.total_amount, date_received=self.today, method='cash',
+        invoice.record_payment(self.admin, amount=invoice.total_amount, date_received=self.today, method='bank_transfer',
                                reference='', received=True, clear=True)
         make_handyman('marc')
         self.login('marc')
@@ -365,7 +369,7 @@ class SubscriptionBellTests(TestCase):
         self.assertEqual(feed[0]['url'], reverse('payments:my_subscription'))
         self.assertEqual(
             self.client.get(reverse('notifications:my_unread_count')).json()['unread_count'], 1)
-    
+
     def test_reminders_reach_the_bell_once(self):
         self.sub.expires_on = timezone.localdate() + timedelta(days=3)
         self.sub.save()

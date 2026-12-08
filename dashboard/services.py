@@ -117,6 +117,11 @@ def get_admin_dashboard_stats():
             status=Quotation.DRAFT
         ).count(),
 
+        # Held by a quotation check, waiting for the administrator to approve or return
+        'held_quotations': Quotation.objects.filter(
+            status=Quotation.HELD
+        ).count(),
+
         'sent_quotations': Quotation.objects.filter(
             status=Quotation.SENT
         ).count(),
@@ -270,6 +275,14 @@ def get_admin_pending_tasks():
             'url': reverse('accounts_admin:skill_requests'),
         },
         
+        {
+            'key': 'requests',          # the quotation icon
+            'cat': 'held_quotations',
+            'title': 'Quotations Held for Your Check',
+            'text': 'A quotation check failed: approve or return them',
+            'count': stats['held_quotations'],
+            'url': reverse('payments:quotation_list'),
+        },
         {
             'key': 'requests',
             'cat': 'quotations',

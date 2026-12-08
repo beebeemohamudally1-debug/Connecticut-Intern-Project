@@ -29,7 +29,7 @@ class BaseCase(TestCase):
 
     def pay(self, **over):
         data = dict(quotation=self.q, amount=Decimal('12500.00'), date_received=date.today(),
-                    method='cash', recorded_by=self.admin)
+                    method='bank_transfer', recorded_by=self.admin)
         data.update(over)
         return Payment.objects.create(**data)
 
@@ -196,7 +196,7 @@ class QuotationRevisionTests(FeatureBase):
     def test_paid_quotation_cannot_be_cancelled(self):
         self.q.accept(self.customer)
         Payment.objects.create(quotation=self.q, amount=Decimal('12500.00'), date_received=date.today(),
-                               method='cash', recorded_by=self.admin)
+                               method='bank_transfer', recorded_by=self.admin)
         self.q.refresh_from_db()
         with self.assertRaises(ValidationError):
             self.q.cancel(self.admin)
@@ -287,9 +287,9 @@ class ReadinessTests(FeatureBase):
         material.send()
         material.accept(self.customer)
         Payment.objects.create(quotation=self.q, amount=Decimal('12500.00'), date_received=date.today(),
-                               method='cash', recorded_by=self.admin)
+                               method='bank_transfer', recorded_by=self.admin)
         self.assertEqual(request_payment_state(self.req), 'partial')
         self.assertFalse(request_fully_paid(self.req))
         Payment.objects.create(quotation=material, amount=Decimal('900.00'), date_received=date.today(),
-                               method='cash', recorded_by=self.admin)
+                               method='bank_transfer', recorded_by=self.admin)
         self.assertTrue(request_fully_paid(self.req))

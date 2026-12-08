@@ -5,7 +5,9 @@
   Context: quotation (with request, request.customer, payment), lines (QuotationLine: labour, material, fee),
   versions (every version, newest first), latest (the newest version; differs from quotation when an older
   version is opened).
-  Edit and Resend (payments:handyman_quotation_revise) shows only when the customer asked for changes.
+  Edit and Resend (payments:handyman_quotation_revise) shows only when the customer asked for changes or the
+  administrator returned a held quotation (quotation.admin_note says why). Held: a quotation check failed
+  (quotation.hold_reason_list) and the administrator checks it before it reaches the customer.
 {% endcomment %}
 {% block title %}Quotation {{ quotation.request.reference }} | HandyConnect{% endblock %}
 {% block page %}requests{% endblock %}
@@ -24,6 +26,12 @@
 
 {% if latest.pk != q.pk %}
 <div class="hq-ask" role="note"><strong>This is an earlier version</strong><p>It was replaced by version {{ latest.revision_number }}. <a href="{% url 'payments:handyman_quotation_detail' latest.pk %}">Open the latest version</a></p></div>
+{% elif q.status == 'held' %}
+<div class="hq-ask" role="note"><strong>The administrator is checking this quotation</strong><p>It goes to the customer once it is approved. Why it is checked:</p>
+  <ul class="hq-reasons">{% for r in q.hold_reason_list %}<li>{{ r }}</li>{% endfor %}</ul></div>
+{% elif q.status == 'returned' %}
+<div class="hq-ask" role="note"><strong>The administrator returned this quotation</strong><p>{{ q.admin_note|linebreaksbr }}</p>
+  <a class="btn s" href="{% url 'payments:handyman_quotation_revise' q.pk %}">Edit and Resend</a></div>
 {% elif q.status == 'revision_requested' %}
 <div class="hq-ask" role="note"><strong>The customer asked for changes</strong><p>{{ q.customer_note|linebreaksbr }}</p>
   <a class="btn s" href="{% url 'payments:handyman_quotation_revise' q.pk %}">Edit and Resend</a></div>

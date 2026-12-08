@@ -20,6 +20,7 @@ urlpatterns = [
     path('quotations/', views.quotation_list, name='quotation_list'),
     path('quotations/new/<int:request_id>/', views.quotation_create, name='quotation_create'),
     path('quotations/<int:pk>/', views.quotation_detail_admin, name='quotation_detail_admin'),
+    path('quotations/<int:pk>/check/', views.quotation_check, name='quotation_check'),
     path('quotations/<int:pk>/edit/', views.quotation_edit, name='quotation_edit'),
     path('quotations/<int:pk>/send/', views.quotation_send, name='quotation_send'),
     path('quotations/<int:pk>/send-to-handyman/', views.quotation_send_to_handyman, name='quotation_send_to_handyman'),
@@ -49,6 +50,9 @@ urlpatterns = [
     path('handyman/materials/<int:pk>/receipt/', views.receipt_upload, name='receipt_upload'),
     path('handyman/materials/<int:pk>/receipts-done/', views.receipts_done, name='receipts_done'),
     path('handyman/materials/<int:pk>/revise/', views.material_request_resubmit, name='material_request_resubmit'),
+    path('handyman/materials/<int:pk>/higher-cost/', views.higher_cost_send, name='higher_cost_send'),
+    path('handyman/higher-cost/<int:pk>/revise/', views.higher_cost_revise, name='higher_cost_revise'),
+    path('handyman/higher-cost/<int:pk>/withdraw/', views.higher_cost_withdraw, name='higher_cost_withdraw'),
     # customer
     path('my/quotations/', views.my_quotations, name='my_quotations'),
     path('my/quotations/<int:pk>/', views.quotation_detail, name='quotation_detail'),
@@ -56,6 +60,14 @@ urlpatterns = [
     path('my/invoices/', views.my_invoices, name='my_invoices'),
     path('my/invoices/<int:pk>/', views.invoice_detail, name='invoice_detail'),
     path('my/receipts/<int:pk>/', views.receipt_detail, name='receipt_detail'),
+    path('transfers/<int:pk>/proof/', views.transfer_proof, name='transfer_proof'),
+    
+    # administrator: penalties
+    path('penalties/', views.penalty_list, name='penalty_list'),
+    path('penalties/<int:pk>/paid/', views.penalty_mark_paid, name='penalty_mark_paid'),
+    # customer
+    path('my/penalties/', views.my_penalties, name='my_penalties'),
+
 ]
 
 urlpatterns += payout_urlpatterns

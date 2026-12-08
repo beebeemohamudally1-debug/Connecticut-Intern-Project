@@ -196,7 +196,7 @@ class HandymanSubscription(models.Model):
                 self.auto_renew, self.cancelled_at = True, None
             invoice = self.open_invoice
             if invoice is not None and invoice.subscription_plan != plan:
-                if hasattr(invoice, 'invoice_payment'):
+                if invoice.payments.exists():
                     raise ValidationError("A payment is already being processed for the open invoice. "
                                           "Ask the administrator to cancel it first.")
                 invoice.status = invoice.CANCELLED          # replaced by an invoice for the new plan

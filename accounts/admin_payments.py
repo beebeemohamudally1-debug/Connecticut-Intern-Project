@@ -23,7 +23,7 @@ from django.urls import reverse
 from bookings.models import ServiceRequest
 from dashboard.permissions import role_required
 from payments.models import Invoice, MaterialPurchaseRequest, MaterialReceipt, Quotation
-from payments.quotations import final_waiting_for
+from payments.quotations import approved_materials, final_waiting_for, latest_higher_cost
 
 from .admin_views import _person_name
 
@@ -104,8 +104,11 @@ def payment_status(request, request_id):
     materials_used = mats['state'] == 'requested'
     # The quotation the receipts are checked against, and its materials amount
     mat_quote = service if service else material
-    mat_amount = (service.materials_amount if service else material.total_amount) if mat_quote else Decimal('0')
+    mat_amount = (approved_materials(service) if service else material.total_amount) if mat_quote else Decimal('0')
     final = getattr(service, 'final_material', None) if service else None
+    higher = latest_higher_cost(service) if service else None      # higher material cost, sent before buying
+    if higher and higher.status == Quotation.CANCELLED:            # withdrawn by the handyman
+        higher = None
 
     # ---------- Checklist before payment (each: label, detail, ok) ----------
     checks = []
@@ -122,7 +125,9 @@ def payment_status(request, request_id):
             checks.append(('Material quotation accepted',
                            QUOTE_LABEL.get(material.status, material.get_status_display()) if material else 'Not prepared yet',
                            material_ok))
-        if not receipts:
+        if higher and higher.status in (Quotation.SENT, Quotation.REVISION_REQUESTED):
+            detail, ok = 'Waiting for the customer to answer the higher material cost', False
+        elif not receipts:
             detail, ok = 'Waiting for the handyman to upload them', False
         elif waiting:
             detail, ok = f'{waiting} waiting for your review', False
@@ -152,8 +157,17 @@ def payment_status(request, request_id):
     # ---------- Quotations and payments ----------
     rows, owed, paid = [], Decimal('0'), Decimal('0')
     for q, title in ((labour, 'Service quotation'), (material if materials_used else None, 'Material quotation'),
-                     (final, 'Final material quotation')):
+                     (higher, 'Higher material cost'), (final, 'Final material quotation')):
         if not q:
+            continue
+        if q.is_extra:
+            rows.append({
+                'title': title, 'ref': f'Q-{q.pk}', 'amount': _money(q.total_amount) + ' more',
+                'status': 'Paid' if q.is_paid else QUOTE_LABEL.get(q.status, q.get_status_display()),
+                'tone': 'paid' if q.is_paid else ('ok' if q.status == Quotation.ACCEPTED else 'wait'),
+                'paid_on': 'Paid with the service quotation' if q.is_paid else 'Answered by the customer before buying',
+                'url': reverse('payments:quotation_detail_admin', args=[q.extra_for_id]) + '#higher-cost',
+            })
             continue
         accepted = q.status == Quotation.ACCEPTED
         if accepted:
@@ -179,23 +193,26 @@ def payment_status(request, request_id):
 
     # ---------- Job invoice (payments team's pages) ----------
     invoice = (Invoice.objects.filter(request=sr, invoice_type=Invoice.JOB)
-               .exclude(status=Invoice.CANCELLED).select_related('invoice_payment', 'receipt').first())
+               .exclude(status=Invoice.CANCELLED).prefetch_related('payments', 'receipts').first())
     # The invoice pages come back here after issuing or recording (?next=, payments.views._back)
     back = '?' + urlencode({'next': request.path})
     inv = None
     if invoice:
-        saved = getattr(invoice, 'invoice_payment', None)
-        receipt = getattr(invoice, 'receipt', None) if invoice.status == Invoice.PAID else None
+        saved = invoice.pending_payments.first()
+        receipt = invoice.receipts.order_by('-issued_at', '-pk').first()      # the latest receipt
         inv = {
             'number': invoice.number, 'total': _money(invoice.total_amount), 'status': invoice.get_status_display(),
             'tone': 'paid' if invoice.status == Invoice.PAID else ('late' if invoice.is_overdue else 'wait'),
+            'state': invoice.status_label,
             'due': f'{invoice.due_date:%d %b %Y}', 'overdue': invoice.is_overdue,
-            'saved': (f'{_money(saved.amount)} saved, not cleared' if saved and saved.status != saved.CLEARED else ''),
+            'saved': (f'{_money(saved.amount)} reported by the customer, awaiting verification' if saved else ''),
+            'confirmed': _money(invoice.confirmed_total), 'balance': _money(invoice.balance),
+            
             'receipt': receipt.number if receipt else '',
             # View Receipt pop-up (the payments team's receipt page is for customers only)
             'receipt_info': ({
                 'number': receipt.number, 'issued': f'{receipt.issued_at:%d %b %Y}',
-                'amount': _money(receipt.payment.amount), 'received': f'{receipt.payment.date_received:%d %b %Y}',
+                'amount': _money(receipt.amount), 'balance_after': _money(receipt.balance_after),
                 'method': receipt.payment.get_method_display(), 'reference': receipt.payment.reference or '-',
                 'by': receipt.payment.recorded_by.get_full_name() or receipt.payment.recorded_by.username,
             } if receipt else None),

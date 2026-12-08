@@ -51,7 +51,7 @@
           <td>{% include "payments/_handyman_quote_pill.html" %}</td>
           <td>{{ q.sent_at|date:"d M Y"|default:"-" }}</td>
           <td class="hq-act">
-            {% if q.status == 'revision_requested' %}<a class="btn s" href="{% url 'payments:handyman_quotation_revise' q.pk %}">Edit and Resend</a>{% endif %}
+            {% if q.status == 'revision_requested' or q.status == 'returned' %}<a class="btn s" href="{% url 'payments:handyman_quotation_revise' q.pk %}">Edit and Resend</a>{% endif %}
             <a class="btn-o s" href="{% url 'payments:handyman_quotation_detail' q.pk %}">View</a>
           </td>
         </tr>

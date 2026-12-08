@@ -87,6 +87,11 @@ def _quotation_step(sr):
     if quote:
         quote_url = reverse('payments:quotation_detail_admin', args=[quote.pk])
         if quote.status == Quotation.ACCEPTED:
+            # Before buying, the handyman sent a higher material cost: the customer answers it first
+            higher = quote.extra_costs.filter(status__in=[Quotation.SENT, Quotation.REVISION_REQUESTED]).first()
+            if higher:
+                return ('The materials cost more than quoted. The handyman sent the new cost; waiting for the customer.',
+                        'View Quotation', quote_url + '#higher-cost', 'Higher cost sent')
             # After the customer accepts: payment (Payment Status), then the service appointment
             if request_payment_state(sr) != 'paid':
                 return ('The customer accepted the quotation. Check the payment status: materials, invoice and payment.',
@@ -98,13 +103,18 @@ def _quotation_step(sr):
                         'View Appointment', reverse('accounts_admin:appointment_detail', args=[service.pk]), 'Service booked')
             return ('Fully paid. Schedule the service appointment.', 'Schedule Service',
                     reverse('accounts_admin:appointment_schedule', args=['service']) + f'?request={sr.pk}', 'Ready to schedule')
+        if quote.status == Quotation.HELD:
+            return ('A quotation check failed, so the customer has not seen it. Approve it or return it to the handyman.',
+                    'Review Quotation', quote_url, 'Quote held')
         text = {
+            Quotation.RETURNED: "The quotation was returned to the handyman. Waiting for the new version.",
             Quotation.DRAFT: 'The service quotation is saved as a draft. Send it to the customer.',
             Quotation.REVISION_REQUESTED: ("The customer asked for changes. Waiting for the handyman's new version."
                                            if quote.is_service else 'The customer asked for changes to the quotation.'),
             Quotation.DECLINED: 'The customer declined the quotation.',
         }.get(quote.status, "The quotation is with the customer. Waiting for their answer.")
         stage = {Quotation.DRAFT: 'Quote draft', Quotation.REVISION_REQUESTED: 'Quote changes asked',
+                 Quotation.RETURNED: 'Quote returned',
                  Quotation.DECLINED: 'Quote declined'}.get(quote.status, 'Quote sent')
         return (text, 'View Quotation', quote_url, stage)
     est = sr.labour_estimates.order_by('-created_at').first()

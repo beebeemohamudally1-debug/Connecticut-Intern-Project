@@ -6,6 +6,11 @@ from jobs.models import Job
 from .models import Complaint, ComplaintLog, ComplaintMessage
 from .signals import complaint_submitted
 
+from datetime import timedelta
+
+from django.utils import timezone
+
+
 User = get_user_model()
 
 
@@ -43,8 +48,7 @@ class ComplaintTests(TestCase):
         complaint_submitted.connect(lambda sender, complaint, **kw: received.append(complaint),
                                     weak=False, dispatch_uid='t_sub')
         self.login(self.customer)
-        res = self.client.post(self.url('create'), {
-            'job': self.job.pk, 'subject': 'Late', 'description': 'Two hours late'})
+        res = self.client.post(self.url('create'), self.payload())
         complaint_submitted.disconnect(dispatch_uid='t_sub')
         c = Complaint.objects.get()
         self.assertRedirects(res, self.url('detail', c.pk))
@@ -60,11 +64,11 @@ class ComplaintTests(TestCase):
         self.client.post(self.url('create'), {
             'job': self.job.pk, 'subject': 'No access', 'description': 'Nobody home'})
         self.assertEqual(Complaint.objects.get().against, self.customer)
+        self.assertEqual(Complaint.objects.get().category, 'other')
 
     def test_cannot_file_on_someone_elses_job(self):
         self.login(self.customer)
-        self.client.post(self.url('create'), {
-            'job': self.other_job.pk, 'subject': 'x', 'description': 'y'})
+        self.client.post(self.url('create'), self.payload(job=self.other_job))
         self.assertFalse(Complaint.objects.exists())
 
     def test_admin_cannot_use_customer_form(self):
@@ -160,3 +164,47 @@ class ComplaintTests(TestCase):
         self.assertEqual(len(res.context['complaints']), 1)
         res = self.client.get(self.url('list') + '?status=resolved')
         self.assertEqual(len(res.context['complaints']), 0)
+    
+    def payload(self, job=None, **extra):
+        data = {'job': (job or self.job).pk, 'subject': 'Late', 'description': 'Two hours late',
+                'category': 'late', 'incident_date': (timezone.localdate() - timedelta(days=1)).isoformat(),
+                'preferred_outcome': 'refund', 'confirm': 'on'}
+        data.update(extra)
+        return data
+
+    def test_new_details_are_saved(self):
+        self.login(self.customer)
+        self.client.post(self.url('create'), self.payload())
+        c = Complaint.objects.get()
+        self.assertEqual(c.category, 'late')
+        self.assertEqual(c.preferred_outcome, 'refund')
+        self.assertEqual(c.incident_date, timezone.localdate() - timedelta(days=1))
+
+    def test_customer_must_give_category_date_and_confirm(self):
+        self.login(self.customer)
+        for missing in ('category', 'incident_date', 'confirm'):
+            data = self.payload()
+            data.pop(missing)
+            self.client.post(self.url('create'), data)
+        self.assertFalse(Complaint.objects.exists())
+
+    def test_incident_date_cannot_be_in_the_future(self):
+        self.login(self.customer)
+        tomorrow = (timezone.localdate() + timedelta(days=1)).isoformat()
+        self.client.post(self.url('create'), self.payload(incident_date=tomorrow))
+        self.assertFalse(Complaint.objects.exists())
+
+    def test_internal_notes_are_admin_only(self):
+        c = self.make()
+        self.login(self.admin)
+        res = self.client.post(self.url('internal_note', c.pk), {'internal_notes': 'Repeat offender'})
+        self.assertEqual(res.status_code, 302)
+        c.refresh_from_db()
+        self.assertEqual(c.internal_notes, 'Repeat offender')
+        for user in (self.customer, self.handyman):
+            self.login(user)
+            res = self.client.post(self.url('internal_note', c.pk), {'internal_notes': 'x'})
+            self.assertEqual(res.status_code, 403)
+            self.assertNotContains(self.client.get(self.url('detail', c.pk)), 'Repeat offender')
+        c.refresh_from_db()
+        self.assertEqual(c.internal_notes, 'Repeat offender')
