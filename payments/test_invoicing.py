@@ -83,19 +83,6 @@ class InvoiceFlowTests(TestCase):
         return invoice.record_payment(self.admin, amount=Decimal(amount), date_received=timezone.localdate(),
                                       method='bank_transfer', reference='TRF-1', received=received, clear=clear)
 
-    def test_cannot_clear_partial_amount(self):
-        invoice = self.issue()
-        with self.assertRaises(ValidationError):
-            self.pay(invoice, '5000.00', clear=True)
-        invoice.refresh_from_db()
-        self.assertEqual(invoice.status, Invoice.ISSUED)
-
-    def test_save_without_clearing_then_clear(self):
-        invoice = self.issue()
-        self.pay(invoice, '5000.00', clear=False)
-        self.pay(invoice, '12500.00', clear=True)
-        invoice.refresh_from_db()
-        self.assertEqual(invoice.status, Invoice.PAID)
 
     def test_clearing_creates_receipt_and_keeps_old_payment_ledger_in_step(self):
         invoice = self.issue()

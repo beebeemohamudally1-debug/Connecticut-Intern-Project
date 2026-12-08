@@ -44,46 +44,26 @@
 <p class="cc-banner"><strong>Resolved on {{ page.resolved_at|date:"d M Y" }}</strong> Both people were told the outcome, separately.</p>
 {% endif %}
 
-<div class="cc-top">
-  <section class="card cc-card">
-    <h2>What was reported <span class="b cc-{{ page.status }}">{{ page.status_label }}</span></h2>
-    <p class="mut">{{ page.filed_by }} told us about {{ page.against }} on {{ page.created_at|date:"d M Y" }}.</p>
-    <blockquote class="cc-quote">&ldquo;{{ page.description }}&rdquo;</blockquote>
-    {% if page.evidence %}
-    <p class="cc-label">Photos and files</p>
-    <p class="cc-chips">
-      {% for e in page.evidence %}<a class="cc-chip" href="{{ e.url|default:'#' }}">{{ e.name }} <span>{{ e.size }}</span></a>{% endfor %}
-    </p>
-    {% endif %}
-  </section>
 
-  <section class="card cc-card">
-    {% if page.is_resolved %}
-    <h2>How it was sorted out</h2>
-    <p class="mut">By {{ page.resolved_by }}</p>
-    <p class="cc-quote cc-good">{{ page.outcome }}</p>
-    <p class="mut">This case is closed.</p>
-    {% else %}
-    <h2>Where things stand</h2>
-    <ol class="cc-steps" aria-label="Progress">
-      <li class="done">Received</li>
-      <li class="{% if page.status == 'in_progress' %}now{% endif %}">Looking into it</li>
-      <li>Resolved</li>
-    </ol>
-    {% if page.status == 'pending' %}
-    <p class="mut">Nobody has started yet. Begin when you are ready to look into it.</p>
-    <form method="post" action="{{ page.status_url|default:'#' }}">
-      {% csrf_token %}
-      <input type="hidden" name="status" value="in_progress">
-      <input type="hidden" name="next" value="{{ page.case_url }}">
-      <button class="btn accent" type="submit">Start investigation</button>
-    </form>
-    {% else %}
-    <p class="mut">You are looking into this. Talk to both people, then close the case.</p>
-    {% endif %}
-    {% endif %}
-  </section>
-</div>
+
+<div class="cc-top">
+<section class="card cc-card">
+  <h2>Complaint details</h2>
+  <p><span class="cc-label">Category</span> {{ page.category_label }}</p>
+  <p><span class="cc-label">Date of incident</span> {{ page.incident_date|date:"d M Y"|default:"Not given" }}</p>
+  <p><span class="cc-label">Preferred outcome</span> {{ page.preferred_outcome_label }}</p>
+</section>
+
+<section class="card cc-card">
+  <h2>Internal notes <span class="b">Admin only</span></h2>
+  <form method="post" action="{{ page.notes_url }}">
+    {% csrf_token %}
+    <input type="hidden" name="next" value="{{ page.case_url }}">
+    <textarea name="internal_notes" rows="4" class="in" placeholder="Notes for administrators. The customer and handyman never see these.">{{ page.internal_notes }}</textarea>
+    <button class="btn o s" type="submit">Save notes</button>
+  </form>
+</section>
+
 
 <h2 class="cc-h">{% if page.is_resolved %}Look back{% else %}What would you like to do?{% endif %}</h2>
 <div class="cc-links">

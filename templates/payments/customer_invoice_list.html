@@ -3,15 +3,16 @@
 {% block page %}invoices{% endblock %}
 {% block content %}
 {% include "payments/_messages.html" %}
-<div class="bar"><div><div class="lab">Your account</div><h1>My invoices</h1><p class="sub">Invoices, inspection fees and receipts.</p></div></div>
+<div class="bar"><div><div class="lab">Your account</div><h1>My invoices</h1><p class="sub">Invoices, inspection fees and one receipt for each confirmed payment.</p></div></div>
 <div class="card">
   {% for invoice in invoices %}
   <div class="row">
     <span><a href="{% url 'payments:invoice_detail' invoice.pk %}">{{ invoice.number }}</a> · {{ invoice.get_invoice_type_display }}
       <span class="mut">· {{ invoice.request.reference }} · due {{ invoice.due_date|date:"d/m/Y" }}</span></span>
     <span>MUR {{ invoice.total_amount|floatformat:"2g" }}
-      <span class="b{% if invoice.status == 'issued' %} ye{% endif %}">{% if invoice.is_overdue %}Overdue{% else %}{{ invoice.get_status_display }}{% endif %}</span>
-      {% if invoice.receipt %}<a href="{% url 'payments:receipt_detail' invoice.receipt.pk %}">Receipt</a>{% endif %}
+      <span class="b{% if invoice.status == 'issued' %} ye{% endif %}">{{ invoice.status_label }}</span>
+      {% if invoice.status == 'issued' and invoice.payment_state == 'partial' %}<span class="mut">· MUR {{ invoice.balance|floatformat:"2g" }} left</span>{% endif %}
+      {% for receipt in invoice.receipts.all %}<a href="{% url 'payments:receipt_detail' receipt.pk %}">Receipt {{ forloop.revcounter }}</a>{% endfor %}
     </span>
   </div>
   {% empty %}

@@ -200,3 +200,12 @@ def evidence_file(request, pk):
     if get_role(request.user) != 'admin' and ev.uploaded_by_id != request.user.pk:
         raise Http404
     return FileResponse(ev.file.open('rb'))
+
+@require_POST
+@role_required('admin')
+def complaint_internal_note(request, pk):
+    complaint = get_object_or_404(Complaint, pk=pk)
+    complaint.internal_notes = request.POST.get('internal_notes', '').strip()[:5000]
+    complaint.save(update_fields=['internal_notes', 'updated_at'])
+    messages.success(request, 'Internal notes saved.')
+    return _back(request, pk)

@@ -1,8 +1,8 @@
 # Quotation rework report
 
 Task 2 (automated quotations): one quotation with labour, materials and fee, sent straight to the
-customer. Steps 1 to 7 are done (step 7: the final material quotation is sent automatically). Quotation
-checks and holds for the administrator are planned for later.
+customer unless a check holds it for the administrator. Steps 1 to 8 are done (step 7: the final material
+quotation is sent automatically; step 8: the quotation checks).
 
 ## The new flow
 
@@ -10,21 +10,30 @@ checks and holds for the administrator are planned for later.
 2. The handyman fills in one quotation: labour (work to be done, parts or areas involved, amount), material
    rows if they provide the materials (item, quantity, unit price; at cost) and an optional note.
 3. The system adds the **processing fee to labour only** (15%), saves labour, material and fee lines, and
-   **sends it straight to the customer**, who is notified.
+   runs the **quotation checks**. If they pass, it is **sent straight to the customer**, who is notified.
+   If one fails, it is **held**: the administrators are notified and the customer sees nothing yet. The
+   administrator **approves** it (sent to the customer) or **returns** it to the handyman with a reason;
+   the handyman edits and resends, and the checks run again.
 4. The customer **approves**, **declines** or **asks for changes**. The handyman is notified.
-5. Changes asked: the handyman edits and resends. This makes a **new version**; the old one is kept as
-   "Replaced" and everyone can still open it.
+5. Changes asked: the handyman edits and resends. This makes a **new version** (checked again); the old one
+   is kept as "Replaced" and everyone can still open it.
 6. Approved: that version is the agreed record. Payment Status, the job invoice and scheduling read it.
-7. Materials: the handyman buys them, uploads each receipt on **My Materials**, then clicks
+7. Materials: the handyman checks the prices **before buying anything**. If they are higher than the
+   quotation, they click **Materials cost more** on **My Materials** and send the new prices with a reason,
+   instead of buying. The customer approves (the new amount is used), asks for changes (the handyman sends a
+   new version, or withdraws it) or declines (the request is **cancelled**: nothing was bought). Receipt
+   uploads wait for the answer. Then the handyman buys, uploads each receipt, and clicks
    **All receipts uploaded**. After that only a replacement for a rejected receipt can be uploaded.
 8. The administrator approves or rejects each receipt on Payment Status.
 9. Once no receipt is waiting (and no rejected one is still to be replaced), the system sends the
    **Final Material Quotation**: the actual cost, one line per approved receipt. It is always sent, even
    when the cost is the same. The customer and the handyman are notified; the customer only reads it.
+   If the receipts come to more than the customer approved (the handyman bought without asking), the
+   customer pays only the approved amount.
 10. Issue Invoice opens. The invoice is labour + fee + the actual material cost, paid before the work
     starts. Then the appointment is scheduled. Jobs without materials skip steps 7 to 9.
-11. The administrator sees every quotation (view only) and can cancel one. There is nothing to prepare,
-    send or notify.
+11. The administrator sees every quotation and can cancel one. The only decision is on held quotations;
+    there is nothing to prepare, send or notify.
 
 Requests that started the earlier way (estimate reviewed by the administrator) still finish that way, so
 nothing in progress breaks. The demo data no longer uses the earlier way; its pages (Earlier estimates,
@@ -128,6 +137,72 @@ Differences from the spec (agreed): the handyman's **All receipts uploaded** but
 of the Job Completion page, because the customer pays the actual cost **before** the work starts. So there is
 no refund or credit for unused money.
 
+# Step 8: quotation checks
+
+Spec 2.5, 2.5a, 2.9 and "Quotation checks". Before a quotation (or a new version) reaches the customer, the
+system checks it. A quotation that fails is held for the administrator.
+
+| Check | Held when | Set where |
+| --- | --- | --- |
+| Price | The total is outside the usual price range of the service the handyman chose | Manage Services (Add / Edit Service: "Usual Price From / To"); empty means not checked |
+| Missing details | Work to be done, or parts or areas, is empty | Always on |
+| Too short | The work to be done has fewer than 5 words | `QUOTATION_MIN_WORDS` in `settings.py` (default 5) |
+| Does not match | The description shares no word with the request's category, its services, the chosen service or their keywords | Manage Services ("Keywords"); skipped when the category is not one of the admin's categories |
+
+Hours against price is left out (hours were scrapped). The ranges are empty until the team sets them (the
+spec says not to guess them); the demo gives every catalogue service rough example ranges and keywords,
+only when they are empty.
+
+| File | Change |
+| --- | --- |
+| `services/models.py`, `services/migrations/0004_service_price_range.py` | Service: `price_min`, `price_max`, `keywords`. |
+| `accounts/admin_service_forms.py`, `templates/services/add_service.html`, `edit_service.html`, `view_service.html` | Manage Services: the usual price range and keywords (lowest must be below highest). |
+| `payments/models.py`, `payments/migrations/0010_quotation_checks.py` | Quotation: statuses `held` and `returned`, the chosen `service`, `hold_reasons`, `checked_by`, `checked_at`, `admin_note`. A held quotation can be sent. |
+| `payments/quotations.py` | `check_quotation`, `services_for`, `approve_held`, `return_held`; submit and resend run the checks; notifications. |
+| `payments/forms.py`, `payments/views.py`, `payments/urls.py` | Handyman form: **Service** list (the request's category, else all services). Messages "sent" or "checked by the administrator". New `quotation_check` view (Approve / Return). The customer never sees held, returned or never-sent versions. |
+| `templates/payments/quotation_list.html` | "Held for your check" number card and filter; Held and Returned labels. |
+| `templates/payments/quotation_admin_service.html`, `static/payments/css/quotation_admin_service.css` | Held box with the reasons, **Approve and Send** and **Return to Handyman** (reason pop-up); returned box; the chosen service and its range. |
+| `templates/payments/handyman_quotation_detail.html`, `handyman_quotation_form.html`, `_handyman_quote_pill.html`, `my_estimates.html`, `static/payments/css/handyman_quotations.css` | Handyman: "Being checked" with the reasons; "Returned by the admin" with the reason and **Edit and Resend**. |
+| `templates/payments/quotation_detail.html` | Customer: "Your handyman is preparing a new version" when the newer version is not sent yet. |
+| `bookings/views.py` | Service Requests Next Action: "Quote held: Review Quotation", "Quote returned". |
+| `customer_portal/views.py` | Customer requests list: "Being prepared" instead of a held or returned quotation; the final material quotation no longer shows as the request's quotation. |
+| `dashboard/services.py` | Admin dashboard task: "Quotations Held for Your Check". |
+| `seed_demo` | One held quotation per reason (price, too short, does not match) and one returned. |
+
+# Step 9: higher material cost (before buying)
+
+Spec 5.5a ("the handyman sends a quotation for the difference; the customer approves before the extra is
+bought"). Before, a final material quotation above the estimate was simply charged to the customer.
+
+| Case | What happens |
+| --- | --- |
+| Same or lower cost | Nothing changes: the handyman buys, and the customer pays the actual cost. |
+| Higher, before buying | The handyman sends the new prices and a reason (no fee). Receipt uploads wait. The customer **approves** (the new amount is used), **asks for changes** (the handyman sends a new version or withdraws it) or **declines** (the request and its quotation are cancelled; the handyman and the administrators are told). |
+| Bought more without asking | The final material quotation charges only the approved amount; the receipts total is still shown. My Materials warns the handyman as soon as the receipts go over. |
+
+The administrator has nothing to do: the higher cost shows on the Service Quotation details, Payment Status
+and the Service Requests Next Action.
+
+Differences from the spec (agreed): it happens **before the job** (in this flow the materials are bought
+before the work starts), the difference is **paid on the job invoice** with everything else (still before
+the work starts) instead of a separate payment, and a decline **cancels the request** (the spec does not
+say). It can be sent only before any receipt is uploaded, and only once approved (a new version replaces
+one the customer asked to change).
+
+| File | Change |
+| --- | --- |
+| `payments/models.py`, `payments/migrations/0011_higher_material_cost.py` | Quotation type `extra` ("Higher material cost") linked to its Service Quotation (`extra_for`): `total_amount` is the difference, `materials_amount` the new total. Paid with its Service Quotation. Receipt uploads wait while one is unanswered. Payment state ignores it. |
+| `payments/quotations.py` | `approved_materials`, `higher_cost_issue`, `send_higher_cost`, `withdraw_higher_cost`, `answer_higher_cost` (decline cancels the request), notifications. The final material quotation waits for the answer and charges at most the approved amount. |
+| `payments/views.py`, `payments/urls.py` | Handyman: send, edit and resend, withdraw. Customer: approve, ask for changes, decline. Admin details: the higher cost opens its Service Quotation. |
+| `templates/payments/handyman_higher_cost_form.html`, `static/payments/js/handyman_quotation_form.js` | New form: the material rows with the new prices, the reason, and "More to approve" (the row script is shared). |
+| `templates/payments/my_materials.html`, `static/payments/css/handyman_quotations.css` | Approved amount (and the quoted one when raised), the higher cost status, **Materials cost more**, **Edit and resend**, **Withdraw**, and the over-the-approved-amount warning. |
+| `templates/payments/quotation_detail.html`, `my_quotations.html` | Customer page for the higher cost (approve, ask for changes, decline and cancel); the service quotation links to it; the final quotation explains an approved or capped amount. |
+| `templates/payments/quotation_admin_service.html`, `static/payments/css/quotation_admin_service.css` | "Higher Material Cost" table (every version, reason, customer's note). |
+| `accounts/admin_payments.py` | Payment Status: higher cost row, "waiting for the customer" in the checklist, approved material amount. |
+| `bookings/views.py`, `customer_portal/views.py` | Next Action "Higher cost sent"; customer requests list "Review higher cost". |
+| `dashboard/handyman_work.py` | Job pages hide Upload receipt when the upload rules say no. |
+| `seed_demo` | Three tap replacements: higher cost waiting (demo_aisha), approved (demo_priya), declined (demo_david). |
+
 # Small fixes
 
 - Material quantities must be whole numbers (1 or more), on the form and on the server.
@@ -140,18 +215,34 @@ no refund or credit for unused money.
 | `bookings/services.py` | Customer | Readiness check counts the Service Quotation (3 lines). |
 | `bookings/views.py` | Customer | Next Action follows the Service Quotation (4 lines). |
 | `templates/dashboard/handyman_base.html` | Handyman | Sidebar label "My Quotations" and active state for the new pages (1 line). |
+| `customer_portal/views.py` | Customer | Requests list hides held and returned quotations (step 8, 5 lines). |
+| `dashboard/services.py` | Admin dashboard | "Quotations Held for Your Check" task (step 8). |
+| `services/models.py`, Manage Services files | Admin (services) | Usual price range and keywords on each service (step 8). |
+| `dashboard/handyman_work.py` | Handyman | `can_upload_receipt` also follows the Service Quotation upload rules (step 9, 2 lines). |
+| `customer_portal/views.py`, `bookings/views.py` | Customer | "Review higher cost" and "Higher cost sent" (step 9). |
 
 # Tests and checks
 
-- Full suite: **437 tests, all passing** (408 existing, 22 in `payments/test_service_quotation.py` and 7 in
-  `payments/test_final_material_quotation.py`). Three older tests were updated for the new behaviour
-  (`test_views.py`, `test_invoicing.py`).
+- Full suite: **482 tests, all passing** (including 22 in `payments/test_service_quotation.py`, 7 in
+  `payments/test_final_material_quotation.py`, 16 in `payments/test_quotation_checks.py` and 14 in
+  `payments/test_higher_material_cost.py`). Step 7's tests now use receipts below the quotation, since a
+  higher amount is capped. Older tests were
+  updated for the new behaviour (`test_views.py`, `test_invoicing.py`, and longer descriptions plus the
+  Service choice in `test_service_quotation.py`).
 - `makemigrations --check`: no missing migrations.
 - Checked in a browser as handyman (list, new quotation, details, edit and resend, phone size),
   customer (latest and older version) and admin (list, details, Material Quotations, Payment Status).
 - Step 7 in a browser: admin approved the last receipt (final sent, Issue Invoice opened: 3,450 + 3,100 =
   6,550); handyman uploaded a receipt and clicked All receipts uploaded, admin approved it (final MUR 880);
   customer list and final quotation page, also at phone size.
+- Step 8 in a browser: admin list (Held card and labels), held details, Approve and Send, Return with a
+  reason; handyman returned page, edit form with the reason and Service list, resend (sent); customer
+  requests list ("Being prepared"), held quotation not found for the customer; Add, Edit and View Service;
+  admin dashboard task.
+- Step 9 in a browser: handyman My Materials, Materials cost more form (preview), sent; customer requests
+  list ("Review higher cost"), service quotation notice, higher cost page, ask for changes; handyman edit and
+  resend (version 2); customer approve with the confirm pop-up; declined page (request cancelled); admin
+  Service Quotation details, Payment Status and Next Action; handyman withdraw; phone size.
 
 # How to try it
 
@@ -162,14 +253,20 @@ no refund or credit for unused money.
 4. Final material quotation: open the Payment Status link printed by `seed_demo` and approve the last
    receipt, then log in as `demo_david` and open **Quotations**. Or, as `demo_marcus`, upload a receipt for
    Gate repair on **My Materials**, click **All receipts uploaded**, then approve it as the admin.
+5. Quotation checks: open the links printed under "Quotation checks" by `seed_demo` (price, too short,
+   does not match, returned). Approve one, return another; then log in as the handyman (`demo_marcus` or
+   `demo_alex`) and edit and resend it. Change a service's range on **Services → Edit** to see it used.
+6. Higher material cost: open the links printed under "Higher material cost" by `seed_demo`. As `demo_aisha`
+   approve, ask for changes or decline; as `demo_marcus` open **My Materials** to send one (any approved
+   quotation with no receipts yet), edit and resend, or withdraw.
 
 # Not done yet
 
-- **Checks and holds** (price, missing details, too short), admin approve or reject of held quotations, and
-  the validity date with expiry: planned for later. The model has room for them.
+- The validity date and expiry of quotations (spec 2.10): waiting for the team to decide how long.
+- The usual price ranges and keywords for every service: for the team to set on Manage Services.
 - Admin confirming who provides the materials, customer-provided materials and extra materials during the
-  job (task 6). The additional quotation for higher material costs (spec 5.5a, 5.9 to 5.13).
+  job (task 6, spec 5.9 to 5.13).
 - If a rejected receipt cannot be replaced (for example it was a mistake), the final quotation waits: there
   is no "skip" yet. Quotation PDFs (task 4). Invoice issued automatically on approval (task 3).
 - The dashboard's quotation count also counts replaced versions.
-- Times on the pages follow the project time zone, which is set to UTC.
+- The minimum number of words lives in `settings.py` until a Settings page exists.

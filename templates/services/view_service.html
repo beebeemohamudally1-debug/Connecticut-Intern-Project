@@ -86,6 +86,14 @@
                     {% endif %}
                 </dd>
             </div>
+            <div>
+                <dt>Usual Price</dt>
+                <dd>{% if service.price_min is not None or service.price_max is not None %}MUR {{ service.price_min|floatformat:"2g"|default:"0" }} to {% if service.price_max is not None %}{{ service.price_max|floatformat:"2g" }}{% else %}any amount{% endif %}{% else %}Not set (price not checked){% endif %}</dd>
+            </div>
+            <div>
+                <dt>Keywords</dt>
+                <dd>{{ service.keywords|default:"None" }}</dd>
+            </div>
         </dl>
 
         <h3>Description</h3>

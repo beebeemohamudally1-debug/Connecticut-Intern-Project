@@ -97,6 +97,7 @@ from django.urls import reverse
 from bookings.models import ServiceRequestAssignment
 from bookings.services import service_payment_readiness
 from notifications.models import Notification
+from services.models import Service
 
 from .models import Invoice, LabourEstimate, MaterialPurchaseRequest, invoice_quotations
 from .quotations import revise_service_quotation, submit_service_quotation, versions
@@ -114,8 +115,12 @@ class ServiceFlowBase(TestCase):
         self.req = ServiceRequest.objects.create(customer=self.customer)
         ServiceRequestAssignment.objects.create(service_request=self.req, handyman=self.handyman, status='accepted')
 
+    def any_service(self):
+        """A service for the handyman form (the request has no category, so every active service is listed)."""
+        return str(Service.objects.active().first().pk)
+
     def submit(self, **over):
-        data = dict(work_to_do='Replace the kitchen tap', parts_or_areas='Kitchen sink', labour_amount='1000',
+        data = dict(work_to_do='Replace the leaking kitchen tap and washer', parts_or_areas='Kitchen sink', labour_amount='1000',
                     materials=MATERIALS, note='Two hours on site')
         data.update(over)
         return submit_service_quotation(self.handyman, self.req, **data)
@@ -169,7 +174,7 @@ class AnswerAndRevisionTests(ServiceFlowBase):
     def test_revision_creates_a_new_version(self):
         q1 = self.submit()
         q1.request_revision(self.customer, 'Cheaper tap please')
-        q2 = revise_service_quotation(self.handyman, q1, work_to_do='Replace the kitchen tap',
+        q2 = revise_service_quotation(self.handyman, q1, work_to_do='Replace the leaking kitchen tap and washer',
                                       parts_or_areas='Kitchen sink', labour_amount='1000',
                                       materials=[{'description': 'Basic tap', 'quantity': '1', 'unit_price': '500'}])
         q1.refresh_from_db()
@@ -224,7 +229,7 @@ class PageTests(ServiceFlowBase):
         self.assertContains(page, reverse('payments:estimate_submit', args=[self.req.pk]))
         self.assertContains(self.client.get(reverse('payments:estimate_submit', args=[self.req.pk])), 'New quotation')
         response = self.client.post(reverse('payments:estimate_submit', args=[self.req.pk]), {
-            'work_to_do': 'Fix leak', 'parts_or_areas': 'Bathroom', 'labour_amount': '800', 'note': '',
+            'service': self.any_service(), 'work_to_do': 'Fix the leak under the bathroom basin', 'parts_or_areas': 'Bathroom', 'labour_amount': '800', 'note': '',
             'material_description': ['Seal', ''], 'material_quantity': ['2', ''], 'material_unit_price': ['50', '']})
         q = Quotation.objects.get(quotation_type='service')
         self.assertRedirects(response, reverse('payments:handyman_quotation_detail', args=[q.pk]))
@@ -235,7 +240,7 @@ class PageTests(ServiceFlowBase):
     def test_handyman_form_errors_keep_the_rows(self):
         self.client.login(username='han', password='x')
         response = self.client.post(reverse('payments:estimate_submit', args=[self.req.pk]), {
-            'work_to_do': 'Fix', 'parts_or_areas': 'Bath', 'labour_amount': '800',
+            'service': self.any_service(), 'work_to_do': 'Fix', 'parts_or_areas': 'Bath', 'labour_amount': '800',
             'material_description': [''], 'material_quantity': ['2'], 'material_unit_price': ['50']})
         self.assertContains(response, 'describe the item')
         self.assertFalse(Quotation.objects.exists())

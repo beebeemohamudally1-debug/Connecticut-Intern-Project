@@ -72,7 +72,7 @@ class BookingWorkflowTests(TestCase):
         )
         Payment.objects.create(
             quotation=quote, amount=quote.total_amount,
-            date_received=timezone.localdate(), method='cash', recorded_by=self.admin,
+            date_received=timezone.localdate(), method='bank_transfer', recorded_by=self.admin,
         )
         return quote
 
@@ -352,7 +352,7 @@ class BookingWorkflowTests(TestCase):
 
         # An inspection is confirmed only once its fee is paid (payments team's rule)
         fee = Invoice.issue_inspection(self.admin, self.request, timezone.localdate(), 'Site visit')
-        fee.record_payment(self.admin, amount=fee.total_amount, date_received=timezone.localdate(), method='cash', clear=True)
+        fee.record_payment(self.admin, amount=fee.total_amount, date_received=timezone.localdate(), method='bank_transfer', clear=True)
         self.client.force_login(self.admin)
         response = self.client.post(reverse('accounts_admin:appointment_confirm', args=[appointment.pk]))
         self.assertRedirects(response, reverse('accounts_admin:appointment_detail', args=[appointment.pk]) + '?confirmed=1')
@@ -374,7 +374,7 @@ class BookingWorkflowTests(TestCase):
         with self.assertRaises(ValidationError):
             confirm_appointment(appointment, self.admin)
         Payment.objects.create(quotation=quote, amount=quote.total_amount,
-            date_received=timezone.localdate(), method='cash', recorded_by=self.admin)
+            date_received=timezone.localdate(), method='bank_transfer', recorded_by=self.admin)
         material = Quotation.objects.create(
             request=self.request, quotation_type=Quotation.MATERIAL,
             work_description='Materials', total_amount=Decimal('50.00'),
@@ -383,7 +383,7 @@ class BookingWorkflowTests(TestCase):
         with self.assertRaises(ValidationError):
             confirm_appointment(appointment, self.admin)
         Payment.objects.create(quotation=material, amount=material.total_amount,
-            date_received=timezone.localdate(), method='cash', recorded_by=self.admin)
+            date_received=timezone.localdate(), method='bank_transfer', recorded_by=self.admin)
         confirm_appointment(appointment, self.admin)
 
     def test_confirm_rejects_unaccepted_customer_response_and_slot_conflict(self):
