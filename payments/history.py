@@ -1,0 +1,38 @@
+"""One list of what a customer has paid. Payment History and the customer dashboard both read it, so they
+agree with the invoice page (which reads the same invoice payments)."""
+from types import SimpleNamespace
+
+from django.db.models import Q
+
+from .models import Invoice, InvoicePayment, Payment
+
+
+def customer_payment_rows(user):
+    """Newest first. Every confirmed bank transfer (with its receipt and the balance left after it), the
+    transfers the customer reported that wait for the administrator, and older payments that were recorded
+    against a quotation before invoices existed."""
+    rows = []
+    transfers = (InvoicePayment.objects.filter(invoice__request__customer=user)
+                 .exclude(invoice__status=Invoice.CANCELLED)
+                 .select_related('invoice', 'invoice__request', 'receipt'))
+    for p in transfers:
+        receipt = getattr(p, 'receipt', None) if p.is_cleared else None
+        rows.append(SimpleNamespace(
+            kind='transfer', pk=p.pk, code=f'TRF-{p.pk}', date=p.date_received, amount=p.amount,
+            method=p.get_method_display(), reference=p.reference or '-', confirmed=p.is_cleared,
+            status_label='Confirmed' if p.is_cleared else 'Awaiting verification',
+            request_reference=p.invoice.request.reference, invoice=p.invoice, receipt=receipt,
+            balance_after=receipt.balance_after if receipt else None))
+    # Older payments. One that belongs to an invoice with transfers is already shown above, so it is not repeated.
+    older = (Payment.objects.filter(quotation__request__customer=user)
+             .exclude(Q(quotation__labour_invoices__payments__isnull=False)
+                      | Q(quotation__material_invoices__payments__isnull=False))
+             .select_related('quotation__request').distinct())
+    for p in older:
+        rows.append(SimpleNamespace(
+            kind='quotation', pk=p.pk, code=f'PAY-{p.pk}', date=p.date_received, amount=p.amount,
+            method=p.get_method_display(), reference=p.reference or '-', confirmed=True,
+            status_label='Confirmed', request_reference=p.quotation.request.reference, invoice=None,
+            receipt=None, balance_after=None))
+    rows.sort(key=lambda r: (r.date, r.kind, r.pk), reverse=True)
+    return rows

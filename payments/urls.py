@@ -56,6 +56,14 @@ urlpatterns = [
     path('my/invoices/', views.my_invoices, name='my_invoices'),
     path('my/invoices/<int:pk>/', views.invoice_detail, name='invoice_detail'),
     path('my/receipts/<int:pk>/', views.receipt_detail, name='receipt_detail'),
+    path('transfers/<int:pk>/proof/', views.transfer_proof, name='transfer_proof'),
+    
+    # administrator: penalties
+    path('penalties/', views.penalty_list, name='penalty_list'),
+    path('penalties/<int:pk>/paid/', views.penalty_mark_paid, name='penalty_mark_paid'),
+    # customer
+    path('my/penalties/', views.my_penalties, name='my_penalties'),
+
 ]
 
 urlpatterns += payout_urlpatterns

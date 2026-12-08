@@ -342,7 +342,7 @@ class DashboardTests(TestCase):
             quotation=quotation,
             amount=Decimal('2500.00'),
             date_received=timezone.localdate(),
-            method='cash',
+            method='bank_transfer',
             recorded_by=self.admin_user
         )
 
@@ -501,7 +501,7 @@ class DashboardTests(TestCase):
             quotation=quotation,
             amount=Decimal('2500.00'),
             date_received=timezone.localdate(),
-            method='cash',
+            method='bank_transfer',
             recorded_by=self.admin_user
         )
 
@@ -633,7 +633,7 @@ class DashboardTests(TestCase):
             quotation=quotation,
             amount=Decimal('2500.00'),
             date_received=timezone.localdate(),
-            method='cash',
+            method='bank_transfer',
             recorded_by=self.admin_user
         )
 

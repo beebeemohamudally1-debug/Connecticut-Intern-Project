@@ -409,8 +409,7 @@ class Command(BaseCommand):
                 # An inspection is confirmed only once its fee is paid: a paid fee invoice with its receipt
                 invoice = Invoice.issue_inspection(admin, ServiceRequest.objects.get(pk=self.ids[key]['request']),
                                                    today, 'Site visit to check the work before the quotation.')
-                invoice.record_payment(admin, amount=invoice.total_amount, date_received=today, method='cash', clear=True)
-
+                invoice.record_payment(admin, amount=invoice.total_amount, date_received=today, method='bank_transfer', clear=True)
     def subscriptions(self, admin, handymen):
         """Handyman subscriptions: Marcus paid monthly (listed), Alex lapsed a few days ago (cannot take new
         requests until he pays). Jean (suspended) and Amir (pending approval) have none."""

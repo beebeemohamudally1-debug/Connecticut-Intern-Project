@@ -11,6 +11,7 @@
 {% url 'customer_portal:appointments' as u_appts %}
 {% url 'payments:payment_history' as u_pay %}
 {% url 'reviews:my_reviews' as u_feedback %}
+{% url 'payments:my_penalties' as u_pen %}
 {% url 'complaints:list' as u_complaints %}
 {% url 'customer_portal:notifications' as u_notifs %}
 {% url 'customer_portal:profile' as u_profile %}
@@ -31,6 +32,7 @@
       <a href="{{ u_appts }}" data-nav="appointments"{% if request.resolver_match.namespace == 'customer_portal' and request.resolver_match.url_name == 'appointments' %} class="is-active" aria-current="page"{% endif %}><svg class="cp-ic" aria-hidden="true"><use href="#i-calendar"/></svg>Appointments</a>
       <a href="{{ u_pay }}" data-nav="payments"{% if request.resolver_match.namespace == 'payments' and request.resolver_match.url_name != 'my_quotations' and request.resolver_match.url_name != 'quotation_detail' %} class="is-active" aria-current="page"{% endif %}><svg class="cp-ic" aria-hidden="true"><use href="#i-card"/></svg>Payments</a>
       <a href="{{ u_feedback }}" data-nav="feedback"{% if request.resolver_match.namespace == 'reviews' %} class="is-active" aria-current="page"{% endif %}><svg class="cp-ic" aria-hidden="true"><use href="#i-star"/></svg>Private feedback</a>
+      <a href="{{ u_pen }}" data-nav="penalties"{% if request.resolver_match.url_name == 'my_penalties' %} class="is-active" aria-current="page"{% endif %}><svg class="cp-ic" aria-hidden="true"><use href="#i-alert"/></svg>Penalties</a>
       <a href="{{ u_complaints }}" data-nav="complaints"{% if request.resolver_match.namespace == 'complaints' %} class="is-active" aria-current="page"{% endif %}><svg class="cp-ic" aria-hidden="true"><use href="#i-flag"/></svg>Complaints</a>
       <a href="{{ u_notifs }}" data-nav="notifications"{% if request.resolver_match.namespace == 'customer_portal' and request.resolver_match.url_name == 'notifications' %} class="is-active" aria-current="page"{% endif %}><svg class="cp-ic" aria-hidden="true"><use href="#i-bell"/></svg>Notifications<span class="cp-count" data-customer-unread-count
       {% if not unread_count %}hidden{% endif %}>{{ unread_count|default:0 }}</span></a>

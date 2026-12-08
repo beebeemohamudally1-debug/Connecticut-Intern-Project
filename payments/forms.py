@@ -1,10 +1,13 @@
 from decimal import Decimal
 
 from django import forms
+from django.conf import settings
+from django.core.validators import FileExtensionValidator
+from django.utils import timezone
 
-from .models import (InvoicePayment, LabourEstimate, MaterialPurchaseRequest, MaterialReceipt, Payment, Quotation,
-                     default_due_date, default_payment_instructions)
-
+from .models import (BANK_TRANSFER, InvoicePayment, LabourEstimate, MaterialPurchaseRequest, MaterialReceipt, Payment, Quotation,
+                     default_due_date, default_payment_instructions, Penalty)
+from django.contrib.auth import get_user_model
 
 class StyledMixin:
     """Adds the 'in' CSS class from style.css to every field."""
@@ -63,6 +66,11 @@ class PaymentForm(StyledModelForm):
         }
         widgets = {'date_received': forms.DateInput(attrs={'type': 'date'}, format='%Y-%m-%d')}
 
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            # New payments are bank transfers only (old payments keep the method they were saved with)
+            self.fields['method'].choices = [(BANK_TRANSFER, 'Bank transfer')]
+            self.fields['method'].initial = BANK_TRANSFER
 
 class LabourEstimateForm(StyledModelForm):
     class Meta:
@@ -115,16 +123,81 @@ class InspectionInvoiceForm(StyledMixin, forms.Form):
         self.style_fields()
 
 
-class InvoicePaymentForm(StyledModelForm):
-    received = forms.ChoiceField(label='Payment status', choices=[('yes', 'Received'), ('no', 'Not received')])
+class InvoicePaymentForm(StyledMixin, forms.Form):
+    """The administrator confirms ONE bank transfer: the amount that actually arrived, when, and its bank reference."""
 
-    class Meta:
-        model = InvoicePayment
-        fields = ['amount', 'date_received', 'method', 'reference']
-        labels = {
-            'amount': 'Amount received (MUR)',
-            'date_received': 'Date received',
-            'method': 'Payment method',
-            'reference': 'Reference number (optional)',
-        }
+    amount = forms.DecimalField(label='Amount actually received (MUR)', max_digits=10, decimal_places=2,
+                                min_value=Decimal('0.01'))
+    date_received = forms.DateField(label='Date of the transfer', widget=_date_widget())
+    reference = forms.CharField(label='Bank transfer reference', max_length=60,
+                                help_text='The reference on the bank statement. Each transfer has its own.')
+    token = forms.UUIDField(widget=forms.HiddenInput)                       # one per page load: a refresh cannot repeat it
+    submission = forms.IntegerField(required=False, widget=forms.HiddenInput)   # a transfer the customer reported
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.style_fields()
+
+    def clean_date_received(self):
+        date = self.cleaned_data['date_received']
+        if date > timezone.localdate():
+            raise forms.ValidationError('The transfer date cannot be in the future.')
+        return date
+
+
+class TransferReportForm(StyledMixin, forms.Form):
+    """The customer tells us about a bank transfer they made. The invoice does not change until an
+    administrator checks the bank account and confirms it."""
+
+    MAX_PROOF_BYTES = 5 * 1024 * 1024
+
+    amount = forms.DecimalField(label='Amount you transferred (MUR)', max_digits=10, decimal_places=2,
+                                min_value=Decimal('0.01'))
+    date_sent = forms.DateField(label='Date of the transfer', widget=_date_widget())
+    reference = forms.CharField(label='Bank transfer reference', max_length=60)
+    proof = forms.FileField(label='Proof of transfer (JPG, PNG or PDF, up to 5 MB)', required=False)
+
+    def __init__(self, *args, invoice, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.invoice = invoice
+        # Open decision in the spec (section 13): is proof compulsory? A setting, off by default.
+        self.fields['proof'].required = bool(getattr(settings, 'PAYMENT_PROOF_REQUIRED', False))
+        self.style_fields()
+
+    def clean_date_sent(self):
+        date = self.cleaned_data['date_sent']
+        if date > timezone.localdate():
+            raise forms.ValidationError('The transfer date cannot be in the future.')
+        return date
+
+    def clean_proof(self):
+        proof = self.cleaned_data.get('proof')
+        if proof:
+            FileExtensionValidator(['jpg', 'jpeg', 'png', 'pdf'])(proof)
+            if proof.size > self.MAX_PROOF_BYTES:
+                raise forms.ValidationError('The file is larger than 5 MB.')
+        return proof
+
+    def clean(self):
+        data = super().clean()
+        amount, reference = data.get('amount'), (data.get('reference') or '').strip()
+        if amount is not None and amount > self.invoice.balance:
+            self.add_error('amount', f'This is more than the MUR {self.invoice.balance:,.2f} you still owe.')
+        if reference and self.invoice.payments.filter(reference__iexact=reference).exists():
+            self.add_error('reference', 'A transfer with this reference was already reported for this invoice.')
+        return data
         widgets = {'date_received': _date_widget()}
+
+class PenaltyForm(StyledModelForm):
+    class Meta:
+        model = Penalty
+        fields = ['user', 'request', 'reason']
+        labels = {'user': 'Person', 'request': 'Related request (optional)', 'reason': 'Reason'}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        User = get_user_model()
+        self.fields['user'].queryset = User.objects.filter(role__in=('customer', 'handyman')).order_by('username')
+        self.fields['user'].label_from_instance = lambda u: f'{u.get_full_name() or u.username} ({u.role})'
+        self.fields['request'].required = False
+        self.fields['request'].label_from_instance = lambda r: r.reference

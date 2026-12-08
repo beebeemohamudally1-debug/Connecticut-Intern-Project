@@ -179,23 +179,26 @@ def payment_status(request, request_id):
 
     # ---------- Job invoice (payments team's pages) ----------
     invoice = (Invoice.objects.filter(request=sr, invoice_type=Invoice.JOB)
-               .exclude(status=Invoice.CANCELLED).select_related('invoice_payment', 'receipt').first())
+               .exclude(status=Invoice.CANCELLED).prefetch_related('payments', 'receipts').first())
     # The invoice pages come back here after issuing or recording (?next=, payments.views._back)
     back = '?' + urlencode({'next': request.path})
     inv = None
     if invoice:
-        saved = getattr(invoice, 'invoice_payment', None)
-        receipt = getattr(invoice, 'receipt', None) if invoice.status == Invoice.PAID else None
+        saved = invoice.pending_payments.first()
+        receipt = invoice.receipts.order_by('-issued_at', '-pk').first()      # the latest receipt
         inv = {
             'number': invoice.number, 'total': _money(invoice.total_amount), 'status': invoice.get_status_display(),
             'tone': 'paid' if invoice.status == Invoice.PAID else ('late' if invoice.is_overdue else 'wait'),
+            'state': invoice.status_label,
             'due': f'{invoice.due_date:%d %b %Y}', 'overdue': invoice.is_overdue,
-            'saved': (f'{_money(saved.amount)} saved, not cleared' if saved and saved.status != saved.CLEARED else ''),
+            'saved': (f'{_money(saved.amount)} reported by the customer, awaiting verification' if saved else ''),
+            'confirmed': _money(invoice.confirmed_total), 'balance': _money(invoice.balance),
+            
             'receipt': receipt.number if receipt else '',
             # View Receipt pop-up (the payments team's receipt page is for customers only)
             'receipt_info': ({
                 'number': receipt.number, 'issued': f'{receipt.issued_at:%d %b %Y}',
-                'amount': _money(receipt.payment.amount), 'received': f'{receipt.payment.date_received:%d %b %Y}',
+                'amount': _money(receipt.amount), 'balance_after': _money(receipt.balance_after),
                 'method': receipt.payment.get_method_display(), 'reference': receipt.payment.reference or '-',
                 'by': receipt.payment.recorded_by.get_full_name() or receipt.payment.recorded_by.username,
             } if receipt else None),

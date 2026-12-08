@@ -189,7 +189,7 @@ def _inspection_fee(sr, back):
     back = the page the invoice pages return to after saving (?next=)."""
     fee = inspection_fee()
     inv = (Invoice.objects.filter(request=sr, invoice_type=Invoice.INSPECTION).exclude(status=Invoice.CANCELLED)
-           .select_related('receipt').order_by('-pk').first()) if sr else None
+           .prefetch_related('receipts').order_by('-pk').first()) if sr else None
     nxt = '?' + urlencode({'next': back})
     row = {'label': f'Inspection fee (MUR {fee:,.2f})', 'ok': False, 'value': 'No invoice yet'}
     out = {'row': row, 'issue_url': '', 'pay_url': ''}
