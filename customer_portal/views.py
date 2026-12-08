@@ -42,12 +42,19 @@ def _latest_offer(sr):
     return sr.handyman_responses.select_related('handyman').order_by('-sent_at', '-pk').first()
 
 
+def _shown_quote(sr):
+    """The latest quotation the customer was sent: held or returned ones (quotation checks) stay hidden."""
+    return (sr.quotations.exclude(status__in=['draft', 'held', 'returned'])
+            .exclude(quotation_type__in=['final', 'extra'])
+            .exclude(status='replaced', sent_at__isnull=True).order_by('-created_at').first())
+
+
 def _progress(sr, offer):
     """Status label and tone, from the request and the handyman's answer."""
     if sr.status in ('booked', 'completed', 'cancelled') or offer is None:
         return _STATUS.get(sr.status, (sr.get_status_display(), 'info'))
     if offer.status == Offer.STATUS_ACCEPTED:
-        q = sr.quotations.exclude(status='cancelled').order_by('-created_at').first()
+        q = _shown_quote(sr)
         if q and q.status == 'sent':
             return 'Quotation ready', 'warn'
         if q and q.status == 'accepted':
@@ -77,9 +84,7 @@ def _initials(user):
 
 def _row(req):
     label, tone = _progress(req, _latest_offer(req))
-    # The latest quotation the customer was sent: held or returned ones (quotation checks) stay hidden
-    q = (req.quotations.exclude(status__in=['draft', 'held', 'returned']).exclude(quotation_type__in=['final', 'extra'])
-         .exclude(status='replaced', sent_at__isnull=True).order_by('-created_at').first())
+    q = _shown_quote(req)
     preparing = q is None and req.quotations.filter(status__in=['held', 'returned']).exists()
     higher = req.quotations.filter(quotation_type='extra', status='sent').first()   # higher material cost to answer
     job = req.jobs.first()
@@ -230,12 +235,24 @@ def request_submitted(request, pk):
     region = request.user.region.name if request.user.region else ''
     return render(request, 'customer/request_submitted.html', {
         'req': req, 'requests': [_row(r) for r in others],
+        'heading': _heading(sr, offer),
         'banner': _banner(sr, offer, name, choose, request.GET.get('sent') == '1'),
         'steps': _steps(sr, offer, name, submitted),
         'can_choose': choose, 'waited': bool(choose and offer and offer.status == Offer.STATUS_SENT),
         'handymen': other_handymen(sr) if choose else [], 'category': sr.service_category or 'Any',
         'regions': ServiceArea.objects.filter(is_active=True).values_list('name', flat=True), 'region': region,
         'response_hours': settings.HANDYMAN_RESPONSE_HOURS})
+
+
+def _heading(sr, offer):
+    """The page heading, matching where the request stands."""
+    if sr.status == 'cancelled':
+        return 'This request was cancelled.'
+    if sr.status == 'completed':
+        return 'This job is complete.'
+    if offer and offer.status == Offer.STATUS_REJECTED:
+        return 'This handyman declined your request.'
+    return 'Your request is in good hands.'
 
 
 def _banner(sr, offer, name, choose, just_sent):
@@ -247,6 +264,15 @@ def _banner(sr, offer, name, choose, just_sent):
     if sr.status == 'booked':
         return {'tone': 'ok', 'icon': 'i-calendar', 'title': 'Your service is booked', 'text': 'See Appointments for the date and time.'}
     if offer and offer.status == Offer.STATUS_ACCEPTED:
+        q = _shown_quote(sr)
+        if q and q.status == 'sent':
+            return {'tone': 'warn', 'icon': 'i-alert', 'title': 'Your quotation is ready',
+                    'text': f'{name} has sent a fixed MUR price. Review it and accept it to book your visit.',
+                    'action': ('Review quotation', reverse('payments:quotation_detail', args=[q.pk]))}
+        if q and q.status == 'accepted':
+            return {'tone': 'ok', 'icon': 'i-check', 'title': 'Quotation accepted',
+                    'text': 'Next, pay offline and we will confirm your appointment.',
+                    'action': ('View quotation', reverse('payments:quotation_detail', args=[q.pk]))}
         return {'tone': 'ok', 'icon': 'i-check', 'title': f'{name} accepted your request',
                 'text': 'Your fixed MUR quotation comes next. We will alert you when it is ready.'}
     if offer and offer.status == Offer.STATUS_REJECTED:
@@ -265,7 +291,7 @@ def _banner(sr, offer, name, choose, just_sent):
 def _steps(sr, offer, name, submitted):
     """The timeline. Each step: state 'done' | 'now' | 'todo' | 'bad', title, text."""
     accepted = bool(offer and offer.status == Offer.STATUS_ACCEPTED) or sr.status in ('booked', 'completed')
-    q = sr.quotations.exclude(status='cancelled').order_by('-created_at').first()
+    q = _shown_quote(sr)
     quoted = bool(q and q.status == 'accepted')
     if accepted:
         answer = ('done', f'{name} accepted', timezone.localtime(offer.responded_at).strftime('%B %d, %Y') if offer and offer.responded_at else 'Accepted')
@@ -273,8 +299,19 @@ def _steps(sr, offer, name, submitted):
         answer = ('bad', f'{name} declined', 'Choose another handyman.')
     else:
         answer = ('now', 'Handyman response', f'Waiting for {name} to accept or decline.')
+    received = {'state': 'done', 'title': 'Request received', 'text': f'{submitted} · Your details are saved'}
+    if sr.status == 'cancelled':
+        # Only what already happened, then the cancellation: nothing further is coming
+        steps = [received]
+        if accepted or (offer and offer.status == Offer.STATUS_REJECTED):
+            steps.append({'state': 'done' if accepted else 'bad', 'title': answer[1], 'text': answer[2] if accepted else 'Declined.'})
+        if quoted:
+            steps.append({'state': 'done', 'title': 'Quotation accepted', 'text': 'Accepted.'})
+        steps.append({'state': 'bad', 'title': 'Request cancelled',
+                      'text': f"{timezone.localtime(sr.updated_at).strftime('%B %d, %Y')} · No further steps."})
+        return steps
     return [
-        {'state': 'done', 'title': 'Request received', 'text': f'{submitted} · Your details are saved'},
+        received,
         {'state': answer[0], 'title': answer[1], 'text': answer[2]},
         {'state': 'done' if quoted else ('now' if accepted else 'todo'), 'title': 'Review your quotation',
          'text': 'Accepted.' if quoted else ('Your quotation is ready to review.' if q and q.status == 'sent' else 'You’ll receive an alert when pricing is ready.')},

@@ -9,10 +9,10 @@
 {% block page %}customer-request-submitted{% endblock %}
 {% block content %}
 {% url 'customer_portal:requests' as u_requests %}
-<div class="cp-head"><div><h1>Your request is in good hands.</h1><p>{{ req.reference|default:"Your request" }}{% if req.submitted_at %} · Submitted {{ req.submitted_at }}{% endif %}</p></div></div>
+<div class="cp-head"><div><h1>{{ heading|default:"Your request is in good hands." }}</h1><p>{{ req.reference|default:"Your request" }}{% if req.submitted_at %} · Submitted {{ req.submitted_at }}{% endif %}</p></div></div>
 <div class="cp-banner is-{{ banner.tone }}" data-hook="confirmation"><span class="cp-banner-ic"><svg class="cp-ic" aria-hidden="true"><use href="#{{ banner.icon }}"/></svg></span>
   <div class="cp-banner-text"><strong>{{ banner.title }}</strong><p>{{ banner.text }}</p></div>
-  <a class="cp-btn is-light" href="{{ u_requests }}">View all requests</a></div>
+  {% if banner.action %}<a class="cp-btn is-primary" href="{{ banner.action.1 }}">{{ banner.action.0 }}</a>{% else %}<a class="cp-btn is-light" href="{{ u_requests }}">View all requests</a>{% endif %}</div>
 <div class="cp-cols is-main-side">
   <section class="cp-panel" aria-labelledby="cp-rq-h"><div class="cp-panel-row"><h2 id="cp-rq-h">{{ req.title|default:"Your request" }}</h2>{% include "customer/_badge.html" with tone=req.status_tone|default:"warn" label=req.status_label|default:"Awaiting quote" %}</div>
     <p class="cp-text-muted">{{ req.description|linebreaksbr }}</p>
@@ -34,10 +34,10 @@
 </div>
 {% if can_choose %}
 <section class="cp-panel" id="choose" aria-labelledby="cp-ch-h"><h2 id="cp-ch-h">Choose another handyman</h2>
-  <p class="cp-panel-sub">{% if waited %}No answer after {{ response_hours }} hours. Choosing someone else withdraws the first offer.{% else %}Pick someone else and the request is sent to them straight away.{% endif %}</p>
+  <p class="cp-panel-sub">{% if waited %}No answer after {{ response_hours }} hours. {% endif %}Pick your region to see other {{ category }} handymen. We send your request to the one you choose{% if waited %} and withdraw the first offer{% endif %}.</p>
   <form method="post" action="{% url 'bookings:choose_handyman' req.pk %}" class="cp-stack" data-hook="choose-handyman">
     {% csrf_token %}<input type="hidden" name="service_category" value="{{ category }}">
-    <div data-cp-picker class="cp-stack">
+    <div data-cp-picker class="cp-stack" data-empty-start="Choose your region to see handymen." data-empty-none="No other {{ category }} handyman covers this region yet. Try another region.">
       <div class="cp-field"><label for="f-region">Region</label>
         <select class="cp-select" id="f-region" name="region" required><option value="">Choose your region</option>{% for a in regions %}<option{% if region == a %} selected{% endif %}>{{ a }}</option>{% endfor %}</select></div>
       <fieldset class="cp-picks"><legend class="cp-label">Available handymen · highest rated first</legend>

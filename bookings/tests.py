@@ -199,6 +199,37 @@ class BookingWorkflowTests(TestCase):
         self.assertEqual(page.context['steps'][1]['state'], 'done')
         self.assertContains(self.client.get(reverse('customer_portal:requests')), 'Handyman accepted')
 
+    def test_customer_request_page_follows_the_quotation(self):
+        self.make_eligible(self.handyman)
+        respond_to_assignment(send_request(self.request), self.handyman, True)
+        quote = Quotation.objects.create(
+            request=self.request, quotation_type=Quotation.LABOUR, work_description='Labour',
+            total_amount=Decimal('100.00'), status=Quotation.SENT, sent_at=timezone.now(), created_by=self.admin,
+        )
+        url = reverse('customer_portal:request_submitted', args=[self.request.pk])
+        self.client.force_login(self.customer)
+        page = self.client.get(url)
+        self.assertEqual(page.context['banner']['title'], 'Your quotation is ready')
+        self.assertContains(page, reverse('payments:quotation_detail', args=[quote.pk]))
+        Quotation.objects.filter(pk=quote.pk).update(status=Quotation.ACCEPTED)
+        self.assertEqual(self.client.get(url).context['banner']['title'], 'Quotation accepted')
+
+    def test_cancelled_and_declined_requests_change_heading_and_timeline(self):
+        self.make_eligible(self.handyman, self.other_handyman)
+        respond_to_assignment(send_request(self.request), self.handyman, False, 'Busy')
+        url = reverse('customer_portal:request_submitted', args=[self.request.pk])
+        self.client.force_login(self.customer)
+        page = self.client.get(url)
+        self.assertEqual(page.context['heading'], 'This handyman declined your request.')
+        self.assertContains(page, 'Pick your region to see other Plumbing handymen')
+        ServiceRequest.objects.filter(pk=self.request.pk).update(status=ServiceRequest.STATUS_CANCELLED)
+        page = self.client.get(url)
+        self.assertEqual(page.context['heading'], 'This request was cancelled.')
+        steps = page.context['steps']
+        self.assertEqual(steps[-1]['title'], 'Request cancelled')
+        self.assertFalse([s for s in steps if s['state'] in ('now', 'todo')])
+        self.assertNotContains(page, 'Confirm your appointment')
+
     def test_accepted_requests_appear_on_assigned_jobs_with_next_step(self):
         from payments.models import LabourEstimate
         self.make_eligible(self.handyman)

@@ -166,7 +166,8 @@
         if (!ok && ready) $('input', p).checked = false;
       });
       none.hidden = shown > 0;
-      none.textContent = ready ? 'No handyman covers this category in this region yet. Try another region.' : 'Choose a category and a region to see handymen.';
+      none.textContent = ready ? (picker.getAttribute('data-empty-none') || 'No handyman covers this category in this region yet. Try another region.')
+                               : (picker.getAttribute('data-empty-start') || 'Choose a category and a region to see handymen.');
     };
     cat.addEventListener('change', narrow); reg.addEventListener('change', narrow); narrow();
     picker.addEventListener('change', function (e) { if (e.target.name === 'handyman') warn.hidden = true; });
