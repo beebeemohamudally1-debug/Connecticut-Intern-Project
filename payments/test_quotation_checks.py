@@ -118,6 +118,7 @@ class QuotationCheckTests(ServiceFlowBase):
         revise_service_quotation(self.handyman, q, work_to_do='Replace the leaking kitchen tap and washer',
                                  parts_or_areas='Kitchen sink', labour_amount='1000', service=self.tap)
         self.assertEqual(self.client.get(reverse('payments:quotation_detail', args=[q.pk])).status_code, 404)
+        self.assertEqual(self.client.get(reverse('payments:quotation_pdf', args=[q.pk])).status_code, 403)
 
     def test_admin_pages(self):
         q = self.submit(service=self.tap, work_to_do='Replace tap')
