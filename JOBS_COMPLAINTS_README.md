@@ -118,3 +118,245 @@ local time using Indian/Mauritius.
 - Location validation and access permissions tested.
 - Multiple visits and working duration calculations tested.
 - All 421 project tests passed.
+
+
+## Handyman Portal — Report Customer Integration
+
+### Overview
+
+The redesigned Report Customer page is connected to the existing
+Complaints backend and database. Simulated complaint records,
+localStorage-based submissions and simulated conversations have
+been replaced with real server-side functionality.
+
+The original Handyman Portal design, sidebar, topbar and
+notification integration are preserved.
+
+No additional database models or migrations are required.
+
+### Functionality
+
+- Displays actual jobs associated with the logged-in handyman.
+- Automatically displays related job, customer, service and
+  scheduled date when a job is selected.
+- Allows handymen to submit complaints against customers.
+- Generates complaint references through the existing backend.
+- Displays actual complaint history and status.
+- Supports individual complaint selection.
+- Displays private conversations with administrators.
+- Supports replies and additional evidence uploads.
+- Displays complaint timelines and resolution outcomes.
+- Prevents further replies once a complaint is resolved.
+- Updates the last activity timestamp following replies
+  and administrator enquiries.
+- Displays server-generated success and error messages.
+
+### Complaint Submission
+
+Required fields:
+- Related job.
+- Concern category.
+- Incident date.
+- Subject (maximum 120 characters).
+- Description.
+- Confirmation of information accuracy.
+
+Optional fields:
+- Preferred outcome.
+- Supporting evidence.
+
+Incident dates cannot be in the future.
+
+The complaint is automatically linked to the selected job,
+the logged-in handyman and the corresponding customer.
+
+Invalid submissions retain entered form values and display
+server-side validation errors. File attachments must be
+selected again after an unsuccessful submission.
+
+### Evidence Handling
+
+Supported file extensions:
+- JPG
+- JPEG
+- PNG
+- PDF
+
+Maximum file size: 5 MB per attachment.
+
+The initial complaint form supports file browsing and
+drag-and-drop uploads.
+
+One attachment can be submitted with each complaint or reply.
+Additional evidence can be provided through subsequent replies
+while the complaint remains open.
+
+Evidence is stored using the existing ComplaintEvidence model
+and accessed through a permission-protected endpoint.
+
+### Complaint Lifecycle
+
+1. Pending
+   - The handyman submits a complaint.
+   - A complaint reference and initial timeline record are created.
+   - Existing complaint submission signals are triggered.
+
+2. In progress
+   - An administrator starts the investigation or sends an enquiry.
+   - The handyman can receive private enquiries and submit replies.
+   - Status and activity timestamps are updated.
+
+3. Resolved
+   - The administrator records the investigation outcome.
+   - The resolution outcome and date are displayed.
+   - Previous messages and evidence remain accessible.
+   - Further replies are rejected by the backend.
+
+### Backend Integration
+
+| URL name | Purpose |
+|---|---|
+| dashboard:report_customer | Handyman complaint form, history and case details |
+| complaints:create | Submit a complaint |
+| complaints:detail | Existing complaint detail page |
+| complaints:reply | Submit a private response and optional evidence |
+| complaints:enquiry | Administrator enquiry |
+| complaints:resolution | Administrator status and resolution updates |
+| complaints:evidence_file | Permission-protected evidence access |
+
+Handyman portal URL:
+
+`/dashboard/handyman/report-customer/`
+
+Optional query parameters:
+- `job`: Preselect an authorised job.
+- `complaint`: Display a specific authorised complaint.
+
+The complaint creation and reply forms include
+`source=handyman_portal` to redirect users back to the
+redesigned portal after submission.
+
+This parameter controls presentation and redirection only.
+Authentication and ownership checks remain server-side.
+
+Existing generic complaint endpoints and redirects are preserved.
+
+### Database Integration
+
+The existing models are reused:
+
+- Complaint: Complaint details, parties, status and outcome.
+- ComplaintMessage: Private enquiries and responses.
+- ComplaintEvidence: Supporting attachments.
+- ComplaintLog: Complaint status history.
+
+The existing Job model provides the related service records.
+
+Complaint creation, initial timeline records and associated
+evidence database records are saved within a transaction.
+
+### Security and Privacy
+
+- The redesigned portal is restricted to authenticated handymen.
+- Handymen can submit complaints only against customers
+  associated with their own jobs.
+- Users cannot access unrelated complaints.
+- Both involved parties may view complaint details and status.
+- Private messages are restricted to the relevant party
+  and authorised administrators.
+- Evidence is accessible to its uploader and authorised
+  administrators.
+- Internal administrator notes are not exposed to either party.
+- Complaint submission and replies require POST and CSRF protection.
+- Resolved complaints reject further replies.
+- File extension and size restrictions are enforced server-side.
+
+### Modified Files
+
+- `dashboard/views.py`
+- `complaints/forms.py`
+- `complaints/views.py`
+- `complaints/tests.py`
+- `templates/dashboard/handyman_report_customer.html`
+- `JOBS_COMPLAINTS_README.md`
+
+### Testing
+
+Run the complaint module tests:
+
+    python manage.py test complaints
+
+Run the complete project test suite:
+
+    python manage.py test
+
+Additional verification:
+
+    python manage.py check
+    python manage.py makemigrations --check --dry-run
+    git diff --check
+
+Automated test coverage includes:
+
+- Complaint creation and database persistence.
+- Mandatory field validation.
+- Future incident date rejection.
+- Unauthorised job and complaint rejection.
+- Role-based access restrictions.
+- Private message visibility.
+- Administrator internal note confidentiality.
+- Reply persistence and activity timestamps.
+- Evidence upload and storage.
+- Invalid file extension rejection.
+- Oversized attachment rejection.
+- Evidence access restrictions.
+- Resolution display and reply restrictions.
+- Compatibility with existing complaint endpoints.
+
+### Test Results
+
+Integration testing completed on 8 December 2026:
+
+- Existing complaint tests: 17 passed.
+- Additional complaint tests: 15 passed.
+- Total complaint tests: 32 passed.
+- Complete project test suite: 533 passed.
+- Automated test failures: 0.
+- Automated test errors: 0.
+- Django system check: Passed.
+- Migration consistency check: Passed.
+
+### Manual Verification
+
+The following end-to-end workflow was verified:
+
+1. Open the redesigned Handyman Report Customer page.
+2. Select an existing job.
+3. Submit a complaint with supporting evidence.
+4. Confirm the generated reference and complaint history.
+5. Open the same complaint in the Administrator Portal.
+6. Start the investigation.
+7. Send a private enquiry to the handyman.
+8. Reply from the Handyman Portal.
+9. Confirm receipt in the Administrator Portal.
+10. Resolve the complaint with an outcome.
+11. Verify the resolution, timeline and reply restrictions.
+
+Temporary complaint records, associated messages, timeline
+records, evidence records and identified test notifications
+were removed following manual verification.
+
+### Limitations and Future Improvements
+
+- Complaint updates are displayed when the page is refreshed;
+  real-time conversation updates are not implemented.
+- Only one attachment is supported per submission or reply.
+- File extension and size validation do not provide malware
+  scanning or full file-content verification.
+- Mobile responsiveness has not been manually verified.
+- Attachment access was tested automatically, but opening
+  attachments in the browser was not manually verified.
+- Shared complaint context-building logic could be refactored
+  to reduce duplication.
+- Concurrent complaint resolution and reply operations could
+  benefit from additional transaction locking.

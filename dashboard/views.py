@@ -20,7 +20,69 @@ def _handyman_page(name, template):
     return view
 
 
-report_customer = _handyman_page('report_customer', 'dashboard/handyman_report_customer.html')
+@role_required('handyman')
+def report_customer(request):
+    from complaints.forms import ComplaintForm, ReplyForm
+    from complaints.views import complaints_for, _visible_messages
+    from jobs.views import jobs_for
+    from django.shortcuts import get_object_or_404
+
+    jobs = jobs_for(request.user)
+    complaints = complaints_for(request.user).order_by('-created_at')
+
+    initial = {}
+    job_id = request.GET.get('job', '')
+
+    if job_id.isdigit() and jobs.filter(pk=int(job_id)).exists():
+        initial['job'] = int(job_id)
+
+    form = ComplaintForm(
+        user=request.user,
+        jobs=jobs,
+        initial=initial,
+    )
+
+    selected = None
+    complaint_id = request.GET.get('complaint', '')
+
+    if complaint_id:
+        if not complaint_id.isdigit():
+            from django.http import Http404
+            raise Http404
+
+        selected = get_object_or_404(
+            complaints,
+            pk=int(complaint_id),
+        )
+    else:
+        selected = complaints.first()
+
+    context = {
+        'jobs': jobs,
+        'complaints': complaints,
+        'form': form,
+        'selected_complaint': selected,
+    }
+
+    if selected:
+        context.update({
+            'thread': _visible_messages(
+                selected, request.user, 'handyman'
+            ),
+            'case_log': selected.log.select_related('actor'),
+            'case_evidence': selected.evidence.filter(
+                uploaded_by=request.user
+            ),
+        })
+
+        if not selected.is_resolved:
+            context['reply_form'] = ReplyForm()
+
+    return render(
+        request,
+        'dashboard/handyman_report_customer.html',
+        context,
+    )
 
 
 # ------------------------------------------------------------------ handyman work pages (real data)
