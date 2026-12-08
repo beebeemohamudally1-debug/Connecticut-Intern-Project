@@ -102,6 +102,7 @@ class Migration(migrations.Migration):
                 choices=[
                     ("pending", "Awaiting verification"),
                     ("cleared", "Confirmed"),
+                    ("closed", "Closed"),
                 ],
                 default="pending",
                 max_length=10,

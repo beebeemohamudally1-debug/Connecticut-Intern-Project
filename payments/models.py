@@ -939,6 +939,8 @@ class Invoice(models.Model):
             self.save(update_fields=['period_start', 'period_end'])
         self.status = self.PAID
         self.save(update_fields=['status'])
+        # A transfer the customer reported but nobody confirmed is not needed once the invoice is paid in full
+        self.payments.filter(status=InvoicePayment.PENDING).update(status=InvoicePayment.CLOSED)
 
     def cancel(self, by):
         _require_role(by, 'admin', "Only an administrator can cancel an invoice.")
@@ -955,10 +957,12 @@ class InvoicePayment(models.Model):
     """One bank transfer against an invoice. An invoice can have several.
 
     PENDING  = the customer reported a transfer (reference and optional proof); nobody has checked the bank yet.
-    CLEARED  = an administrator checked the bank and confirmed the amount actually received."""
+    CLEARED  = an administrator checked the bank and confirmed the amount actually received.
+    CLOSED   = a report that was still waiting when the invoice was paid in full by other transfers. It is kept
+               for the record, but it no longer needs checking and it does not count towards the balance."""
 
-    PENDING, CLEARED = 'pending', 'cleared'
-    STATUS_CHOICES = [(PENDING, 'Awaiting verification'), (CLEARED, 'Confirmed')]
+    PENDING, CLEARED, CLOSED = 'pending', 'cleared', 'closed'
+    STATUS_CHOICES = [(PENDING, 'Awaiting verification'), (CLEARED, 'Confirmed'), (CLOSED, 'Closed')]
 
     invoice = models.ForeignKey(Invoice, on_delete=models.PROTECT, related_name='payments')
     amount = models.DecimalField(max_digits=10, decimal_places=2, validators=[MinValueValidator(Decimal('0.01'))])

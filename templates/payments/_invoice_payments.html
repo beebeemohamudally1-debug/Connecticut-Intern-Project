@@ -1,5 +1,5 @@
-{# Payments on one invoice: each confirmed transfer with its receipt, transfers waiting to be checked, and the form
-   where the customer tells us about a transfer. Context: invoice, cleared, pending, form, proof_required. #}
+{% comment %}Payments on one invoice: each confirmed transfer with its receipt, transfers waiting to be checked, and the form
+   where the customer tells us about a transfer. Context: invoice, cleared, pending, form, proof_required.{% endcomment %}
 <div class="card" style="margin-top:20px">
   <h2>Payments and receipts</h2>
   {% for p in cleared %}
