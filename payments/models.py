@@ -1043,7 +1043,7 @@ class Penalty(models.Model):
         ordering = ['-issued_at']
 
     def __str__(self):
-        return f'{self.user} -+ {self.get_reason_display()} -+ MUR {self.amount}'
+        return f'{self.user} · {self.get_reason_display()} · MUR {self.amount}'
 
     @property
     def is_paid(self):

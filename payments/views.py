@@ -84,12 +84,12 @@ def _send_purchase_request(request, purchase):
     ref = purchase.request.reference
     if quotation is not None:
         notify_user(purchase.request.customer, 'quotation', 'Material cost to approve',
-                    f'{ref} -+ MUR {quotation.total_amount} for materials. Please approve it before the handyman buys them.',
+                    f'{ref} · MUR {quotation.total_amount} for materials. Please approve it before the handyman buys them.',
                     url=reverse('payments:quotation_detail', args=[quotation.pk]))
         messages.success(request, 'Material request sent to the customer for approval. Buy the materials only after they approve.')
     else:
         notify_admins('quotation', 'Material request to check',
-                      f'{ref} -+ MUR {purchase.estimated_cost} for materials. {reason}',
+                      f'{ref} · MUR {purchase.estimated_cost} for materials. {reason}',
                       url=reverse('payments:admin_materials'))
         messages.success(request, f'Material request sent to the administrator to check first. {reason}')
 
