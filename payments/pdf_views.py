@@ -25,8 +25,14 @@ def quotation_pdf(request, pk):
     )
     if quotation.status == Quotation.DRAFT:
         raise PermissionDenied
-    _allow_admin_or_customer(request.user, quotation.request.customer)
-    label = 'Material Quotation' if quotation.quotation_type == Quotation.MATERIAL else 'Service Quotation'
+    if request.user.role == 'handyman' and quotation.handyman == request.user:
+        pass                                        # the handyman's own quotation (My Materials)
+    elif request.user.role != 'admin' and (quotation.status in (Quotation.HELD, Quotation.RETURNED) or quotation.status == Quotation.REPLACED and quotation.sent_at is None):
+        raise PermissionDenied                      # held, returned, or replaced before the customer saw it
+    else:
+        _allow_admin_or_customer(request.user, quotation.request.customer)
+    label = {Quotation.MATERIAL: 'Material Quotation', Quotation.FINAL: 'Final Material Quotation',
+             Quotation.EXTRA: 'Higher Material Cost'}.get(quotation.quotation_type, 'Service Quotation')
     return payment_document_pdf(
         label, f'Q-{quotation.pk}', timezone.localtime(quotation.created_at).date(),
         _user_lines(quotation.request.customer),

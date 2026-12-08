@@ -51,9 +51,15 @@ def _initials(user):
 
 def _row(req):
     label, tone = _STATUS.get(req.status, (req.get_status_display(), 'info'))
-    q = req.quotations.order_by('-created_at').first()
+    # The latest quotation the customer was sent: held or returned ones (quotation checks) stay hidden
+    q = (req.quotations.exclude(status__in=['draft', 'held', 'returned']).exclude(quotation_type__in=['final', 'extra'])
+         .exclude(status='replaced', sent_at__isnull=True).order_by('-created_at').first())
+    preparing = q is None and req.quotations.filter(status__in=['held', 'returned']).exists()
+    higher = req.quotations.filter(quotation_type='extra', status='sent').first()   # higher material cost to answer
     job = req.jobs.first()
-    if q and q.status == 'sent':
+    if higher:
+        next_label, next_url = 'Review higher cost', reverse('payments:quotation_detail', args=[higher.pk])
+    elif q and q.status == 'sent':
         next_label, next_url = 'Review quotation', reverse('payments:quotation_detail', args=[q.pk])
     elif job:
         next_label, next_url = 'View job', reverse('jobs:detail', args=[job.pk])
@@ -61,7 +67,7 @@ def _row(req):
         next_label, next_url = 'View request', reverse('customer_portal:request_submitted', args=[req.pk])
     return {'reference': req.reference, 'service': _title(req), 'title': _title(req), 'requested_at': _fmt(req.created_at),
             'status_label': label, 'status_tone': tone, 'next_label': next_label, 'next_url': next_url, 'url': next_url,
-            'quote_label': f'QT-{q.pk} · {q.get_status_display()}' if q else 'Not issued',
+            'quote_label': f'QT-{q.pk} · {q.get_status_display()}' if q else ('Being prepared' if preparing else 'Not issued'),
             'amount': f'MUR {q.total_amount:,.0f}' if q and q.status == 'accepted' else ''}
 
 

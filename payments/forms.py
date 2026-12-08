@@ -40,7 +40,10 @@ class QuotationForm(StyledModelForm):
 
 
 class ServiceQuotationForm(StyledMixin, forms.Form):
-    """The handyman's Service Quotation: the labour part. Material rows are read from the page by the view."""
+    """The handyman's Service Quotation: the labour part. Material rows are read from the page by the view.
+    `services`: the services the handyman can choose (payments.quotations.services_for); the quotation
+    checks use the chosen service's price range and words."""
+    service = forms.ChoiceField(label='Service', choices=())
     work_to_do = forms.CharField(label='Work to be done', max_length=2000, widget=forms.Textarea(attrs={'rows': 3}))
     parts_or_areas = forms.CharField(label='Parts or areas involved', max_length=1000,
                                      widget=forms.Textarea(attrs={'rows': 2}))
@@ -49,8 +52,17 @@ class ServiceQuotationForm(StyledMixin, forms.Form):
     note = forms.CharField(label='Note to the customer (optional)', required=False, max_length=1000,
                            widget=forms.Textarea(attrs={'rows': 2}))
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, services=(), **kwargs):
         super().__init__(*args, **kwargs)
+        services = list(services)
+        if len({svc.category_id for svc in services}) > 1:     # every service: group them by category
+            groups = {}
+            for svc in services:
+                groups.setdefault(svc.category.name, []).append((str(svc.pk), svc.name))
+            choices = list(groups.items())
+        else:
+            choices = [(str(svc.pk), svc.name) for svc in services]
+        self.fields['service'].choices = [('', 'Choose the service')] + choices
         self.style_fields()
 
 
