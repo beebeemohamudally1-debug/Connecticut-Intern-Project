@@ -9,7 +9,7 @@ from django.urls import reverse
 from accounts.models import User
 from bookings.models import ServiceRequest
 
-from .models import BANK_TRANSFER, Invoice, InvoicePayment, Receipt
+from .models import BANK_TRANSFER, Invoice, InvoicePayment, Quotation, Receipt
 
 D = Decimal
 
@@ -90,3 +90,25 @@ class BankTransferTests(TestCase):
         self.assertEqual(self.invoice.confirmed_total, D('0'))
         self.assertEqual(self.invoice.pending_payments.count(), 1)
         self.assertContains(self.client.get(url), 'Awaiting verification')
+
+    def test_waiting_report_is_closed_when_invoice_is_paid_in_full(self):
+        report = InvoicePayment.objects.create(
+            invoice=self.invoice, amount=D('1000'), date_received=date.today(), reference='C1',
+            status=InvoicePayment.PENDING)
+        self.confirm('5000', 'R1')                                   # paid in full by another transfer
+        report.refresh_from_db()
+        self.assertEqual(report.status, InvoicePayment.CLOSED)
+        self.assertEqual(self.invoice.pending_payments.count(), 0)
+        self.assertEqual(self.invoice.confirmed_total, D('5000'))    # the closed report adds nothing
+        self.client.force_login(self.customer)
+        page = self.client.get(reverse('payments:invoice_detail', args=[self.invoice.pk]))
+        self.assertNotContains(page, 'Awaiting verification')
+
+    def test_ready_to_invoice_box_lists_requests_with_an_accepted_quotation(self):
+        ready_request = ServiceRequest.objects.create(customer=self.customer)
+        Quotation.objects.create(request=ready_request, quotation_type=Quotation.LABOUR, work_description='Fix tap',
+                                 total_amount=D('900'), status=Quotation.ACCEPTED, created_by=self.admin)
+        self.client.force_login(self.admin)
+        page = self.client.get(reverse('payments:invoice_list'))
+        self.assertContains(page, reverse('payments:invoice_issue', args=[ready_request.pk]))
+        self.assertNotContains(page, reverse('payments:invoice_issue', args=[self.sr.pk]))   # already invoiced

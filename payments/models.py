@@ -94,17 +94,12 @@ class Quotation(models.Model):
     SERVICE: the one quotation the handyman sends, with labour, material and fee lines (QuotationLine).
     FINAL: the final material quotation the system sends once the material receipts are approved: the
     actual material cost, one line per receipt. The customer only reads it (nothing to accept).
-    EXTRA: a higher material cost. Before buying, the handyman sends the new material prices when they are
-    higher than the approved quotation; the customer approves (the new total is used), asks for changes or
-    declines (the request is cancelled). total_amount is the difference, materials_amount the new total.
     LABOUR and MATERIAL: the older separate quotations made by the administrator, kept so
     existing records, payments and invoices still work."""
 
     DRAFT, SENT, REVISION_REQUESTED, REVISED = 'draft', 'sent', 'revision_requested', 'revised'
     ACCEPTED, DECLINED, CANCELLED = 'accepted', 'declined', 'cancelled'
     REPLACED = 'replaced'          # an earlier version of a Service Quotation, kept for history
-    HELD = 'held'                  # a quotation check failed: waits for the administrator (not sent yet)
-    RETURNED = 'returned'          # the administrator sent a held quotation back to the handyman to fix
     STATUS_CHOICES = [
         (DRAFT, 'Draft'),
         (SENT, 'Sent to customer'),
@@ -114,12 +109,10 @@ class Quotation(models.Model):
         (DECLINED, 'Declined'),
         (CANCELLED, 'Cancelled'),
         (REPLACED, 'Replaced by a newer version'),
-        (HELD, 'Held for the admin to check'),
-        (RETURNED, 'Returned to the handyman'),
     ]
-    LABOUR, MATERIAL, SERVICE, FINAL, EXTRA = 'labour', 'material', 'service', 'final', 'extra'
+    LABOUR, MATERIAL, SERVICE, FINAL = 'labour', 'material', 'service', 'final'
     TYPE_CHOICES = [(LABOUR, 'Labour'), (MATERIAL, 'Material'), (SERVICE, 'Service quotation'),
-                    (FINAL, 'Final material quotation'), (EXTRA, 'Higher material cost')]
+                    (FINAL, 'Final material quotation')]
 
     request = models.ForeignKey('bookings.ServiceRequest', on_delete=models.PROTECT, related_name='quotations')
     quotation_type = models.CharField(max_length=10, choices=TYPE_CHOICES, default=LABOUR)
@@ -143,25 +136,13 @@ class Quotation(models.Model):
                                     related_name='next_version')    # the version this one replaced
     based_on = models.OneToOneField('self', null=True, blank=True, on_delete=models.PROTECT,
                                     related_name='final_material')  # FINAL: the Service Quotation it completes
-    extra_for = models.ForeignKey('self', null=True, blank=True, on_delete=models.PROTECT,
-                                  related_name='extra_costs')       # EXTRA: the Service Quotation it raises
-    # Quotation checks (Service Quotations): the service the handyman priced, why it was held, and the
-    # administrator's decision
-    service = models.ForeignKey('services.Service', null=True, blank=True, on_delete=models.SET_NULL,
-                                related_name='quotations')
-    hold_reasons = models.TextField(blank=True)        # one failed check per line
-    checked_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL,
-                                   related_name='quotations_checked')
-    checked_at = models.DateTimeField(null=True, blank=True)
-    admin_note = models.TextField(blank=True)          # why the administrator returned it
 
     class Meta:
         constraints = [
             # One live quotation per request, per type (labour and material can both exist)
             models.UniqueConstraint(
                 fields=['request', 'quotation_type'],
-                condition=Q(status__in=['draft', 'sent', 'revision_requested', 'revised', 'accepted',
-                                        'held', 'returned']),
+                condition=Q(status__in=['draft', 'sent', 'revision_requested', 'revised', 'accepted']),
                 name='one_live_quotation_per_request_and_type',
             ),
         ]
@@ -171,9 +152,9 @@ class Quotation(models.Model):
 
     # ---- admin side ----
     def send(self):
-        """Send a draft, re-issue a revised quotation, or send a held one the administrator approved."""
-        if self.status not in (self.DRAFT, self.REVISED, self.HELD):
-            raise ValidationError("Only a draft, revised or held quotation can be sent.")
+        """Send a draft, or re-issue a revised quotation."""
+        if self.status not in (self.DRAFT, self.REVISED):
+            raise ValidationError("Only a draft or revised quotation can be sent.")
         if self.status == self.REVISED:
             self.revision_number += 1
         self.status = self.SENT
@@ -185,16 +166,8 @@ class Quotation(models.Model):
         return self.quotation_type == self.SERVICE
 
     @property
-    def hold_reason_list(self):
-        return [line for line in self.hold_reasons.splitlines() if line.strip()]
-
-    @property
     def is_final(self):
         return self.quotation_type == self.FINAL
-
-    @property
-    def is_extra(self):
-        return self.quotation_type == self.EXTRA
 
     @property
     def amount_due(self):
@@ -264,8 +237,6 @@ class Quotation(models.Model):
     def is_paid(self):
         if self.is_final:          # paid together with its Service Quotation, on the same invoice
             return self.based_on_id is not None and self.based_on.is_paid
-        if self.is_extra:          # the same: the invoice bills the materials from the final quotation
-            return self.extra_for_id is not None and self.extra_for.is_paid
         return hasattr(self, 'payment')
 
     @property
@@ -318,9 +289,7 @@ class QuotationLine(models.Model):
 
 def request_payment_state(service_request):
     """'none', 'unpaid', 'partial' or 'paid', across all accepted quotations of a request."""
-    # A higher material cost is paid with its Service Quotation (it has no Payment of its own)
-    accepted = (Quotation.objects.filter(request=service_request, status=Quotation.ACCEPTED)
-                .exclude(quotation_type=Quotation.EXTRA))
+    accepted = Quotation.objects.filter(request=service_request, status=Quotation.ACCEPTED)
     if not accepted.exists():
         return 'none'
     unpaid = accepted.filter(payment__isnull=True).exists()
@@ -443,8 +412,6 @@ class MaterialPurchaseRequest(models.Model):
             return "The final material quotation has already been sent."
         if self.receipts_done_at and not self.replacements_needed:
             return "You said every receipt is uploaded. You can only replace a rejected receipt."
-        if quotation.extra_costs.filter(status__in=[Quotation.SENT, Quotation.REVISION_REQUESTED]).exists():
-            return "The customer has not answered the higher material cost yet. Buy nothing until they do."
         return ""
 
     def _check(self, by):
@@ -939,6 +906,8 @@ class Invoice(models.Model):
             self.save(update_fields=['period_start', 'period_end'])
         self.status = self.PAID
         self.save(update_fields=['status'])
+        # A transfer the customer reported but nobody confirmed is not needed once the invoice is paid in full
+        self.payments.filter(status=InvoicePayment.PENDING).update(status=InvoicePayment.CLOSED)
 
     def cancel(self, by):
         _require_role(by, 'admin', "Only an administrator can cancel an invoice.")
@@ -955,10 +924,12 @@ class InvoicePayment(models.Model):
     """One bank transfer against an invoice. An invoice can have several.
 
     PENDING  = the customer reported a transfer (reference and optional proof); nobody has checked the bank yet.
-    CLEARED  = an administrator checked the bank and confirmed the amount actually received."""
+    CLEARED  = an administrator checked the bank and confirmed the amount actually received.
+    CLOSED   = a report that was still waiting when the invoice was paid in full by other transfers. It is kept
+               for the record, but it no longer needs checking and it does not count towards the balance."""
 
-    PENDING, CLEARED = 'pending', 'cleared'
-    STATUS_CHOICES = [(PENDING, 'Awaiting verification'), (CLEARED, 'Confirmed')]
+    PENDING, CLEARED, CLOSED = 'pending', 'cleared', 'closed'
+    STATUS_CHOICES = [(PENDING, 'Awaiting verification'), (CLEARED, 'Confirmed'), (CLOSED, 'Closed')]
 
     invoice = models.ForeignKey(Invoice, on_delete=models.PROTECT, related_name='payments')
     amount = models.DecimalField(max_digits=10, decimal_places=2, validators=[MinValueValidator(Decimal('0.01'))])
