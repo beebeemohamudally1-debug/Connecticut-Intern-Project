@@ -6,7 +6,7 @@ from django.core.validators import FileExtensionValidator
 from django.utils import timezone
 
 from .models import (BANK_TRANSFER, InvoicePayment, LabourEstimate, MaterialPurchaseRequest, MaterialReceipt, Payment, Quotation,
-                     default_due_date, default_payment_instructions, Penalty)
+                     Refund, default_due_date, default_payment_instructions, Penalty)
 from django.contrib.auth import get_user_model
 
 class StyledMixin:
@@ -199,6 +199,33 @@ class TransferReportForm(StyledMixin, forms.Form):
             self.add_error('reference', 'A transfer with this reference was already reported for this invoice.')
         return data
         widgets = {'date_received': _date_widget()}
+
+class RefundForm(StyledMixin, forms.Form):
+    """The administrator records a refund or credit on an invoice that has confirmed money."""
+
+    kind = forms.ChoiceField(label='Type', choices=Refund.KIND_CHOICES)
+    reason = forms.ChoiceField(label='Reason', choices=Refund.REASON_CHOICES)
+    amount = forms.DecimalField(label='Amount (MUR)', max_digits=10, decimal_places=2, min_value=Decimal('0.01'))
+    payment = forms.ModelChoiceField(label='Original payment (optional)', queryset=InvoicePayment.objects.none(),
+                                     required=False)
+    note = forms.CharField(label='Note (optional)', required=False, max_length=1000,
+                           widget=forms.Textarea(attrs={'rows': 3}))
+
+    def __init__(self, *args, invoice, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.invoice = invoice
+        self.fields['payment'].queryset = invoice.cleared_payments
+        self.fields['payment'].label_from_instance = (
+            lambda p: f'{p.reference} · MUR {p.amount:,.2f} · {p.date_received:%d/%m/%Y}')
+        self.style_fields()
+
+    def clean_amount(self):
+        amount = self.cleaned_data['amount']
+        if amount > self.invoice.refundable:
+            raise forms.ValidationError(f'This is more than the MUR {self.invoice.refundable:,.2f} '
+                                        'that can still be refunded or credited.')
+        return amount
+
 
 class PenaltyForm(StyledModelForm):
     class Meta:

@@ -2,7 +2,7 @@ from django.urls import path
 from django.contrib.auth.decorators import login_required
 from .payout_urls import urlpatterns as payout_urlpatterns
 from .subscription_urls import urlpatterns as subscription_urlpatterns
-from . import alert_views, pdf_views, views
+from . import alert_views, pdf_views, refund_pdfs, views
 
 app_name = 'payments'
 
@@ -11,6 +11,7 @@ urlpatterns = [
     path('documents/quotations/<int:pk>.pdf', login_required(pdf_views.quotation_pdf), name='quotation_pdf'),
     path('documents/invoices/<int:pk>.pdf', login_required(pdf_views.invoice_pdf), name='invoice_pdf'),
     path('documents/receipts/<int:pk>.pdf', login_required(pdf_views.receipt_pdf), name='receipt_pdf'),
+    path('documents/refunds/<int:pk>.pdf', login_required(refund_pdfs.refund_pdf), name='refund_pdf'),
     path('documents/payments/<int:pk>.pdf', login_required(pdf_views.payment_pdf), name='payment_pdf'),
     path('documents/payouts/<int:pk>.pdf', login_required(pdf_views.payout_pdf), name='payout_pdf'),
     # administrator: labour estimates
@@ -38,6 +39,11 @@ urlpatterns = [
     path('invoices/inspection/new/<int:request_id>/', views.inspection_invoice_issue, name='inspection_invoice_issue'),
     path('invoices/<int:pk>/pay/', views.invoice_record_payment, name='invoice_record_payment'),
     path('invoices/<int:pk>/cancel/', views.invoice_cancel, name='invoice_cancel'),
+    # administrator: refunds and credits
+    path('refunds/', views.refund_list, name='refund_list'),
+    path('invoices/<int:pk>/refund/', views.refund_create, name='refund_create'),
+    path('refunds/<int:pk>/action/', views.refund_action, name='refund_action'),
+    path('refunds/<int:pk>/', views.refund_detail, name='refund_detail'),     # the notice, for customer and admin
     # handyman
     path('handyman/estimates/', views.my_estimates, name='my_estimates'),
     path('handyman/estimates/new/<int:request_id>/', views.estimate_submit, name='estimate_submit'),

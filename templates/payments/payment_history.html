@@ -5,7 +5,7 @@
 {% block page %}history{% endblock %}
 {% block content %}
 {% url 'payments:my_invoices' as u_inv %}
-<div class="cp-head"><div><h1>Payments</h1><p>Every bank transfer on your invoices. Each time the administrator confirms a transfer, you get a receipt that shows what is still to pay.</p></div>
+<div class="cp-head"><div><h1>Payments</h1><p>Every bank transfer on your invoices, and any refund or credit. Each time the administrator confirms a transfer, you get a receipt that shows what is still to pay.</p></div>
   <div class="cp-head-actions">{% if u_inv %}<a class="cp-btn is-light" href="{{ u_inv }}">Invoices &amp; receipts</a>{% endif %}</div></div>
 <section class="cp-panel">
   <div class="cp-table-wrap"><table class="cp-table is-stack" data-hook="payment-table">
@@ -15,11 +15,11 @@
       <tr>
         <td data-label="Request">{% if r.invoice %}<a href="{% url 'payments:invoice_detail' r.invoice.pk %}">{{ r.request_reference }}</a>{% else %}{{ r.request_reference }}{% endif %}</td>
         <td data-label="Date">{{ r.date|date:"d/m/Y" }}</td>
-        <td class="is-num is-strong" data-label="Amount">{{ r.amount|floatformat:"2g" }}</td>
+        <td class="is-num is-strong" data-label="Amount">{% if r.kind == 'refund' %}-{% endif %}{{ r.amount|floatformat:"2g" }}</td>
         <td data-label="Bank reference">{{ r.reference }}</td>
-        <td data-label="Status">{{ r.status_label }}</td>
-        <td data-label="Receipt">{% if r.receipt %}<a href="{% url 'payments:receipt_detail' r.receipt.pk %}">{{ r.receipt.number }}</a> <span class="mut">· MUR {{ r.balance_after|floatformat:"2g" }} left</span>{% else %}-{% endif %}</td>
-        <td data-label="PDF">{% if r.receipt %}<a href="{% url 'payments:receipt_pdf' r.receipt.pk %}">View / save PDF</a>{% elif r.kind == 'quotation' %}<a href="{% url 'payments:payment_pdf' r.pk %}">View / save PDF</a>{% else %}-{% endif %}</td>
+        <td data-label="Status">{{ r.status_label }}{% if r.detail %} <span class="mut">· {{ r.detail }}</span>{% endif %}</td>
+        <td data-label="Receipt">{% if r.receipt %}<a href="{% url 'payments:receipt_detail' r.receipt.pk %}">{{ r.receipt.number }}</a> <span class="mut">· MUR {{ r.balance_after|floatformat:"2g" }} left</span>{% elif r.kind == 'refund' %}<a href="{% url 'payments:refund_detail' r.pk %}">Refund notice</a>{% else %}-{% endif %}</td>
+        <td data-label="PDF">{% if r.receipt %}<a href="{% url 'payments:receipt_pdf' r.receipt.pk %}">View / save PDF</a>{% elif r.kind == 'quotation' %}<a href="{% url 'payments:payment_pdf' r.pk %}">View / save PDF</a>{% elif r.kind == 'refund' %}<a href="{% url 'payments:refund_pdf' r.pk %}">View / save PDF</a>{% else %}-{% endif %}</td>
       </tr>
     {% empty %}
       <tr class="cp-empty-row"><td colspan="7">No payments recorded yet.</td></tr>

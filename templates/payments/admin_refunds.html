@@ -1,0 +1,31 @@
+{% extends "base_admin.html" %}
+{% block title %}Admin · Refunds and credits | HandyConnect{% endblock %}
+{% block page %}payments{% endblock %}
+{% block content %}
+{% include "payments/_messages.html" %}
+<div class="bar"><div><div class="lab">Admin · Payments</div><h1>Refunds and credits</h1><p class="sub">Money given back to customers, recorded against the original payment. Start one from an invoice that has confirmed money, then mark it completed once the refund is sent or the credit is applied.</p></div>
+  <a class="btn o" href="{% url 'payments:invoice_list' %}">Back to invoices</a></div>
+<div class="card">
+  <h2>All refunds and credits</h2>
+  {% for r in refunds %}
+  <div class="row">
+    <span>{{ r.get_kind_display }} · {{ r.invoice.number }} · {{ r.invoice.request.reference|default:"-" }} · {{ r.invoice.request.customer.get_full_name|default:r.invoice.request.customer.username }}
+      <span class="mut">· {{ r.get_reason_display }} · {{ r.created_at|date:"d/m/Y" }}{% if r.payment %} · from transfer {{ r.payment.reference }}{% endif %}{% if r.reference %} · reference {{ r.reference }}{% endif %}</span>
+      {% if r.note %}<span class="sub" style="display:block">{{ r.note }}</span>{% endif %}</span>
+    <span>MUR {{ r.amount|floatformat:"2g" }}
+      <span class="b{% if r.status == 'pending' %} ye{% endif %}">{{ r.get_status_display }}</span>
+      <a href="{% url 'payments:refund_detail' r.pk %}">Notice</a> <a href="{% url 'payments:refund_pdf' r.pk %}">PDF</a>
+      {% if r.status == 'pending' %}
+      <form method="post" action="{% url 'payments:refund_action' r.pk %}" style="display:inline-flex;gap:8px;align-items:center">{% csrf_token %}
+        {% if r.kind == 'refund' %}<input class="in" name="reference" placeholder="Bank reference" maxlength="60" style="width:160px">{% endif %}
+        <button class="btn" type="submit" name="action" value="complete">Mark completed</button>
+        <button class="btn o" type="submit" name="action" value="cancel" onclick="return confirm('Cancel this {{ r.get_kind_display|lower }}?')">Cancel</button>
+      </form>
+      {% endif %}
+    </span>
+  </div>
+  {% empty %}
+  <p class="sub">No refunds or credits yet.</p>
+  {% endfor %}
+</div>
+{% endblock %}
