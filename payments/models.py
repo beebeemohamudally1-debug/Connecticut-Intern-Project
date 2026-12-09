@@ -804,6 +804,18 @@ class Invoice(models.Model):
         return max(self.total_amount - self.confirmed_total, Decimal('0'))
 
     @property
+    def refunded_total(self):
+        """Money already refunded or credited on this invoice (cancelled ones do not count)."""
+        return (self.refunds.exclude(status=Refund.CANCELLED).aggregate(total=Sum('amount'))['total']
+                or Decimal('0'))
+
+    @property
+    def refundable(self):
+        """Confirmed money that has not been refunded or credited yet. The balance and the receipts do not
+        change when a refund is recorded: a refund is a separate record against the original payment."""
+        return max(self.confirmed_total - self.refunded_total, Decimal('0'))
+
+    @property
     def payment_state(self):
         """'unpaid', 'partial', 'paid' or 'cancelled'."""
         if self.status == self.PAID:
@@ -942,6 +954,39 @@ class Invoice(models.Model):
         # A transfer the customer reported but nobody confirmed is not needed once the invoice is paid in full
         self.payments.filter(status=InvoicePayment.PENDING).update(status=InvoicePayment.CLOSED)
 
+    def record_refund(self, by, *, amount, kind, reason, note='', payment=None):
+        """Record a refund (money sent back) or a credit (kept for the customer's next payment), against this
+        invoice and, when given, against the confirmed transfer it comes from. Returns the Refund.
+
+        * Only confirmed money can be refunded, and never more than is left after earlier refunds.
+        * With `payment`, the refunds of that one transfer cannot add up to more than the transfer.
+        * It starts as 'being processed'. The administrator completes it when the money has been sent."""
+        _require_role(by, 'admin', "Only an administrator can record a refund or credit.")
+        if amount is None or amount <= 0:
+            raise ValidationError("The amount must be greater than zero.")
+        if amount.as_tuple().exponent < -2:
+            raise ValidationError("The amount can have at most two decimal places.")
+        if kind not in dict(Refund.KIND_CHOICES) or reason not in dict(Refund.REASON_CHOICES):
+            raise ValidationError("Choose a valid type and reason.")
+        with transaction.atomic():
+            invoice = Invoice.objects.select_for_update().get(pk=self.pk)
+            available = invoice.refundable
+            if available <= 0:
+                raise ValidationError("No confirmed money is left on this invoice to refund or credit.")
+            if amount > available:
+                raise ValidationError(f"The amount is more than the MUR {available:,.2f} that can still be "
+                                      "refunded or credited on this invoice.")
+            if payment is not None:
+                if payment.invoice_id != invoice.pk or payment.status != InvoicePayment.CLEARED:
+                    raise ValidationError("Choose a confirmed transfer of this invoice.")
+                taken = (payment.refunds.exclude(status=Refund.CANCELLED).aggregate(total=Sum('amount'))['total']
+                         or Decimal('0'))
+                if amount > payment.amount - taken:
+                    raise ValidationError(f"The amount is more than the MUR {payment.amount - taken:,.2f} left "
+                                          "on that transfer.")
+            return Refund.objects.create(invoice=invoice, payment=payment, kind=kind, reason=reason,
+                                         amount=amount, note=(note or '').strip(), created_by=by)
+
     def cancel(self, by):
         _require_role(by, 'admin', "Only an administrator can cancel an invoice.")
         if self.status != self.ISSUED:
@@ -1016,6 +1061,71 @@ class Receipt(models.Model):
 
     def __str__(self):
         return f"{self.number} for {self.invoice.number}"
+
+
+class Refund(models.Model):
+    """Money given back to a customer, recorded against the original payment: a refund (sent back by bank
+    transfer) or a credit (kept for the customer's next payment). The customer sees it in Payment History.
+
+    PENDING   = recorded by the administrator, the money has not been sent or applied yet.
+    COMPLETED = the refund was sent (with its bank reference) or the credit was applied.
+    CANCELLED = recorded by mistake or no longer needed. It does not count against the refundable amount."""
+
+    REFUND, CREDIT = 'refund', 'credit'
+    KIND_CHOICES = [(REFUND, 'Refund'), (CREDIT, 'Credit')]
+    CANCELLED_JOB, DISPUTE, UNUSED_MATERIALS, OVERPAYMENT, OTHER = (
+        'cancelled_job', 'dispute', 'unused_materials', 'overpayment', 'other')
+    REASON_CHOICES = [(CANCELLED_JOB, 'Cancelled paid job'), (DISPUTE, 'Dispute outcome'),
+                      (UNUSED_MATERIALS, 'Unused materials'), (OVERPAYMENT, 'Overpayment'), (OTHER, 'Other')]
+    PENDING, COMPLETED, CANCELLED = 'pending', 'completed', 'cancelled'
+    STATUS_CHOICES = [(PENDING, 'Being processed'), (COMPLETED, 'Completed'), (CANCELLED, 'Cancelled')]
+
+    invoice = models.ForeignKey(Invoice, on_delete=models.PROTECT, related_name='refunds')
+    payment = models.ForeignKey(InvoicePayment, null=True, blank=True, on_delete=models.PROTECT,
+                                related_name='refunds')            # the confirmed transfer it comes from
+    kind = models.CharField(max_length=10, choices=KIND_CHOICES, default=REFUND)
+    reason = models.CharField(max_length=20, choices=REASON_CHOICES)
+    amount = models.DecimalField(max_digits=10, decimal_places=2, validators=[MinValueValidator(Decimal('0.01'))])
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=PENDING)
+    note = models.TextField(blank=True)
+    reference = models.CharField(max_length=60, blank=True)         # bank reference of the refund transfer
+    created_by = models.ForeignKey(User, on_delete=models.PROTECT, related_name='refunds_recorded')
+    created_at = models.DateTimeField(auto_now_add=True)
+    completed_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    completed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-created_at', '-pk']
+
+    def __str__(self):
+        return f"{self.get_kind_display()} MUR {self.amount} on {self.invoice.number} ({self.get_status_display()})"
+
+    @property
+    def customer_status(self):
+        """The wording the customer sees in Payment History."""
+        if self.status == self.COMPLETED:
+            return 'Refunded' if self.kind == self.REFUND else 'Credit applied'
+        if self.status == self.CANCELLED:
+            return 'Cancelled'
+        return 'Refund being processed' if self.kind == self.REFUND else 'Credit being applied'
+
+    def complete(self, by, reference=''):
+        _require_role(by, 'admin', "Only an administrator can complete a refund or credit.")
+        if self.status != self.PENDING:
+            raise ValidationError("Only a refund or credit that is being processed can be completed.")
+        reference = (reference or '').strip()
+        if self.kind == self.REFUND and not reference:
+            raise ValidationError("Enter the bank transfer reference of the refund.")
+        self.status, self.reference = self.COMPLETED, reference
+        self.completed_by, self.completed_at = by, timezone.now()
+        self.save(update_fields=['status', 'reference', 'completed_by', 'completed_at'])
+
+    def cancel(self, by):
+        _require_role(by, 'admin', "Only an administrator can cancel a refund or credit.")
+        if self.status != self.PENDING:
+            raise ValidationError("Only a refund or credit that is being processed can be cancelled.")
+        self.status = self.CANCELLED
+        self.save(update_fields=['status'])
 
 
 from .payouts import HandymanPayout  # noqa: E402,F401

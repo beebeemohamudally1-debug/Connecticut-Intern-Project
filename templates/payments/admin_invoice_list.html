@@ -3,7 +3,8 @@
 {% block page %}invoices{% endblock %}
 {% block content %}
 {% include "payments/_messages.html" %}
-<div class="bar"><div><div class="lab">Admin · Invoices</div><h1>Invoices</h1><p class="sub">Job invoices and inspection fees. Confirm each bank transfer from here.</p></div></div>
+<div class="bar"><div><div class="lab">Admin · Invoices</div><h1>Invoices</h1><p class="sub">Job invoices and inspection fees. Confirm each bank transfer from here.</p></div>
+  <a class="btn o" href="{% url 'payments:refund_list' %}">Refunds and credits</a></div>
 <div class="card">
   <h2>Ready to invoice</h2>
   {% for r in ready %}
@@ -22,12 +23,18 @@
   <div class="row">
     <span>{{ invoice.number }} · {% if invoice.is_subscription %}Subscription · {{ invoice.subscription.handyman.get_full_name|default:invoice.subscription.handyman.username }}{% else %}{{ invoice.request.reference }} · {{ invoice.request.customer.get_full_name|default:invoice.request.customer.username }}{% endif %}
       <span class="mut">· due {{ invoice.due_date|date:"d/m/Y" }}</span></span>
-    <span>MUR {{ invoice.total_amount|floatformat:"2g" }}
-      <span class="b{% if invoice.status == 'issued' %} ye{% endif %}">{{ invoice.status_label }}</span>
-      {% if invoice.status == 'issued' and invoice.payment_state == 'partial' %}<span class="mut">· MUR {{ invoice.balance|floatformat:"2g" }} left</span>{% endif %}
-      {% for receipt in invoice.receipts.all %}<a href="{% url 'payments:receipt_detail' receipt.pk %}">{{ receipt.number }}</a> {% endfor %}
-      {% if invoice.status == 'issued' %}<a href="{% url 'payments:invoice_record_payment' invoice.pk %}">Confirm payment</a>{% endif %}
-      <a href="{% url 'payments:invoice_pdf' invoice.pk %}">View / save PDF</a>
+    <span style="display:flex;flex-direction:column;align-items:flex-end;gap:8px">
+      <span>MUR {{ invoice.total_amount|floatformat:"2g" }}
+        <span class="b{% if invoice.status == 'issued' %} ye{% endif %}">{{ invoice.status_label }}</span>
+        {% if invoice.status == 'issued' and invoice.payment_state == 'partial' %}<span class="mut">· MUR {{ invoice.balance|floatformat:"2g" }} left</span>{% endif %}
+        {% for receipt in invoice.receipts.all %}<a href="{% url 'payments:receipt_detail' receipt.pk %}">{{ receipt.number }}</a> {% endfor %}
+        {% if invoice.refunded_total %}<span class="mut">· MUR {{ invoice.refunded_total|floatformat:"2g" }} refunded</span>{% endif %}
+      </span>
+      <span style="display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end">
+        {% if invoice.status == 'issued' %}<a class="btn" style="padding:6px 14px;font-size:13px" href="{% url 'payments:invoice_record_payment' invoice.pk %}">Confirm payment</a>{% endif %}
+        {% if invoice.confirmed_total and not invoice.is_subscription %}<a class="btn o" style="padding:6px 14px;font-size:13px" href="{% url 'payments:refund_create' invoice.pk %}">Refund / credit</a>{% endif %}
+        <a class="btn o" style="padding:6px 14px;font-size:13px" href="{% url 'payments:invoice_pdf' invoice.pk %}">PDF</a>
+      </span>
     </span>
   </div>
   {% empty %}
