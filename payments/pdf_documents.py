@@ -87,22 +87,31 @@ def payment_document_pdf(title, number, date, customer, rows, description='', st
                 y += 19 * scale
         y += 12 * scale
 
+    table_left, table_right = margin, page_width - margin
+
+    def table_header():
+        nonlocal y
+        draw.rounded_rectangle((table_left, y, table_right, y + 28 * scale), radius=3 * scale, fill='#163a63')
+        draw.text((table_left + 8 * scale, y + 5 * scale), 'Item', fill='white', font=subheading)
+        draw.text((table_right - 8 * scale, y + 5 * scale), 'Amount (MUR)', fill='white', font=subheading, anchor='ra')
+        y += 38 * scale
+
     if y > page_height - 180 * scale:
         footer(page)
         new_page()
-    table_left, table_right = margin, page_width - margin
-    draw.rounded_rectangle((table_left, y, table_right, y + 28 * scale), radius=3 * scale, fill='#163a63')
-    draw.text((table_left + 8 * scale, y + 5 * scale), 'Item', fill='white', font=subheading)
-    draw.text((table_right - 8 * scale, y + 5 * scale), 'Amount (MUR)', fill='white', font=subheading, anchor='ra')
-    y += 38 * scale
+    table_header()
     for label, amount in rows:
-        if y > page_height - 125 * scale:
+        label_lines = wrap(_clean(label), width=78, break_long_words=True, replace_whitespace=False) or ['']
+        row_height = max(25 * scale, len(label_lines) * 19 * scale)
+        if y + row_height > page_height - 90 * scale:
             footer(page)
             new_page()
-        draw.text((table_left + 8 * scale, y), _clean(label)[:85], fill='#111827', font=normal)
+            table_header()
+        for index, line in enumerate(label_lines):
+            draw.text((table_left + 8 * scale, y + index * 19 * scale), line, fill='#111827', font=normal)
         if amount is not None:
             draw.text((table_right - 8 * scale, y), f'{amount:,.2f}', fill='#111827', font=normal, anchor='ra')
-        y += 25 * scale
+        y += row_height
 
     draw.line((table_left, y, table_right, y), fill='#cbd5e1', width=scale)
     total = next((amount for label, amount in reversed(rows) if label.lower().startswith('total')), None)
