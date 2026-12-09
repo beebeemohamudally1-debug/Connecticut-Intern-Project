@@ -1,0 +1,36 @@
+{% comment %}Payments on one invoice: each confirmed transfer with its receipt, transfers waiting to be checked, and the form
+   where the customer tells us about a transfer. Context: invoice, cleared, pending, form, proof_required.{% endcomment %}
+<div class="card" style="margin-top:20px">
+  <h2>Payments and receipts</h2>
+  {% for p in cleared %}
+  <div class="row">
+    <span>MUR {{ p.amount|floatformat:"2g" }} <span class="mut">· {{ p.date_received|date:"d/m/Y" }} · reference {{ p.reference }}</span></span>
+    <span>{% if p.receipt %}<a href="{% url 'payments:receipt_detail' p.receipt.pk %}">Receipt {{ p.receipt.number }}</a>
+      <span class="mut">· MUR {{ p.receipt.balance_after|floatformat:"2g" }} left after this payment</span>{% endif %}</span>
+  </div>
+  {% endfor %}
+  {% for p in pending %}
+  <div class="row">
+    <span>MUR {{ p.amount|floatformat:"2g" }} <span class="mut">· {{ p.date_received|date:"d/m/Y" }} · reference {{ p.reference }}</span></span>
+    <span><span class="b ye">Awaiting verification</span></span>
+  </div>
+  {% endfor %}
+  {% if not cleared and not pending %}<p class="sub">No payment has been confirmed yet.</p>{% endif %}
+</div>
+{% if form %}
+<div class="card" style="margin-top:20px">
+  <h2>Tell us about your transfer</h2>
+  <p class="sub">After you pay, enter the bank reference{% if proof_required %} and upload proof of the transfer{% else %}. Proof of the transfer is optional{% endif %}.
+    Your balance changes when the administrator confirms the money has arrived. You can pay in more than one transfer.</p>
+  <form method="post" enctype="multipart/form-data">{% csrf_token %}
+    {{ form.non_field_errors }}
+    <div class="f2">
+      <div><label for="{{ form.amount.id_for_label }}">{{ form.amount.label }}</label>{{ form.amount }}{{ form.amount.errors }}</div>
+      <div><label for="{{ form.date_sent.id_for_label }}">{{ form.date_sent.label }}</label>{{ form.date_sent }}{{ form.date_sent.errors }}</div>
+      <div><label for="{{ form.reference.id_for_label }}">{{ form.reference.label }}</label>{{ form.reference }}{{ form.reference.errors }}</div>
+      <div><label for="{{ form.proof.id_for_label }}">{{ form.proof.label }}</label>{{ form.proof }}{{ form.proof.errors }}</div>
+    </div>
+    <div style="margin-top:20px"><button class="btn" type="submit">Send transfer details</button></div>
+  </form>
+</div>
+{% endif %}

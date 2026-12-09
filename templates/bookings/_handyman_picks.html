@@ -1,0 +1,7 @@
+        {% for h in handymen %}<label class="cp-pick" data-categories="{{ h.categories|join:'|' }}" data-regions="{{ h.regions|join:'|' }}">
+          <input type="radio" name="handyman" value="{{ h.id }}"{% if values.handyman == h.id %} checked{% endif %}>
+          <span class="cp-avatar is-lg" aria-hidden="true">{{ h.initials }}</span>
+          <span class="cp-pick-text"><strong>{{ h.name }}</strong>
+            <span class="cp-small">{% if h.reviews %}★ {{ h.rating|floatformat:1 }} · {{ h.reviews }} review{{ h.reviews|pluralize }}{% else %}No reviews yet{% endif %} · {{ h.categories|join:", " }}</span>
+            {% if h.bio %}<span class="cp-small">{{ h.bio|truncatechars:110 }}</span>{% endif %}</span></label>
+        {% endfor %}

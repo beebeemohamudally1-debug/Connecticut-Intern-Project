@@ -85,6 +85,25 @@
   </section>
 </div>
 
+<div class="cc-top">
+  <section class="card cc-card">
+    <h2>Complaint details</h2>
+    <p><span class="cc-label">Category</span> {{ page.category_label }}</p>
+    <p><span class="cc-label">Date of incident</span> {{ page.incident_date|date:"d M Y"|default:"Not given" }}</p>
+    <p><span class="cc-label">Preferred outcome</span> {{ page.preferred_outcome_label }}</p>
+  </section>
+
+  <section class="card cc-card">
+    <h2>Internal notes <span class="b">Admin only</span></h2>
+    <form method="post" action="{{ page.notes_url }}">
+      {% csrf_token %}
+      <input type="hidden" name="next" value="{{ page.case_url }}">
+      <textarea name="internal_notes" rows="4" class="in" placeholder="Notes for administrators. The customer and handyman never see these.">{{ page.internal_notes }}</textarea>
+      <button class="btn o s" type="submit">Save notes</button>
+    </form>
+  </section>
+</div>
+
 <h2 class="cc-h">{% if page.is_resolved %}Look back{% else %}What would you like to do?{% endif %}</h2>
 <div class="cc-links">
   <section class="card cc-card cc-act cc-blue">

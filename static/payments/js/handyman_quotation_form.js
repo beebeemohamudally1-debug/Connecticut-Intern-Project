@@ -1,5 +1,7 @@
 /* Service Quotation form (handyman): add and remove material rows, and preview what the customer sees.
-   The preview is only a guide; the server works out the fee and totals again when the quotation is saved. */
+   The preview is only a guide; the server works out the fee and totals again when the quotation is saved.
+   Also used by the Higher material cost form: no labour there, and data-base (the approved materials)
+   gives the "more than approved" preview. */
 (function () {
   'use strict';
   var form = document.querySelector('[data-quote-form]');
@@ -8,6 +10,7 @@
   var template = document.querySelector('[data-row-template]');
   var feePercent = parseFloat(form.getAttribute('data-fee')) || 0;
   var labourInput = form.querySelector('[name="labour_amount"]');
+  var base = parseFloat(form.getAttribute('data-base'));
 
   function num(input) {
     var value = parseFloat(input && input.value);
@@ -29,11 +32,15 @@
     });
     var labour = round2(num(labourInput));
     var fee = round2(labour * feePercent / 100);
-    var set = function (key, value) { form.querySelector('[data-sum="' + key + '"]').textContent = money(value); };
+    var set = function (key, value) {
+      var el = form.querySelector('[data-sum="' + key + '"]');
+      if (el) el.textContent = money(value);
+    };
     set('labour', labour);
     set('fee', fee);
     set('materials', round2(materials));
     set('total', round2(labour + fee + materials));
+    if (!isNaN(base)) set('more', Math.max(round2(materials - base), 0));
   }
 
   form.querySelector('[data-add]').addEventListener('click', function () {

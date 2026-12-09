@@ -48,12 +48,12 @@ class FinalMaterialQuotationTests(ServiceFlowBase):
         return send_final_if_ready(self.purchase)
 
     def test_sent_after_all_uploaded_and_every_receipt_approved(self):
-        first, second = self.upload('700'), self.upload('250')
+        first, second = self.upload('600'), self.upload('250')
         self.assertIsNone(self.review(first))                 # one still waiting
         self.assertIsNone(self.review(second))                # every receipt approved, but not said "all uploaded"
         final = receipts_done(self.handyman, self.purchase)   # now it goes
-        self.assertEqual((final.status, final.total_amount, final.based_on), ('sent', Decimal('950.00'), self.q))
-        self.assertEqual([line.total for line in final.lines.all()], [Decimal('700.00'), Decimal('250.00')])
+        self.assertEqual((final.status, final.total_amount, final.based_on), ('sent', Decimal('850.00'), self.q))
+        self.assertEqual([line.total for line in final.lines.all()], [Decimal('600.00'), Decimal('250.00')])
         self.assertTrue(Notification.objects.filter(recipient=self.customer, title__startswith='Final material cost').exists())
         self.assertTrue(Notification.objects.filter(recipient=self.handyman, title__startswith='Final material').exists())
 
@@ -71,11 +71,11 @@ class FinalMaterialQuotationTests(ServiceFlowBase):
         self.review(good)
         self.assertIsNone(self.review(bad, approve=False))     # waits for the replacement
         self.assertEqual(self.purchase.upload_issue, '')
-        replacement = self.upload('350')
+        replacement = self.upload('250')
         self.assertTrue(self.purchase.upload_issue)            # only one replacement
         with self.assertRaises(ValidationError):
             self.upload('10')
-        self.assertEqual(self.review(replacement).total_amount, Decimal('950.00'))
+        self.assertEqual(self.review(replacement).total_amount, Decimal('850.00'))
 
     def test_customer_only_reads_it(self):
         receipt = self.upload('900')

@@ -48,7 +48,8 @@ class Purchase:
     @property
     def can_upload_receipt(self):
         """MaterialReceipt.clean() allows receipts only once the customer accepted the material quotation."""
-        return self.quotation is not None and self.quotation.status == Quotation.ACCEPTED
+        return (self.quotation is not None and self.quotation.status == Quotation.ACCEPTED
+                and not (self.quotation.is_service and self.obj.upload_issue))   # Service Quotation upload rules
 
     @property
     def can_revise(self):

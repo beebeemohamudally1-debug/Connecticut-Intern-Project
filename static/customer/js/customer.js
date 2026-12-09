@@ -150,6 +150,34 @@
     });
   }
 
+  /* ---------- Request form: handyman list follows the chosen category and region ---------- */
+  var picker = $('[data-cp-picker]');
+  if (picker) {
+    var form = picker.closest('form');
+    var cat = $('[name=service_category]', form), reg = $('[name=region]', form);
+    var picks = $$('.cp-pick', picker), none = $('[data-cp-picker-empty]', picker), warn = $('[data-cp-picker-error]', picker);
+    var has = function (el, attr, value) { return (el.getAttribute(attr) || '').split('|').indexOf(value) > -1; };
+    var narrow = function () {
+      var ready = cat.value && reg.value, shown = 0;
+      picks.forEach(function (p) {
+        var ok = !!ready && has(p, 'data-categories', cat.value) && has(p, 'data-regions', reg.value);
+        p.hidden = !ok; if (ok) shown++;
+        /* a handyman preselected from the search page stays selected until category and region are both set */
+        if (!ok && ready) $('input', p).checked = false;
+      });
+      none.hidden = shown > 0;
+      none.textContent = ready ? (picker.getAttribute('data-empty-none') || 'No handyman covers this category in this region yet. Try another region.')
+                               : (picker.getAttribute('data-empty-start') || 'Choose a category and a region to see handymen.');
+    };
+    cat.addEventListener('change', narrow); reg.addEventListener('change', narrow); narrow();
+    picker.addEventListener('change', function (e) { if (e.target.name === 'handyman') warn.hidden = true; });
+    form.addEventListener('submit', function (e) {
+      if (picks.some(function (p) { return !p.hidden && $('input', p).checked; })) return;
+      e.preventDefault(); warn.textContent = 'Choose a handyman.'; warn.hidden = false;
+      if (!$('[aria-invalid]', form)) picker.scrollIntoView({ block: 'center' });
+    });
+  }
+
   /* ---------- Tabs (client-side filter) ---------- */
   $$('[data-cp-tabs]').forEach(function (tabs) {
     var scope = document.getElementById(tabs.getAttribute('data-cp-tabs')) || document;

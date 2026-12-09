@@ -11,7 +11,7 @@ https://docs.djangoproject.com/en/6.1/ref/settings/
 """
 
 from pathlib import Path
-
+from decimal import Decimal
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
@@ -36,6 +36,8 @@ DEBUG = True
 
 ALLOWED_HOSTS = []
 
+#Penalty fees amount
+PENALTY_AMOUNT = Decimal('500.00')
 
 # Application definition
 
@@ -168,6 +170,9 @@ LOGIN_URL = 'accounts:login'
 # Administrators who still use this password (or have must_change_password set) are forced to
 # choose a new one, confirmed by a one-time code, on their first sign-in at /admin-portal/login.
 ADMIN_DEFAULT_PASSWORD = 'demo12345'
+
+# After this many hours without an answer, the customer may choose another handyman.
+HANDYMAN_RESPONSE_HOURS = 24
 
 # Material purchase requests up to this amount (MUR) go straight to the customer for approval;
 # larger ones are held for the administrator first (payments.models.material_review_limit).

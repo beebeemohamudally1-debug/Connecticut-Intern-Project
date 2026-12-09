@@ -25,8 +25,14 @@ def quotation_pdf(request, pk):
     )
     if quotation.status == Quotation.DRAFT:
         raise PermissionDenied
-    _allow_admin_or_customer(request.user, quotation.request.customer)
-    label = 'Material Quotation' if quotation.quotation_type == Quotation.MATERIAL else 'Service Quotation'
+    if request.user.role == 'handyman' and quotation.handyman == request.user:
+        pass                                        # the handyman's own quotation (My Materials)
+    elif request.user.role != 'admin' and (quotation.status in (Quotation.HELD, Quotation.RETURNED) or quotation.status == Quotation.REPLACED and quotation.sent_at is None):
+        raise PermissionDenied                      # held, returned, or replaced before the customer saw it
+    else:
+        _allow_admin_or_customer(request.user, quotation.request.customer)
+    label = {Quotation.MATERIAL: 'Material Quotation', Quotation.FINAL: 'Final Material Quotation',
+             Quotation.EXTRA: 'Higher Material Cost'}.get(quotation.quotation_type, 'Service Quotation')
     return payment_document_pdf(
         label, f'Q-{quotation.pk}', timezone.localtime(quotation.created_at).date(),
         _user_lines(quotation.request.customer),
@@ -37,7 +43,7 @@ def quotation_pdf(request, pk):
 
 def invoice_pdf(request, pk):
     invoice = get_object_or_404(
-        Invoice.objects.select_related('request__customer', 'subscription__handyman', 'invoice_payment'), pk=pk,
+        Invoice.objects.select_related('request__customer', 'subscription__handyman'), pk=pk,
     )
     customer = invoice.subscription.handyman if invoice.is_subscription else invoice.request.customer
     _allow_admin_or_customer(request.user, customer)
@@ -53,9 +59,9 @@ def invoice_pdf(request, pk):
         if invoice.materials_amount:
             rows.append(('Materials', invoice.materials_amount))
     rows.append(('Total', invoice.total_amount))
-    payment = getattr(invoice, 'invoice_payment', None)
-    if payment:
-        rows += [('Payment recorded', payment.amount), ('Balance due', max(invoice.total_amount - payment.amount, 0))]
+    confirmed = invoice.confirmed_total
+    if confirmed:
+        rows += [('Confirmed payments', confirmed), ('Balance due', invoice.balance)]
     return payment_document_pdf(
         'Invoice', invoice.number, invoice.issued_at.date(), _user_lines(customer), rows,
         description, invoice.get_status_display(),
@@ -71,8 +77,10 @@ def receipt_pdf(request, pk):
     _allow_admin_or_customer(request.user, customer)
     return payment_document_pdf(
         'Payment Receipt', receipt.number, receipt.issued_at.date(), _user_lines(customer),
-        [('Amount received', receipt.payment.amount), ('Total', receipt.payment.amount)],
-        f'Invoice {invoice.number}; {receipt.payment.get_method_display()} payment'
+        [('Amount received', receipt.amount or receipt.payment.amount),
+         ('Balance remaining after this payment', receipt.balance_after),
+         ('Total', receipt.amount or receipt.payment.amount)],
+        f'Invoice {invoice.number} (total MUR {invoice.total_amount:,.2f}); {receipt.payment.get_method_display()} payment'
         + (f'; reference {receipt.payment.reference}' if receipt.payment.reference else ''),
         'Cleared',
     )

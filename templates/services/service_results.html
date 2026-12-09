@@ -55,7 +55,7 @@
           <div class="sr-chips">{% if p.verified %}<span class="sr-pill is-ok">Verified</span>{% endif %}{% if p.available_label %}<span class="sr-pill is-ok">{{ p.available_label }}</span>{% endif %}</div>
         </div>
         <div class="sr-act"><strong>Fixed quote in MUR</strong><small>Issued by admin after review</small>
-          {% if request.user.is_authenticated %}<a class="sr-btn is-primary" href="{{ p.request_url|default:u_new }}{% if not p.request_url and category %}?category={{ category|urlencode }}{% endif %}">Request service</a>{% else %}<a class="sr-btn is-primary" href="{{ p.request_url|default:u_reg }}">Request service</a>{% endif %}
+          {% if request.user.is_authenticated %}<a class="sr-btn is-primary" href="{{ p.request_url|default:u_new }}{% if not p.request_url %}?handyman={{ p.id }}{% if category %}&amp;category={{ category|urlencode }}{% endif %}{% endif %}">Request service</a>{% else %}<a class="sr-btn is-primary" href="{{ p.request_url|default:u_reg }}">Request service</a>{% endif %}
           {% if p.url %}<a class="sr-link" href="{{ p.url }}">View profile →</a>{% endif %}</div>
       </article>
       {% empty %}

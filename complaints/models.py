@@ -10,11 +10,32 @@ class Complaint(models.Model):
     PENDING = 'pending'
     IN_PROGRESS = 'in_progress'
     RESOLVED = 'resolved'
+    
     STATUS_CHOICES = [
         (PENDING, 'Pending'),
         (IN_PROGRESS, 'In progress'),
         (RESOLVED, 'Resolved'),
     ]
+
+    OTHER = 'other'
+    
+    CATEGORY_CHOICES = [
+        ('workmanship', 'Poor workmanship'),
+        ('late', 'Late or did not arrive'),
+        ('pricing', 'Pricing or payment'),
+        ('damage', 'Damage to property'),
+        ('conduct', 'Behaviour or conduct'),
+        (OTHER, 'Other'),
+    ]
+    PREFERRED_OUTCOME_CHOICES = [
+        ('', 'No preference'),
+        ('refund', 'Refund'),
+        ('redo', 'Redo the work'),
+        ('apology', 'Apology'),
+        ('penalty', 'Penalty for the other party'),
+        ('other', 'Something else'),
+    ]
+
 
     reference = models.CharField(max_length=20, unique=True, editable=False, blank=True)
     submitted_by = models.ForeignKey(
@@ -28,6 +49,11 @@ class Complaint(models.Model):
         Job, on_delete=models.PROTECT, related_name='complaints')
     subject = models.CharField(max_length=120)
     description = models.TextField()
+    category = models.CharField(max_length=20, choices=CATEGORY_CHOICES, default=OTHER)
+    incident_date = models.DateField(null=True, blank=True)
+    preferred_outcome = models.CharField(max_length=20, choices=PREFERRED_OUTCOME_CHOICES, blank=True)
+    # Admin only. Never shown to the customer or handyman, and never written to ComplaintLog (parties can see the log).
+    internal_notes = models.TextField(blank=True)
     status = models.CharField(max_length=12, choices=STATUS_CHOICES, default=PENDING)
     outcome = models.TextField(blank=True)
     resolved_by = models.ForeignKey(

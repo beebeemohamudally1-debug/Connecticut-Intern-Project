@@ -3,14 +3,24 @@ from django import forms
 from jobs.forms import InMixin
 from .models import Complaint, ComplaintEvidence
 
+from django.utils import timezone
+
+from jobs.permissions import get_role
 
 class ComplaintForm(InMixin, forms.ModelForm):
+    category = forms.ChoiceField(
+        label='Concern category',
+        choices=[('', 'Choose a category')] + Complaint.CATEGORY_CHOICES)
+    incident_date = forms.DateField(
+        label='Date of incident', widget=forms.DateInput(attrs={'type': 'date'}, format='%Y-%m-%d'))
+    confirm = forms.BooleanField(
+        error_messages={'required': 'Please confirm the information is accurate.'})
     evidence = forms.FileField(
         required=False, label='Photo or document (JPG, PNG or PDF, max 5 MB)')
 
     class Meta:
         model = Complaint
-        fields = ['job', 'subject', 'description']
+        fields = ['job', 'subject', 'description', 'category', 'incident_date', 'preferred_outcome']
         widgets = {'description': forms.Textarea(attrs={'rows': 5})}
 
     def __init__(self, *args, user, jobs, **kwargs):
@@ -18,6 +28,20 @@ class ComplaintForm(InMixin, forms.ModelForm):
         self.user = user
         self.fields['job'].queryset = jobs
         self.fields['job'].label_from_instance = lambda j: f'{j.reference} · {j.service_name}'
+        self.fields['preferred_outcome'].required = False
+        # Require complaint details from both customers and handymen.
+        if get_role(user) not in ('customer', 'handyman'):
+            for name in ('category', 'incident_date', 'confirm'):
+                self.fields[name].required = False
+
+    def clean_category(self):
+        return self.cleaned_data.get('category') or Complaint.OTHER
+
+    def clean_incident_date(self):
+        d = self.cleaned_data.get('incident_date')
+        if d and d > timezone.localdate():
+            raise forms.ValidationError('The incident date cannot be in the future.')
+        return d
 
     def clean_evidence(self):
         f = self.cleaned_data.get('evidence')

@@ -1,10 +1,17 @@
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
-
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import override_settings
+from tempfile import TemporaryDirectory
 from jobs.models import Job
-from .models import Complaint, ComplaintLog, ComplaintMessage
+from .models import Complaint, ComplaintLog, ComplaintMessage, ComplaintEvidence
 from .signals import complaint_submitted
+
+from datetime import timedelta
+
+from django.utils import timezone
+
 
 User = get_user_model()
 
@@ -43,8 +50,7 @@ class ComplaintTests(TestCase):
         complaint_submitted.connect(lambda sender, complaint, **kw: received.append(complaint),
                                     weak=False, dispatch_uid='t_sub')
         self.login(self.customer)
-        res = self.client.post(self.url('create'), {
-            'job': self.job.pk, 'subject': 'Late', 'description': 'Two hours late'})
+        res = self.client.post(self.url('create'), self.payload())
         complaint_submitted.disconnect(dispatch_uid='t_sub')
         c = Complaint.objects.get()
         self.assertRedirects(res, self.url('detail', c.pk))
@@ -57,14 +63,36 @@ class ComplaintTests(TestCase):
 
     def test_handyman_files_complaint_against_customer(self):
         self.login(self.handyman)
-        self.client.post(self.url('create'), {
-            'job': self.job.pk, 'subject': 'No access', 'description': 'Nobody home'})
-        self.assertEqual(Complaint.objects.get().against, self.customer)
+
+        res = self.client.post(
+            self.url('create'),
+            self.payload(
+                subject='No access',
+                description='Nobody home',
+                category='other',
+                preferred_outcome='other'
+            )
+        )
+
+        c = Complaint.objects.get()
+
+        self.assertRedirects(res, self.url('detail', c.pk))
+        self.assertEqual(c.submitted_by, self.handyman)
+        self.assertEqual(c.against, self.customer)
+        self.assertEqual(c.job, self.job)
+        self.assertEqual(c.category, 'other')
+        self.assertEqual(c.preferred_outcome, 'other')
+        self.assertEqual(c.status, Complaint.PENDING)
+        self.assertEqual(
+            c.incident_date,
+            timezone.localdate() - timedelta(days=1)
+        )
+        self.assertTrue(c.reference.startswith('CMP-'))
+        self.assertEqual(c.log.count(), 1)
 
     def test_cannot_file_on_someone_elses_job(self):
         self.login(self.customer)
-        self.client.post(self.url('create'), {
-            'job': self.other_job.pk, 'subject': 'x', 'description': 'y'})
+        self.client.post(self.url('create'), self.payload(job=self.other_job))
         self.assertFalse(Complaint.objects.exists())
 
     def test_admin_cannot_use_customer_form(self):
@@ -160,3 +188,628 @@ class ComplaintTests(TestCase):
         self.assertEqual(len(res.context['complaints']), 1)
         res = self.client.get(self.url('list') + '?status=resolved')
         self.assertEqual(len(res.context['complaints']), 0)
+    
+    def payload(self, job=None, **extra):
+        data = {'job': (job or self.job).pk, 'subject': 'Late', 'description': 'Two hours late',
+                'category': 'late', 'incident_date': (timezone.localdate() - timedelta(days=1)).isoformat(),
+                'preferred_outcome': 'refund', 'confirm': 'on'}
+        data.update(extra)
+        return data
+
+    def test_new_details_are_saved(self):
+        self.login(self.customer)
+        self.client.post(self.url('create'), self.payload())
+        c = Complaint.objects.get()
+        self.assertEqual(c.category, 'late')
+        self.assertEqual(c.preferred_outcome, 'refund')
+        self.assertEqual(c.incident_date, timezone.localdate() - timedelta(days=1))
+
+    def test_customer_must_give_category_date_and_confirm(self):
+        self.login(self.customer)
+        for missing in ('category', 'incident_date', 'confirm'):
+            data = self.payload()
+            data.pop(missing)
+            self.client.post(self.url('create'), data)
+        self.assertFalse(Complaint.objects.exists())
+
+    def test_incident_date_cannot_be_in_the_future(self):
+        self.login(self.customer)
+        tomorrow = (timezone.localdate() + timedelta(days=1)).isoformat()
+        self.client.post(self.url('create'), self.payload(incident_date=tomorrow))
+        self.assertFalse(Complaint.objects.exists())
+
+    def test_internal_notes_are_admin_only(self):
+        c = self.make()
+        self.login(self.admin)
+        res = self.client.post(self.url('internal_note', c.pk), {'internal_notes': 'Repeat offender'})
+        self.assertEqual(res.status_code, 302)
+        c.refresh_from_db()
+        self.assertEqual(c.internal_notes, 'Repeat offender')
+        for user in (self.customer, self.handyman):
+            self.login(user)
+            res = self.client.post(self.url('internal_note', c.pk), {'internal_notes': 'x'})
+            self.assertEqual(res.status_code, 403)
+            self.assertNotContains(self.client.get(self.url('detail', c.pk)), 'Repeat offender')
+        c.refresh_from_db()
+        self.assertEqual(c.internal_notes, 'Repeat offender')
+
+    def portal_url(self, complaint=None):
+        url = reverse('dashboard:report_customer')
+        if complaint:
+            url += f'?complaint={complaint.pk}'
+        return url
+
+    def test_handyman_portal_loads(self):
+        self.login(self.handyman)
+        res = self.client.get(self.portal_url())
+
+        self.assertEqual(res.status_code, 200)
+        self.assertTemplateUsed(
+            res, 'dashboard/handyman_report_customer.html'
+        )
+        self.assertContains(res, self.job.reference)
+        self.assertContains(res, 'No complaints yet.')
+
+    def test_handyman_portal_submission(self):
+        self.login(self.handyman)
+
+        res = self.client.post(
+            self.url('create'),
+            self.payload(
+                source='handyman_portal',
+                subject='Customer unavailable',
+                category='other'
+            )
+        )
+
+        c = Complaint.objects.get()
+
+        self.assertRedirects(res, self.portal_url(c))
+        self.assertEqual(c.submitted_by, self.handyman)
+        self.assertEqual(c.against, self.customer)
+        self.assertEqual(c.status, Complaint.PENDING)
+        self.assertEqual(c.log.count(), 1)
+
+        page = self.client.get(self.portal_url(c))
+        self.assertContains(page, c.reference)
+        self.assertContains(page, c.subject)
+        self.assertEqual(
+            page.context['selected_complaint'], c
+        )
+
+    def test_handyman_portal_requires_mandatory_fields(self):
+        self.login(self.handyman)
+
+        for missing in ('category', 'incident_date', 'confirm'):
+            with self.subTest(field=missing):
+                data = self.payload(source='handyman_portal')
+                data.pop(missing)
+
+                res = self.client.post(
+                    self.url('create'), data
+                )
+
+                self.assertEqual(res.status_code, 200)
+                self.assertIn(
+                    missing, res.context['form'].errors
+                )
+                self.assertFalse(Complaint.objects.exists())
+
+    def test_handyman_portal_rejects_future_incident_date(self):
+        self.login(self.handyman)
+
+        tomorrow = (
+            timezone.localdate() + timedelta(days=1)
+        ).isoformat()
+
+        res = self.client.post(
+            self.url('create'),
+            self.payload(
+                source='handyman_portal',
+                incident_date=tomorrow
+            )
+        )
+
+        self.assertEqual(res.status_code, 200)
+        self.assertIn(
+            'incident_date', res.context['form'].errors
+        )
+        self.assertFalse(Complaint.objects.exists())
+
+    def test_handyman_portal_rejects_unrelated_job(self):
+        another_handyman = User.objects.create_user(
+            'hand2', password='x', role='handyman'
+        )
+
+        unrelated_job = Job.objects.create(
+            customer=self.customer,
+            handyman=another_handyman,
+            service_name='Electrical work',
+            description='Wiring',
+            address='Test address'
+        )
+
+        self.login(self.handyman)
+
+        res = self.client.post(
+            self.url('create'),
+            self.payload(
+                job=unrelated_job,
+                source='handyman_portal'
+            )
+        )
+
+        self.assertEqual(res.status_code, 200)
+        self.assertIn('job', res.context['form'].errors)
+        self.assertFalse(Complaint.objects.exists())
+
+    def test_handyman_portal_rejects_unrelated_complaint(self):
+        another_handyman = User.objects.create_user(
+            'hand2', password='x', role='handyman'
+        )
+
+        c = self.make()
+
+        self.login(another_handyman)
+
+        res = self.client.get(self.portal_url(c))
+
+        self.assertEqual(res.status_code, 404)
+
+    def test_customer_cannot_access_handyman_portal(self):
+        self.login(self.customer)
+
+        res = self.client.get(self.portal_url())
+
+        self.assertEqual(res.status_code, 403)
+
+    def test_handyman_portal_private_conversation(self):
+        c = self.make()
+
+        ComplaintMessage.objects.create(
+            complaint=c,
+            author=self.admin,
+            recipient=self.handyman,
+            kind=ComplaintMessage.ENQUIRY,
+            body='Private question for handyman'
+        )
+
+        ComplaintMessage.objects.create(
+            complaint=c,
+            author=self.admin,
+            recipient=self.customer,
+            kind=ComplaintMessage.ENQUIRY,
+            body='Confidential customer question'
+        )
+
+        c.internal_notes = 'Confidential administrator note'
+        c.save()
+
+        self.login(self.handyman)
+
+        res = self.client.get(self.portal_url(c))
+
+        self.assertContains(
+            res, 'Private question for handyman'
+        )
+        self.assertNotContains(
+            res, 'Confidential customer question'
+        )
+        self.assertNotContains(
+            res, 'Confidential administrator note'
+        )
+
+    def test_handyman_portal_reply_updates_timestamp(self):
+        c = self.make()
+
+        Complaint.objects.filter(pk=c.pk).update(
+            updated_at=timezone.now() - timedelta(days=1)
+        )
+
+        c.refresh_from_db()
+        previous_update = c.updated_at
+
+        self.login(self.handyman)
+
+        res = self.client.post(
+            self.url('reply', c.pk),
+            {
+                'body': 'Additional information',
+                'source': 'handyman_portal'
+            }
+        )
+
+        self.assertRedirects(
+            res, self.portal_url(c) + '#case-wrap'
+        )
+
+        c.refresh_from_db()
+
+        self.assertGreater(c.updated_at, previous_update)
+        self.assertTrue(
+            c.messages.filter(
+                author=self.handyman,
+                body='Additional information'
+            ).exists()
+        )
+
+    def test_handyman_portal_resolved_complaint(self):
+        c = self.make()
+
+        self.login(self.admin)
+
+        self.client.post(
+            self.url('resolution', c.pk),
+            {
+                'status': 'resolved',
+                'outcome': 'Investigation completed'
+            }
+        )
+
+        self.login(self.handyman)
+
+        res = self.client.get(self.portal_url(c))
+
+        self.assertContains(res, 'Investigation completed')
+        self.assertNotContains(res, 'id="reply-form"')
+
+        res = self.client.post(
+            self.url('reply', c.pk),
+            {
+                'body': 'Attempted reply',
+                'source': 'handyman_portal'
+            }
+        )
+
+        self.assertRedirects(
+            res, self.portal_url(c) + '#case-wrap'
+        )
+        self.assertFalse(c.messages.exists())
+
+    def test_handyman_portal_evidence_upload(self):
+        self.login(self.handyman)
+
+        with TemporaryDirectory() as media_root:
+            with override_settings(MEDIA_ROOT=media_root):
+                evidence = SimpleUploadedFile(
+                    'incident.pdf',
+                    b'%PDF-1.4 test evidence',
+                    content_type='application/pdf'
+                )
+
+                res = self.client.post(
+                    self.url('create'),
+                    self.payload(
+                        source='handyman_portal',
+                        evidence=evidence
+                    )
+                )
+
+                c = Complaint.objects.get()
+
+                self.assertRedirects(res, self.portal_url(c))
+
+                attachment = ComplaintEvidence.objects.get(
+                    complaint=c
+                )
+
+                self.assertEqual(
+                    attachment.uploaded_by, self.handyman
+                )
+                self.assertTrue(
+                    attachment.file.storage.exists(
+                        attachment.file.name
+                    )
+                )
+
+                page = self.client.get(self.portal_url(c))
+
+                self.assertContains(
+                    page,
+                    self.url('evidence_file', attachment.pk)
+                )
+
+    def test_handyman_portal_rejects_invalid_file_type(self):
+        self.login(self.handyman)
+
+        with TemporaryDirectory() as media_root:
+            with override_settings(MEDIA_ROOT=media_root):
+                evidence = SimpleUploadedFile(
+                    'invalid.exe',
+                    b'invalid content',
+                    content_type='application/octet-stream'
+                )
+
+                res = self.client.post(
+                    self.url('create'),
+                    self.payload(
+                        source='handyman_portal',
+                        evidence=evidence
+                    )
+                )
+
+                self.assertEqual(res.status_code, 200)
+                self.assertIn(
+                    'evidence', res.context['form'].errors
+                )
+                self.assertFalse(Complaint.objects.exists())
+                self.assertFalse(
+                    ComplaintEvidence.objects.exists()
+                )
+
+    def test_handyman_portal_rejects_oversized_evidence(self):
+        self.login(self.handyman)
+
+        with TemporaryDirectory() as media_root:
+            with override_settings(MEDIA_ROOT=media_root):
+                evidence = SimpleUploadedFile(
+                    'large.pdf',
+                    b'x' * (5 * 1024 * 1024 + 1),
+                    content_type='application/pdf'
+                )
+
+                res = self.client.post(
+                    self.url('create'),
+                    self.payload(
+                        source='handyman_portal',
+                        evidence=evidence
+                    )
+                )
+
+                self.assertEqual(res.status_code, 200)
+                self.assertIn(
+                    'evidence', res.context['form'].errors
+                )
+                self.assertFalse(Complaint.objects.exists())
+                self.assertFalse(
+                    ComplaintEvidence.objects.exists()
+                )
+
+    def test_handyman_portal_evidence_privacy(self):
+        c = self.make()
+
+        with TemporaryDirectory() as media_root:
+            with override_settings(MEDIA_ROOT=media_root):
+                handyman_evidence = ComplaintEvidence.objects.create(
+                    complaint=c,
+                    uploaded_by=self.handyman,
+                    file=SimpleUploadedFile(
+                        'handyman.pdf',
+                        b'%PDF-1.4 handyman evidence',
+                        content_type='application/pdf'
+                    )
+                )
+
+                customer_evidence = ComplaintEvidence.objects.create(
+                    complaint=c,
+                    uploaded_by=self.customer,
+                    file=SimpleUploadedFile(
+                        'customer.pdf',
+                        b'%PDF-1.4 customer evidence',
+                        content_type='application/pdf'
+                    )
+                )
+
+                handyman_url = self.url(
+                    'evidence_file', handyman_evidence.pk
+                )
+                customer_url = self.url(
+                    'evidence_file', customer_evidence.pk
+                )
+
+                self.login(self.handyman)
+
+                page = self.client.get(self.portal_url(c))
+
+                self.assertContains(page, handyman_url)
+                self.assertNotContains(page, customer_url)
+
+                res = self.client.get(handyman_url)
+                self.assertEqual(res.status_code, 200)
+                res.close()
+
+                self.assertIn(
+                    self.client.get(customer_url).status_code,
+                    (403, 404)
+                )
+
+                self.login(self.customer)
+
+                self.assertIn(
+                    self.client.get(handyman_url).status_code,
+                    (403, 404)
+                )
+
+                res = self.client.get(customer_url)
+                self.assertEqual(res.status_code, 200)
+                res.close()
+
+                self.login(self.admin)
+
+                for url in (handyman_url, customer_url):
+                    res = self.client.get(url)
+                    self.assertEqual(res.status_code, 200)
+                    res.close()
+
+    def test_handyman_portal_reply_with_evidence(self):
+        c = self.make()
+
+        self.login(self.handyman)
+
+        with TemporaryDirectory() as media_root:
+            with override_settings(MEDIA_ROOT=media_root):
+                evidence = SimpleUploadedFile(
+                    'additional.pdf',
+                    b'%PDF-1.4 additional evidence',
+                    content_type='application/pdf'
+                )
+
+                res = self.client.post(
+                    self.url('reply', c.pk),
+                    {
+                        'body': 'Additional supporting evidence',
+                        'source': 'handyman_portal',
+                        'evidence': evidence
+                    }
+                )
+
+                self.assertRedirects(
+                    res, self.portal_url(c) + '#case-wrap'
+                )
+
+                self.assertTrue(
+                    c.messages.filter(
+                        author=self.handyman,
+                        body='Additional supporting evidence'
+                    ).exists()
+                )
+
+                attachment = ComplaintEvidence.objects.get(
+                    complaint=c
+                )
+
+                self.assertEqual(
+                    attachment.uploaded_by, self.handyman
+                )
+
+                self.assertTrue(
+                    attachment.file.storage.exists(
+                        attachment.file.name
+                    )
+                )
+
+    def test_handyman_portal_labels_complaint_direction(self):
+        outgoing = self.make(by=self.handyman)
+        incoming = self.make()
+
+        self.login(self.handyman)
+        res = self.client.get(self.portal_url())
+
+        self.assertEqual(res.status_code, 200)
+        self.assertCountEqual(
+            res.context['complaints'],
+            [outgoing, incoming]
+        )
+        self.assertContains(res, 'Filed by you', count=2)
+        self.assertContains(res, 'Filed against you', count=1)
+
+    def test_handyman_portal_defaults_to_latest_own_complaint(self):
+        older = self.make(by=self.handyman)
+        latest = self.make(by=self.handyman)
+        incoming = self.make()
+
+        now = timezone.now()
+
+        Complaint.objects.filter(pk=older.pk).update(
+            created_at=now - timedelta(days=3)
+        )
+        Complaint.objects.filter(pk=latest.pk).update(
+            created_at=now - timedelta(days=2)
+        )
+        Complaint.objects.filter(pk=incoming.pk).update(
+            created_at=now - timedelta(days=1)
+        )
+
+        self.login(self.handyman)
+        res = self.client.get(self.portal_url())
+
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(
+            res.context['selected_complaint'], latest
+        )
+        self.assertCountEqual(
+            res.context['complaints'],
+            [older, latest, incoming]
+        )
+
+    def test_handyman_portal_does_not_default_to_incoming_complaint(self):
+        incoming = self.make()
+
+        self.login(self.handyman)
+        res = self.client.get(self.portal_url())
+
+        self.assertEqual(res.status_code, 200)
+        self.assertIsNone(
+            res.context['selected_complaint']
+        )
+        self.assertContains(res, incoming.reference)
+        self.assertContains(res, 'Filed against you', count=1)
+        self.assertNotContains(res, 'id="case-wrap"')
+        self.assertNotContains(res, 'id="reply-form"')
+
+    def test_handyman_portal_can_explicitly_select_incoming_complaint(self):
+        incoming = self.make()
+
+        self.login(self.handyman)
+        res = self.client.get(self.portal_url(incoming))
+
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(
+            res.context['selected_complaint'], incoming
+        )
+        self.assertContains(res, 'Filed against you', count=2)
+        self.assertContains(res, 'id="case-direction"')
+        self.assertContains(res, 'id="reply-form"')
+        self.assertContains(
+            res, self.url('reply', incoming.pk)
+        )
+
+    def test_handyman_portal_invalid_submission_defaults_to_own_complaint(self):
+        outgoing = self.make(by=self.handyman)
+        incoming = self.make()
+
+        now = timezone.now()
+
+        Complaint.objects.filter(pk=outgoing.pk).update(
+            created_at=now - timedelta(days=2)
+        )
+        Complaint.objects.filter(pk=incoming.pk).update(
+            created_at=now - timedelta(days=1)
+        )
+
+        self.login(self.handyman)
+
+        res = self.client.post(
+            self.url('create'),
+            self.payload(
+                source='handyman_portal',
+                subject=''
+            )
+        )
+
+        self.assertEqual(res.status_code, 200)
+        self.assertIn('subject', res.context['form'].errors)
+        self.assertEqual(
+            res.context['selected_complaint'], outgoing
+        )
+        self.assertCountEqual(
+            res.context['complaints'],
+            [outgoing, incoming]
+        )
+        self.assertContains(res, 'Filed by you', count=2)
+        self.assertContains(res, 'Filed against you', count=1)
+        self.assertEqual(Complaint.objects.count(), 2)
+
+    def test_handyman_portal_invalid_submission_does_not_select_incoming(self):
+        incoming = self.make()
+
+        self.login(self.handyman)
+
+        res = self.client.post(
+            self.url('create'),
+            self.payload(
+                source='handyman_portal',
+                subject=''
+            )
+        )
+
+        self.assertEqual(res.status_code, 200)
+        self.assertIn('subject', res.context['form'].errors)
+        self.assertIsNone(
+            res.context['selected_complaint']
+        )
+        self.assertContains(res, incoming.reference)
+        self.assertContains(res, 'Filed against you', count=1)
+        self.assertNotContains(res, 'id="case-wrap"')
+        self.assertNotContains(res, 'id="reply-form"')
+        self.assertEqual(Complaint.objects.count(), 1)

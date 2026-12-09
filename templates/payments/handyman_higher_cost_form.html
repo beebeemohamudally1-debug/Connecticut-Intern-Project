@@ -1,0 +1,78 @@
+{% extends "dashboard/handyman_base.html" %}
+{% load static %}
+{% comment %}
+  Higher material cost (handyman), before buying: payments:higher_cost_send, or payments:higher_cost_revise after
+  the customer asked for changes.
+  Context: purchase (MaterialPurchaseRequest), service (the approved Service Quotation), previous (the version the
+  customer asked to change, or None), rows (material rows: description, quantity, unit_price), reason, approved
+  (the materials on the approved quotation, MUR).
+  POST: material_description, material_quantity, material_unit_price (one per row) and reason.
+  The totals are a preview worked out in the browser (handyman_quotation_form.js); the server works them out again.
+{% endcomment %}
+{% block title %}Materials cost more | HandyConnect{% endblock %}
+{% block page %}materials{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'payments/css/handyman_quotations.css' %}">
+<script src="{% static 'payments/js/handyman_quotation_form.js' %}" defer></script>{% endblock %}
+{% block content %}
+<a class="hq-back" href="{% url 'payments:my_materials' %}">&larr; My materials</a>
+<h1 class="page-title">{% if previous %}Edit and resend the higher cost{% else %}Materials cost more{% endif %}</h1>
+<p class="page-sub">Request {{ purchase.request.reference }} &middot; {% firstof purchase.request.customer.get_full_name purchase.request.customer.username %}</p>
+{% include "payments/_messages.html" %}
+
+{% if previous %}
+<div class="hq-ask" role="note"><strong>The customer asked for changes</strong><p>{{ previous.customer_note|linebreaksbr }}</p></div>
+{% else %}
+<div class="hq-ask" role="note"><strong>Do not buy yet</strong><p>Enter the real prices. The customer approves the new total before you buy. If they decline, the request is cancelled.</p></div>
+{% endif %}
+
+<form method="post" class="hq-grid" data-quote-form data-base="{{ approved|stringformat:'s' }}" novalidate>
+  {% csrf_token %}
+  <div class="hq-stack">
+    <section class="card">
+      <div class="hq-head"><h2>Materials with the new prices</h2><span class="muted small">At cost, no fee.</span></div>
+      <table class="hq-rows">
+        <thead><tr><th>Item</th><th class="n">Quantity</th><th class="n">Unit price (MUR)</th><th class="n">Total</th><th><span class="sr-only">Remove</span></th></tr></thead>
+        <tbody data-rows>
+          {% for row in rows %}
+          <tr data-row>
+            <td><label class="sr-only" for="md-{{ forloop.counter }}">Item</label><input class="in" id="md-{{ forloop.counter }}" name="material_description" value="{{ row.description|default:'' }}" placeholder="e.g. Mixer tap"></td>
+            <td class="n"><label class="sr-only" for="mq-{{ forloop.counter }}">Quantity</label><input class="in" id="mq-{{ forloop.counter }}" name="material_quantity" type="number" min="1" step="1" placeholder="Qty" value="{{ row.quantity|default:'' }}" inputmode="numeric"></td>
+            <td class="n"><label class="sr-only" for="mp-{{ forloop.counter }}">Unit price</label><input class="in" id="mp-{{ forloop.counter }}" name="material_unit_price" type="number" min="0" step="0.01" placeholder="Unit price" value="{{ row.unit_price|default:'' }}" inputmode="decimal"></td>
+            <td class="n" data-row-total>-</td>
+            <td><button class="hq-x" type="button" data-remove aria-label="Remove this item">&times;</button></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      <button class="btn-o s" type="button" data-add>+ Add item</button>
+    </section>
+
+    <section class="card">
+      <label for="f-reason">Why do they cost more?</label>
+      <textarea class="in" id="f-reason" name="reason" rows="3" placeholder="e.g. The shop's price for the mixer tap went up">{{ reason }}</textarea>
+    </section>
+  </div>
+
+  <aside class="card hq-sum" aria-label="What the customer will see">
+    <h2>Customer sees</h2>
+    <dl>
+      <div><dt>Approved materials</dt><dd>MUR {{ approved|floatformat:"2g" }}</dd></div>
+      <div><dt>New materials total</dt><dd data-sum="materials">MUR 0.00</dd></div>
+      <div class="hq-total"><dt>More to approve</dt><dd data-sum="more">MUR 0.00</dd></div>
+    </dl>
+    <p class="muted small">Receipt uploads wait until the customer answers.</p>
+    <button class="btn hq-send" type="submit">{% if previous %}Send new version{% else %}Send to customer{% endif %}</button>
+    <a class="btn-o hq-send" href="{% url 'payments:my_materials' %}">Cancel</a>
+  </aside>
+</form>
+
+<template data-row-template>
+  <tr data-row>
+    <td><input class="in" name="material_description" placeholder="e.g. Mixer tap" aria-label="Item"></td>
+    <td class="n"><input class="in" name="material_quantity" type="number" min="1" step="1" placeholder="Qty" inputmode="numeric" aria-label="Quantity"></td>
+    <td class="n"><input class="in" name="material_unit_price" type="number" min="0" step="0.01" placeholder="Unit price" inputmode="decimal" aria-label="Unit price"></td>
+    <td class="n" data-row-total>-</td>
+    <td><button class="hq-x" type="button" data-remove aria-label="Remove this item">&times;</button></td>
+  </tr>
+</template>
+{% endblock %}
