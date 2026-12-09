@@ -55,7 +55,9 @@ def report_customer(request):
             pk=int(complaint_id),
         )
     else:
-        selected = complaints.first()
+        selected = complaints.filter(
+            submitted_by=request.user
+        ).first()
 
     context = {
         'jobs': jobs,

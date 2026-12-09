@@ -179,6 +179,11 @@
 
             <section class="card" id="history">
                 <h2>Complaint history</h2>
+                <p class="muted small">
+                    View complaints you have filed against customers and
+                    complaints customers have filed against you.
+                    Select a complaint reference to view its details.
+                </p>
                 <div class="tw"><table>
                     <thead><tr><th>Complaint</th><th>Subject / related job</th><th>Submitted</th><th>Status</th><th>Last update</th></tr></thead>
                     <tbody id="rows">
@@ -188,6 +193,13 @@
                                     <a href="{% url 'dashboard:report_customer' %}?complaint={{ complaint.pk }}#case-wrap">
                                         {{ complaint.reference }}
                                     </a>
+                                    <div class="muted small">
+                                        {% if complaint.submitted_by_id == request.user.pk %}
+                                            Filed by you
+                                        {% else %}
+                                            Filed against you
+                                        {% endif %}
+                                    </div>
                                 </th>
                                 <td>
                                     {{ complaint.subject }}
@@ -217,11 +229,21 @@
             <div class="grid2" id="case-wrap">
                 <section class="card" id="case">
 
-                    <h2 id="case-title">
+                   <h2 id="case-title">
                         {{ selected_complaint.reference }}
                         &middot;
                         {{ selected_complaint.subject }}
                     </h2>
+
+                    <p class="muted small" id="case-direction">
+                        <strong>
+                            {% if selected_complaint.submitted_by_id == request.user.pk %}
+                                Filed by you
+                            {% else %}
+                                Filed against you
+                            {% endif %}
+                        </strong>
+                    </p>
 
                     <p class="muted small" id="case-about">
                         Related job: {{ selected_complaint.job.reference }}

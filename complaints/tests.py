@@ -677,3 +677,139 @@ class ComplaintTests(TestCase):
                         attachment.file.name
                     )
                 )
+
+    def test_handyman_portal_labels_complaint_direction(self):
+        outgoing = self.make(by=self.handyman)
+        incoming = self.make()
+
+        self.login(self.handyman)
+        res = self.client.get(self.portal_url())
+
+        self.assertEqual(res.status_code, 200)
+        self.assertCountEqual(
+            res.context['complaints'],
+            [outgoing, incoming]
+        )
+        self.assertContains(res, 'Filed by you', count=2)
+        self.assertContains(res, 'Filed against you', count=1)
+
+    def test_handyman_portal_defaults_to_latest_own_complaint(self):
+        older = self.make(by=self.handyman)
+        latest = self.make(by=self.handyman)
+        incoming = self.make()
+
+        now = timezone.now()
+
+        Complaint.objects.filter(pk=older.pk).update(
+            created_at=now - timedelta(days=3)
+        )
+        Complaint.objects.filter(pk=latest.pk).update(
+            created_at=now - timedelta(days=2)
+        )
+        Complaint.objects.filter(pk=incoming.pk).update(
+            created_at=now - timedelta(days=1)
+        )
+
+        self.login(self.handyman)
+        res = self.client.get(self.portal_url())
+
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(
+            res.context['selected_complaint'], latest
+        )
+        self.assertCountEqual(
+            res.context['complaints'],
+            [older, latest, incoming]
+        )
+
+    def test_handyman_portal_does_not_default_to_incoming_complaint(self):
+        incoming = self.make()
+
+        self.login(self.handyman)
+        res = self.client.get(self.portal_url())
+
+        self.assertEqual(res.status_code, 200)
+        self.assertIsNone(
+            res.context['selected_complaint']
+        )
+        self.assertContains(res, incoming.reference)
+        self.assertContains(res, 'Filed against you', count=1)
+        self.assertNotContains(res, 'id="case-wrap"')
+        self.assertNotContains(res, 'id="reply-form"')
+
+    def test_handyman_portal_can_explicitly_select_incoming_complaint(self):
+        incoming = self.make()
+
+        self.login(self.handyman)
+        res = self.client.get(self.portal_url(incoming))
+
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(
+            res.context['selected_complaint'], incoming
+        )
+        self.assertContains(res, 'Filed against you', count=2)
+        self.assertContains(res, 'id="case-direction"')
+        self.assertContains(res, 'id="reply-form"')
+        self.assertContains(
+            res, self.url('reply', incoming.pk)
+        )
+
+    def test_handyman_portal_invalid_submission_defaults_to_own_complaint(self):
+        outgoing = self.make(by=self.handyman)
+        incoming = self.make()
+
+        now = timezone.now()
+
+        Complaint.objects.filter(pk=outgoing.pk).update(
+            created_at=now - timedelta(days=2)
+        )
+        Complaint.objects.filter(pk=incoming.pk).update(
+            created_at=now - timedelta(days=1)
+        )
+
+        self.login(self.handyman)
+
+        res = self.client.post(
+            self.url('create'),
+            self.payload(
+                source='handyman_portal',
+                subject=''
+            )
+        )
+
+        self.assertEqual(res.status_code, 200)
+        self.assertIn('subject', res.context['form'].errors)
+        self.assertEqual(
+            res.context['selected_complaint'], outgoing
+        )
+        self.assertCountEqual(
+            res.context['complaints'],
+            [outgoing, incoming]
+        )
+        self.assertContains(res, 'Filed by you', count=2)
+        self.assertContains(res, 'Filed against you', count=1)
+        self.assertEqual(Complaint.objects.count(), 2)
+
+    def test_handyman_portal_invalid_submission_does_not_select_incoming(self):
+        incoming = self.make()
+
+        self.login(self.handyman)
+
+        res = self.client.post(
+            self.url('create'),
+            self.payload(
+                source='handyman_portal',
+                subject=''
+            )
+        )
+
+        self.assertEqual(res.status_code, 200)
+        self.assertIn('subject', res.context['form'].errors)
+        self.assertIsNone(
+            res.context['selected_complaint']
+        )
+        self.assertContains(res, incoming.reference)
+        self.assertContains(res, 'Filed against you', count=1)
+        self.assertNotContains(res, 'id="case-wrap"')
+        self.assertNotContains(res, 'id="reply-form"')
+        self.assertEqual(Complaint.objects.count(), 1)

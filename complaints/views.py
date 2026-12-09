@@ -130,7 +130,9 @@ def complaint_create(request):
 
     if request.method == 'POST' and from_handyman_portal:
         complaints = complaints_for(request.user).order_by('-created_at')
-        selected = complaints.first()
+        selected = complaints.filter(
+            submitted_by=request.user
+        ).first()
 
         context = {
             'jobs': jobs,

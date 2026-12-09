@@ -360,3 +360,37 @@ were removed following manual verification.
   to reduce duplication.
 - Concurrent complaint resolution and reply operations could
   benefit from additional transaction locking.
+
+### Complaint Direction and Default Case Selection
+
+Updated following pull request review feedback on 9 December 2026.
+
+The Handyman Report Customer page supports both complaints submitted by the handyman and complaints submitted against the handyman.
+
+#### Updated Behaviour
+
+- Complaints submitted by the handyman are labelled **Filed by you**.
+- Complaints submitted against the handyman are labelled **Filed against you**.
+- Direction labels appear in both the complaint history and selected case details.
+- The latest complaint submitted by the handyman is selected by default.
+- If the handyman has not submitted any complaints, no case is automatically opened.
+- Incoming complaints remain accessible through explicit selection.
+- Invalid complaint submissions follow the same default case selection rules.
+- Existing permissions, private communication, evidence handling and resolution restrictions remain unchanged.
+
+#### Regression Testing
+
+Six additional automated tests cover:
+
+1. Complaint direction labels.
+2. Default selection of the latest outgoing complaint.
+3. Prevention of automatic incoming complaint selection.
+4. Explicit incoming complaint selection.
+5. Default selection following invalid submissions with mixed complaints.
+6. Prevention of incoming complaint selection following invalid submissions.
+
+All 38 complaint tests and the full project test suite passed.
+
+Browser verification confirmed that incoming complaints are correctly labelled, do not open automatically and remain accessible through manual selection with their existing investigation and reply functionality.
+
+No database changes or migrations were required.
