@@ -21,7 +21,8 @@ def _allow_admin_or_customer(user, customer):
 
 def quotation_pdf(request, pk):
     quotation = get_object_or_404(
-        Quotation.objects.select_related('request', 'request__customer'), pk=pk,
+        Quotation.objects.select_related('request', 'request__customer', 'service', 'based_on', 'extra_for')
+        .prefetch_related('lines'), pk=pk,
     )
     if quotation.status == Quotation.DRAFT:
         raise PermissionDenied
@@ -31,13 +32,44 @@ def quotation_pdf(request, pk):
         raise PermissionDenied                      # held, returned, or replaced before the customer saw it
     else:
         _allow_admin_or_customer(request.user, quotation.request.customer)
-    label = {Quotation.MATERIAL: 'Material Quotation', Quotation.FINAL: 'Final Material Quotation',
-             Quotation.EXTRA: 'Higher Material Cost'}.get(quotation.quotation_type, 'Service Quotation')
+    label = {Quotation.LABOUR: 'Labour Quotation', Quotation.MATERIAL: 'Material Quotation',
+             Quotation.FINAL: 'Final Material Quotation', Quotation.EXTRA: 'Higher Material Cost'} \
+        .get(quotation.quotation_type, 'Service Quotation')
+    lines = list(quotation.lines.all())
+    rows = []
+    if lines:
+        for line in lines:
+            quantity = f'{line.quantity:,.2f}'.rstrip('0').rstrip('.')
+            unit_price = f'MUR {line.unit_price:,.2f} each'
+            rows.append((f'{line.get_line_type_display()}: {line.description} '
+                         f'({quantity} x {unit_price})', line.total))
+    elif quotation.is_service:
+        # Older service quotations may predate QuotationLine records.
+        rows.append(('Labour', quotation.labour_amount))
+        if quotation.fee_amount:
+            fee_label = f'Processing fee ({quotation.fee_percent or 0:.2f}% of labour)'
+            rows.append((fee_label, quotation.fee_amount))
+        if quotation.materials_amount:
+            rows.append(('Materials', quotation.materials_amount))
+    else:
+        rows.append((label, quotation.total_amount))
+    rows.append(('Total', quotation.total_amount))
+
+    detail_parts = [f'Request {quotation.request.reference}']
+    if quotation.service_id:
+        detail_parts.append(f'Service: {quotation.service.name}')
+    if quotation.work_description:
+        detail_parts.append(quotation.work_description)
+    if quotation.handyman_note:
+        detail_parts.append(f'Handyman note: {quotation.handyman_note}')
+    if quotation.based_on_id:
+        detail_parts.append(f'Completes quotation Q-{quotation.based_on_id}')
+    if quotation.extra_for_id:
+        detail_parts.append(f'Additional cost for quotation Q-{quotation.extra_for_id}')
     return payment_document_pdf(
-        label, f'Q-{quotation.pk}', timezone.localtime(quotation.created_at).date(),
+        label, f'Q-{quotation.pk}', timezone.localtime(quotation.sent_at or quotation.created_at).date(),
         _user_lines(quotation.request.customer),
-        [(label, quotation.total_amount), ('Total', quotation.total_amount)],
-        quotation.work_description, quotation.get_status_display(),
+        rows, '\n'.join(detail_parts), quotation.get_status_display(),
     )
 
 
