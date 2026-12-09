@@ -866,7 +866,7 @@ def _customer_quotation_context(quotation):
 def payment_history(request):
     """Every confirmed (and reported) bank transfer, each with its own receipt. Read from the same
     invoice payments as the invoice page, so the two always agree."""
-    rows = customer_payment_rows(request.user)
+    rows = customer_payment_rows(request.user, include_refunds=True)
     return render(request, 'payments/payment_history.html', {'rows': rows, 'payments': rows})
 
 # ======================================================= admin: invoices
@@ -1022,6 +1022,9 @@ def refund_create(request, pk):
     """Record a refund or credit on an invoice that has confirmed money (a cancelled paid job, a dispute outcome,
     unused materials or an overpayment). The customer sees it in Payment History."""
     invoice = get_object_or_404(Invoice.objects.select_related('request', 'request__customer'), pk=pk)
+    if invoice.is_subscription or invoice.request_id is None:
+        messages.error(request, 'Refunds and credits are only for job and inspection invoices, not subscriptions.')
+        return redirect('payments:invoice_list')
     form = RefundForm(request.POST or None, invoice=invoice)
     if request.method == 'POST' and form.is_valid():
         data = form.cleaned_data

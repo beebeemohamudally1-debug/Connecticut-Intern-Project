@@ -962,6 +962,8 @@ class Invoice(models.Model):
         * With `payment`, the refunds of that one transfer cannot add up to more than the transfer.
         * It starts as 'being processed'. The administrator completes it when the money has been sent."""
         _require_role(by, 'admin', "Only an administrator can record a refund or credit.")
+        if self.is_subscription or self.request_id is None:
+            raise ValidationError("Refunds and credits are only for job and inspection invoices, not subscriptions.")
         if amount is None or amount <= 0:
             raise ValidationError("The amount must be greater than zero.")
         if amount.as_tuple().exponent < -2:

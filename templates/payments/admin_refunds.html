@@ -14,7 +14,7 @@
       {% if r.note %}<span class="sub" style="display:block">{{ r.note }}</span>{% endif %}</span>
     <span>MUR {{ r.amount|floatformat:"2g" }}
       <span class="b{% if r.status == 'pending' %} ye{% endif %}">{{ r.get_status_display }}</span>
-      <a href="{% url 'payments:refund_detail' r.pk %}">Notice</a>
+      <a href="{% url 'payments:refund_detail' r.pk %}">Notice</a> <a href="{% url 'payments:refund_pdf' r.pk %}">PDF</a>
       {% if r.status == 'pending' %}
       <form method="post" action="{% url 'payments:refund_action' r.pk %}" style="display:inline-flex;gap:8px;align-items:center">{% csrf_token %}
         {% if r.kind == 'refund' %}<input class="in" name="reference" placeholder="Bank reference" maxlength="60" style="width:160px">{% endif %}

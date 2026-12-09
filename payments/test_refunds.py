@@ -96,16 +96,41 @@ class RefundTests(RefundBase):
     def test_payment_history_shows_refunds_and_credits(self):
         refund = self.refund('1000')
         credit = self.refund('200', kind=Refund.CREDIT)
-        rows = {r.code: r for r in customer_payment_rows(self.customer)}
+        rows = {r.code: r for r in customer_payment_rows(self.customer, include_refunds=True)}
         self.assertEqual(rows[f'REF-{refund.pk}'].status_label, 'Refund being processed')
         self.assertEqual(rows[f'REF-{credit.pk}'].status_label, 'Credit being applied')
         refund.complete(self.admin, 'BK-1')
-        rows = {r.code: r for r in customer_payment_rows(self.customer)}
+        rows = {r.code: r for r in customer_payment_rows(self.customer, include_refunds=True)}
         self.assertEqual(rows[f'REF-{refund.pk}'].status_label, 'Refunded')
         credit.cancel(self.admin)
-        self.assertNotIn(f'REF-{credit.pk}', {r.code for r in customer_payment_rows(self.customer)})
+        self.assertNotIn(f'REF-{credit.pk}', {r.code for r in customer_payment_rows(self.customer, include_refunds=True)})
         self.client.force_login(self.customer)
         self.assertContains(self.client.get(reverse('payments:payment_history')), 'Refunded')
+
+    def test_other_payment_lists_do_not_get_refunds(self):
+        self.refund('100')
+        self.assertFalse([r for r in customer_payment_rows(self.customer) if r.kind == 'refund'])
+        self.assertTrue([r for r in customer_payment_rows(self.customer, include_refunds=True) if r.kind == 'refund'])
+
+    def test_subscription_invoices_cannot_be_refunded(self):
+        sub = Invoice.objects.create(
+            number='SUB-R-1', invoice_type=Invoice.SUBSCRIPTION, total_amount=D('1500'),
+            due_date=date.today() + timedelta(days=7), status=Invoice.ISSUED)
+        with self.assertRaises(ValidationError):
+            sub.record_refund(self.admin, amount=D('100'), kind=Refund.REFUND, reason=Refund.OTHER)
+        self.client.force_login(self.admin)
+        url = reverse('payments:refund_create', args=[sub.pk])
+        self.assertEqual(self.client.get(url).status_code, 302)
+        self.assertEqual(self.client.post(url, {'kind': 'refund', 'reason': 'other', 'amount': '100'}).status_code, 302)
+        self.assertEqual(Refund.objects.count(), 0)
+
+    def test_record_form_shows_fields_and_errors(self):
+        self.client.force_login(self.admin)
+        url = reverse('payments:refund_create', args=[self.invoice.pk])
+        self.assertContains(self.client.get(url), 'name="amount"')
+        page = self.client.post(url, {'kind': 'refund', 'reason': 'other', 'amount': '9999'})
+        self.assertContains(page, 'name="amount"')
+        self.assertContains(page, 'can still be refunded')
 
     def test_admin_pages(self):
         self.client.force_login(self.admin)

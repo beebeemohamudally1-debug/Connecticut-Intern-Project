@@ -8,10 +8,11 @@ from django.utils import timezone
 from .models import Invoice, InvoicePayment, Payment, Refund
 
 
-def customer_payment_rows(user):
+def customer_payment_rows(user, include_refunds=False):
     """Newest first. Every confirmed bank transfer (with its receipt and the balance left after it), the
     transfers the customer reported that wait for the administrator, and older payments that were recorded
-    against a quotation before invoices existed."""
+    against a quotation before invoices existed. Refunds and credits are added only with include_refunds=True
+    (the Payments page); other lists of payments, such as the customer History page, do not get them."""
     rows = []
     transfers = (InvoicePayment.objects.filter(invoice__request__customer=user)
                  .exclude(invoice__status=Invoice.CANCELLED)
@@ -38,7 +39,7 @@ def customer_payment_rows(user):
             receipt=None, balance_after=None, detail=''))
     # Refunds and credits against the invoices above (cancelled ones are not shown)
     refunds = (Refund.objects.filter(invoice__request__customer=user).exclude(status=Refund.CANCELLED)
-               .select_related('invoice', 'invoice__request'))
+               .select_related('invoice', 'invoice__request') if include_refunds else Refund.objects.none())
     for r in refunds:
         done = r.status == Refund.COMPLETED
         rows.append(SimpleNamespace(
