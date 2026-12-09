@@ -20,7 +20,8 @@ def customer_payment_rows(user):
         rows.append(SimpleNamespace(
             kind='transfer', pk=p.pk, code=f'TRF-{p.pk}', date=p.date_received, amount=p.amount,
             method=p.get_method_display(), reference=p.reference or '-', confirmed=p.is_cleared,
-            status_label='Confirmed' if p.is_cleared else 'Awaiting verification',
+            status_label={InvoicePayment.CLEARED: 'Confirmed', InvoicePayment.CLOSED: 'Closed (invoice already paid)'}.get(
+                p.status, 'Awaiting verification'),
             request_reference=p.invoice.request.reference, invoice=p.invoice, receipt=receipt,
             balance_after=receipt.balance_after if receipt else None))
     # Older payments. One that belongs to an invoice with transfers is already shown above, so it is not repeated.

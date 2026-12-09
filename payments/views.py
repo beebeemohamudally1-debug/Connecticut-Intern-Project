@@ -874,7 +874,27 @@ def payment_history(request):
 def invoice_list(request):
     invoices = (Invoice.objects.select_related('request', 'request__customer')
                 .prefetch_related('payments', 'receipts'))
-    return render(request, 'payments/admin_invoice_list.html', {'invoices': invoices})
+    return render(request, 'payments/admin_invoice_list.html', {'invoices': invoices, 'ready': _ready_to_invoice()})
+
+
+def _ready_to_invoice():
+    """Requests whose labour quotation the customer accepted and that have no job invoice yet."""
+    invoiced = set(Invoice.objects.filter(invoice_type=Invoice.JOB, status__in=[Invoice.ISSUED, Invoice.PAID],
+                                          request__isnull=False).values_list('request_id', flat=True))
+    candidates = (ServiceRequest.objects.filter(quotations__status=Quotation.ACCEPTED)
+                  .exclude(status='cancelled').select_related('customer').distinct().order_by('-pk'))
+    ready = []
+    for service_request in candidates:
+        if service_request.pk in invoiced:
+            continue
+        labour, material = invoice_quotations(service_request)
+        if labour is None or labour.is_paid:
+            continue
+        if labour.is_service and labour.materials_amount > 0 and material is None:
+            continue            # the final material quotation has not been sent yet
+        ready.append(service_request)
+    return ready
+
 
 @role_required('admin')
 def invoice_issue(request, request_id):
