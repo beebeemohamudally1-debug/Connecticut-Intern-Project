@@ -61,28 +61,111 @@ def complaint_list(request):
 
 @role_required('customer', 'handyman')
 def complaint_create(request):
+    from django.urls import reverse
+
+    role = get_role(request.user)
+
+    from_handyman_portal = (
+        role == 'handyman'
+        and request.POST.get('source') == 'handyman_portal'
+    )
+
     jobs = jobs_for(request.user)
-    form = ComplaintForm(request.POST or None, request.FILES or None, user=request.user, jobs=jobs)
+
+    form = ComplaintForm(
+        request.POST or None,
+        request.FILES or None,
+        user=request.user,
+        jobs=jobs
+    )
+
     initial_job = request.GET.get('job')
+
     if request.method == 'GET' and initial_job and initial_job.isdigit():
-        form.initial['job'] = int(initial_job)
+        if jobs.filter(pk=int(initial_job)).exists():
+            form.initial['job'] = int(initial_job)
+
     if request.method == 'POST' and form.is_valid():
         with transaction.atomic():
             c = form.save(commit=False)
             c.submitted_by = request.user
-            c.against = c.job.handyman if get_role(request.user) == 'customer' else c.job.customer
+
+            c.against = (
+                c.job.handyman
+                if role == 'customer'
+                else c.job.customer
+            )
+
             c.save()
+
             ComplaintLog.objects.create(
-                complaint=c, actor=request.user, to_status=Complaint.PENDING, note='Complaint submitted')
+                complaint=c,
+                actor=request.user,
+                to_status=Complaint.PENDING,
+                note='Complaint submitted'
+            )
+
             if form.cleaned_data.get('evidence'):
                 ComplaintEvidence.objects.create(
-                    complaint=c, uploaded_by=request.user, file=form.cleaned_data['evidence'])
-        complaint_submitted.send(sender=Complaint, complaint=c)
-        messages.success(request, f'Complaint {c.reference} submitted.')
-        return redirect('complaints:detail', pk=c.pk)
-    return render(request, 'complaints/complaint_form.html', {
-        'base_template': base_template_for(request.user), 'form': form})
+                    complaint=c,
+                    uploaded_by=request.user,
+                    file=form.cleaned_data['evidence']
+                )
 
+        complaint_submitted.send(
+            sender=Complaint,
+            complaint=c
+        )
+
+        messages.success(
+            request,
+            f'Complaint {c.reference} submitted.'
+        )
+
+        if from_handyman_portal:
+            url = reverse('dashboard:report_customer')
+            return redirect(f'{url}?complaint={c.pk}')
+
+        return redirect('complaints:detail', pk=c.pk)
+
+    if request.method == 'POST' and from_handyman_portal:
+        complaints = complaints_for(request.user).order_by('-created_at')
+        selected = complaints.filter(
+            submitted_by=request.user
+        ).first()
+
+        context = {
+            'jobs': jobs,
+            'complaints': complaints,
+            'form': form,
+            'selected_complaint': selected,
+        }
+
+        if selected:
+            context.update({
+                'thread': _visible_messages(
+                    selected, request.user, role
+                ),
+                'case_log': selected.log.select_related('actor'),
+                'case_evidence': selected.evidence.filter(
+                    uploaded_by=request.user
+                ),
+            })
+
+            if not selected.is_resolved:
+                context['reply_form'] = ReplyForm()
+
+        return render(
+            request,
+            'dashboard/handyman_report_customer.html',
+            context
+        )
+
+    return render(request, 'complaints/complaint_form.html', {
+        'base_template': base_template_for(request.user),
+        'role': role,
+        'form': form,
+    })
 
 def _visible_messages(complaint, user, role):
     msgs = complaint.messages.select_related('author', 'recipient')
@@ -116,24 +199,64 @@ def complaint_detail(request, pk):
 @require_POST
 @role_required('customer', 'handyman')
 def complaint_reply(request, pk):
-    complaint = get_object_or_404(complaints_for(request.user), pk=pk)
-    if complaint.is_resolved:
-        messages.error(request, 'This complaint is resolved and can no longer be changed.')
+    complaint = get_object_or_404(
+        complaints_for(request.user), pk=pk
+    )
+
+    def reply_redirect():
+        if (
+            get_role(request.user) == 'handyman'
+            and request.POST.get('source') == 'handyman_portal'
+        ):
+            from django.urls import reverse
+
+            url = reverse('dashboard:report_customer')
+            return redirect(f'{url}?complaint={pk}#case-wrap')
+
         return redirect('complaints:detail', pk=pk)
+
+    if complaint.is_resolved:
+        messages.error(
+            request,
+            'This complaint is resolved and can no longer be changed.'
+        )
+        return reply_redirect()
+
     form = ReplyForm(request.POST, request.FILES)
+
     if not form.is_valid():
         messages.error(request, _errors(form))
-        return redirect('complaints:detail', pk=pk)
+        return reply_redirect()
+
     with transaction.atomic():
         msg = ComplaintMessage.objects.create(
-            complaint=complaint, author=request.user,
-            kind=ComplaintMessage.RESPONSE, body=form.cleaned_data['body'])
+            complaint=complaint,
+            author=request.user,
+            kind=ComplaintMessage.RESPONSE,
+            body=form.cleaned_data['body']
+        )
+
         if form.cleaned_data.get('evidence'):
             ComplaintEvidence.objects.create(
-                complaint=complaint, uploaded_by=request.user, file=form.cleaned_data['evidence'])
-    complaint_response_received.send(sender=Complaint, complaint=complaint, message=msg)
-    messages.success(request, 'Your response was sent to the administrator.')
-    return redirect('complaints:detail', pk=pk)
+                complaint=complaint,
+                uploaded_by=request.user,
+                file=form.cleaned_data['evidence']
+            )
+
+        complaint.save(update_fields=['updated_at'])
+
+    complaint_response_received.send(
+        sender=Complaint,
+        complaint=complaint,
+        message=msg
+    )
+
+    messages.success(
+        request,
+        'Your response was sent to the administrator.'
+    )
+
+    return reply_redirect()
 
 
 @require_POST
@@ -157,6 +280,8 @@ def complaint_enquiry(request, pk):
             ComplaintLog.objects.create(
                 complaint=complaint, actor=request.user, from_status=Complaint.PENDING,
                 to_status=Complaint.IN_PROGRESS, note='Enquiry sent')
+        else:
+            complaint.save(update_fields=['updated_at'])
     complaint_enquiry_sent.send(sender=Complaint, complaint=complaint, message=msg)
     messages.success(request, 'Enquiry sent.')
     return _back(request, pk)

@@ -29,8 +29,8 @@ class ComplaintForm(InMixin, forms.ModelForm):
         self.fields['job'].queryset = jobs
         self.fields['job'].label_from_instance = lambda j: f'{j.reference} · {j.service_name}'
         self.fields['preferred_outcome'].required = False
-        # Only the customer form shows these inputs for now, so they are required for customers only.
-        if get_role(user) != 'customer':
+        # Require complaint details from both customers and handymen.
+        if get_role(user) not in ('customer', 'handyman'):
             for name in ('category', 'incident_date', 'confirm'):
                 self.fields[name].required = False
 
