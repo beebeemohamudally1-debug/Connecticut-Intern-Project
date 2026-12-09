@@ -26,6 +26,8 @@
             <span class="pill completed">{% if w.job.payout_stage == 'finished_work' %}Paid out{% elif w.job.payout_stage == 'waiting_for_payout' %}Waiting for payout{% else %}Completed{% endif %}</span>
         </a>
         {% endfor %}
+
+        {% include "dashboard/_handyman_pagination.html" with pagination=pagination pagination_label="Completed jobs pagination" %}
     </nav>
 
     {% with w=current here=request.get_full_path %}

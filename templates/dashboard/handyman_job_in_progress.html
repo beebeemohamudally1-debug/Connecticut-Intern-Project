@@ -26,6 +26,8 @@
             <span class="pill in_progress">In progress</span>{% if w.receipts_missing %} <span class="pill pending">Receipt to upload</span>{% endif %}
         </a>
         {% endfor %}
+
+        {% include "dashboard/_handyman_pagination.html" with pagination=pagination pagination_label="Jobs in progress pagination" %}
     </nav>
 
     {% with w=current here=request.get_full_path %}

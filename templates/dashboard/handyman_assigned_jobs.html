@@ -26,6 +26,8 @@
             {% with st=w.stage %}<span class="pill {{ st.1 }}">{{ st.0 }}</span>{% endwith %}
         </a>
         {% endfor %}
+
+        {% include "dashboard/_handyman_pagination.html" with pagination=pagination pagination_label="Assigned jobs pagination" %}
     </nav>
 
     {% with w=current %}

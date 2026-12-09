@@ -813,3 +813,235 @@ class ComplaintTests(TestCase):
         self.assertNotContains(res, 'id="case-wrap"')
         self.assertNotContains(res, 'id="reply-form"')
         self.assertEqual(Complaint.objects.count(), 1)
+
+
+    def test_handyman_portal_pagination_first_page(self):
+        complaints = [
+            self.make(by=self.handyman)
+            for _ in range(12)
+        ]
+
+        self.login(self.handyman)
+        res = self.client.get(self.portal_url())
+
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(
+            list(res.context['complaints']),
+            list(reversed(complaints))[:5]
+        )
+        self.assertEqual(
+            res.context['complaint_pagination']['total'], 12
+        )
+        self.assertContains(res, 'Complaint history (12)')
+
+    def test_handyman_portal_pagination_second_page(self):
+        complaints = [
+            self.make(by=self.handyman)
+            for _ in range(12)
+        ]
+
+        self.login(self.handyman)
+        res = self.client.get(
+            self.portal_url(), {'page': 2}
+        )
+
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(
+            list(res.context['complaints']),
+            list(reversed(complaints))[5:10]
+        )
+        self.assertEqual(
+            res.context['complaint_pagination']['page'].number,
+            2
+        )
+
+    def test_handyman_portal_pagination_last_page(self):
+        for _ in range(12):
+            self.make()
+
+        self.login(self.handyman)
+        res = self.client.get(
+            self.portal_url(), {'page': 3}
+        )
+
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(len(res.context['complaints']), 2)
+        self.assertEqual(
+            res.context['complaint_pagination']['start'], 11
+        )
+        self.assertEqual(
+            res.context['complaint_pagination']['end'], 12
+        )
+        self.assertIsNone(
+            res.context['selected_complaint']
+        )
+
+    def test_handyman_portal_pagination_direct_case(self):
+        target = self.make()
+
+        for _ in range(11):
+            self.make(by=self.handyman)
+
+        self.login(self.handyman)
+        res = self.client.get(self.portal_url(target))
+
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(
+            res.context['selected_complaint'], target
+        )
+        self.assertEqual(
+            res.context['complaint_pagination']['page'].number,
+            3
+        )
+        self.assertIn(target, res.context['complaints'])
+        self.assertContains(res, 'id="reply-form"')
+
+    def test_handyman_portal_pagination_default_own_case(self):
+        outgoing = self.make(by=self.handyman)
+
+        for _ in range(12):
+            self.make()
+
+        self.login(self.handyman)
+        res = self.client.get(self.portal_url())
+
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(
+            res.context['selected_complaint'], outgoing
+        )
+        self.assertEqual(len(res.context['complaints']), 5)
+        self.assertNotIn(
+            outgoing, res.context['complaints']
+        )
+
+    def test_handyman_portal_pagination_invalid_page(self):
+        for _ in range(12):
+            self.make()
+
+        self.login(self.handyman)
+
+        for value, expected in [('invalid', 1), ('999', 3)]:
+            with self.subTest(page=value):
+                res = self.client.get(
+                    self.portal_url(), {'page': value}
+                )
+
+                self.assertEqual(res.status_code, 200)
+                self.assertEqual(
+                    res.context[
+                        'complaint_pagination'
+                    ]['page'].number,
+                    expected
+                )
+
+    def test_handyman_portal_pagination_excludes_unrelated(self):
+        another_handyman = User.objects.create_user(
+            'pagination_other_handyman',
+            password='x',
+            role='handyman'
+        )
+
+        unrelated_job = Job.objects.create(
+            customer=self.customer,
+            handyman=another_handyman,
+            service_name='Electrical work',
+            description='Wiring',
+            address='Test address'
+        )
+
+        unrelated = self.make(job=unrelated_job)
+
+        for _ in range(7):
+            self.make()
+
+        self.login(self.handyman)
+        res = self.client.get(self.portal_url())
+
+        self.assertEqual(
+            res.context['complaint_pagination']['total'], 7
+        )
+        self.assertNotIn(
+            unrelated, res.context['complaints']
+        )
+
+        res = self.client.get(self.portal_url(unrelated))
+        self.assertEqual(res.status_code, 404)
+
+    def test_handyman_portal_pagination_invalid_submission(self):
+        outgoing = self.make(by=self.handyman)
+
+        for _ in range(11):
+            self.make()
+
+        self.login(self.handyman)
+
+        res = self.client.post(
+            self.url('create'),
+            self.payload(
+                source='handyman_portal',
+                subject=''
+            )
+        )
+
+        self.assertEqual(res.status_code, 200)
+        self.assertIn('subject', res.context['form'].errors)
+        self.assertEqual(
+            res.context['complaint_pagination']['total'], 12
+        )
+        self.assertEqual(len(res.context['complaints']), 5)
+        self.assertEqual(
+            res.context['selected_complaint'], outgoing
+        )
+        self.assertEqual(Complaint.objects.count(), 12)
+        pagination = res.context['complaint_pagination']
+
+        self.assertEqual(
+            pagination['next_url'],
+            f"{self.portal_url()}?page=2"
+        )
+
+        next_page = self.client.get(
+            pagination['next_url']
+        )
+
+        self.assertEqual(next_page.status_code, 200)
+
+        self.assertEqual(
+            next_page.context['complaint_pagination']['page'].number,
+            2
+        )
+
+        self.assertEqual(
+            len(next_page.context['complaints']), 5
+        )
+
+    def test_handyman_portal_pagination_links_drop_selection(self):
+        target = self.make()
+
+        for _ in range(11):
+            self.make()
+
+        self.login(self.handyman)
+        res = self.client.get(self.portal_url(target))
+
+        pagination = res.context['complaint_pagination']
+
+        for link in pagination['links']:
+            if not link.get('ellipsis'):
+                self.assertNotIn('complaint=', link['url'])
+                self.assertIn('page=', link['url'])
+
+    def test_handyman_portal_pagination_single_page(self):
+        for _ in range(3):
+            self.make()
+
+        self.login(self.handyman)
+        res = self.client.get(self.portal_url())
+
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(
+            res.context['complaint_pagination']['total'], 3
+        )
+        self.assertNotContains(
+            res, 'aria-label="Complaint history pagination"'
+        )

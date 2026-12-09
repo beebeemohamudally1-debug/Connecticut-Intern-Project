@@ -474,3 +474,267 @@ class ServiceRequestNotificationSignalTests(TestCase):
                 notification_type='service_request'
             ).exists()
         )
+
+class HandymanNotificationsPaginationTests(TestCase):
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.handyman = User.objects.create_user(
+            username='pagination_handyman',
+            password='TestPass123!',
+            role='handyman'
+        )
+
+        cls.other_handyman = User.objects.create_user(
+            username='pagination_other',
+            password='TestPass123!',
+            role='handyman'
+        )
+
+        cls.customer = User.objects.create_user(
+            username='pagination_customer',
+            password='TestPass123!',
+            role='customer'
+        )
+
+    def setUp(self):
+        self.client.force_login(self.handyman)
+        self.url = reverse('dashboard:notifications')
+
+    def create_notifications(
+        self, count, kind='job', is_read=False,
+        recipient=None, title=None
+    ):
+        return [
+            Notification.objects.create(
+                recipient=recipient or self.handyman,
+                notification_type=kind,
+                title=title or f'Notification {i}',
+                message=f'Test message {i}',
+                is_read=is_read
+            )
+            for i in range(count)
+        ]
+
+    def test_first_page(self):
+        items = self.create_notifications(12)
+
+        res = self.client.get(self.url)
+
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(
+            [n['id'] for n in res.context['notifications']],
+            [n.pk for n in reversed(items[-5:])]
+        )
+        self.assertEqual(res.context['pagination']['total'], 12)
+        self.assertEqual(res.context['unread_count'], 12)
+
+    def test_second_page(self):
+        items = self.create_notifications(12)
+
+        res = self.client.get(self.url, {'page': 2})
+
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(
+            [n['id'] for n in res.context['notifications']],
+            [n.pk for n in list(reversed(items))[5:10]]
+        )
+
+    def test_last_page(self):
+        self.create_notifications(12)
+
+        res = self.client.get(self.url, {'page': 3})
+
+        self.assertEqual(len(res.context['notifications']), 2)
+        self.assertEqual(res.context['pagination']['start'], 11)
+        self.assertEqual(res.context['pagination']['end'], 12)
+
+    def test_unread_filter_across_pages(self):
+        self.create_notifications(12)
+        self.create_notifications(8, is_read=True)
+
+        res = self.client.get(
+            self.url, {'filter': 'unread', 'page': 2}
+        )
+
+        self.assertEqual(res.context['pagination']['total'], 12)
+        self.assertEqual(res.context['unread_count'], 12)
+        self.assertEqual(len(res.context['notifications']), 5)
+
+        self.assertTrue(
+            all(not n['is_read']
+                for n in res.context['notifications'])
+        )
+
+    def test_appointment_filter(self):
+        self.create_notifications(
+            7, kind='job', title='Appointment confirmed'
+        )
+        self.create_notifications(8, kind='job')
+
+        res = self.client.get(
+            self.url, {'filter': 'appointment'}
+        )
+
+        self.assertEqual(res.context['pagination']['total'], 7)
+        self.assertEqual(res.context['unread_count'], 15)
+
+        self.assertTrue(
+            all(n['kind'] == 'appointment'
+                for n in res.context['notifications'])
+        )
+
+    def test_job_filter_excludes_appointments(self):
+        self.create_notifications(8, kind='job')
+        self.create_notifications(
+            4, kind='job', title='Appointment confirmed'
+        )
+
+        res = self.client.get(
+            self.url, {'filter': 'job'}
+        )
+
+        self.assertEqual(res.context['pagination']['total'], 8)
+
+        self.assertTrue(
+            all(n['kind'] == 'job'
+                for n in res.context['notifications'])
+        )
+
+    def test_complaint_filter(self):
+        self.create_notifications(7, kind='complaint')
+        self.create_notifications(8, kind='job')
+
+        res = self.client.get(
+            self.url, {'filter': 'complaint', 'page': 2}
+        )
+
+        self.assertEqual(res.context['pagination']['total'], 7)
+        self.assertEqual(len(res.context['notifications']), 2)
+        self.assertEqual(res.context['unread_count'], 15)
+
+    def test_pagination_links_preserve_filter(self):
+        self.create_notifications(12, kind='complaint')
+
+        res = self.client.get(
+            self.url, {'filter': 'complaint'}
+        )
+
+        pagination = res.context['pagination']
+
+        self.assertIn(
+            'filter=complaint', pagination['next_url']
+        )
+        self.assertIn('page=2', pagination['next_url'])
+
+    def test_invalid_page_and_filter(self):
+        self.create_notifications(12)
+
+        res = self.client.get(
+            self.url,
+            {'filter': 'invalid', 'page': 'invalid'}
+        )
+
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.context['active_filter'], 'all')
+        self.assertEqual(
+            res.context['pagination']['page'].number, 1
+        )
+
+        res = self.client.get(self.url, {'page': 999})
+
+        self.assertEqual(
+            res.context['pagination']['page'].number, 3
+        )
+
+    def test_mark_read_updates_global_count(self):
+        items = self.create_notifications(12)
+
+        res = self.client.post(
+            reverse(
+                'notifications:mark_my_notification_read',
+                args=[items[0].pk]
+            )
+        )
+
+        self.assertEqual(res.status_code, 200)
+
+        res = self.client.get(
+            self.url, {'filter': 'unread'}
+        )
+
+        self.assertEqual(res.context['unread_count'], 11)
+        self.assertEqual(res.context['pagination']['total'], 11)
+
+    def test_mark_all_updates_every_page(self):
+        self.create_notifications(12)
+        self.create_notifications(
+            3, recipient=self.other_handyman
+        )
+
+        res = self.client.post(
+            reverse(
+                'notifications:mark_my_notifications_read'
+            )
+        )
+
+        self.assertEqual(res.status_code, 200)
+
+        res = self.client.get(
+            self.url, {'filter': 'unread'}
+        )
+
+        self.assertEqual(res.context['unread_count'], 0)
+        self.assertEqual(res.context['pagination']['total'], 0)
+
+        self.assertEqual(
+            Notification.objects.filter(
+                recipient=self.other_handyman,
+                is_read=False
+            ).count(), 3
+        )
+
+    def test_other_users_notifications_excluded(self):
+        self.create_notifications(7)
+
+        other_items = self.create_notifications(
+            10, recipient=self.other_handyman
+        )
+
+        res = self.client.get(self.url)
+
+        self.assertEqual(res.context['pagination']['total'], 7)
+        self.assertEqual(res.context['unread_count'], 7)
+
+        res = self.client.post(
+            reverse(
+                'notifications:mark_my_notification_read',
+                args=[other_items[0].pk]
+            )
+        )
+
+        self.assertEqual(res.status_code, 404)
+
+    def test_empty_notifications(self):
+        res = self.client.get(self.url)
+
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.context['pagination']['total'], 0)
+        self.assertEqual(res.context['unread_count'], 0)
+        self.assertContains(res, 'Nothing to show here.')
+
+    def test_single_page_hides_pagination_navigation(self):
+        self.create_notifications(3)
+
+        res = self.client.get(self.url)
+
+        self.assertNotContains(
+            res, 'aria-label="Notifications pagination"'
+        )
+
+    def test_customer_cannot_access_handyman_notifications(self):
+        self.client.force_login(self.customer)
+
+        res = self.client.get(self.url)
+
+        self.assertEqual(res.status_code, 403)
