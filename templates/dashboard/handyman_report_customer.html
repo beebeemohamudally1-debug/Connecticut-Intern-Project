@@ -10,6 +10,7 @@
     <link rel="stylesheet" href="{% static 'dashboard/css/handyman_base.css' %}">
     <link rel="stylesheet" href="{% static 'dashboard/css/handyman_report_customer.css' %}">
     <link rel="stylesheet" href="{% static 'dashboard/css/handyman_theme.css' %}">
+    <link rel="stylesheet" href="{% static 'dashboard/css/handyman_pagination.css' %}">
     <link rel="stylesheet" href="{% static 'css/notification_dropdown.css' %}">
 </head>
 <body data-page="complaints" data-uid="{{ hc_uid|default:'guest' }}">
@@ -178,7 +179,7 @@
             </form>
 
             <section class="card" id="history">
-                <h2>Complaint history</h2>
+                <h2>Complaint history ({{ complaint_pagination.total }})</h2>
                 <p class="muted small">
                     View complaints you have filed against customers and
                     complaints customers have filed against you.
@@ -223,6 +224,8 @@
                 {% if not complaints %}
                     <p class="empty" id="no-rows">No complaints yet.</p>
                 {% endif %}
+
+                {% include "dashboard/_handyman_pagination.html" with pagination=complaint_pagination pagination_label="Complaint history pagination" %}
             </section>
 
             {% if selected_complaint %}
