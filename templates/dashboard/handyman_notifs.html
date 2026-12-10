@@ -58,7 +58,7 @@
             </div>
 
             <form id="notification-csrf" hidden>{% csrf_token %}</form>
-            <section class="card">
+            <section class="card" id="notification-list">
                 <ul style="padding:0;margin:0" id="list">
                     {% for n in notifications %}
                     <li class="note{% if not n.is_read %} unread{% endif %}" data-kind="{{ n.kind }}" data-notification-id="{{ n.id }}">

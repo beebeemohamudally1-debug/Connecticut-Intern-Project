@@ -13,7 +13,7 @@
 <p class="page-sub">Requests customers sent you. Check who provides the materials before you accept.</p>
 {% include "payments/_messages.html" %}
 
-<section class="card" aria-labelledby="new-h">
+<section class="card" id="new-requests" aria-labelledby="new-h">
     <h2 id="new-h">Waiting for your answer ({{ new_pagination.total }})</h2>
     {% for a in new %}{% with sr=a.service_request %}
     <article class="mat">
@@ -51,7 +51,7 @@
     {% include "dashboard/_handyman_pagination.html" with pagination=new_pagination pagination_label="Pending requests pagination" %}
 </section>
 
-<section class="card" aria-labelledby="old-h" style="margin-top:18px">
+<section class="card" id="answered-requests" aria-labelledby="old-h" style="margin-top:18px">
     <h2 id="old-h">Answered ({{ answered_pagination.total }})</h2>
     {% if answered %}
     <div class="tw"><table>

@@ -779,6 +779,25 @@ class HandymanJobRequestsPaginationTests(TestCase):
 
         self.assertEqual(answered_params['new_page'], ['2'])
         self.assertEqual(answered_params['answered_page'], ['4'])
+        self.assertContains(response, 'id="new-requests"', count=1)
+        self.assertContains(response, 'id="answered-requests"', count=1)
+
+        for pagination, anchor in [
+            (new, 'new-requests'),
+            (answered, 'answered-requests'),
+        ]:
+            self.assertEqual(
+                urlsplit(pagination['next_url']).fragment, anchor
+            )
+            self.assertEqual(
+                urlsplit(pagination['previous_url']).fragment, anchor
+            )
+
+            for link in pagination['links']:
+                if not link.get('ellipsis'):
+                    self.assertEqual(
+                        urlsplit(link['url']).fragment, anchor
+                    )
 
     def test_invalid_page_number(self):
         self.create_assignments(
@@ -986,14 +1005,16 @@ class HandymanAssignedJobsPaginationTests(TestCase):
 
         pagination = response.context['pagination']
 
+        self.assertContains(response, 'id="assigned-jobs"', count=1)
+
         for link in pagination['links']:
             if not link.get('ellipsis'):
-                params = parse_qs(
-                    urlsplit(link['url']).query
-                )
+                parsed = urlsplit(link['url'])
+                params = parse_qs(parsed.query)
 
                 self.assertNotIn('job', params)
                 self.assertIn('page', params)
+                self.assertEqual(parsed.fragment, 'assigned-jobs')
 
     def test_other_handyman_jobs_excluded(self):
         self.create_jobs(6)
@@ -1279,11 +1300,19 @@ class HandymanWorkPagesPaginationTests(TestCase):
 
     def test_work_pages_pagination_links(self):
         pages = [
-            ('dashboard:job_in_progress', Job.IN_PROGRESS),
-            ('dashboard:job_completed', Job.COMPLETED),
+            (
+                'dashboard:job_in_progress',
+                Job.IN_PROGRESS,
+                'in-progress-jobs',
+            ),
+            (
+                'dashboard:job_completed',
+                Job.COMPLETED,
+                'completed-jobs',
+            ),
         ]
 
-        for route, status in pages:
+        for route, status, anchor in pages:
             with self.subTest(route=route):
                 jobs = self.create_jobs(12, status)
 
@@ -1294,13 +1323,18 @@ class HandymanWorkPagesPaginationTests(TestCase):
 
                 pagination = response.context['pagination']
 
+                self.assertContains(
+                    response, f'id="{anchor}"', count=1
+                )
+
                 for link in pagination['links']:
                     if not link.get('ellipsis'):
-                        params = parse_qs(
-                            urlsplit(link['url']).query
-                        )
+                        parsed = urlsplit(link['url'])
+                        params = parse_qs(parsed.query)
+
                         self.assertNotIn('job', params)
                         self.assertIn('page', params)
+                        self.assertEqual(parsed.fragment, anchor)
 
     def test_customer_cannot_access_work_pages(self):
         self.client.force_login(self.customer)

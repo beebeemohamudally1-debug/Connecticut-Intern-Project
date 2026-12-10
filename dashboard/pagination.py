@@ -13,8 +13,9 @@ def paginate(
     page_number=None,
     drop_parameters=(),
     base_url="",
+    anchor="",
 ):
-    """Paginate records while preserving relevant URL query parameters."""
+    """Paginate records while preserving query parameters and optional anchors."""
 
     paginator = Paginator(records, per_page)
 
@@ -31,7 +32,9 @@ def paginate(
 
         params[parameter] = number
 
-        return f"{base_url}?{params.urlencode()}"
+        fragment = f"#{anchor}" if anchor else ""
+
+        return f"{base_url}?{params.urlencode()}{fragment}"
 
     links = []
 
@@ -66,7 +69,7 @@ def paginate(
     }
 
 
-def paginate_work(request, works):
+def paginate_work(request, works, anchor=""):
     """Paginate work lists while keeping the selected job visible."""
 
     selected_key = request.GET.get("job")
@@ -81,10 +84,11 @@ def paginate_work(request, works):
                 break
 
     pagination = paginate(
-        request,
-        works,
-        page_number=page_number,
-        drop_parameters=("job",),
+    request,
+    works,
+    page_number=page_number,
+    drop_parameters=("job",),
+    anchor=anchor,
     )
 
     visible_works = pagination["page"].object_list
@@ -128,6 +132,7 @@ def paginate_complaints(request, complaints, selected=None):
     page_number=page_number,
     drop_parameters=('complaint', 'job'),
     base_url=reverse('dashboard:report_customer'),
+    anchor="history",
     )
 
     return {

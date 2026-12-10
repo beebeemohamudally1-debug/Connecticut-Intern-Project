@@ -626,6 +626,16 @@ class HandymanNotificationsPaginationTests(TestCase):
             'filter=complaint', pagination['next_url']
         )
         self.assertIn('page=2', pagination['next_url'])
+        self.assertTrue(
+            pagination['next_url'].endswith('#notification-list')
+        )
+        self.assertContains(res, 'id="notification-list"', count=1)
+
+        for link in pagination['links']:
+            if 'url' in link:
+                self.assertTrue(
+                    link['url'].endswith('#notification-list')
+                )
 
     def test_invalid_page_and_filter(self):
         self.create_notifications(12)

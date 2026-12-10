@@ -169,13 +169,15 @@ def job_requests(request):
     new_pagination = paginate(
         request,
         new_requests,
-        parameter='new_page'
+        parameter='new_page',
+        anchor='new-requests',
     )
 
     answered_pagination = paginate(
         request,
         answered_requests,
-        parameter='answered_page'
+        parameter='answered_page',
+        anchor='answered-requests',
     )
 
     return render(
@@ -199,7 +201,7 @@ def assigned_jobs(request):
         statuses={'none', 'assigned'}
     )
 
-    context = paginate_work(request, works)
+    context = paginate_work(request, works, anchor='assigned-jobs')
 
     return render(
         request,
@@ -219,7 +221,7 @@ def job_in_progress(request):
         statuses={'in_progress'}
     )
 
-    ctx = paginate_work(request, works)
+    ctx = paginate_work(request, works, anchor='in-progress-jobs')
     current = ctx['current']
 
     if current:
@@ -257,7 +259,7 @@ def job_completed(request):
         reverse=True
     )
 
-    ctx = paginate_work(request, works)
+    ctx = paginate_work(request, works, anchor='completed-jobs')
     current = ctx['current']
 
     if current:
@@ -420,7 +422,7 @@ def notifications(request):
             notification_type=active_filter
         ).exclude(appointment_filter)
 
-    pagination = paginate(request, items)
+    pagination = paginate(request, items, anchor='notification-list')
 
     rows = []
 

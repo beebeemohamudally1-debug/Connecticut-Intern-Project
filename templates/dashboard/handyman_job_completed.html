@@ -17,7 +17,7 @@
 
 {% if works %}
 <div class="wk">
-    <nav class="wk-list" aria-label="Completed jobs">
+    <nav class="wk-list" id="completed-jobs" aria-label="Completed jobs">
         {% for w in works %}
         <a class="wk-item{% if w == current %} on{% endif %}" href="?job={{ w.key }}"{% if w == current %} aria-current="true"{% endif %}>
             <span class="ref">{{ w.ref }}</span>

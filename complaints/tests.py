@@ -997,8 +997,9 @@ class ComplaintTests(TestCase):
 
         self.assertEqual(
             pagination['next_url'],
-            f"{self.portal_url()}?page=2"
+            f"{self.portal_url()}?page=2#history"
         )
+        self.assertContains(res, 'id="history"')
 
         next_page = self.client.get(
             pagination['next_url']
