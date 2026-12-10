@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo
 from django.utils import timezone
 from notifications.models import Notification
 from .permissions import role_required
+from .pagination import paginate, paginate_work, paginate_complaints
 from .services import (
     get_admin_dashboard_stats,
     get_recent_activities,
@@ -28,7 +29,7 @@ def report_customer(request):
     from django.shortcuts import get_object_or_404
 
     jobs = jobs_for(request.user)
-    complaints = complaints_for(request.user).order_by('-created_at')
+    complaints = complaints_for(request.user).order_by('-created_at', '-pk')
 
     initial = {}
     job_id = request.GET.get('job', '')
@@ -61,11 +62,12 @@ def report_customer(request):
 
     context = {
         'jobs': jobs,
-        'complaints': complaints,
         'form': form,
         'selected_complaint': selected,
     }
-
+    context.update(
+        paginate_complaints(request, complaints, selected)
+    )
     if selected:
         context.update({
             'thread': _visible_messages(
@@ -144,55 +146,138 @@ def handyman_dashboard(request):
 @role_required('handyman')
 def job_requests(request):
     from bookings.models import ServiceRequestAssignment
-    assignments = (ServiceRequestAssignment.objects.filter(handyman=request.user)
-                   .select_related('service_request', 'service_request__customer')
-                   .prefetch_related('service_request__attachments').order_by('-sent_at'))
-    return render(request, 'dashboard/handyman_job_requests.html', {
-        'new': [a for a in assignments if a.status == ServiceRequestAssignment.STATUS_SENT],
-        'answered': [a for a in assignments if a.status != ServiceRequestAssignment.STATUS_SENT][:20],
-    })
+
+    assignments = (
+        ServiceRequestAssignment.objects
+        .filter(handyman=request.user)
+        .select_related(
+            'service_request',
+            'service_request__customer'
+        )
+        .prefetch_related('service_request__attachments')
+        .order_by('-sent_at', '-pk')
+    )
+
+    new_requests = assignments.filter(
+        status=ServiceRequestAssignment.STATUS_SENT
+    )
+
+    answered_requests = assignments.exclude(
+        status=ServiceRequestAssignment.STATUS_SENT
+    )
+
+    new_pagination = paginate(
+        request,
+        new_requests,
+        parameter='new_page',
+        anchor='new-requests',
+    )
+
+    answered_pagination = paginate(
+        request,
+        answered_requests,
+        parameter='answered_page',
+        anchor='answered-requests',
+    )
+
+    return render(
+        request,
+        'dashboard/handyman_job_requests.html',
+        {
+            'new': list(new_pagination['page'].object_list),
+            'answered': list(answered_pagination['page'].object_list),
+            'new_pagination': new_pagination,
+            'answered_pagination': answered_pagination,
+        }
+    )
 
 
 @role_required('handyman')
 def assigned_jobs(request):
-    from .handyman_work import pick, work_for
-    works = work_for(request.user, statuses={'none', 'assigned'})
-    return render(request, 'dashboard/handyman_assigned_jobs.html', {
-        'works': works, 'current': pick(works, request.GET.get('job')),
-    })
+    from .handyman_work import work_for
+
+    works = work_for(
+        request.user,
+        statuses={'none', 'assigned'}
+    )
+
+    context = paginate_work(request, works, anchor='assigned-jobs')
+
+    return render(
+        request,
+        'dashboard/handyman_assigned_jobs.html',
+        context
+    )
+
 
 
 @role_required('handyman')
 def job_in_progress(request):
     from jobs.forms import CompletionForm, EvidenceForm, ProgressReportForm
-    from .handyman_work import job_extras, pick, work_for
-    works = work_for(request.user, statuses={'in_progress'})
-    current = pick(works, request.GET.get('job'))
-    ctx = {'works': works, 'current': current}
+    from .handyman_work import job_extras, work_for
+
+    works = work_for(
+        request.user,
+        statuses={'in_progress'}
+    )
+
+    ctx = paginate_work(request, works, anchor='in-progress-jobs')
+    current = ctx['current']
+
     if current:
         extras = job_extras(current.job)
         ctx.update(extras)
-        ctx['report_form'] = ProgressReportForm(instance=extras['today_report'])
+        ctx['report_form'] = ProgressReportForm(
+            instance=extras['today_report']
+        )
         ctx['evidence_form'] = EvidenceForm(job=current.job)
         ctx['complete_form'] = CompletionForm()
-    return render(request, 'dashboard/handyman_job_in_progress.html', ctx)
+
+    return render(
+        request,
+        'dashboard/handyman_job_in_progress.html',
+        ctx
+    )
+
+
 
 
 @role_required('handyman')
 def job_completed(request):
-    from .handyman_work import job_extras, pick, work_for
-    works = work_for(request.user, statuses={'completed'})
-    works.sort(key=lambda w: w.job.completed_at or w.job.updated_at, reverse=True)
-    current = pick(works, request.GET.get('job'))
-    ctx = {'works': works, 'current': current}
+    from .handyman_work import job_extras, work_for
+
+    works = work_for(
+        request.user,
+        statuses={'completed'}
+    )
+
+    works.sort(
+        key=lambda w: (
+            w.job.completed_at or w.job.updated_at,
+            w.job.pk,
+        ),
+        reverse=True
+    )
+
+    ctx = paginate_work(request, works, anchor='completed-jobs')
+    current = ctx['current']
+
     if current:
         ctx.update(job_extras(current.job))
+
         from django.core.exceptions import ObjectDoesNotExist
+
         try:
             ctx['review'] = current.job.review
-        except ObjectDoesNotExist:      # no review yet
+        except ObjectDoesNotExist:
             ctx['review'] = None
-    return render(request, 'dashboard/handyman_job_completed.html', ctx)
+
+    return render(
+        request,
+        'dashboard/handyman_job_completed.html',
+        ctx
+    )
+
 
 
 def _handyman_profile_data(user):
@@ -297,15 +382,51 @@ def handyman_profile(request):
     })
 
 
+
 @role_required('handyman')
 def notifications(request):
+    from django.db.models import Q
+
     items = Notification.objects.filter(
         recipient=request.user
-    ).order_by('-created_at')
+    ).order_by('-created_at', '-pk')
+
+    unread_count = items.filter(is_read=False).count()
+
+    active_filter = request.GET.get('filter', 'all')
+
+    allowed_filters = {
+        'all',
+        'unread',
+        'appointment',
+        'job',
+        'complaint',
+    }
+
+    if active_filter not in allowed_filters:
+        active_filter = 'all'
+
+    appointment_filter = (
+        Q(title__icontains='appointment')
+        | Q(notification_type='appointment')
+    )
+
+    if active_filter == 'unread':
+        items = items.filter(is_read=False)
+
+    elif active_filter == 'appointment':
+        items = items.filter(appointment_filter)
+
+    elif active_filter in {'job', 'complaint'}:
+        items = items.filter(
+            notification_type=active_filter
+        ).exclude(appointment_filter)
+
+    pagination = paginate(request, items, anchor='notification-list')
 
     rows = []
 
-    for n in items:
+    for n in pagination['page'].object_list:
         kind = n.notification_type
 
         if 'appointment' in n.title.lower():
@@ -329,9 +450,12 @@ def notifications(request):
         'dashboard/handyman_notifs.html',
         {
             'notifications': rows,
-            'unread_count': items.filter(is_read=False).count(),
+            'unread_count': unread_count,
+            'pagination': pagination,
+            'active_filter': active_filter,
         }
     )
+
 
 
 @role_required('customer')
