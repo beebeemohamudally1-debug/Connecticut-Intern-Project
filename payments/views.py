@@ -19,10 +19,10 @@ from notifications.services import notify_admins, notify_user
 
 from .forms import (InspectionInvoiceForm, InvoiceIssueForm, InvoicePaymentForm, LabourEstimateForm,
                     MaterialReceiptForm, MaterialRequestForm, NoteForm, PaymentForm, PenaltyForm, QuotationForm,
-                    ServiceQuotationForm, TransferReportForm)
+                    RefundForm, ServiceQuotationForm, TransferReportForm)
 from .history import customer_payment_rows
 from .models import (BANK_TRANSFER, Invoice, InvoicePayment, LabourEstimate, MaterialPurchaseRequest, MaterialReceipt,
-                     Payment, Penalty, Quotation, QuotationLine, Receipt, inspection_fee, invoice_amounts,
+                     Payment, Penalty, Quotation, QuotationLine, Receipt, Refund, inspection_fee, invoice_amounts,
                      invoice_quotations, processing_fee_percent, request_payment_state)
 from .alerts import handyman_for, handyman_notified_on
 from . import quotations as service_quotes
@@ -866,7 +866,7 @@ def _customer_quotation_context(quotation):
 def payment_history(request):
     """Every confirmed (and reported) bank transfer, each with its own receipt. Read from the same
     invoice payments as the invoice page, so the two always agree."""
-    rows = customer_payment_rows(request.user)
+    rows = customer_payment_rows(request.user, include_refunds=True)
     return render(request, 'payments/payment_history.html', {'rows': rows, 'payments': rows})
 
 # ======================================================= admin: invoices
@@ -983,6 +983,86 @@ def invoice_record_payment(request, pk):
         'form': form, 'invoice': invoice, 'cleared': invoice.cleared_payments.select_related('receipt'),
         'pending': invoice.pending_payments, 'confirmed': invoice.confirmed_total, 'balance': invoice.balance,
         'part_payment_allowed': invoice.invoice_type == Invoice.JOB})
+
+def _tell_customer_refund(refund, title, message):
+    """Bell notification for the customer who paid (nothing for an invoice without a customer)."""
+    customer = refund.invoice.request.customer if refund.invoice.request_id else None
+    if customer is not None:
+        notify_user(customer, 'other', title, message, url=reverse('payments:refund_detail', args=[refund.pk]))
+
+
+@login_required
+def refund_detail(request, pk):
+    """The notice of one refund or credit, the customer's proof. Customers see their own; administrators any."""
+    role = getattr(request.user, 'role', None)
+    refunds = Refund.objects.select_related('invoice', 'invoice__request', 'invoice__request__customer',
+                                            'payment', 'payment__receipt', 'completed_by')
+    if role == 'admin':
+        refund = get_object_or_404(refunds, pk=pk)
+    elif role == 'customer':
+        refund = get_object_or_404(refunds.exclude(status=Refund.CANCELLED), pk=pk,
+                                   invoice__request__customer=request.user)
+    else:
+        raise PermissionDenied
+    return render(request, 'payments/customer_refund.html', {
+        'refund': refund, 'invoice': refund.invoice, 'is_admin': role == 'admin',
+        'base_template': 'base_admin.html' if role == 'admin' else 'base_customer.html'})
+
+
+@role_required('admin')
+def refund_list(request):
+    """Every refund and credit, newest first. A refund is completed with its bank reference once it is sent."""
+    refunds = Refund.objects.select_related('invoice', 'invoice__request', 'invoice__request__customer',
+                                            'payment', 'created_by')
+    return render(request, 'payments/admin_refunds.html', {'refunds': refunds})
+
+
+@role_required('admin')
+def refund_create(request, pk):
+    """Record a refund or credit on an invoice that has confirmed money (a cancelled paid job, a dispute outcome,
+    unused materials or an overpayment). The customer sees it in Payment History."""
+    invoice = get_object_or_404(Invoice.objects.select_related('request', 'request__customer'), pk=pk)
+    if invoice.is_subscription or invoice.request_id is None:
+        messages.error(request, 'Refunds and credits are only for job and inspection invoices, not subscriptions.')
+        return redirect('payments:invoice_list')
+    form = RefundForm(request.POST or None, invoice=invoice)
+    if request.method == 'POST' and form.is_valid():
+        data = form.cleaned_data
+        try:
+            refund = invoice.record_refund(request.user, amount=data['amount'], kind=data['kind'],
+                                           reason=data['reason'], note=data['note'], payment=data['payment'])
+        except ValidationError as error:
+            _form_error(form, error)
+        else:
+            _tell_customer_refund(
+                refund, 'Refund being processed' if refund.kind == Refund.REFUND else 'Credit being applied',
+                f'{invoice.request.reference} · MUR {refund.amount:,.2f} ({refund.get_reason_display().lower()}). '
+                'We will tell you when it is done.')
+            messages.success(request, f'{refund.get_kind_display()} of MUR {refund.amount:,.2f} recorded and the '
+                                      'customer was told. It stays "being processed" until you mark it completed.')
+            return redirect('payments:refund_list')
+    return render(request, 'payments/admin_refund_form.html', {
+        'form': form, 'invoice': invoice, 'confirmed': invoice.confirmed_total, 'refunded': invoice.refunded_total,
+        'refundable': invoice.refundable, 'refunds': invoice.refunds.exclude(status=Refund.CANCELLED)})
+
+
+@role_required('admin')
+@require_POST
+def refund_action(request, pk):
+    refund = get_object_or_404(Refund, pk=pk)
+    action = request.POST.get('action')
+    if action == 'complete':
+        if _run(request, lambda: refund.complete(request.user, request.POST.get('reference', '')),
+                f'{refund.get_kind_display()} marked as completed and the customer was told.'):
+            ref = refund.invoice.request.reference if refund.invoice.request_id else refund.invoice.number
+            _tell_customer_refund(
+                refund, 'Refund sent' if refund.kind == Refund.REFUND else 'Credit applied',
+                f'{ref} · MUR {refund.amount:,.2f} was ' + (f'sent back by bank transfer (reference {refund.reference}).'
+                                                           if refund.kind == Refund.REFUND else 'credited to your account.'))
+    elif action == 'cancel':
+        _run(request, lambda: refund.cancel(request.user), f'{refund.get_kind_display()} cancelled.')
+    return redirect('payments:refund_list')
+
 
 @role_required('admin')
 @require_POST
