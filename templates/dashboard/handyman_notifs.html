@@ -10,6 +10,7 @@
     <link rel="stylesheet" href="{% static 'dashboard/css/handyman_base.css' %}">
     <link rel="stylesheet" href="{% static 'dashboard/css/handyman_notifs.css' %}">
     <link rel="stylesheet" href="{% static 'dashboard/css/handyman_theme.css' %}">
+    <link rel="stylesheet" href="{% static 'dashboard/css/handyman_pagination.css' %}">
     <link rel="stylesheet" href="{% static 'css/notification_dropdown.css' %}">
 </head>
 <body data-page="notifications" data-uid="{{ hc_uid|default:'guest' }}">
@@ -29,16 +30,35 @@
             <h1 class="page-title">Notifications</h1>
             <p class="page-sub" id="sub">{{ unread_count }} unread &middot; Times shown in Mauritius Time</p>
             <div class="notice" id="err" role="alert" hidden><strong>Could not update your notifications</strong><p>Please check your connection and try again.</p></div>
+
             <div class="tabs" role="group" aria-label="Filter">
-                <button type="button" class="tab active" data-f="all">All</button>
-                <button type="button" class="tab" data-f="unread">Unread</button>
-                <button type="button" class="tab" data-f="appointment">Appointments</button>
-                <button type="button" class="tab" data-f="job">Job in progress</button>
-                <button type="button" class="tab" data-f="complaint">Complaints</button>
-                <button type="button" class="btn-o" id="all" style="margin-left:auto" data-url="{% url 'notifications:mark_my_notifications_read' %}">Mark all as read</button>
+                <a href="?filter=all"
+                class="tab{% if active_filter == 'all' %} active{% endif %}">All</a>
+
+                <a href="?filter=unread"
+                class="tab{% if active_filter == 'unread' %} active{% endif %}">Unread</a>
+
+                <a href="?filter=appointment"
+                class="tab{% if active_filter == 'appointment' %} active{% endif %}">Appointments</a>
+
+                <a href="?filter=job"
+                class="tab{% if active_filter == 'job' %} active{% endif %}">Job in progress</a>
+
+                <a href="?filter=complaint"
+                class="tab{% if active_filter == 'complaint' %} active{% endif %}">Complaints</a>
+
+                <button type="button"
+                        class="btn-o"
+                        id="all"
+                        style="margin-left:auto"
+                        data-url="{% url 'notifications:mark_my_notifications_read' %}"
+                        {% if not unread_count %}disabled{% endif %}>
+                    Mark all as read
+                </button>
             </div>
+
             <form id="notification-csrf" hidden>{% csrf_token %}</form>
-            <section class="card">
+            <section class="card" id="notification-list">
                 <ul style="padding:0;margin:0" id="list">
                     {% for n in notifications %}
                     <li class="note{% if not n.is_read %} unread{% endif %}" data-kind="{{ n.kind }}" data-notification-id="{{ n.id }}">
@@ -54,6 +74,7 @@
                     {% endfor %}
                 </ul>
                 <p class="empty" id="none" {% if notifications %}hidden{% endif %}>Nothing to show here.</p>
+                {% include "dashboard/_handyman_pagination.html" with pagination=pagination pagination_label="Notifications pagination" %}
             </section>
         </main>
     </div>
@@ -84,67 +105,71 @@
 })();
 </script>
 <script src="{% static 'js/notification_dropdown.js' %}" defer></script>
+
 <script>
 document.addEventListener('DOMContentLoaded', function () {
-    var csrfToken = document.querySelector('#notification-csrf input[name="csrfmiddlewaretoken"]').value;
-    var tabs = document.querySelectorAll('.tab'), notes = document.querySelectorAll('#list .note');
+    var csrfToken = document.querySelector(
+        '#notification-csrf input[name="csrfmiddlewaretoken"]'
+    ).value;
 
-    function applyFilter(filter) {
-        var visible = 0;
-        notes.forEach(function (note) {
-            var show = filter === 'all' || (filter === 'unread' && note.classList.contains('unread')) || note.dataset.kind === filter;
-            note.hidden = !show; if (show) visible++;
-        });
-        document.getElementById('none').hidden = visible > 0;
-    }
-    tabs.forEach(function (tab) {
-        tab.addEventListener('click', function () {
-            tabs.forEach(function (t) { t.classList.remove('active'); });
-            tab.classList.add('active'); applyFilter(tab.dataset.f);
-        });
-    });
-
-    function updateReadState(notificationId, all) {
-        notes.forEach(function (note) {
-            if (all || note.dataset.notificationId === String(notificationId)) {
-                note.classList.remove('unread');
-                var state = note.querySelector('[data-notification-state]');
-                if (state) state.textContent = 'Read';
-                var b = note.querySelector('.mark-read');
-                if (b) b.remove();
-            }
-        });
-        var unreadCount = document.querySelectorAll('#list .note.unread').length;
-        document.getElementById('sub').textContent = unreadCount + ' unread \u00b7 Times shown in Mauritius Time';
-        document.getElementById('all').disabled = unreadCount === 0;
-        var activeTab = document.querySelector('.tab.active');
-        applyFilter(activeTab ? activeTab.dataset.f : 'all');
-    }
+    var busy = false;
 
     async function markRead(button) {
-        button.disabled = true; document.getElementById('err').hidden = true;
+        if (busy) return;
+
+        busy = true;
+        button.disabled = true;
+
+        document.getElementById('err').hidden = true;
+
         try {
-            var response = await fetch(button.dataset.url, { method: 'POST', credentials: 'same-origin', headers: { 'X-CSRFToken': csrfToken } });
-            if (!response.ok || response.redirected) throw new Error('Unable to update notification');
-            var all = button.id === 'all';
-            var notificationId = all ? null : button.closest('.note').dataset.notificationId;
-            updateReadState(notificationId, all);
-            document.dispatchEvent(new CustomEvent('notifications:updated', {
-                detail: { notificationId: notificationId, all: all, source: 'handyman-page' }
-            }));
+            var response = await fetch(button.dataset.url, {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: {
+                    'X-CSRFToken': csrfToken
+                }
+            });
+
+            if (!response.ok || response.redirected) {
+                throw new Error('Unable to update notification');
+            }
+
+            var result = await response.json();
+
+            if (!result.success) {
+                throw new Error('Unable to update notification');
+            }
+
+            window.location.reload();
+
         } catch (error) {
-            document.getElementById('err').hidden = false; button.disabled = false;
+            document.getElementById('err').hidden = false;
+            button.disabled = false;
+            busy = false;
         }
     }
-    document.querySelectorAll('.mark-read').forEach(function (b) { b.addEventListener('click', function () { markRead(b); }); });
-    document.getElementById('all').addEventListener('click', function () { markRead(this); });
-    document.addEventListener('notifications:updated', function (event) {   /* keep the list in sync with the bell dropdown */
-        if (!event.detail || event.detail.source !== 'dropdown') return;
-        updateReadState(event.detail.notificationId, event.detail.all);
+
+    document.querySelectorAll('.mark-read').forEach(function (button) {
+        button.addEventListener('click', function () {
+            markRead(button);
+        });
     });
-    applyFilter('all');
+
+    document.getElementById('all').addEventListener('click', function () {
+        markRead(this);
+    });
+
+    document.addEventListener('notifications:updated', function (event) {
+        if (!event.detail || event.detail.source !== 'dropdown') {
+            return;
+        }
+
+        window.location.reload();
+    });
 });
 </script>
+
 
 
 </body>
