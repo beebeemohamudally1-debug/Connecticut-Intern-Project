@@ -1,0 +1,38 @@
+{% extends "base_admin.html" %}
+{% block title %}Admin · Refund or credit | HandyConnect{% endblock %}
+{% block page %}payments{% endblock %}
+{% block content %}
+{% include "payments/_messages.html" %}
+<div class="bar"><div><div class="lab">Admin · Payments</div><h1>Refund or credit</h1><p class="sub">Record money given back to the customer for invoice {{ invoice.number }}. The invoice balance and its receipts do not change. The customer sees this in Payment History.</p></div></div>
+<div class="g2">
+  <div class="card">
+    <h2>Details</h2>
+    <form method="post">{% csrf_token %}
+      {{ form.non_field_errors }}
+      <div class="f2">
+        <div><label for="{{ form.kind.id_for_label }}">{{ form.kind.label }}</label>{{ form.kind }}{{ form.kind.errors }}</div>
+        <div><label for="{{ form.reason.id_for_label }}">{{ form.reason.label }}</label>{{ form.reason }}{{ form.reason.errors }}</div>
+        <div><label for="{{ form.amount.id_for_label }}">{{ form.amount.label }}</label>{{ form.amount }}{{ form.amount.errors }}</div>
+        <div><label for="{{ form.payment.id_for_label }}">{{ form.payment.label }}</label>{{ form.payment }}{{ form.payment.errors }}</div>
+      </div>
+      <div style="margin-top:16px"><label for="{{ form.note.id_for_label }}">{{ form.note.label }}</label>{{ form.note }}{{ form.note.errors }}</div>
+      <div style="display:flex;gap:12px;margin-top:24px">
+        <button class="btn" type="submit">Record</button>
+        <a class="btn o" href="{% url 'payments:invoice_list' %}">Cancel</a>
+      </div>
+      <p class="sub" style="margin:12px 0 0">It starts as "being processed". Mark it completed from the refunds page once the refund is sent or the credit is applied.</p>
+    </form>
+  </div>
+  <div class="card">
+    <h2>Invoice {{ invoice.number }}</h2>
+    <div class="row"><span class="mut">Invoice total</span><span>MUR {{ invoice.total_amount|floatformat:"2g" }}</span></div>
+    <div class="row"><span class="mut">Confirmed so far</span><span>MUR {{ confirmed|floatformat:"2g" }}</span></div>
+    <div class="row"><span class="mut">Already refunded or credited</span><span>MUR {{ refunded|floatformat:"2g" }}</span></div>
+    <div class="row t"><span>Can still be refunded or credited</span><span>MUR {{ refundable|floatformat:"2g" }}</span></div>
+    <h2 style="margin-top:24px">Earlier refunds and credits</h2>
+    {% for r in refunds %}
+    <div class="row"><span>{{ r.get_kind_display }} · {{ r.get_reason_display }} <span class="mut">· {{ r.created_at|date:"d/m/Y" }}</span></span><span>MUR {{ r.amount|floatformat:"2g" }} <span class="b">{{ r.get_status_display }}</span></span></div>
+    {% empty %}<p class="sub">None yet.</p>{% endfor %}
+  </div>
+</div>
+{% endblock %}
