@@ -4,7 +4,7 @@ from django.core.exceptions import PermissionDenied
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 
-from .models import Invoice, Payment, Quotation, Receipt
+from .models import Invoice, Payment, Quotation, QuotationLine, Receipt
 from .pdf_documents import payment_document_pdf
 from .payouts import HandymanPayout
 
@@ -41,8 +41,9 @@ def quotation_pdf(request, pk):
         for line in lines:
             quantity = f'{line.quantity:,.2f}'.rstrip('0').rstrip('.')
             unit_price = f'MUR {line.unit_price:,.2f} each'
-            rows.append((f'{line.get_line_type_display()}: {line.description} '
-                         f'({quantity} x {unit_price})', line.total))
+            description = line.description or line.get_line_type_display()
+            label = description if line.line_type == QuotationLine.FEE else f'{line.get_line_type_display()}: {description}'
+            rows.append((f'{label} ({quantity} x {unit_price})', line.total))
     elif quotation.is_service:
         # Older service quotations may predate QuotationLine records.
         rows.append(('Labour', quotation.labour_amount))
@@ -53,7 +54,15 @@ def quotation_pdf(request, pk):
             rows.append(('Materials', quotation.materials_amount))
     else:
         rows.append((label, quotation.total_amount))
-    rows.append(('Total', quotation.total_amount))
+    if quotation.is_extra:
+        previously_quoted = quotation.extra_for.materials_amount
+        rows.extend([
+            ('New material total', quotation.materials_amount),
+            ('Amount already quoted (deducted)', -previously_quoted),
+            ('Additional amount to pay', quotation.total_amount),
+        ])
+    else:
+        rows.append(('Total', quotation.total_amount))
 
     detail_parts = [f'Request {quotation.request.reference}']
     if quotation.service_id:

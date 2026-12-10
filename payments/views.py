@@ -694,11 +694,9 @@ def material_request_submit(request, request_id):
 @role_required('handyman')
 def material_request_resubmit(request, pk):
     purchase = get_object_or_404(
-        MaterialPurchaseRequest.objects.select_related('request'),
-        pk=pk, handyman=request.user,
-    )
+        MaterialPurchaseRequest.objects.select_related('request'), pk=pk, handyman=request.user)
     if purchase.status != MaterialPurchaseRequest.REVISION_REQUESTED:
-        messages.error(request, 'Only a material request with a revision request can be resubmitted.')
+        messages.error(request, 'This material request is not waiting for a revision.')
         return redirect('payments:my_materials')
     form = MaterialRequestForm(request.POST or None, instance=purchase)
     if request.method == 'POST' and form.is_valid():

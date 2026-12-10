@@ -36,6 +36,7 @@
   </div>
   {% if messages %}<div class="qd-msg" role="status">{% include "payments/_messages.html" %}</div>{% endif %}
   <div class="qd-top-actions">
+    {% if q.status != 'draft' %}<a class="btn o" href="{% url 'payments:quotation_pdf' q.pk %}">View / save PDF</a>{% endif %}
     {% if q.status == 'accepted' %}<a class="btn o qs-main" href="{% url 'accounts_admin:payment_status' q.request.pk %}">View Payment Status</a>{% endif %}
     {% if q.status != 'cancelled' and q.status != 'declined' and q.status != 'replaced' and not q.is_paid %}<button class="btn o" type="button" data-open="modal-cancel">Cancel</button>{% endif %}
   </div>

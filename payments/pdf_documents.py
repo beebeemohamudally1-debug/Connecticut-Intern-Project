@@ -1,7 +1,6 @@
 """PDF rendering helpers for payment documents, using the project's Pillow dependency."""
 
 from io import BytesIO
-from textwrap import wrap
 
 from django.conf import settings
 from django.http import HttpResponse
@@ -9,8 +8,26 @@ from django.utils import timezone
 
 
 def _clean(value):
-    """Keep document text compatible with Pillow's default font."""
-    return str(value or '').encode('latin-1', 'replace').decode('latin-1')
+    """Normalize user supplied text while retaining supported Unicode characters."""
+    return str(value or '').replace('\x00', '')
+
+
+def _font(ImageFont, size, bold=False):
+    """Use a scalable system font when one is available on the host."""
+    configured = getattr(settings, 'PAYMENT_DOCUMENT_FONT', '')
+    candidates = [configured] if configured else []
+    candidates += [
+        'C:/Windows/Fonts/arialbd.ttf' if bold else 'C:/Windows/Fonts/arial.ttf',
+        '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf' if bold else '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
+        '/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf' if bold else '/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf',
+    ]
+    for candidate in candidates:
+        if candidate:
+            try:
+                return ImageFont.truetype(candidate, size=size)
+            except OSError:
+                continue
+    return ImageFont.load_default(size=size)
 
 
 def payment_document_pdf(title, number, date, customer, rows, description='', status=''):
@@ -20,10 +37,10 @@ def payment_document_pdf(title, number, date, customer, rows, description='', st
     scale = 2
     page_width, page_height = 595 * scale, 842 * scale
     margin = 48 * scale
-    normal = ImageFont.load_default(size=10 * scale)
-    small = ImageFont.load_default(size=8 * scale)
-    heading = ImageFont.load_default(size=18 * scale)
-    subheading = ImageFont.load_default(size=13 * scale)
+    normal = _font(ImageFont, 10 * scale)
+    small = _font(ImageFont, 8 * scale)
+    heading = _font(ImageFont, 18 * scale, bold=True)
+    subheading = _font(ImageFont, 13 * scale, bold=True)
     pages = []
     page = Image.new('RGB', (page_width, page_height), 'white')
     draw = ImageDraw.Draw(page)
@@ -50,13 +67,6 @@ def payment_document_pdf(title, number, date, customer, rows, description='', st
         draw.text((page_width - margin, y), f'Status: {_clean(status)}', fill='#111827', font=normal, anchor='ra')
     y += 38 * scale
 
-    draw.text((margin, y), 'Customer / Recipient', fill='#111827', font=subheading)
-    y += 24 * scale
-    for line in customer:
-        draw.text((margin, y), _clean(line)[:110], fill='#111827', font=normal)
-        y += 19 * scale
-    y += 12 * scale
-
     def new_page():
         nonlocal page, draw, y
         pages.append(page)
@@ -64,7 +74,7 @@ def payment_document_pdf(title, number, date, customer, rows, description='', st
         draw = ImageDraw.Draw(page)
         y = 55 * scale
 
-    def footer(image):
+    def footer(image, page_number):
         footer_draw = ImageDraw.Draw(image)
         footer_y = page_height - 55 * scale
         footer_draw.line((margin, footer_y - 18 * scale, page_width - margin, footer_y - 18 * scale), fill='#cbd5e1')
@@ -74,17 +84,48 @@ def payment_document_pdf(title, number, date, customer, rows, description='', st
         footer_draw.text((margin, footer_y), footer_text, fill='#475569', font=small)
         footer_draw.text((page_width - margin, footer_y), f'BRN: {brn}   VAT: {vat}',
                          fill='#475569', font=small, anchor='ra')
+        footer_draw.text((page_width - margin, footer_y + 16 * scale), f'Page {page_number}',
+                         fill='#64748b', font=small, anchor='ra')
+
+    def lines_for(text, font, max_width):
+        """Wrap against measured font widths so long text stays inside the page."""
+        result = []
+        for source in _clean(text).splitlines() or ['']:
+            line = ''
+            for word in source.split():
+                candidate = f'{line} {word}'.strip()
+                if line and draw.textlength(candidate, font=font) > max_width:
+                    result.append(line)
+                    line = word
+                else:
+                    line = candidate
+                while line and draw.textlength(line, font=font) > max_width:
+                    split_at = len(line) - 1
+                    while split_at > 1 and draw.textlength(line[:split_at], font=font) > max_width:
+                        split_at -= 1
+                    result.append(line[:split_at])
+                    line = line[split_at:]
+            result.append(line)
+        return result
+
+    draw.text((margin, y), 'Customer / Recipient', fill='#111827', font=subheading)
+    y += 24 * scale
+    for line in customer:
+        for wrapped_line in lines_for(line, normal, page_width - 2 * margin):
+            if y > page_height - 150 * scale:
+                new_page()
+            draw.text((margin, y), wrapped_line, fill='#111827', font=normal)
+            y += 19 * scale
+    y += 12 * scale
 
     if description:
         draw.text((margin, y), 'Description / Work', fill='#111827', font=subheading)
         y += 24 * scale
-        for source_line in _clean(description).splitlines() or ['']:
-            for line in wrap(source_line, width=100, break_long_words=True, replace_whitespace=False) or ['']:
-                if y > page_height - 130 * scale:
-                    footer(page)
-                    new_page()
-                draw.text((margin, y), line, fill='#111827', font=normal)
-                y += 19 * scale
+        for line in lines_for(description, normal, page_width - 2 * margin):
+            if y > page_height - 130 * scale:
+                new_page()
+            draw.text((margin, y), line, fill='#111827', font=normal)
+            y += 19 * scale
         y += 12 * scale
 
     table_left, table_right = margin, page_width - margin
@@ -97,14 +138,14 @@ def payment_document_pdf(title, number, date, customer, rows, description='', st
         y += 38 * scale
 
     if y > page_height - 180 * scale:
-        footer(page)
         new_page()
     table_header()
     for label, amount in rows:
-        label_lines = wrap(_clean(label), width=78, break_long_words=True, replace_whitespace=False) or ['']
+        label_lines = []
+        for paragraph in _clean(label).splitlines() or ['']:
+            label_lines.extend(lines_for(paragraph, normal, (table_right - table_left) * 0.68))
         row_height = max(25 * scale, len(label_lines) * 19 * scale)
-        if y + row_height > page_height - 90 * scale:
-            footer(page)
+        if y + row_height > page_height - 150 * scale:
             new_page()
             table_header()
         for index, line in enumerate(label_lines):
@@ -114,13 +155,9 @@ def payment_document_pdf(title, number, date, customer, rows, description='', st
         y += row_height
 
     draw.line((table_left, y, table_right, y), fill='#cbd5e1', width=scale)
-    total = next((amount for label, amount in reversed(rows) if label.lower().startswith('total')), None)
-    if total is not None:
-        draw.text((table_right - 8 * scale, y + 12 * scale), f'Total: MUR {total:,.2f}',
-                  fill='#111827', font=subheading, anchor='ra')
     pages.append(page)
-    for image in pages:
-        footer(image)
+    for page_number, image in enumerate(pages, start=1):
+        footer(image, page_number)
 
     buffer = BytesIO()
     pages[0].save(buffer, format='PDF', save_all=True, append_images=pages[1:], resolution=144,
