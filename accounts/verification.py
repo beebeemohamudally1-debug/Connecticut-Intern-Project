@@ -1,3 +1,4 @@
+import logging
 import secrets
 from datetime import timedelta
 
@@ -6,6 +7,8 @@ from django.utils import timezone
 from django.utils.crypto import constant_time_compare, salted_hmac
 
 from .models import EmailVerification
+
+logger = logging.getLogger(__name__)
 
 CODE_LIFETIME = 300     # seconds a code stays valid (5 minutes)
 MAX_ATTEMPTS = 3        # wrong tries before the code is locked
@@ -99,4 +102,6 @@ def send_code(email, code):
             None, [normalise(email)])
         return True
     except Exception:
+        # Shown in the server terminal so a bad API key or unverified sender is easy to spot.
+        logger.exception('Could not send verification code to %s', email)
         return False
