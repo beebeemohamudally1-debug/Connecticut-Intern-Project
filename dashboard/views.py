@@ -3,7 +3,7 @@ from django.urls import reverse
 from zoneinfo import ZoneInfo
 from django.utils import timezone
 from notifications.models import Notification
-from accounts.paging import paginate
+from accounts.paging import paginate as admin_paginate   # the handyman pages use .pagination.paginate
 from .permissions import role_required
 from .pagination import paginate, paginate_work, paginate_complaints
 from .services import (
@@ -468,7 +468,7 @@ def customer_dashboard(request):
 @role_required('admin')
 def admin_dashboard(request):
     # Recent Activities: every activity, newest first, 5 per page (?activities_page=)
-    activities = paginate(request, get_recent_activities(limit=None), noun='activity', order='Newest first',
+    activities = admin_paginate(request, get_recent_activities(limit=None), noun='activity', order='Newest first',
                           param='activities_page', anchor='panel-activities')
     # Pending Tasks: the filter buttons are links (?tasks=<category>), the task rows are 5 per page
     # (?tasks_page=) and the Payments table is 5 per page (?pay_page=). Their links end in #panel-pending,
@@ -477,10 +477,10 @@ def admin_dashboard(request):
     chosen = request.GET.get('tasks', 'all')
     if chosen != 'all' and chosen not in {c['key'] for c in pending['categories']}:
         chosen = 'all'
-    tasks = paginate(request, [t for t in pending['tasks'] if chosen in ('all', t['cat'])], noun='task',
+    tasks = admin_paginate(request, [t for t in pending['tasks'] if chosen in ('all', t['cat'])], noun='task',
                      param='tasks_page', anchor='panel-pending')
     payments = get_admin_payment_details(limit=None)
-    pay_pager = paginate(request, payments['payment_actions'], noun='payment', order='Newest first',
+    pay_pager = admin_paginate(request, payments['payment_actions'], noun='payment', order='Newest first',
                          param='pay_page', anchor='panel-pending')
     return render(
         request,
