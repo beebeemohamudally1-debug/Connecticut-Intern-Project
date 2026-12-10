@@ -25,6 +25,7 @@ from .models import (BANK_TRANSFER, Invoice, InvoicePayment, LabourEstimate, Mat
                      Payment, Penalty, Quotation, QuotationLine, Receipt, Refund, inspection_fee, invoice_amounts,
                      invoice_quotations, processing_fee_percent, request_payment_state)
 from .alerts import handyman_for, handyman_notified_on
+from . import auto_invoice
 from . import quotations as service_quotes
 
 from django.conf import settings
@@ -782,6 +783,11 @@ def quotation_detail(request, pk):
                         'Revision requested.')
         if done:
             service_quotes.notify_handyman_answer(quotation)       # Service Quotations only
+        if done and 'accept' in request.POST:
+            invoice = auto_invoice.issue_if_ready(quotation.request)     # spec 3.1: as soon as the customer approves
+            if invoice is not None:
+                messages.info(request, f'Invoice {invoice.number} is ready. Pay it by bank transfer by '
+                                       f'{invoice.due_date:%d/%m/%Y} from your Invoices.')
         return redirect('payments:quotation_detail', pk=pk)
     return render(request, 'payments/quotation_detail.html', _customer_quotation_context(quotation))
 
@@ -890,8 +896,6 @@ def _ready_to_invoice():
         labour, material = invoice_quotations(service_request)
         if labour is None or labour.is_paid:
             continue
-        if labour.is_service and labour.materials_amount > 0 and material is None:
-            continue            # the final material quotation has not been sent yet
         ready.append(service_request)
     return ready
 

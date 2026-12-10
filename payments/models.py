@@ -437,10 +437,10 @@ class MaterialPurchaseRequest(models.Model):
         quotation = self.quotation
         if quotation is None or quotation.status != Quotation.ACCEPTED:
             return "Receipts can be uploaded only after the customer accepts the quotation."
-        if quotation.is_paid:
-            return "This job is already paid."
         if getattr(quotation, 'final_material', None) is not None:
             return "The final material quotation has already been sent."
+        if self.request.invoices.filter(status=Invoice.ISSUED, invoice_type=Invoice.JOB).exists():
+            return "The customer has not paid the invoice yet. Buy the materials once the payment is confirmed."
         if self.receipts_done_at and not self.replacements_needed:
             return "You said every receipt is uploaded. You can only replace a rejected receipt."
         if quotation.extra_costs.filter(status__in=[Quotation.SENT, Quotation.REVISION_REQUESTED]).exists():
@@ -632,7 +632,9 @@ def invoice_amounts(labour, material):
     if labour is None:
         return Decimal('0'), Decimal('0')
     if labour.is_service:
-        return labour.labour_amount + labour.fee_amount, (material.total_amount if material else Decimal('0'))
+        # Billed when the customer approves: the materials as quoted. Once the final material quotation exists
+        # (older requests, invoiced after the receipts) the actual cost is billed instead.
+        return labour.labour_amount + labour.fee_amount, (material.total_amount if material else labour.materials_amount)
     return labour.total_amount, (material.total_amount if material else Decimal('0'))
 
 
@@ -735,7 +737,8 @@ class Invoice(models.Model):
     # ---- issuing ----
     @classmethod
     def _create(cls, by, service_request, invoice_type, due_date, **fields):
-        _require_role(by, 'admin', "Only an administrator can issue an invoice.")
+        if by is not None:          # None = the system issues it by itself (see issue_job_if_ready)
+            _require_role(by, 'admin', "Only an administrator can issue an invoice.")
         if service_request.status == 'cancelled':
             raise ValidationError("The request is cancelled.")
         if due_date < timezone.localdate():
@@ -755,9 +758,6 @@ class Invoice(models.Model):
         labour, material = invoice_quotations(service_request)
         if labour is None:
             raise ValidationError("The labour quotation has not been accepted by the customer.")
-        if labour.is_service and labour.materials_amount > 0 and material is None:
-            raise ValidationError("The final material quotation has not been sent yet: every material receipt "
-                                  "must be uploaded and approved first.")
         if material is not None and not material.is_final and material.status != Quotation.ACCEPTED:
             raise ValidationError("The material quotation has not been accepted by the customer yet.")
         for quotation in (labour, material):
@@ -771,6 +771,25 @@ class Invoice(models.Model):
             total_amount=labour_part + materials,
             payment_instructions=payment_instructions or default_payment_instructions(),
         )
+
+    @classmethod
+    def issue_job_if_ready(cls, service_request):
+        """Issue the job invoice by itself as soon as the customer has approved the Service Quotation (spec 3.1).
+        It bills everything quoted: labour, the processing fee and the materials as quoted. Returns the new
+        invoice, or None when there is nothing to issue (not approved, an older labour or material quotation,
+        already invoiced, cancelled or paid).
+
+        The older labour and material quotations stay with the administrator, who decides when to bill them.
+        issued_by stays empty, which means the system issued it."""
+        labour, _ = invoice_quotations(service_request)
+        if labour is None or not labour.is_service:
+            return None
+        try:
+            return cls.issue_job(None, service_request, default_due_date())
+        except ValidationError:
+            return None
+        except IntegrityError:
+            return None             # two requests at the same moment: the other one issued it
 
     @classmethod
     def issue_inspection(cls, by, service_request, due_date, reason):
@@ -1091,7 +1110,8 @@ class Refund(models.Model):
     status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=PENDING)
     note = models.TextField(blank=True)
     reference = models.CharField(max_length=60, blank=True)         # bank reference of the refund transfer
-    created_by = models.ForeignKey(User, on_delete=models.PROTECT, related_name='refunds_recorded')
+    # Empty when the system recorded it by itself (the unused part of the material money)
+    created_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.PROTECT, related_name='refunds_recorded')
     created_at = models.DateTimeField(auto_now_add=True)
     completed_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
     completed_at = models.DateTimeField(null=True, blank=True)

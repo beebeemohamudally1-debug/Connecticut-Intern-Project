@@ -44,6 +44,7 @@ from bookings.models import ServiceRequestAssignment
 from notifications.services import notify_admins, notify_user
 from services.models import Service, ServiceCategory
 
+from . import auto_invoice
 from .models import (LabourEstimate, MaterialPurchaseRequest, MaterialReceipt, Quotation, QuotationLine,
                      processing_fee_percent)
 
@@ -413,7 +414,7 @@ def higher_cost_issue(handyman, purchase):
         return "Only the handyman buying the materials can do this."
     if service is None or not service.is_service or service.status != Quotation.ACCEPTED:
         return "This is only for a Service Quotation the customer approved."
-    if service.is_paid or getattr(service, 'final_material', None) is not None:
+    if getattr(service, 'final_material', None) is not None:
         return "The final material quotation has already been sent."
     if service.materials_amount <= 0:
         return "This quotation has no materials."
@@ -513,7 +514,9 @@ def answer_higher_cost(customer, extra, answer, note=''):
             extra.request_revision(customer, note)
         elif answer == 'decline':
             extra.decline(customer)
-            _cancel_request(service)
+            paid = service.is_paid          # already paid: the job is not cancelled, the administrator decides
+            if not paid:
+                _cancel_request(service)
         else:
             raise ValidationError("Unknown answer.")
     url = reverse('payments:my_materials')
@@ -524,6 +527,14 @@ def answer_higher_cost(customer, extra, answer, note=''):
     elif answer == 'revision':
         title, message = (f"Changes asked on the higher cost for {ref}",
                           f"The customer asked for changes to the higher material cost for {ref}: {extra.customer_note}")
+    elif paid:
+        title, message = (f"Higher material cost declined for {ref}",
+                          f"The customer declined the higher material cost for {ref}. The job is already paid, so it "
+                          "is not cancelled: do not buy the extra materials. The administrator will decide.")
+        notify_admins('service_request', f"Higher material cost declined for {ref}",
+                      f"The customer declined the higher material cost (MUR {extra.total_amount:,.2f} more) for {ref}. "
+                      "The job is already paid, so it was not cancelled. Decide how to continue.",
+                      url=reverse('bookings:admin_request_detail', args=[extra.request_id]))
     else:
         title, message = (f"Request {ref} cancelled",
                           f"The customer declined the higher material cost for {ref}, so the request is cancelled. "
@@ -555,7 +566,7 @@ def receipts_done(handyman, purchase):
     quotation = purchase.quotation
     if quotation is None or not quotation.is_service or quotation.status != Quotation.ACCEPTED:
         raise ValidationError("This is only for an approved Service Quotation.")
-    if quotation.is_paid or getattr(quotation, 'final_material', None) is not None:
+    if getattr(quotation, 'final_material', None) is not None:
         raise ValidationError("The final material quotation has already been sent.")
     if purchase.receipts_done_at:
         raise ValidationError("You already said every receipt is uploaded.")
@@ -593,7 +604,7 @@ def send_final_if_ready(purchase):
     """Create and send the final material quotation when every receipt is reviewed. Returns it, or None
     when it is not ready yet (or already sent). Called after each receipt review and by receipts_done."""
     service = purchase.quotation
-    if (service is None or not service.is_service or service.status != Quotation.ACCEPTED or service.is_paid
+    if (service is None or not service.is_service or service.status != Quotation.ACCEPTED
             or getattr(service, 'final_material', None) is not None or final_waiting_for(purchase)):
         return None
     approved = [r for r in purchase.receipts.order_by('created_at') if r.status == MaterialReceipt.APPROVED]
@@ -617,6 +628,7 @@ def send_final_if_ready(purchase):
             for n, r in enumerate(approved, start=1)])
         final.send()
     _notify_final_sent(final)
+    auto_invoice.record_unused_materials(final)     # the customer paid for the materials first (spec 5.7a)
     return final
 
 
@@ -630,7 +642,12 @@ def _notify_final_sent(final):
         same = final.total_amount == agreed
         message = (f"Your handyman bought the materials for {ref}. The actual cost is MUR {final.total_amount:,.2f}"
                    + (", the same as approved." if same else f" (you approved MUR {agreed:,.2f})."))
-    message += " It will be on your invoice, paid before the work starts."
+    if auto_invoice.paid_job_invoice(final.request) is not None:
+        unused = agreed - final.total_amount
+        message += (f" You already paid for the materials, so the unused MUR {unused:,.2f} is refunded to you."
+                    if unused > 0 else " This is what you already paid for the materials.")
+    else:
+        message += " It will be on your invoice, paid before the work starts."
     notify_user(final.request.customer, 'quotation', f"Final material cost for {ref}", message,
                 url=reverse('payments:quotation_detail', args=[final.pk]))
     if service.handyman:
