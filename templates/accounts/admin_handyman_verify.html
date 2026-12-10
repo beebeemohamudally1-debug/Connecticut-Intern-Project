@@ -15,7 +15,7 @@
 {% block crumb %}Users{% endblock %}
 
 {% block content %}
-<link rel="stylesheet" href="{% static 'accounts/css/admin_user_detail.css' %}?v=4">
+<link rel="stylesheet" href="{% static 'accounts/css/admin_user_detail.css' %}?v=6">
 {% url 'accounts_admin:users' as users_url %}
 
 <a class="back" href="{{ users_url|default:'#' }}">&larr; Back to Manage Users</a>
@@ -48,12 +48,12 @@
     </dl>
   </section>
 
-  <section class="card cd-card vf-docs">
+  <section class="card cd-card vf-docs" id="documents">
     <div>
       <h2>Submitted Documents</h2>
       <p class="mut vf-hint">{% if applicant.status == 'Pending' %}Check the uploaded files for completeness and validity.{% else %}Uploaded files kept for reference.{% endif %}</p>
     </div>
-    <ul class="list docs" data-paged data-page-size="4">
+    <ul class="list docs">
       {% for d in applicant.documents %}
       <li>
         <span class="doc-icon" aria-hidden="true">
@@ -66,8 +66,8 @@
       <li class="docs-empty mut">No documents uploaded.</li>
       {% endfor %}
     </ul>
-    {# 4 documents per page; page buttons are built by admin_user_detail.js #}
-    <nav class="pager" aria-label="Document pages" data-list-pages></nav>
+    {# 5 documents per page, from the server (docs_pager, ?docs_page=) #}
+    {% include "accounts/_pager.html" with pager=docs_pager compact=True %}
   </section>
 
   {% if applicant.status == 'Pending' %}
@@ -111,5 +111,5 @@
 {% endblock %}
 
 {% block page_js %}
-<script src="{% static 'accounts/js/admin_user_detail.js' %}"></script>
+<script src="{% static 'accounts/js/admin_user_detail.js' %}?v=2"></script>
 {% endblock %}

@@ -10,8 +10,9 @@
     page.categories -> category names (the trades) for the Category filter
   Skills have no description or dates in the backend (services.Skill): the Description column
   is left out and Updated shows "—" until an updated date exists.
-  Search, the category / status filters and the page buttons work in the browser on
-  the rows sent (page.page_size per page).
+  page.rows is one page (pager: accounts/paging.py, 5 per page). The search (q) and the category
+  (?category=, '-' = no category) and status filters are done by the server (a get form sent by
+  static/js/admin_filters.js).
 {% endcomment %}
 
 {% block title %}Manage Skills | HandyConnect{% endblock %}
@@ -19,7 +20,7 @@
 {% block crumb %}Skills{% endblock %}
 
 {% block content %}
-<link rel="stylesheet" href="{% static 'payments/css/admin_labour_quotations.css' %}">
+<link rel="stylesheet" href="{% static 'payments/css/admin_labour_quotations.css' %}?v=3">
 <link rel="stylesheet" href="{% static 'services/css/admin_skills.css' %}">
 
 <div class="bar">
@@ -63,30 +64,30 @@
   </div>
 </section>
 
-<section class="card lq-card" data-skills data-page-size="{{ page.page_size }}">
+<section class="card lq-card">
   <h2 class="sk-title">Skills</h2>
-  <div class="lq-tools sk-tools">
+  <form class="lq-tools sk-tools" method="get" data-filters>
     <label class="lq-search">
       <span class="sr-only">Search skills</span>
       <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
-      <input class="in" type="search" placeholder="Search skills..." data-search>
+      <input class="in" type="search" name="q" value="{{ request.GET.q }}" placeholder="Search skills...">
     </label>
     <label><span class="sr-only">Category</span>
-      <select class="in" data-category>
+      <select class="in" name="category">
         <option value="">All categories</option>
-        {% for c in page.categories %}<option value="{{ c }}">{{ c }}</option>{% endfor %}
-        <option value="-">No category</option>
+        {% for c in page.categories %}<option value="{{ c }}"{% if c == request.GET.category %} selected{% endif %}>{{ c }}</option>{% endfor %}
+        <option value="-"{% if request.GET.category == '-' %} selected{% endif %}>No category</option>
       </select>
     </label>
     <label><span class="sr-only">Status</span>
-      <select class="in" data-status>
+      <select class="in" name="status">
         <option value="">All statuses</option>
-        <option value="active">Active</option>
-        <option value="inactive">Inactive</option>
+        <option value="active"{% if request.GET.status == 'active' %} selected{% endif %}>Active</option>
+        <option value="inactive"{% if request.GET.status == 'inactive' %} selected{% endif %}>Inactive</option>
       </select>
     </label>
-    <button class="btn o s" type="button" data-clear>Clear Filters</button>
-  </div>
+    <a class="btn o s" href="{% url 'accounts_admin:skills' %}">Clear Filters</a>
+  </form>
 
   <table class="tb lq-table sk-table">
     <thead>
@@ -101,8 +102,7 @@
     </thead>
     <tbody>
       {% for s in page.rows %}
-      <tr data-row data-status="{% if s.active %}active{% else %}inactive{% endif %}" data-category="{{ s.category|default:'-' }}"
-          data-text="{{ s.name|lower }} {{ s.category|lower }}">
+      <tr>
         <td data-label="Skill"><strong>{{ s.name }}</strong></td>
         <td data-label="Category">{% if s.category %}{{ s.category }}{% else %}<span class="mut">No category</span>{% endif %}</td>
         <td data-label="Handymen">{{ s.handymen }}</td>
@@ -118,15 +118,13 @@
     </tbody>
   </table>
 
-  <p class="lq-empty" data-empty hidden>{% if page.rows %}Nothing matches that search. Try clearing the filters.{% else %}No skills yet.{% endif %}</p>
+  {% if not page.rows %}<p class="lq-empty">{% if any_rows %}Nothing matches that search. Try clearing the filters.{% else %}No skills yet.{% endif %}</p>{% endif %}
 
-  <div class="lq-foot">
-    <p class="mut" data-count aria-live="polite"></p>
-    <nav class="lq-pages" aria-label="Pagination" data-pages></nav>
-  </div>
+  {% include "accounts/_pager.html" %}
 </section>
 {% endblock %}
 
 {% block page_js %}
-<script src="{% static 'services/js/admin_skills.js' %}"></script>
+<script src="{% static 'services/js/admin_skills.js' %}?v=3"></script>
+<script src="{% static 'js/admin_filters.js' %}?v=2"></script>
 {% endblock %}

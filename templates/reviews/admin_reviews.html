@@ -4,8 +4,9 @@
   Private Feedback - Assess customer reviews (admin). View: reviews.views.admin_reviews
   Context: reviews (Review list with job, customer, assessed_by; filtered by ?status=),
   selected_status, pending_count, approved_count, rejected_count.
-  The status tabs use the view's ?status= filter. Search, the date filter and the pages
-  work in the browser on the rows sent.
+  The status tabs use the view's ?status= filter. reviews is one page (pager: accounts/paging.py, 5 per
+  page); the search (q) and the date filter (?date=) are done by the server too (a get form sent by
+  static/js/admin_filters.js; it keeps the chosen tab).
 {% endcomment %}
 
 {% block title %}Private Feedback | HandyConnect{% endblock %}
@@ -13,7 +14,7 @@
 {% block crumb %}Private Feedback{% endblock %}
 
 {% block content %}
-<link rel="stylesheet" href="{% static 'payments/css/admin_labour_quotations.css' %}">
+<link rel="stylesheet" href="{% static 'payments/css/admin_labour_quotations.css' %}?v=3">
 <link rel="stylesheet" href="{% static 'payments/css/admin_quotation_lists.css' %}">
 <link rel="stylesheet" href="{% static 'reviews/css/admin_reviews.css' %}">
 
@@ -45,7 +46,7 @@
   </a>
 </section>
 
-<section class="card lq-card" data-reviews data-page-size="5">
+<section class="card lq-card">
   <nav class="lq-tabs" aria-label="Feedback status">
     <a href="?" {% if not selected_status %}aria-current="page"{% endif %}>All</a>
     <a href="?status=pending" {% if selected_status == 'pending' %}aria-current="page"{% endif %}>Awaiting assessment</a>
@@ -53,22 +54,23 @@
     <a href="?status=rejected" {% if selected_status == 'rejected' %}aria-current="page"{% endif %}>Rejected</a>
   </nav>
 
-  <div class="lq-tools rv-tools">
+  <form class="lq-tools rv-tools" method="get" data-filters>
+    {% if selected_status %}<input type="hidden" name="status" value="{{ selected_status }}">{% endif %}
     <label class="lq-search">
       <span class="sr-only">Search by customer, handyman or job</span>
       <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
-      <input class="in" type="search" placeholder="Customer, handyman or job..." data-search>
+      <input class="in" type="search" name="q" value="{{ request.GET.q }}" placeholder="Customer, handyman or job...">
     </label>
     <label><span class="sr-only">Date</span>
-      <select class="in" data-days>
+      <select class="in" name="date">
         <option value="">All dates</option>
-        <option value="7">Last 7 days</option>
-        <option value="30">Last 30 days</option>
-        <option value="365">Last 12 months</option>
+        <option value="7"{% if request.GET.date == '7' %} selected{% endif %}>Last 7 days</option>
+        <option value="30"{% if request.GET.date == '30' %} selected{% endif %}>Last 30 days</option>
+        <option value="365"{% if request.GET.date == '365' %} selected{% endif %}>Last 12 months</option>
       </select>
     </label>
-    <button class="btn o s" type="button" data-clear>Clear Filters</button>
-  </div>
+    <a class="btn o s" href="{% url 'reviews:admin_reviews' %}">Clear Filters</a>
+  </form>
 
   <table class="tb lq-table rv-table">
     <thead>
@@ -86,8 +88,7 @@
     <tbody>
       {% for r in reviews %}
       {% with customer=r.customer handyman=r.job.handyman %}
-      <tr data-row data-date="{{ r.created_at|date:'Y-m-d' }}"
-          data-text="fb-{{ r.pk }} {{ r.job.reference|lower }} {% firstof customer.get_full_name customer.username %} {% firstof handyman.get_full_name handyman.username %} {{ r.job.service_name|lower }}">
+      <tr>
         <td data-label="Feedback"><span class="lq-id">FB-{{ r.pk|stringformat:"04d" }}</span><span class="lq-sub" title="{{ r.job.service_name }}">{{ r.job.reference }}</span></td>
         <td data-label="Customer">{% firstof customer.get_full_name customer.username %}</td>
         <td data-label="Handyman">{% firstof handyman.get_full_name handyman.username %}</td>
@@ -102,15 +103,13 @@
     </tbody>
   </table>
 
-  <p class="lq-empty" data-empty {% if reviews %}hidden{% endif %}>{% if reviews %}Nothing matches that search. Try clearing the filters.{% else %}No feedback here yet.{% endif %}</p>
+  {% if not reviews %}<p class="lq-empty">{% if any_rows %}Nothing matches that search. Try clearing the filters.{% else %}No feedback here yet.{% endif %}</p>{% endif %}
 
-  <div class="lq-foot">
-    <p class="mut" data-count aria-live="polite"></p>
-    <nav class="lq-pages" aria-label="Pagination" data-pages></nav>
-  </div>
+  {% include "accounts/_pager.html" %}
 </section>
 {% endblock %}
 
 {% block page_js %}
-<script src="{% static 'reviews/js/admin_reviews.js' %}"></script>
+<script src="{% static 'reviews/js/admin_reviews.js' %}?v=3"></script>
+<script src="{% static 'js/admin_filters.js' %}?v=2"></script>
 {% endblock %}

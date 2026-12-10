@@ -18,7 +18,7 @@
 {% url 'accounts_admin:notifications' as notifications_url %}
 {% url 'accounts_admin:work_progress' as work_progress_url %}
 {# Styles used only by the Admin layout #}
-<link rel="stylesheet" href="{% static 'css/admin.css' %}?v=2">
+<link rel="stylesheet" href="{% static 'css/admin.css' %}?v=5">
 
 <a class="skip" href="#main">Skip to main content</a>
 
@@ -221,6 +221,8 @@
 {# Shared Admin scripts #}
 <script src="{% static 'js/admin.js' %}" defer></script>
 <script src="{% static 'js/notification_dropdown.js' %}" defer></script>
+{# Page numbers, tabs and filters change the content without reloading the whole page #}
+<script src="{% static 'js/admin_swap.js' %}?v=2" defer></script>
 <script src="{% static 'js/admin_back.js' %}" defer></script>
 {# Page-specific script (a page fills this block when it needs its own JavaScript) #}
 {% block page_js %}{% endblock %}
