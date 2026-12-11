@@ -7,6 +7,7 @@
   Data comes from the view as `page`:
     ref (SKL-001), name, category, active, pending (handyman requests waiting that name this skill),
     edit_url, handymen -> name, initials, areas, status (Approved / Pending / Rejected), tone, url
+                          (one page of 5: handymen_pager, ?handymen_page=)
   The handymen are the profiles that have this skill (accounts.HandymanProfile.skills).
   Skills have no description or dates in the backend (services.Skill), so those are left out.
 {% endcomment %}
@@ -37,17 +38,17 @@
     <dl class="sk-dl">
       <div><dt>Skill ID</dt><dd>{{ page.ref }}</dd></div>
       <div><dt>Category</dt><dd>{% if page.category %}{{ page.category }}{% else %}<span class="mut">No category</span>{% endif %}</dd></div>
-      <div><dt>Handymen with this skill</dt><dd>{{ page.handymen|length }}</dd></div>
+      <div><dt>Handymen with this skill</dt><dd>{{ handymen_pager.total }}</dd></div>
       <div><dt>Pending requests</dt><dd>{% if page.pending %}{{ page.pending }} &middot; <a href="{% url 'accounts_admin:skill_requests' %}">View requests</a>{% else %}None{% endif %}</dd></div>
       <div class="sk-wide"><dt>Availability</dt><dd class="sk-text">{% if page.active %}Handymen can choose this skill for their profile.{% else %}Hidden: handymen cannot choose this skill for their profile.{% endif %}</dd></div>
     </dl>
   </section>
 
-  <section class="card sk-box">
+  <section class="card sk-box" id="handymen">
     <h2>Handymen With This Skill</h2>
     {% if page.handymen %}
     <ul class="sk-people">
-      {% for h in page.handymen|slice:":4" %}
+      {% for h in page.handymen %}
       <li>
         <span class="sk-av" aria-hidden="true">{{ h.initials }}</span>
         <span class="sk-who"><strong>{{ h.name }}</strong><span class="mut">{{ h.areas|default:"No area yet" }}</span></span>
@@ -56,7 +57,7 @@
       </li>
       {% endfor %}
     </ul>
-    {% if page.handymen|length > 4 %}<p class="mut sk-more">+ {{ page.handymen|length|add:"-4" }} more handymen</p>{% endif %}
+    {% include "accounts/_pager.html" with pager=handymen_pager compact=True %}
     {% else %}
     <p class="mut">No handyman has this skill yet.</p>
     {% endif %}
@@ -105,5 +106,5 @@
 {% endblock %}
 
 {% block page_js %}
-<script src="{% static 'services/js/admin_skills.js' %}"></script>
+<script src="{% static 'services/js/admin_skills.js' %}?v=2"></script>
 {% endblock %}

@@ -39,16 +39,17 @@
   margin-bottom: 12px; padding: 4px;
   background: #EAF1F8; border-radius: 12px;
 }
-.cq-tabs button {
+.cq-tabs a {
+  display: inline-flex; align-items: center; text-decoration: none;
   height: 34px; padding: 0 16px;
   font: inherit; font-size: 13px; color: var(--muted);
   background: transparent; border: 0; border-radius: 9px; cursor: pointer;
   transition: background-color 0.15s ease, color 0.15s ease;
 }
-.cq-tabs button:hover { color: var(--blue); background: rgba(255, 255, 255, 0.75); }
-.cq-tabs button[aria-pressed="true"] { font-weight: 600; color: var(--navy); background: #fff; box-shadow: 0 1px 3px rgba(20, 45, 72, 0.12); }
-.cq-tabs button[aria-pressed="true"]:hover { color: var(--blue); }
-.cq-tabs button:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+.cq-tabs a:hover { color: var(--blue); background: rgba(255, 255, 255, 0.75); }
+.cq-tabs a[aria-current="page"] { font-weight: 600; color: var(--navy); background: #fff; box-shadow: 0 1px 3px rgba(20, 45, 72, 0.12); }
+.cq-tabs a[aria-current="page"]:hover { color: var(--blue); }
+.cq-tabs a:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
 
 .cq-tools {
   display: grid;
@@ -139,7 +140,7 @@
   .bar h1 { font-size: 22px; }
   .cq-card { padding: 16px; }
   .cq-tabs { display: flex; }
-  .cq-tabs button { flex: 1 1 45%; padding: 0 8px; }
+  .cq-tabs a { flex: 1 1 45%; padding: 0 8px; justify-content: center; }
   .cq-tools { grid-template-columns: 1fr; }
   .cq-foot { flex-direction: column; align-items: flex-start; }
 }

@@ -27,6 +27,7 @@ from payments.models import Invoice, MaterialPurchaseRequest, MaterialReceipt, Q
 from payments.quotations import approved_materials, final_waiting_for, latest_higher_cost
 
 from .admin_views import _person_name
+from .paging import paginate
 
 QUOTE_LABEL = {
     Quotation.DRAFT: 'Draft', Quotation.SENT: 'Awaiting customer', Quotation.REVISION_REQUESTED: 'Changes requested',
@@ -244,9 +245,9 @@ def payment_status(request, request_id):
         'owed': _money(owed), 'paid': _money(paid), 'left': _money(owed - paid),
         'purchase': purchase,
         'receipts': [{
-            'id': r.pk, 'amount': _money(r.amount_spent), 'status': r.status, 'label': r.get_status_display(),
+            'id': r.pk, 'number': n, 'amount': _money(r.amount_spent), 'status': r.status, 'label': r.get_status_display(),
             'date': f'{r.created_at:%d %b %Y}', 'image': r.image.url if r.image else '', 'note': r.admin_note,
-        } for r in receipts],
+        } for n, r in enumerate(receipts, 1)],
         'approved_total': _money(approved_total),
         'material_total': _money(mat_amount) if mat_quote and materials_used else '',
         'difference': (_money(mat_amount - approved_total)
@@ -265,4 +266,10 @@ def payment_status(request, request_id):
                       and not any(r['status'] == 'Paid' for r in rows) else ''),
         'invoices_url': reverse('payments:invoice_list'),
     }
-    return render(request, 'payments/admin_payment_status.html', {'page': page})
+    # The quotations and the receipts, 5 per page each (?quotes_page=, ?receipts_page=)
+    pagers = {'quotes_pager': paginate(request, page['rows'], noun='quotation', param='quotes_page',
+                                       anchor='quotations'),
+              'receipts_pager': paginate(request, page['receipts'], noun='receipt', param='receipts_page',
+                                         anchor='receipts')}
+    page['rows'], page['receipts'] = pagers['quotes_pager'].rows, pagers['receipts_pager'].rows
+    return render(request, 'payments/admin_payment_status.html', {'page': page, **pagers})

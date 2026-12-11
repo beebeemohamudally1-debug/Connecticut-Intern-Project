@@ -14,6 +14,7 @@ from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
+from accounts.paging import paginate
 from bookings.models import ServiceRequest, ServiceRequestAssignment
 from notifications.services import notify_admins, notify_user
 
@@ -27,6 +28,7 @@ from .models import (BANK_TRANSFER, Invoice, InvoicePayment, LabourEstimate, Mat
 from .alerts import handyman_for, handyman_notified_on
 from . import auto_invoice
 from . import quotations as service_quotes
+from . import admin_lists
 
 from django.conf import settings
 
@@ -104,9 +106,15 @@ def _handyman_has_accepted(user, service_request):
 @role_required('admin')
 def estimate_list(request):
     """Earlier estimates: labour estimates from the process before Service Quotations (reviewed here)."""
-    estimates = (LabourEstimate.objects.exclude(quotations__quotation_type=Quotation.SERVICE)
-                 .select_related('request', 'handyman'))
-    return render(request, 'payments/estimate_list.html', {'estimates': estimates})
+    estimates = list(LabourEstimate.objects.exclude(quotations__quotation_type=Quotation.SERVICE)
+                     .select_related('request', 'request__customer', 'handyman'))
+    shown, counts, customers, filters = admin_lists.build(
+        estimates, request, admin_lists.estimate_status, admin_lists.estimate_text,
+        ['review', 'ready', 'handyman', 'quoted'])
+    pager = paginate(request, shown, noun='estimate', find=filters.find, key_of=lambda e: f'est-{e.pk}')
+    return render(request, 'payments/estimate_list.html', {
+        'estimates': pager.rows, 'pager': pager, 'counts': counts, 'customers': customers,
+        'filters': filters, 'any_rows': bool(estimates)})
 
 
 @role_required('admin')
@@ -123,7 +131,8 @@ def estimate_action(request, pk):
         _run(request, lambda: estimate.reject(request.user, note), 'Estimate rejected.')
     elif action == 'revision':
         _run(request, lambda: estimate.request_revision(request.user, note), 'Revision requested from the handyman.')
-    return redirect('payments:estimate_list')
+    # back to the page that holds this estimate (the "Estimate approved" pop-up needs its row)
+    return redirect(reverse('payments:estimate_list') + f'?find=est-{estimate.pk}')
 
 
 # ================================================================ admin: quotations
@@ -135,14 +144,23 @@ def quotation_list(request):
                   .exclude(status=Quotation.REPLACED)
                   .select_related('request', 'request__customer', 'labour_estimate__handyman', 'payment', 'service')
                   .order_by('-created_at'))
-    return render(request, 'payments/quotation_list.html', {'quotations': quotations})
+    quotations = list(quotations)
+    shown, counts, customers, filters = admin_lists.build(
+        quotations, request, admin_lists.quotation_status,
+        lambda q: admin_lists.quotation_text(q, q.labour_estimate.handyman if q.labour_estimate_id else None),
+        ['held', 'pending', 'revision', 'unpaid'])
+    pager = paginate(request, shown, noun='quotation', order='Latest update first')
+    return render(request, 'payments/quotation_list.html', {
+        'quotations': pager.rows, 'pager': pager, 'counts': counts, 'customers': customers,
+        'filters': filters, 'any_rows': bool(quotations)})
 
 
 @role_required('admin')
 def quotation_detail_admin(request, pk):
     quotation = get_object_or_404(Quotation.objects.select_related('request', 'request__customer', 'labour_estimate'), pk=pk)
     if quotation.is_extra:          # shown on its Service Quotation's page
-        return redirect(reverse('payments:quotation_detail_admin', args=[quotation.extra_for_id]) + '#higher-cost')
+        keep = '?from=materials' if request.GET.get('from') == 'materials' else ''
+        return redirect(reverse('payments:quotation_detail_admin', args=[quotation.extra_for_id]) + keep + '#higher-cost')
     if quotation.is_service:
         return _service_quotation_admin(request, quotation)
     # Payment comes after BOTH the labour and the material quotation are accepted, so the page
@@ -181,6 +199,7 @@ def _service_quotation_admin(request, quotation):
         'receipts': list(purchase.receipts.all()) if purchase else [],
         'higher_costs': list(quotation.extra_costs.order_by('-created_at')),
         'approved_materials': service_quotes.approved_materials(quotation),
+        'from_materials': request.GET.get('from') == 'materials',
     })
 
 
@@ -407,7 +426,18 @@ def admin_materials(request):
         p.ready_to_schedule = bool(p.quotation and labour and p.quotation.status == Quotation.ACCEPTED
                                    and labour.status == Quotation.ACCEPTED
                                    and request_payment_state(p.request) == 'paid')
-    return render(request, 'payments/admin_materials.html', {'purchase_requests': purchase_requests, 'receipts': receipts})
+    purchase_requests = list(purchase_requests)
+    for p in purchase_requests:
+        p.updated = admin_lists.purchase_updated(p)
+    shown, counts, _customers, filters = admin_lists.build(
+        purchase_requests, request, admin_lists.purchase_stage, admin_lists.purchase_text,
+        ['admin', 'customer', 'receipts', 'accepted'])
+    keys = {'mr': lambda p: f'mr-{p.pk}', 'rc': lambda p: f'rc-{p.pk}'}
+    pager = paginate(request, shown, noun='request', order='Newest first', find=filters.find,
+                     key_of=keys.get(filters.find.split('-')[0]))
+    return render(request, 'payments/admin_materials.html', {
+        'purchase_requests': pager.rows, 'receipts': receipts, 'pager': pager, 'counts': counts,
+        'filters': filters, 'any_rows': bool(purchase_requests)})
 
 
 @role_required('admin')
@@ -420,7 +450,18 @@ def material_quotation_list(request):
                   .select_related('request', 'request__customer', 'purchase_request__handyman',
                                   'labour_estimate__handyman', 'payment')
                   .order_by('-created_at'))
-    return render(request, 'payments/material_quotation_list.html', {'quotations': quotations})
+    quotations = list(quotations)
+    for q in quotations:
+        purchase = getattr(q, 'purchase_request', None)
+        q.list_handyman = q.handyman or (purchase.handyman if purchase else None)
+    shown, counts, customers, filters = admin_lists.build(
+        quotations, request, lambda q: admin_lists.quotation_status(q, checks=False),
+        lambda q: admin_lists.quotation_text(q, q.list_handyman),
+        ['pending', 'revision', 'unpaid', 'paid'])
+    pager = paginate(request, shown, noun='quotation', order='Latest update first')
+    return render(request, 'payments/material_quotation_list.html', {
+        'quotations': pager.rows, 'pager': pager, 'counts': counts, 'customers': customers,
+        'filters': filters, 'any_rows': bool(quotations)})
 
 
 @role_required('admin')
@@ -893,7 +934,9 @@ def payment_history(request):
 def invoice_list(request):
     invoices = (Invoice.objects.select_related('request', 'request__customer')
                 .prefetch_related('payments', 'receipts'))
-    return render(request, 'payments/admin_invoice_list.html', {'invoices': invoices, 'ready': _ready_to_invoice()})
+    pager = paginate(request, invoices, noun='invoice')                  # 5 per page (accounts/paging.py)
+    return render(request, 'payments/admin_invoice_list.html', {'invoices': pager.rows, 'pager': pager,
+                                                               'ready': _ready_to_invoice()})
 
 
 def _ready_to_invoice():
@@ -1031,7 +1074,8 @@ def refund_list(request):
     """Every refund and credit, newest first. A refund is completed with its bank reference once it is sent."""
     refunds = Refund.objects.select_related('invoice', 'invoice__request', 'invoice__request__customer',
                                             'payment', 'created_by')
-    return render(request, 'payments/admin_refunds.html', {'refunds': refunds})
+    pager = paginate(request, refunds, noun='refund', order='Newest first')
+    return render(request, 'payments/admin_refunds.html', {'refunds': pager.rows, 'pager': pager})
 
 
 @role_required('admin')
@@ -1169,8 +1213,9 @@ def penalty_list(request):
         penalty.save()
         messages.success(request, f'Penalty recorded for {penalty.user.get_full_name() or penalty.user.username}.')
         return redirect('payments:penalty_list')
+    pager = paginate(request, Penalty.objects.select_related('user', 'request'), noun='penalty')
     return render(request, 'payments/admin_penalties.html', {
-        'penalties': Penalty.objects.select_related('user', 'request'),
+        'penalties': pager.rows, 'pager': pager,
         'form': form, 'amount': settings.PENALTY_AMOUNT})
 
 @require_POST
