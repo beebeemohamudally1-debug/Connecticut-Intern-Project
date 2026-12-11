@@ -402,6 +402,7 @@ def notifications(request):
         'appointment',
         'job',
         'complaint',
+        'ticket',
     }
 
     if active_filter not in allowed_filters:
@@ -410,7 +411,7 @@ def notifications(request):
     appointment_filter = (
         Q(title__icontains='appointment')
         | Q(notification_type='appointment')
-    )
+    ) & ~Q(notification_type='ticket')
 
     if active_filter == 'unread':
         items = items.filter(is_read=False)
@@ -418,7 +419,7 @@ def notifications(request):
     elif active_filter == 'appointment':
         items = items.filter(appointment_filter)
 
-    elif active_filter in {'job', 'complaint'}:
+    elif active_filter in {'job', 'complaint', 'ticket'}:
         items = items.filter(
             notification_type=active_filter
         ).exclude(appointment_filter)
@@ -430,7 +431,7 @@ def notifications(request):
     for n in pagination['page'].object_list:
         kind = n.notification_type
 
-        if 'appointment' in n.title.lower():
+        if kind != 'ticket' and 'appointment' in n.title.lower():
             kind = 'appointment'
 
         rows.append({

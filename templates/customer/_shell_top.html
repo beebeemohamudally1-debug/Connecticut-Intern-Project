@@ -13,6 +13,7 @@
 {% url 'reviews:my_reviews' as u_feedback %}
 {% url 'payments:my_penalties' as u_pen %}
 {% url 'complaints:list' as u_complaints %}
+{% url 'helpdesk:list' as u_helpdesk %}
 {% url 'customer_portal:notifications' as u_notifs %}
 {% url 'customer_portal:profile' as u_profile %}
 {% url 'customer_portal:history' as u_history %}
@@ -34,18 +35,24 @@
       <a href="{{ u_feedback }}" data-nav="feedback"{% if request.resolver_match.namespace == 'reviews' %} class="is-active" aria-current="page"{% endif %}><svg class="cp-ic" aria-hidden="true"><use href="#i-star"/></svg>Private feedback</a>
       <a href="{{ u_pen }}" data-nav="penalties"{% if request.resolver_match.url_name == 'my_penalties' %} class="is-active" aria-current="page"{% endif %}><svg class="cp-ic" aria-hidden="true"><use href="#i-alert"/></svg>Penalties</a>
       <a href="{{ u_complaints }}" data-nav="complaints"{% if request.resolver_match.namespace == 'complaints' %} class="is-active" aria-current="page"{% endif %}><svg class="cp-ic" aria-hidden="true"><use href="#i-flag"/></svg>Complaints</a>
+      <a href="{{ u_helpdesk }}" data-nav="helpdesk"{% if request.resolver_match.namespace == 'helpdesk' %} class="is-active" aria-current="page"{% endif %}>
+          <svg class="cp-ic" aria-hidden="true">
+              <use href="#i-message"/>
+          </svg>
+          Help Centre
+      </a>
       <a href="{{ u_notifs }}" data-nav="notifications"{% if request.resolver_match.namespace == 'customer_portal' and request.resolver_match.url_name == 'notifications' %} class="is-active" aria-current="page"{% endif %}><svg class="cp-ic" aria-hidden="true"><use href="#i-bell"/></svg>Notifications<span class="cp-count" data-customer-unread-count
       {% if not unread_count %}hidden{% endif %}>{{ unread_count|default:0 }}</span></a>
       <a href="{{ u_profile }}" data-nav="profile"{% if request.resolver_match.namespace == 'customer_portal' and request.resolver_match.url_name == 'profile' %} class="is-active" aria-current="page"{% endif %}><svg class="cp-ic" aria-hidden="true"><use href="#i-user"/></svg>Profile</a>
       <a href="{{ u_history }}" data-nav="history"{% if request.resolver_match.namespace == 'customer_portal' and request.resolver_match.url_name == 'history' %} class="is-active" aria-current="page"{% endif %}><svg class="cp-ic" aria-hidden="true"><use href="#i-history"/></svg>History</a>
     </nav>
-    <div class="cp-support">Need a hand?<br><a href="mailto:support@handyconnect.example" data-hook="help-link">Help &amp; support ↗</a><small>HandyConnect © 2026</small></div>
+    <div class="cp-support">Need a hand?<br><a href="{{ u_helpdesk }}" data-hook="help-link">Help &amp; support ↗</a><small>HandyConnect © 2026</small></div>
   </aside>
   <div class="cp-scrim" data-cp-close-nav></div>
   <div class="cp-work">
     <header class="cp-top">
       <button type="button" class="cp-burger" data-cp-open-nav aria-controls="cp-side" aria-expanded="false" aria-label="Open menu"><svg class="cp-ic" aria-hidden="true"><use href="#i-menu"/></svg></button>
-      <div class="cp-crumb">Customer workspace &nbsp;/&nbsp; <b><span data-cp-crumb>{{ crumb|default:'Portal' }}</span></b></div>
+      <div class="cp-crumb">Customer workspace &nbsp;/&nbsp; <b><span data-cp-crumb>{% if request.resolver_match.namespace == 'helpdesk' %}Help Centre{% else %}{{ crumb|default:'Portal' }}{% endif %}</span></b></div>
       <div class="cp-account">
         {% include "notifications/_dropdown.html" with bell_class="cp-bell" badge_class="cp-bell-count" notifications_url=u_notifs %}
         <details class="cp-user" data-cp-menu>

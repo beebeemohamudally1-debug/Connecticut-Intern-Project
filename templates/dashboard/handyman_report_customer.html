@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Complaints | HandyConnect</title>
+    <title>Complaint History | HandyConnect</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap">
@@ -27,8 +27,32 @@
         </header>
 
         <main class="content" id="main" data-me="{{ hc_name|default:'You' }}">
-            <h1 class="page-title">File a complaint.</h1>
-            <p class="page-sub">Share any issues you faced or are facing so our team can support a fair outcome.</p>
+            <h1 class="page-title">Complaint History</h1>
+
+            <p class="page-sub">
+                View existing complaints, respond to enquiries
+                and track dispute resolutions.
+            </p>
+
+            <div class="notice info">
+                <div>
+                    <strong>Customer reporting has moved</strong>
+                    <p>
+                        To report a customer or raise a new support issue,
+                        please use the Help Centre.
+                    </p>
+
+                    <a class="btn"
+                    href="{% url 'helpdesk:new' %}?category=report_customer">
+                        Report Customer
+                    </a>
+
+                    <a class="btn-o"
+                    href="{% url 'helpdesk:list' %}">
+                        Back to Help Centre
+                    </a>
+                </div>
+            </div>
 
             <div class="notice info">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
@@ -59,124 +83,6 @@
                     </div>
                 {% endfor %}
             {% endif %}
-
-            <form id="c-form" method="post" enctype="multipart/form-data" action="{% url 'complaints:create' %}">
-                {% csrf_token %}
-                <input type="hidden" name="source" value="handyman_portal">
-                <div class="grid2">
-                    <section class="card">
-                        <h2>Complaint details</h2>
-                        <label class="field" for="c-job">Related job <i>*</i></label>
-                        <select class="input" id="c-job" name="job" required>
-                            <option value="">Choose a job</option>
-                            {% for job in jobs %}
-                                <option value="{{ job.pk }}"
-                                        data-reference="{{ job.reference }}"
-                                        data-service="{{ job.service_name }}"
-                                        data-customer="{{ job.customer.get_full_name|default:job.customer.username }}"
-                                        data-date="{{ job.scheduled_start|date:'d M Y'|default:'Not scheduled' }}"
-                                        {% if form.job.value|stringformat:"s" == job.pk|stringformat:"s" %}selected{% endif %}>
-                                    {{ job.reference }} &middot; {{ job.service_name }}
-                                </option>
-                            {% endfor %}
-                        </select>
-                        {{ form.job.errors }}
-
-                        <div class="row2">
-                            <div>
-                                <label class="field" for="c-cat">Concern category <i>*</i></label>
-                                <select class="input" id="c-cat" name="category" required>
-                                    {% for value, label in form.category.field.choices %}
-                                        <option value="{{ value }}"
-                                            {% if form.category.value == value %}selected{% endif %}>
-                                            {{ label }}
-                                        </option>
-                                    {% endfor %}
-                                </select>
-                                {{ form.category.errors }}
-                            </div>
-                            <div>
-                                <label class="field" for="c-date">Date of incident <i>*</i></label>
-                                <input class="input" type="date" id="c-date"
-                                    name="incident_date"
-                                    value="{{ form.incident_date.value|default_if_none:'' }}"
-                                    required>
-                                {{ form.incident_date.errors }}
-                            </div>
-                        </div>
-
-                        <label class="field" for="c-sub">Subject <i>*</i></label>
-                       <input class="input" id="c-sub" name="subject"
-                            maxlength="120"
-                            value="{{ form.subject.value|default_if_none:'' }}"
-                            required
-                            placeholder="Summarise the issue in one line">
-                        {{ form.subject.errors }}
-
-                        <label class="field" for="c-desc">Describe the problem <i>*</i></label>
-                        <textarea id="c-desc" name="description" rows="5"
-                                required
-                                placeholder="What happened, when, and what would you like us to do?">{{ form.description.value|default_if_none:'' }}</textarea>
-                        {{ form.description.errors }}
-                        <label class="field" for="c-outcome">Preferred outcome (optional)</label>
-                        <select class="input" id="c-outcome" name="preferred_outcome">
-                            {% for value, label in form.preferred_outcome.field.choices %}
-                                <option value="{{ value }}"
-                                    {% if form.preferred_outcome.value == value %}selected{% endif %}>
-                                    {{ label }}
-                                </option>
-                            {% endfor %}
-                        </select>
-                        {{ form.preferred_outcome.errors }}
-
-                        <span class="field" id="ev-label">Evidence</span>
-                        <div class="dropzone" id="drop">
-                            <input type="file" id="evidence" name="evidence"
-                                accept=".jpg,.jpeg,.png,.pdf"
-                                aria-labelledby="ev-label" hidden>
-                            {{ form.evidence.errors }}
-                            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M17 8l-5-5-5 5"/><path d="M12 3v12"/></svg>
-                            <p><button type="button" class="link-btn" id="browse">Attach evidence</button> or drag files here</p>
-                           <p class="muted small">JPG, JPEG, PNG or PDF &middot; Max. 5 MB &middot; One file only</p>
-                        </div>
-                        <p class="error" id="ev-err" role="alert" hidden></p>
-                        <ul class="files" id="files"></ul>
-                    </section>
-
-                    <div class="stack">
-                        <section class="card">
-                            <h2>Related service</h2>
-                            <dl class="kv">
-                                <div><dt>Job</dt><dd id="sv-job">—</dd></div>
-                                <div><dt>Customer</dt><dd id="sv-cust">—</dd></div>
-                                <div><dt>Scheduled date</dt><dd id="sv-date">—</dd></div>
-                                <div><dt>Service</dt><dd id="sv-service">—</dd></div>
-                            </dl>
-                            <p class="footnote line">Your complaint will be linked to the selected job and its existing records.</p>
-                        </section>
-                        <section class="card">
-                            <h2>What happens next?</h2>
-                            <ol class="next">
-                                <li><strong>1. We acknowledge your case</strong><p>You&rsquo;ll receive a complaint ID and a Pending status.</p></li>
-                                <li><strong>2. We investigate privately</strong><p>An administrator will review your complaint and may request further information.</p></li>
-                                <li><strong>3. We share a resolution</strong><p>Track updates in Complaints and Notifications.</p></li>
-                            </ol>
-                        </section>
-                    </div>
-                </div>
-
-                <label class="confirm"><input type="checkbox" id="c-ok" name="confirm"
-                                            {% if form.confirm.value %}checked{% endif %} required> I confirm this information is accurate to the best of my knowledge.</label>
-                                            {{ form.confirm.errors }}
-                                            {{ form.non_field_errors }}
-                <div class="acts-row">
-                    <button class="btn big" type="submit" id="c-btn" disabled>
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M12 8v4M12 16h.01"/></svg>
-                        Submit complaint
-                    </button>
-                    <a class="btn-o big" href="{% url 'dashboard:handyman_dashboard' %}">Cancel</a>
-                </div>
-            </form>
 
             <section class="card" id="history">
                 <h2>Complaint history ({{ complaint_pagination.total }})</h2>
@@ -419,7 +325,7 @@
 
             <footer class="page-foot">
                 <span>Secure workspace &middot; Access is restricted by user permissions</span>
-                <span><a href="{% url 'accounts:help_center' %}">Help center</a> &middot; <a href="{% url 'accounts:privacy' %}">Privacy policy</a></span>
+                <span><a href="{% url 'helpdesk:list' %}">Help Centre</a> &middot; <a href="{% url 'accounts:privacy' %}">Privacy policy</a></span>
             </footer>
         </main>
     </div>
@@ -469,159 +375,6 @@
             }
         });
     }
-
-    /* ----- Related service ----- */
-    var sel = $('c-job');
-
-    function service() {
-        var option = sel.options[sel.selectedIndex];
-        var data = option ? option.dataset : {};
-
-        $('sv-job').textContent = data.reference || '—';
-        $('sv-cust').textContent = data.customer || '—';
-        $('sv-date').textContent = data.date || '—';
-        $('sv-service').textContent = data.service || '—';
-    }
-
-    sel.addEventListener('change', service);
-    service();
-
-    /* ----- Confirmation ----- */
-    function updateSubmitButton() {
-        $('c-btn').disabled = !$('c-ok').checked;
-    }
-
-    $('c-ok').addEventListener('change', updateSubmitButton);
-    updateSubmitButton();
-
-    /* ----- Evidence upload ----- */
-    var MAX = 5 * 1024 * 1024;
-    var evidence = $('evidence');
-    var drop = $('drop');
-    var allowed = /\.(jpg|jpeg|png|pdf)$/i;
-
-    function showError(message) {
-        $('ev-err').textContent = message;
-        $('ev-err').hidden = !message;
-    }
-
-    function formatSize(bytes) {
-        if (bytes >= 1048576) {
-            return (bytes / 1048576).toFixed(1) + ' MB';
-        }
-
-        return Math.max(1, Math.round(bytes / 1024)) + ' KB';
-    }
-
-    function paintEvidence() {
-        var list = $('files');
-        list.replaceChildren();
-
-        if (!evidence.files.length) return;
-
-        var file = evidence.files[0];
-
-        var li = document.createElement('li');
-        var label = document.createElement('span');
-        var remove = document.createElement('button');
-
-        label.textContent =
-            file.name + ' · ' + formatSize(file.size);
-
-        remove.type = 'button';
-        remove.className = 'link-btn';
-        remove.textContent = 'Remove';
-
-        remove.addEventListener('click', function () {
-            evidence.value = '';
-            showError('');
-            paintEvidence();
-        });
-
-        li.appendChild(label);
-        li.appendChild(remove);
-        list.appendChild(li);
-    }
-
-    function validateFiles(files) {
-        if (!files.length) return '';
-
-        if (files.length > 1) {
-            return 'Please attach only one file.';
-        }
-
-        var file = files[0];
-
-        if (!allowed.test(file.name)) {
-            return 'Only JPG, JPEG, PNG and PDF files are allowed.';
-        }
-
-        if (file.size > MAX) {
-            return 'The attachment must not exceed 5 MB.';
-        }
-
-        if (file.size === 0) {
-            return 'The selected file is empty.';
-        }
-
-        return '';
-    }
-
-    $('browse').addEventListener('click', function () {
-        evidence.click();
-    });
-
-    evidence.addEventListener('change', function () {
-        var error = validateFiles(evidence.files);
-
-        if (error) evidence.value = '';
-
-        showError(error);
-        paintEvidence();
-    });
-
-    ['dragenter', 'dragover'].forEach(function (eventName) {
-        drop.addEventListener(eventName, function (e) {
-            e.preventDefault();
-            drop.classList.add('over');
-        });
-    });
-
-    ['dragleave', 'drop'].forEach(function (eventName) {
-        drop.addEventListener(eventName, function (e) {
-            e.preventDefault();
-            drop.classList.remove('over');
-        });
-    });
-
-    drop.addEventListener('drop', function (e) {
-        var files = e.dataTransfer.files;
-        var error = validateFiles(files);
-
-        if (error) {
-            showError(error);
-            return;
-        }
-
-        if (!files.length) return;
-
-        var transfer = new DataTransfer();
-        transfer.items.add(files[0]);
-        evidence.files = transfer.files;
-
-        showError('');
-        paintEvidence();
-    });
-
-    /* ----- Actual complaint submission ----- */
-    $('c-form').addEventListener('submit', function (e) {
-        var error = validateFiles(evidence.files);
-
-        if (error) {
-            e.preventDefault();
-            showError(error);
-        }
-    });
 
 })();
 </script>

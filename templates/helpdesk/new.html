@@ -1,0 +1,255 @@
+
+{% extends base %}
+{% block title %}New Ticket | HandyConnect{% endblock %}
+{% block page %}helpdesk{% endblock %}
+{% block crumb %}Help Centre{% endblock %}
+{% block crumbs %} / Help Centre / New Ticket{% endblock %}
+
+{% block content %}
+
+<style>
+    .hc-new {
+        max-width: 1000px;
+        margin: 0 auto;
+        color: #142c44;
+    }
+
+    .hc-back {
+        display: inline-block;
+        color: #64748b;
+        font-size: 14px;
+        text-decoration: none;
+        margin-bottom: 22px;
+    }
+
+    .hc-back:hover {
+        color: #f47735;
+    }
+
+    .hc-new h1 {
+        font-size: 28px;
+        margin: 0 0 8px;
+        font-weight: 700;
+    }
+
+    .hc-description {
+        font-size: 14px;
+        color: #64748b;
+        margin-bottom: 26px;
+    }
+
+    .hc-form-card {
+        background: #fff;
+        border: 1px solid #e2e8f0;
+        border-radius: 12px;
+        padding: 28px;
+    }
+
+    .hc-form-card h2 {
+        font-size: 18px;
+        margin: 0 0 24px;
+    }
+
+    .hc-field {
+        margin-bottom: 22px;
+    }
+
+    .hc-field label {
+        display: block;
+        font-size: 14px;
+        font-weight: 600;
+        margin-bottom: 9px;
+    }
+
+    .hc-field input,
+    .hc-field select,
+    .hc-field textarea {
+        display: block;
+        width: 100%;
+        box-sizing: border-box;
+        border: 1px solid #dce4ec;
+        border-radius: 8px;
+        padding: 12px 14px;
+        background: #fff;
+        color: #142c44;
+        font: inherit;
+    }
+
+    .hc-field textarea {
+        min-height: 160px;
+        resize: vertical;
+    }
+
+    .hc-field input:focus,
+    .hc-field select:focus,
+    .hc-field textarea:focus {
+        outline: 2px solid #f47735;
+        outline-offset: 1px;
+    }
+
+    .hc-required {
+        color: #dc2626;
+    }
+
+    .hc-hint {
+        font-size: 12px;
+        color: #64748b;
+        margin-top: 7px;
+    }
+
+    .hc-errors {
+        background: #fef2f2;
+        color: #b91c1c;
+        border-radius: 6px;
+        padding: 10px 14px;
+        font-size: 13px;
+        margin-bottom: 14px;
+    }
+
+    .hc-errors ul {
+        margin: 0;
+        padding-left: 18px;
+    }
+
+    .hc-actions {
+        display: flex;
+        justify-content: flex-end;
+        flex-wrap: wrap;
+        gap: 12px;
+        border-top: 1px solid #e2e8f0;
+        padding-top: 22px;
+        margin-top: 28px;
+    }
+
+    .hc-submit,
+    .hc-cancel {
+        padding: 12px 22px;
+        border-radius: 8px;
+        font-size: 14px;
+        font-weight: 600;
+        text-decoration: none;
+        cursor: pointer;
+    }
+
+    .hc-submit {
+        border: none;
+        background: #f47735;
+        color: #fff;
+    }
+
+    .hc-submit:hover {
+        background: #df6527;
+    }
+
+    .hc-cancel {
+        background: #fff;
+        border: 1px solid #dce4ec;
+        color: #142c44;
+    }
+
+    .hc-note {
+        background: #eaf0f7;
+        border: 1px solid #dce5ef;
+        padding: 18px 22px;
+        border-radius: 10px;
+        margin-top: 22px;
+        font-size: 13px;
+        line-height: 1.7;
+        color: #64748b;
+    }
+
+    .hc-note strong {
+        color: #142c44;
+    }
+</style>
+
+<div class="hc-new">
+
+    <a class="hc-back" href="{% url 'helpdesk:list' %}">
+        &larr; Back to Help Centre
+    </a>
+
+    <h1>Create a Support Ticket</h1>
+
+    <p class="hc-description">
+        Tell us how we can help. Our support team will review
+        your request and respond through the Help Centre.
+    </p>
+
+    <section class="hc-form-card">
+
+        <h2>Ticket Information</h2>
+
+        <form method="post">
+            {% csrf_token %}
+
+            {% if form.non_field_errors %}
+                <div class="hc-errors" role="alert">
+                    {{ form.non_field_errors }}
+                </div>
+            {% endif %}
+
+            {% for hidden in form.hidden_fields %}
+                {{ hidden }}
+                {{ hidden.errors }}
+            {% endfor %}
+
+            {% for field in form.visible_fields %}
+
+                <div class="hc-field">
+
+                    <label for="{{ field.id_for_label }}">
+                        {{ field.label }}
+
+                        {% if field.field.required %}
+                            <span class="hc-required">*</span>
+                        {% endif %}
+                    </label>
+
+                    {{ field }}
+
+                    {% if field.help_text %}
+                        <div class="hc-hint">
+                            {{ field.help_text }}
+                        </div>
+                    {% endif %}
+
+                    {% if field.errors %}
+                        <div class="hc-errors" role="alert">
+                            {{ field.errors }}
+                        </div>
+                    {% endif %}
+
+                </div>
+
+            {% endfor %}
+
+            <div class="hc-actions">
+
+                <a class="hc-cancel"
+                   href="{% url 'helpdesk:list' %}">
+                    Cancel
+                </a>
+
+                <button class="hc-submit" type="submit">
+                    Submit Ticket
+                </button>
+
+            </div>
+
+        </form>
+
+    </section>
+
+    <div class="hc-note">
+        <strong>What happens next?</strong>
+        <p>
+            Your ticket will receive a unique reference number.
+            You can track its status, receive responses and provide
+            additional information from the Help Centre.
+        </p>
+    </div>
+
+</div>
+
+{% endblock %}

@@ -313,7 +313,14 @@ def notifications(request):
     ).count()
 
     # The filter buttons (?show=): all, unread, read or one kind; counts for every button
-    kinds = ['service_request', 'quotation', 'job', 'complaint', 'feedback']
+    kinds = [
+        'service_request',
+        'quotation',
+        'job',
+        'complaint',
+        'ticket',
+        'feedback',
+    ]
     total = notifications_list.count()
     counts = {'all': total, 'unread': unread_count, 'read': total - unread_count}
     for kind in kinds:

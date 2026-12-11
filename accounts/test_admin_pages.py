@@ -175,6 +175,151 @@ class NotificationsAndReviewsTests(AdminPagesBase):
         self.assertEqual([r.pk for r in response.context['reviews']], [review.pk])
         self.assertContains(self.get('reviews:admin_reviews', q='nobody'), 'Nothing matches that search')
 
+    def test_helpdesk_notification_filter_and_counts(self):
+        for i in range(7):
+            Notification.objects.create(
+                recipient=self.admin,
+                title=f'Help Centre Ticket {i}',
+                message='Ticket update',
+                notification_type='ticket',
+                is_read=False,
+            )
+
+        for i in range(3):
+            Notification.objects.create(
+                recipient=self.admin,
+                title=f'Job Notification {i}',
+                message='Job update',
+                notification_type='job',
+                is_read=True,
+            )
+
+        response = self.get(
+            'accounts_admin:notifications',
+            show='ticket',
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context['show'], 'ticket')
+        self.assertEqual(response.context['counts']['ticket'], 7)
+        self.assertEqual(response.context['counts']['job'], 3)
+        self.assertEqual(response.context['counts']['all'], 10)
+        self.assertEqual(response.context['unread_count'], 7)
+
+        self.assertEqual(
+            len(response.context['notifications']),
+            PAGE_SIZE,
+        )
+
+        self.assertTrue(
+            all(
+                n.notification_type == 'ticket'
+                for n in response.context['notifications']
+            )
+        )
+
+        self.assertContains(
+            response,
+            'class="nt-filter" href="?show=ticket"',
+            count=1,
+        )
+
+    def test_helpdesk_notification_pagination(self):
+        for i in range(PAGE_SIZE + 2):
+            Notification.objects.create(
+                recipient=self.admin,
+                title=f'Ticket {i}',
+                message='Help Centre update',
+                notification_type='ticket',
+            )
+
+        Notification.objects.create(
+            recipient=self.admin,
+            title='Unrelated job',
+            message='Job update',
+            notification_type='job',
+        )
+
+        first_page = self.get(
+            'accounts_admin:notifications',
+            show='ticket',
+        )
+
+        self.assertEqual(
+            first_page.context['pager'].total,
+            PAGE_SIZE + 2,
+        )
+
+        self.assertIn(
+            'show=ticket',
+            first_page.context['pager'].next_url,
+        )
+
+        second_page = self.get(
+            'accounts_admin:notifications',
+            show='ticket',
+            page=2,
+        )
+
+        self.assertEqual(second_page.status_code, 200)
+        self.assertEqual(
+            len(second_page.context['notifications']),
+            2,
+        )
+
+        self.assertTrue(
+            all(
+                n.notification_type == 'ticket'
+                for n in second_page.context['notifications']
+            )
+        )
+
+        self.assertEqual(
+            second_page.context['counts']['ticket'],
+            PAGE_SIZE + 2,
+        )
+
+    def test_helpdesk_notification_filter_excludes_other_users(self):
+        from django.contrib.auth import get_user_model
+
+        other_admin = get_user_model().objects.create_user(
+            username='other_helpdesk_admin',
+            password='TestPass123!',
+            role='admin',
+            is_staff=True,
+        )
+
+        own_notification = Notification.objects.create(
+            recipient=self.admin,
+            title='My Help Centre ticket',
+            message='My ticket update',
+            notification_type='ticket',
+        )
+
+        Notification.objects.create(
+            recipient=other_admin,
+            title='Private Help Centre ticket',
+            message='Another administrator notification',
+            notification_type='ticket',
+        )
+
+        response = self.get(
+            'accounts_admin:notifications',
+            show='ticket',
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context['counts']['ticket'], 1)
+
+        self.assertEqual(
+            [n.pk for n in response.context['notifications']],
+            [own_notification.pk],
+        )
+
+        self.assertNotContains(
+            response,
+            'Private Help Centre ticket',
+        )
 
 class SkillsServicesReportsTests(AdminPagesBase):
     def test_skills_filters(self):
