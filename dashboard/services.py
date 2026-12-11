@@ -155,7 +155,7 @@ def get_admin_dashboard_stats():
 
 
 def get_recent_activities(limit=10):
-    """Return the latest activities for the Admin Dashboard."""
+    """Return the latest activities for the Admin Dashboard (limit=None: every activity)."""
     activities = []
 
     # Recent service requests
@@ -315,7 +315,7 @@ def get_admin_pending_tasks():
 
 
 def get_admin_payment_details(limit=10):
-    """Return accepted quotations awaiting offline payment."""
+    """Return accepted quotations awaiting offline payment (limit=None: all of them)."""
 
     unpaid = Quotation.objects.filter(
         status=Quotation.ACCEPTED,

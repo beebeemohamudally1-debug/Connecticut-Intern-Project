@@ -2,7 +2,8 @@
    - Buttons with data-open open the pop-up with that name.
    - Buttons with data-close close it.
    - Confirm and Approve/Reject only show a demo message for now.
-   - Lists with data-paged get page buttons. */
+   - #history (or #<name>) in the address opens that pop-up: the Job History page links end in #history.
+   The lists are cut into pages by the server (accounts/paging.py). */
 (function () {
   var demo = document.querySelector('[data-demo]');
 
@@ -41,35 +42,7 @@
     });
   });
 
-  // Pages for a list: items with data-paged, buttons go in [data-list-pages]
-  document.querySelectorAll('[data-paged]').forEach(function (list) {
-    var items = Array.prototype.slice.call(list.children);
-    var size = parseInt(list.dataset.pageSize, 10) || 3;
-    var nav = list.parentNode.querySelector('[data-list-pages]');
-    var total = Math.ceil(items.length / size);
-    var current = 1;
-    if (!nav || total < 2) return;
-
-    function button(label, page, aria, off) {
-      var b = document.createElement('button');
-      b.type = 'button';
-      b.textContent = label;
-      if (aria) b.setAttribute('aria-label', aria);
-      if (off) b.disabled = true;
-      if (!aria && page === current) b.setAttribute('aria-current', 'page');
-      b.addEventListener('click', function () { current = page; show(); });
-      return b;
-    }
-
-    function show() {
-      items.forEach(function (li, i) {
-        li.hidden = i < (current - 1) * size || i >= current * size;
-      });
-      nav.innerHTML = '';
-      nav.appendChild(button('\u2039', current - 1, 'Previous page', current === 1));
-      for (var p = 1; p <= total; p++) nav.appendChild(button(String(p), p));
-      nav.appendChild(button('\u203A', current + 1, 'Next page', current === total));
-    }
-    show();
-  });
+  // A page link of the Job History pop-up comes back with #history: open it again
+  var linked = location.hash && document.getElementById('modal-' + location.hash.slice(1));
+  if (linked && linked.tagName === 'DIALOG') linked.showModal();
 })();

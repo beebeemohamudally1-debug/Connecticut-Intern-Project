@@ -16,8 +16,8 @@ from dashboard.permissions import role_required
 from services.models import ServiceCategory, Skill
 
 from .admin_views import _initials, _person_name
+from .paging import filter_rows, paginate
 
-PAGE_SIZE = 5
 REQ = HandymanProfileRequest
 # Words used on the pages for the request actions (the model says Add / Modify / Remove)
 ACTION_LABEL = {REQ.ACTION_ADD: 'Add', REQ.ACTION_MODIFY: 'Change', REQ.ACTION_REMOVE: 'Remove'}
@@ -51,7 +51,7 @@ def _categories():
 
 @role_required('admin')
 def skills(request):
-    """Skills list: totals, search, category / status filters and pages (filters work in the browser)."""
+    """Skills list: totals, search, category / status filters and pages (done on the server)."""
     qs = Skill.objects.select_related('category').annotate(handymen_count=Count('handymen')).order_by('name')
     rows = [{
         'name': s.name,
@@ -61,6 +61,11 @@ def skills(request):
         'view_url': reverse('accounts_admin:skill_detail', args=[s.pk]),
         'edit_url': reverse('accounts_admin:skill_edit', args=[s.pk]),
     } for s in qs]
+    for r in rows:
+        r['status_key'] = 'active' if r['active'] else 'inactive'
+        r['category_key'] = r['category'] or '-'          # '-' = the "No category" filter
+    pager = paginate(request, filter_rows(request, rows, search=('name', 'category'),
+                                          exact={'category': 'category_key', 'status': 'status_key'}), noun='skill')
     page = {
         'stats': {
             'total': len(rows),
@@ -68,11 +73,10 @@ def skills(request):
             'inactive': sum(1 for r in rows if not r['active']),
             'pending': _skill_requests().filter(status=REQ.STATUS_PENDING).count(),
         },
-        'rows': rows,
+        'rows': pager.rows,
         'categories': _categories(),
-        'page_size': PAGE_SIZE,
     }
-    return render(request, 'services/admin_skills.html', {'page': page})
+    return render(request, 'services/admin_skills.html', {'page': page, 'pager': pager, 'any_rows': bool(rows)})
 
 
 @role_required('admin')
@@ -98,7 +102,9 @@ def skill_detail(request, pk):
         'pending': _skill_requests().filter(status=REQ.STATUS_PENDING, requested_value__iexact=skill.name).count(),
         'edit_url': reverse('accounts_admin:skill_edit', args=[skill.pk]),
     }
-    return render(request, 'services/admin_skill_detail.html', {'page': page})
+    pager = paginate(request, handymen, noun=('handyman', 'handymen'), param='handymen_page', anchor='handymen')
+    page['handymen'] = pager.rows
+    return render(request, 'services/admin_skill_detail.html', {'page': page, 'handymen_pager': pager})
 
 
 @role_required('admin')
@@ -121,7 +127,7 @@ def skill_form(request, pk=None):
 
 @role_required('admin')
 def skill_requests(request):
-    """Handyman skill requests: search, status / type filters and pages (filters work in the browser)."""
+    """Handyman skill requests: search, status / type filters and pages (done on the server)."""
     rows = [{
         'ref': _request_ref(r),
         'handyman': _person_name(r.handyman),
@@ -134,14 +140,17 @@ def skill_requests(request):
         'submitted': f'{r.submitted_at:%d %b %Y}',
         'url': reverse('accounts_admin:skill_request_detail', args=[r.pk]),
     } for r in _skill_requests().order_by('-submitted_at')]
+    pager = paginate(request, filter_rows(request, rows, search=('ref', 'handyman', 'skill', 'current'),
+                                          exact={'status': 'status', 'change': 'action'}),
+                     noun='request', order='Newest first')
     page = {
-        'rows': rows,
+        'rows': pager.rows,
         'pending': sum(1 for r in rows if r['status'] == REQ.STATUS_PENDING),
         'statuses': REQ.STATUS_CHOICES,
         'actions': ACTION_LABEL,
-        'page_size': PAGE_SIZE,
     }
-    return render(request, 'services/admin_skill_requests.html', {'page': page})
+    return render(request, 'services/admin_skill_requests.html', {'page': page, 'pager': pager,
+                                                                  'any_rows': bool(rows)})
 
 
 @role_required('admin')

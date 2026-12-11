@@ -30,7 +30,12 @@
   Ask to Revise returns an unquoted purchase request to the handyman.
   Receipts are only shown here (view only): they are approved or rejected on the
   Payment Status page (accounts_admin:payment_status), which the Receipts pop-up links to.
-  The number cards, search, filters and pages work in the browser on the rows sent.
+  purchase_requests is one page of rows (pager: accounts/paging.py); each has p.st, its stage, and p.updated
+  (payments/admin_lists.py). counts: the number cards (all requests); filters: the search and filters from the
+  address (q, status = stage, date = days); any_rows: False when there are no requests at all.
+  A link to #mr-<id> or #rc-<id> whose row is on another page reopens the list with ?find=... (admin_filters.js).
+  View links add ?from=materials, so Quotation Details shows Material Quotations in the breadcrumb and sidebar.
+  The search and filters are a get form (static/js/admin_filters.js sends it); the server filters and pages.
 {% endcomment %}
 
 {% block title %}Material Quotations | HandyConnect{% endblock %}
@@ -38,7 +43,7 @@
 {% block crumb %}Material Quotations{% endblock %}
 
 {% block content %}
-<link rel="stylesheet" href="{% static 'payments/css/admin_labour_quotations.css' %}">
+<link rel="stylesheet" href="{% static 'payments/css/admin_labour_quotations.css' %}?v=3">
 <link rel="stylesheet" href="{% static 'payments/css/admin_quotation_lists.css' %}">
 <link rel="stylesheet" href="{% static 'payments/css/admin_materials.css' %}?v=4">
 
@@ -54,65 +59,65 @@
   <div class="card lq-stat lq-s-review">
     <div class="lq-stat-top"><p class="lq-stat-label">Admin review</p>
       <span class="lq-chip"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg></span></div>
-    <p class="lq-stat-num" data-stat="admin">00</p>
+    <p class="lq-stat-num">{{ counts.admin|stringformat:"02d" }}</p>
     <p class="lq-stat-hint">Purchase requests to check</p>
   </div>
   <div class="card lq-stat lq-s-pending">
     <div class="lq-stat-top"><p class="lq-stat-label">With customer</p>
       <span class="lq-chip"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></span></div>
-    <p class="lq-stat-num" data-stat="customer">00</p>
+    <p class="lq-stat-num">{{ counts.customer|stringformat:"02d" }}</p>
     <p class="lq-stat-hint">Waiting for the customer to approve</p>
   </div>
   <div class="card lq-stat lq-s-revision">
     <div class="lq-stat-top"><p class="lq-stat-label">Receipts uploaded</p>
       <span class="lq-chip"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1z"/><path d="M8 8h8M8 12h8M8 16h5"/></svg></span></div>
-    <p class="lq-stat-num" data-stat="receipts">00</p>
+    <p class="lq-stat-num">{{ counts.receipts|stringformat:"02d" }}</p>
     <p class="lq-stat-hint">Receipts uploaded by handymen</p>
   </div>
   <div class="card lq-stat lq-s-accepted">
     <div class="lq-stat-top"><p class="lq-stat-label">Approved</p>
       <span class="lq-chip"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg></span></div>
-    <p class="lq-stat-num" data-stat="accepted">00</p>
+    <p class="lq-stat-num">{{ counts.accepted|stringformat:"02d" }}</p>
     <p class="lq-stat-hint">Materials can be bought</p>
   </div>
 </section>
 
-<section class="card lq-card" data-materials data-page-size="5">
+<section class="card lq-card">
   <nav class="lq-tabs" aria-label="Material Quotations">
     <a href="{% url 'payments:admin_materials' %}" aria-current="page">Purchase requests</a>
     <a href="{% url 'payments:material_quotation_list' %}">Quotations</a>
   </nav>
 
-  <div class="lq-tools">
+  <form class="lq-tools" method="get" data-filters>
     <label class="lq-search">
       <span class="sr-only">Search by request, customer or handyman</span>
       <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
-      <input class="in" type="search" placeholder="Search customer, reference or handyman..." data-search>
+      <input class="in" type="search" name="q" value="{{ filters.q }}" placeholder="Search customer, reference or handyman...">
     </label>
     <label><span class="sr-only">Stage</span>
-      <select class="in" data-status>
+      <select class="in" name="status">
         <option value="">All stages</option>
-        <option value="admin">Admin review</option>
-        <option value="revision">Handyman update received</option>
-        <option value="handyman">Sent back</option>
-        <option value="customer">With customer</option>
-        <option value="receipts">Receipts uploaded</option>
-        <option value="accepted">Approved</option>
-        <option value="declined">Declined</option>
-        <option value="rejected">Rejected</option>
-        <option value="none">No materials needed</option>
+        <option value="admin"{% if filters.status == 'admin' %} selected{% endif %}>Admin review</option>
+        <option value="revision"{% if filters.status == 'revision' %} selected{% endif %}>Handyman update received</option>
+        <option value="handyman"{% if filters.status == 'handyman' %} selected{% endif %}>Sent back</option>
+        <option value="customer"{% if filters.status == 'customer' %} selected{% endif %}>With customer</option>
+        <option value="receipts"{% if filters.status == 'receipts' %} selected{% endif %}>Receipts uploaded</option>
+        <option value="accepted"{% if filters.status == 'accepted' %} selected{% endif %}>Approved</option>
+        <option value="declined"{% if filters.status == 'declined' %} selected{% endif %}>Declined</option>
+        <option value="rejected"{% if filters.status == 'rejected' %} selected{% endif %}>Rejected</option>
+        <option value="none"{% if filters.status == 'none' %} selected{% endif %}>No materials needed</option>
       </select>
     </label>
     <label><span class="sr-only">Date</span>
-      <select class="in" data-date>
+      <select class="in" name="date">
         <option value="">All dates</option>
-        <option value="7">Last 7 days</option>
-        <option value="30">Last 30 days</option>
-        <option value="90">Last 3 months</option>
+        <option value="7"{% if filters.days == 7 %} selected{% endif %}>Last 7 days</option>
+        <option value="30"{% if filters.days == 30 %} selected{% endif %}>Last 30 days</option>
+        <option value="90"{% if filters.days == 90 %} selected{% endif %}>Last 3 months</option>
       </select>
     </label>
-    <button class="btn o s" type="button" data-clear>Clear Filters</button>
-  </div>
+    <a class="btn o s" href="{% url 'payments:admin_materials' %}">Clear Filters</a>
+  </form>
 
   <table class="tb lq-table">
     <thead>
@@ -128,11 +133,8 @@
     </thead>
     <tbody>
       {% for p in purchase_requests %}
-      {% with q=p.quotation customer=p.request.customer %}
-      {% if p.estimated_cost == 0 and p.status != 'forwarded' %}{% firstof 'none' as st %}{% elif p.status == 'submitted' and q %}{% firstof 'revision' as st %}{% elif p.status == 'submitted' %}{% firstof 'admin' as st %}{% elif p.status == 'revision_requested' %}{% firstof 'handyman' as st %}{% elif p.status == 'rejected' %}{% firstof 'rejected' as st %}{% elif not q or q.status == 'declined' or q.status == 'cancelled' %}{% firstof 'declined' as st %}{% elif q.status != 'accepted' %}{% firstof 'customer' as st %}{% elif p.receipts_waiting %}{% firstof 'receipts' as st %}{% else %}{% firstof 'accepted' as st %}{% endif %}
-      <tr data-row data-status="{{ st }}"
-          data-date="{% firstof q.responded_at|date:'Y-m-d' p.reviewed_at|date:'Y-m-d' p.created_at|date:'Y-m-d' %}"
-          data-text="{{ p.request.reference }} mr-{{ p.pk }} {% if q %}q-{{ q.pk }} {% endif %}{% firstof customer.get_full_name customer.username %} {% firstof p.handyman.get_full_name p.handyman.username %} {{ p.request.service_category }}">
+      {% with q=p.quotation customer=p.request.customer st=p.st %}
+      <tr>
         <td data-label="Ref"><span class="lq-id">MR-{{ p.pk }}</span><span class="lq-sub">{{ p.request.reference }} &middot; {{ p.request.service_category }}</span></td>
         <td data-label="Customer">{% firstof customer.get_full_name customer.username %}</td>
         <td data-label="Handyman">{% firstof p.handyman.get_full_name p.handyman.username %}</td>
@@ -143,10 +145,10 @@
         <td data-label="Updated">{% firstof q.responded_at|date:"d M Y" p.reviewed_at|date:"d M Y" p.created_at|date:"d M Y" %}</td>
         <td data-label="">
           {% if st == 'admin' %}<button class="btn o s" type="button" data-open="mr-{{ p.pk }}">Review</button>
-          {% elif st == 'revision' and q %}<a class="btn o s" href="{% url 'payments:quotation_detail_admin' q.pk %}">Review update</a>
+          {% elif st == 'revision' and q %}<a class="btn o s" href="{% url 'payments:quotation_detail_admin' q.pk %}?from=materials">Review update</a>
           {% elif st == 'receipts' %}<button class="btn o s" type="button" data-open="rc-{{ p.pk }}">Receipts</button>
           {% elif st == 'accepted' and p.receipt_list %}<button class="btn o s" type="button" data-open="rc-{{ p.pk }}">View</button>
-          {% elif q %}<a class="btn o s" href="{% url 'payments:quotation_detail_admin' q.pk %}">View</a>
+          {% elif q %}<a class="btn o s" href="{% url 'payments:quotation_detail_admin' q.pk %}?from=materials">View</a>
           {% else %}<button class="btn o s" type="button" data-open="mr-{{ p.pk }}">View</button>{% endif %}
         </td>
       </tr>
@@ -155,12 +157,9 @@
     </tbody>
   </table>
 
-  <p class="lq-empty" data-empty hidden>{% if purchase_requests %}Nothing matches that search. Try clearing the filters.{% else %}No material purchase requests yet.{% endif %}</p>
+  {% if not purchase_requests %}<p class="lq-empty">{% if any_rows %}Nothing matches that search. Try clearing the filters.{% else %}No material purchase requests yet.{% endif %}</p>{% endif %}
 
-  <div class="lq-foot">
-    <p class="mut" data-count aria-live="polite"></p>
-    <nav class="lq-pages" aria-label="Pagination" data-pages></nav>
-  </div>
+  {% include "accounts/_pager.html" %}
 </section>
 
 {# ---------- Purchase request pop-ups: review (submitted) or read only (sent back, rejected) ---------- #}
@@ -260,6 +259,7 @@
 {% endblock %}
 
 {% block page_js %}
-<script src="{% static 'payments/js/admin_quotation_lists.js' %}?v=3"></script>
-<script src="{% static 'payments/js/admin_materials.js' %}"></script>
+<script src="{% static 'payments/js/admin_quotation_lists.js' %}?v=4"></script>
+<script src="{% static 'payments/js/admin_materials.js' %}?v=3"></script>
+<script src="{% static 'js/admin_filters.js' %}?v=2"></script>
 {% endblock %}

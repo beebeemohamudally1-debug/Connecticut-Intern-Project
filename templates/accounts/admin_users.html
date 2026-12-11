@@ -12,8 +12,9 @@
   'Active'. stats.pending counts the handymen waiting for approval. url is the
   Customer Details or Handyman Profile page.
   Registration approve / reject is on Registration Verification (admin_verification.py).
-  Search, role, status filters and the page buttons work in the browser on the
-  rows sent (5 per page).
+  page.users is one page (pager: accounts/paging.py, 5 per page); the search (q), role and status filters
+  are done by the server from the address (a get form sent by static/js/admin_filters.js).
+  Pending Registrations opens ?status=pending.
 {% endcomment %}
 
 {% block title %}Manage Users | HandyConnect{% endblock %}
@@ -21,7 +22,7 @@
 {% block crumb %}Users{% endblock %}
 
 {% block content %}
-<link rel="stylesheet" href="{% static 'accounts/css/admin_users.css' %}?v=2">
+<link rel="stylesheet" href="{% static 'accounts/css/admin_users.css' %}?v=3">
 
 <div class="bar">
   <div>
@@ -49,40 +50,40 @@
   </div>
 </section>
 
-<section class="card um-card" data-users data-page-size="5">
+<section class="card um-card">
   <div class="um-head">
     <h2>Registered Accounts</h2>
-    <button class="btn o s" type="button" data-pending-btn>
+    <a class="btn o s" href="?status=pending">
       Pending Registrations ({{ page.stats.pending|default:0 }})
-    </button>
+    </a>
   </div>
 
-  <div class="um-tools">
+  <form class="um-tools" method="get" data-filters>
     <label class="um-search">
       <span class="sr-only">Search by name or email</span>
       <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
-      <input class="in" type="search" placeholder="Search by name or email..." data-search>
+      <input class="in" type="search" name="q" value="{{ request.GET.q }}" placeholder="Search by name or email...">
     </label>
     <label>
       <span class="sr-only">Filter by role</span>
-      <select class="in" data-role>
+      <select class="in" name="role">
         <option value="">All Roles</option>
-        <option value="customer">Customer</option>
-        <option value="handyman">Handyman</option>
+        <option value="customer"{% if request.GET.role == 'customer' %} selected{% endif %}>Customer</option>
+        <option value="handyman"{% if request.GET.role == 'handyman' %} selected{% endif %}>Handyman</option>
       </select>
     </label>
     <label>
       <span class="sr-only">Filter by status</span>
-      <select class="in" data-status>
+      <select class="in" name="status">
         <option value="">All Statuses</option>
-        <option value="active">Active</option>
-        <option value="pending">Pending</option>
-        <option value="rejected">Rejected</option>
-        <option value="suspended">Suspended</option>
+        <option value="active"{% if request.GET.status == 'active' %} selected{% endif %}>Active</option>
+        <option value="pending"{% if request.GET.status == 'pending' %} selected{% endif %}>Pending</option>
+        <option value="rejected"{% if request.GET.status == 'rejected' %} selected{% endif %}>Rejected</option>
+        <option value="suspended"{% if request.GET.status == 'suspended' %} selected{% endif %}>Suspended</option>
       </select>
     </label>
-    <button class="btn o s" type="button" data-clear>Clear Filters</button>
-  </div>
+    <a class="btn o s" href="{% url 'accounts_admin:users' %}">Clear Filters</a>
+  </form>
 
   <table class="tb um-table">
     <thead>
@@ -96,8 +97,7 @@
     </thead>
     <tbody>
       {% for u in page.users %}
-      <tr data-row data-role="{{ u.role|lower }}" data-status="{{ u.status|lower }}"
-          data-text="{{ u.name|lower }} {{ u.email|lower }}">
+      <tr>
         <td data-label="User">
           <span class="um-user"><span class="avatar" aria-hidden="true">{{ u.initials }}</span>{{ u.name }}</span>
         </td>
@@ -114,15 +114,12 @@
     </tbody>
   </table>
 
-  <p class="um-empty" data-empty hidden>No accounts match your search.</p>
+  {% if not page.users %}<p class="um-empty">{% if any_rows %}No accounts match your search.{% else %}No accounts yet.{% endif %}</p>{% endif %}
 
-  <div class="um-foot">
-    <p class="mut" data-count aria-live="polite"></p>
-    <nav class="um-pages" aria-label="Pagination" data-pages></nav>
-  </div>
+  {% include "accounts/_pager.html" %}
 </section>
 {% endblock %}
 
 {% block page_js %}
-<script src="{% static 'accounts/js/admin_users.js' %}"></script>
+<script src="{% static 'js/admin_filters.js' %}?v=2"></script>
 {% endblock %}

@@ -7,8 +7,9 @@
   start_date, end_date, errors, filters_valid, total_jobs, assigned_jobs, in_progress_jobs,
   completed_jobs, cancelled_jobs.
   The filters are a GET form (status, start_date, end_date). The dates filter on the date the
-  job was created (Job.created_at), so the table shows that date too. Pages work in the browser;
-  Preview and Print show every row in a clean A4 layout.
+  job was created (Job.created_at), so the table shows that date too. Pages come from the server
+  (pager: accounts/paging.py, 5 per page): every row is sent, and the rows of the other pages have
+  class is-off (hidden on screen), so Preview and Print show every row in a clean A4 layout.
 {% endcomment %}
 
 {% block title %}{{ report_title }} | HandyConnect{% endblock %}
@@ -16,7 +17,7 @@
 {% block crumb %}Reports{% endblock %}
 
 {% block content %}
-<link rel="stylesheet" href="{% static 'reports/css/job_summary.css' %}">
+<link rel="stylesheet" href="{% static 'reports/css/job_summary.css' %}?v=3">
 
 <div class="bar rp-bar">
   <div>
@@ -74,7 +75,7 @@
   <div class="card rp-stat is-cancelled"><p>Cancelled</p><strong>{{ cancelled_jobs }}</strong></div>
 </section>
 
-<section class="card rp-card" data-report data-page-size="5">
+<section class="card rp-card">
   <div class="rp-card-head">
     <div>
       <h2>Jobs</h2>
@@ -106,7 +107,7 @@
     </thead>
     <tbody>
       {% for job in jobs %}
-      <tr data-row>
+      <tr{% if job.off_page %} class="is-off"{% endif %}>
         <td data-label="Job"><span class="rp-id">{{ job.reference }}</span><span class="rp-sub">{% if job.scheduled_start %}Scheduled {{ job.scheduled_start|date:"d M Y" }}{% else %}Not scheduled{% endif %}</span></td>
         <td data-label="Customer">{% firstof job.customer.get_full_name job.customer.username %}</td>
         <td data-label="Handyman">{% firstof job.handyman.get_full_name job.handyman.username %}</td>
@@ -123,10 +124,7 @@
     </tbody>
   </table>
 
-  <div class="rp-foot">
-    <p class="mut" data-count aria-live="polite"></p>
-    <nav class="rp-pages" aria-label="Pagination" data-pages></nav>
-  </div>
+  <div class="rp-foot">{% include "accounts/_pager.html" %}</div>
 </section>
 {% endif %}
 
@@ -141,5 +139,5 @@
 {% endblock %}
 
 {% block page_js %}
-<script src="{% static 'reports/js/job_summary.js' %}"></script>
+<script src="{% static 'reports/js/job_summary.js' %}?v=2"></script>
 {% endblock %}

@@ -5,6 +5,8 @@ from django.core.exceptions import ValidationError
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
+from accounts.paging import paginate
+
 from .models import Invoice, Receipt
 from .subscriptions import (ACTIVE, AWAITING, CANCELLING, LAPSED, NEW, STATE_LABELS, STATE_TONES,
                             HandymanSubscription, plan_options, plan_price)
@@ -43,7 +45,8 @@ def subscription_list(request):
         rows.append({'handyman': handyman, 'sub': sub, 'invoice': invoice, 'state': state,
                      'label': STATE_LABELS[state], 'tone': STATE_TONES[state],
                      'price': sub.price if sub else plan_price('monthly')})
-    return render(request, 'payments/admin_listing_fees.html', {'rows': rows, 'counts': counts})
+    pager = paginate(request, rows, noun=('handyman', 'handymen'))                     # 5 per page (accounts/paging.py)
+    return render(request, 'payments/admin_listing_fees.html', {'rows': pager.rows, 'counts': counts, 'pager': pager})
 
 
 @role_required('admin')
