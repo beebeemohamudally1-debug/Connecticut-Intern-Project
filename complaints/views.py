@@ -65,6 +65,35 @@ def complaint_create(request):
     from django.urls import reverse
 
     role = get_role(request.user)
+    if role == 'handyman':
+        from urllib.parse import urlencode
+
+        params = {
+            'category': 'report_customer',
+        }
+
+        job_id = (
+            request.POST.get('job')
+            or request.GET.get('job')
+            or ''
+        )
+
+        if job_id.isdigit():
+            if jobs_for(request.user).filter(
+                pk=int(job_id)
+            ).exists():
+                params['job'] = job_id
+
+        messages.info(
+            request,
+            'Please use the Help Centre to report a customer.'
+        )
+
+        url = reverse('helpdesk:new')
+
+        return redirect(
+            f'{url}?{urlencode(params)}'
+        )
 
     from_handyman_portal = (
         role == 'handyman'

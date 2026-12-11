@@ -1,5 +1,5 @@
 from django.conf import settings
-from django.db import models
+from django.db import models, transaction
 
 from jobs.models import Job
 
@@ -71,9 +71,11 @@ class Ticket(models.Model):
     def __str__(self):
         return f'{self.reference} {self.subject}'
 
+    @transaction.atomic
     def save(self, *args, **kwargs):
         creating = self.pk is None
         super().save(*args, **kwargs)
+
         if creating and not self.reference:
             self.reference = f'HLP-{1000 + self.pk}'
             super().save(update_fields=['reference'])
@@ -100,6 +102,9 @@ class Ticket(models.Model):
             return self.get_outcome_display()
         return self.get_status_display()
 
+class TicketMessageQuerySet(models.QuerySet):
+    def delete(self):
+        raise RuntimeError(NEVER_DELETED)
 
 class TicketMessage(models.Model):
     ticket = models.ForeignKey(Ticket, on_delete=models.PROTECT, related_name='messages')
@@ -107,6 +112,8 @@ class TicketMessage(models.Model):
     from_admin = models.BooleanField(default=False)   # saved, so history stays right if a role changes
     body = models.TextField(max_length=5000)
     created_at = models.DateTimeField(auto_now_add=True)
+
+    objects = TicketMessageQuerySet.as_manager()
 
     class Meta:
         ordering = ['created_at', 'pk']

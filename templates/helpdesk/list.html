@@ -1,0 +1,629 @@
+{% extends base %}
+{% block title %}Help Centre | HandyConnect{% endblock %}
+{% block page %}helpdesk{% endblock %}
+{% block crumb %}Help Centre{% endblock %}
+{% block crumbs %} / Help Centre{% endblock %}
+
+{% block content %}
+
+<style>
+    .hc-container {
+        max-width: 1400px;
+        margin: 0 auto;
+        color: #142c44;
+    }
+
+    .hc-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 16px;
+        margin-bottom: 26px;
+    }
+
+    .hc-header h1 {
+        font-size: 28px;
+        font-weight: 700;
+        margin: 0 0 8px;
+    }
+
+    .hc-subtitle {
+        color: #64748b;
+        font-size: 14px;
+        margin: 0;
+    }
+
+    .hc-header-actions {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 12px;
+    }
+
+    .hc-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        padding: 12px 20px;
+        background: #f47735;
+        color: white !important;
+        border: 1px solid #f47735;
+        border-radius: 8px;
+        font-size: 14px;
+        font-weight: 600;
+        text-decoration: none;
+        cursor: pointer;
+        min-height: 44px;
+        box-sizing: border-box;
+        transition: background .2s ease;
+    }
+
+    .hc-btn:hover {
+        background: #df6527;
+        border-color: #df6527;
+    }
+
+    .hc-btn-secondary {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        padding: 12px 20px;
+        background: #ffffff;
+        color: #142c44 !important;
+        border: 1px solid #dbe2ea;
+        border-radius: 8px;
+        font-size: 14px;
+        font-weight: 600;
+        text-decoration: none;
+        cursor: pointer;
+        min-height: 44px;
+        box-sizing: border-box;
+        transition: all .2s ease;
+    }
+
+    .hc-btn-secondary:hover {
+        background: #f8fafc;
+        border-color: #f47735;
+        color: #e76d2c !important;
+    }
+
+    .hc-panel {
+        background: white;
+        border: 1px solid #e2e8f0;
+        border-radius: 12px;
+        overflow: hidden;
+        box-shadow: 0 2px 6px rgba(15, 23, 42, .03);
+    }
+
+    .hc-tabs {
+        display: flex;
+        gap: 28px;
+        padding: 0 24px;
+        border-bottom: 1px solid #e2e8f0;
+    }
+
+    .hc-tab {
+        padding: 18px 2px;
+        color: #64748b;
+        font-size: 14px;
+        font-weight: 600;
+        text-decoration: none;
+        border-bottom: 3px solid transparent;
+    }
+
+    .hc-tab.active {
+        color: #e76d2c;
+        border-bottom-color: #f47735;
+    }
+
+    .hc-table-wrap {
+        overflow-x: auto;
+    }
+
+    .hc-table {
+        width: 100%;
+        border-collapse: collapse;
+        text-align: left;
+        font-size: 14px;
+    }
+
+    .hc-table th {
+        padding: 16px 20px;
+        background: #f8fafc;
+        color: #64748b;
+        font-size: 12px;
+        text-transform: uppercase;
+        letter-spacing: .3px;
+        white-space: nowrap;
+    }
+
+    .hc-table td {
+        padding: 18px 20px;
+        border-bottom: 1px solid #edf1f5;
+    }
+
+    .hc-table tbody tr:hover {
+        background: #fafbfc;
+    }
+
+    .hc-reference {
+        font-weight: 600;
+        color: #142c44;
+        white-space: nowrap;
+    }
+
+    .hc-status {
+        display: inline-block;
+        padding: 6px 11px;
+        border-radius: 20px;
+        background: #e8f0fb;
+        color: #245c9c;
+        font-size: 12px;
+        font-weight: 600;
+        white-space: nowrap;
+    }
+
+    .hc-status.open {
+        background: #fff2df;
+        color: #a85b13;
+    }
+
+    .hc-status.answered {
+        background: #dcfce7;
+        color: #166534;
+    }
+
+    .hc-status.closed {
+        background: #f1f5f9;
+        color: #64748b;
+    }
+
+    .hc-view {
+        display: inline-block;
+        border: 1px solid #dce4ec;
+        border-radius: 6px;
+        padding: 7px 14px;
+        color: #142c44;
+        font-weight: 600;
+        text-decoration: none;
+    }
+
+    .hc-view:hover {
+        border-color: #f47735;
+        color: #e76d2c;
+    }
+
+    .hc-empty {
+        padding: 65px 24px;
+        text-align: center;
+    }
+
+    .hc-empty-icon {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 70px;
+        height: 70px;
+        margin: 0 auto 20px;
+        border-radius: 50%;
+        background: #fff2e8;
+        color: #f47735;
+    }
+
+    .hc-empty h3 {
+        margin: 0 0 10px;
+        font-size: 18px;
+    }
+
+    .hc-empty p {
+        color: #64748b;
+        font-size: 14px;
+        margin: 0 0 22px;
+    }
+
+    .hc-pagination {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 12px;
+        padding: 18px 24px;
+        color: #64748b;
+        font-size: 13px;
+        border-top: 1px solid #e2e8f0;
+    }
+
+    .hc-page-links {
+        display: flex;
+        gap: 8px;
+    }
+
+    .hc-page-links a {
+        padding: 7px 13px;
+        border: 1px solid #e2e8f0;
+        border-radius: 6px;
+        color: #142c44;
+        text-decoration: none;
+    }
+
+    .hc-page-links a:hover {
+        border-color: #f47735;
+        color: #e76d2c;
+    }
+
+    .hc-support {
+        margin-top: 22px;
+        padding: 20px 24px;
+        background: #eaf0f7;
+        border: 1px solid #dce5ef;
+        border-radius: 10px;
+    }
+
+    .hc-support h3 {
+        font-size: 15px;
+        margin: 0 0 6px;
+    }
+
+    .hc-support p {
+        color: #64748b;
+        font-size: 13px;
+        margin: 0;
+        line-height: 1.6;
+    }
+
+    @media (max-width: 600px) {
+        .hc-header {
+            align-items: flex-start;
+        }
+
+        .hc-header-actions {
+            width: 100%;
+        }
+
+        .hc-header-actions .hc-btn,
+        .hc-header-actions .hc-btn-secondary {
+            flex: 1 1 auto;
+        }
+
+        .hc-tabs {
+            padding: 0 16px;
+            gap: 20px;
+        }
+
+        .hc-empty {
+            padding: 45px 16px;
+        }
+
+        .hc-pagination {
+            padding: 16px;
+        }
+    }
+</style>
+
+<div class="hc-container">
+
+    <!-- Page header -->
+
+    <div class="hc-header">
+
+        <div>
+            <h1>Help Centre</h1>
+
+            <p class="hc-subtitle">
+                Manage your support tickets and conversations.
+            </p>
+        </div>
+
+        <div class="hc-header-actions">
+
+            {% if request.user.role == 'handyman' %}
+
+            <a class="hc-btn-secondary"
+               href="{% url 'dashboard:report_customer' %}">
+
+                <svg width="18" height="18"
+                     viewBox="0 0 24 24"
+                     fill="none"
+                     stroke="currentColor"
+                     stroke-width="2"
+                     stroke-linecap="round"
+                     stroke-linejoin="round"
+                     aria-hidden="true">
+
+                    <path d="M3 12a9 9 0 1 0 9-9
+                             9.75 9.75 0 0 0-6.74 2.74L3 8"/>
+
+                    <path d="M3 3v5h5"/>
+
+                    <path d="M12 7v5l4 2"/>
+
+                </svg>
+
+                Complaint History &amp; Disputes
+
+            </a>
+
+            {% endif %}
+
+            {% if not is_admin %}
+
+            <a class="hc-btn"
+               href="{% url 'helpdesk:new' %}">
+
+                <svg width="18" height="18"
+                     viewBox="0 0 24 24"
+                     fill="none"
+                     stroke="currentColor"
+                     stroke-width="2"
+                     stroke-linecap="round"
+                     aria-hidden="true">
+
+                    <path d="M12 5v14M5 12h14"/>
+
+                </svg>
+
+                New Ticket
+
+            </a>
+
+            {% endif %}
+
+        </div>
+
+    </div>
+
+    <!-- Ticket panel -->
+
+    <section class="hc-panel">
+
+        <!-- Ticket status tabs -->
+
+        <nav class="hc-tabs" aria-label="Ticket status">
+
+            <a href="?status=open"
+               class="hc-tab {% if status == 'open' %}active{% endif %}"
+               {% if status == 'open' %}aria-current="page"{% endif %}>
+
+                Open Tickets
+
+            </a>
+
+            <a href="?status=closed"
+               class="hc-tab {% if status == 'closed' %}active{% endif %}"
+               {% if status == 'closed' %}aria-current="page"{% endif %}>
+
+                Closed Tickets
+
+            </a>
+
+        </nav>
+
+        {% if page_obj.object_list %}
+
+        <!-- Ticket table -->
+
+        <div class="hc-table-wrap">
+
+            <table class="hc-table">
+
+                <thead>
+
+                    <tr>
+
+                        <th>Ticket ID</th>
+
+                        {% if is_admin %}
+                        <th>Submitted By</th>
+                        {% endif %}
+
+                        <th>Subject</th>
+                        <th>Category</th>
+                        <th>Date Opened</th>
+                        <th>Status</th>
+                        <th>Action</th>
+
+                    </tr>
+
+                </thead>
+
+                <tbody>
+
+                    {% for ticket in page_obj %}
+
+                    <tr>
+
+                        <td class="hc-reference">
+                            {{ ticket.reference }}
+                        </td>
+
+                        {% if is_admin %}
+
+                        <td>
+                            {{ ticket.opened_by }}
+                        </td>
+
+                        {% endif %}
+
+                        <td>
+                            {{ ticket.subject }}
+                        </td>
+
+                        <td>
+                            {{ ticket.get_category_display }}
+                        </td>
+
+                        <td>
+                            {{ ticket.created_at|date:"d M Y" }}
+                        </td>
+
+                        <td>
+
+                            <span class="hc-status {{ ticket.status }}">
+                                {{ ticket.status_label }}
+                            </span>
+
+                        </td>
+
+                        <td>
+
+                            <a class="hc-view"
+                               href="{% url 'helpdesk:detail' ticket.pk %}">
+
+                                View
+
+                            </a>
+
+                        </td>
+
+                    </tr>
+
+                    {% endfor %}
+
+                </tbody>
+
+            </table>
+
+        </div>
+
+        {% else %}
+
+        <!-- Empty ticket state -->
+
+        <div class="hc-empty">
+
+            <div class="hc-empty-icon">
+
+                <svg width="32" height="32"
+                     viewBox="0 0 24 24"
+                     fill="none"
+                     stroke="currentColor"
+                     stroke-width="1.6"
+                     aria-hidden="true">
+
+                    <path d="M4 4h16v12H9l-5 4V4z"/>
+
+                    <path d="M8 9h8M8 12h5"/>
+
+                </svg>
+
+            </div>
+
+            {% if status == 'closed' %}
+
+                <h3>No closed tickets</h3>
+
+                <p>
+                    Closed support tickets will appear here.
+                </p>
+
+            {% else %}
+
+                <h3>No open tickets</h3>
+
+                {% if is_admin %}
+
+                <p>
+                    There are currently no open support tickets.
+                </p>
+
+                {% else %}
+
+                <p>
+                    You do not have any open support tickets.
+                </p>
+
+                <a class="hc-btn"
+                   href="{% url 'helpdesk:new' %}">
+
+                    <svg width="18" height="18"
+                         viewBox="0 0 24 24"
+                         fill="none"
+                         stroke="currentColor"
+                         stroke-width="2"
+                         stroke-linecap="round"
+                         aria-hidden="true">
+
+                        <path d="M12 5v14M5 12h14"/>
+
+                    </svg>
+
+                    Create a Ticket
+
+                </a>
+
+                {% endif %}
+
+            {% endif %}
+
+        </div>
+
+        {% endif %}
+
+        <!-- Pagination -->
+
+        <div class="hc-pagination">
+
+            <span>
+
+                {{ page_obj.paginator.count }}
+                ticket{{ page_obj.paginator.count|pluralize }}
+
+                &middot;
+
+                Page {{ page_obj.number }}
+                of {{ page_obj.paginator.num_pages }}
+
+            </span>
+
+            <div class="hc-page-links">
+
+                {% if page_obj.has_previous %}
+
+                <a href="?status={{ status }}&amp;page={{ page_obj.previous_page_number }}">
+
+                    Previous
+
+                </a>
+
+                {% endif %}
+
+                {% if page_obj.has_next %}
+
+                <a href="?status={{ status }}&amp;page={{ page_obj.next_page_number }}">
+
+                    Next
+
+                </a>
+
+                {% endif %}
+
+            </div>
+
+        </div>
+
+    </section>
+
+    <!-- Support information -->
+
+    {% if not is_admin %}
+
+    <section class="hc-support">
+
+        <h3>Need assistance?</h3>
+
+        <p>
+            Create a support ticket to contact the HandyConnect
+            support team. You can follow your ticket, view responses
+            and continue the conversation from the Help Centre.
+        </p>
+
+    </section>
+
+    {% endif %}
+
+</div>
+
+{% endblock %}

@@ -1,0 +1,778 @@
+
+{% extends base %}
+{% block title %}{{ ticket.reference }} | HandyConnect{% endblock %}
+{% block page %}helpdesk{% endblock %}
+{% block crumb %}Help Centre{% endblock %}
+{% block crumbs %} / Help Centre / {{ ticket.reference }}{% endblock %}
+
+{% block content %}
+
+<style>
+    .hc-detail {
+        max-width: 1200px;
+        margin: 0 auto;
+        color: #142c44;
+    }
+
+    .hc-back {
+        display: inline-block;
+        color: #64748b;
+        font-size: 14px;
+        text-decoration: none;
+        margin-bottom: 22px;
+    }
+
+    .hc-heading {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 15px;
+        margin-bottom: 25px;
+    }
+
+    .hc-heading h1 {
+        font-size: 27px;
+        margin: 6px 0;
+    }
+
+    .hc-reference {
+        color: #64748b;
+        font-size: 13px;
+        font-weight: 600;
+    }
+
+    .hc-status {
+        padding: 8px 15px;
+        border-radius: 20px;
+        font-size: 12px;
+        font-weight: 600;
+        background: #e8f0fb;
+        color: #245c9c;
+    }
+
+    .hc-status.open {
+        background: #fff2df;
+        color: #a85b13;
+    }
+
+    .hc-status.answered {
+        background: #dcfce7;
+        color: #166534;
+    }
+
+    .hc-status.closed {
+        background: #e2e8f0;
+        color: #475569;
+    }
+
+    .hc-layout {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 290px;
+        gap: 22px;
+        align-items: start;
+    }
+
+    .hc-card {
+        background: #fff;
+        border: 1px solid #e2e8f0;
+        border-radius: 12px;
+        overflow: hidden;
+        margin-bottom: 22px;
+    }
+
+    .hc-card-title {
+        padding: 20px 24px;
+        font-size: 17px;
+        font-weight: 600;
+        border-bottom: 1px solid #e2e8f0;
+        margin: 0;
+    }
+
+    .hc-card-body {
+        padding: 24px;
+    }
+
+    .hc-message {
+        padding: 18px;
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        border-radius: 10px;
+        margin-bottom: 18px;
+        overflow-wrap: anywhere;
+    }
+
+    .hc-message.admin {
+        background: #fff5ed;
+        border-color: #fed7aa;
+    }
+
+    .hc-message-head {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 10px;
+        margin-bottom: 12px;
+    }
+
+    .hc-avatar {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 36px;
+        height: 36px;
+        border-radius: 50%;
+        background: #142c44;
+        color: #fff;
+        font-size: 13px;
+        font-weight: 600;
+    }
+
+    .hc-message.admin .hc-avatar {
+        background: #f47735;
+    }
+
+    .hc-author {
+        font-size: 14px;
+        font-weight: 600;
+    }
+
+    .hc-time {
+        color: #64748b;
+        font-size: 11px;
+        margin-top: 4px;
+    }
+
+    .hc-message-text {
+        font-size: 14px;
+        line-height: 1.7;
+    }
+
+    .hc-message-text p:last-child {
+        margin-bottom: 0;
+    }
+
+    .hc-reply label {
+        display: block;
+        font-size: 14px;
+        font-weight: 600;
+        margin-bottom: 10px;
+    }
+
+    .hc-reply textarea,
+    .hc-close select {
+        width: 100%;
+        box-sizing: border-box;
+        border: 1px solid #dce4ec;
+        border-radius: 8px;
+        padding: 12px;
+        color: #142c44;
+        background: #fff;
+        font: inherit;
+    }
+
+    .hc-reply textarea {
+        min-height: 130px;
+        resize: vertical;
+    }
+
+    .hc-reply textarea:focus,
+    .hc-close select:focus {
+        outline: 2px solid #f47735;
+        outline-offset: 1px;
+    }
+
+    .hc-send {
+        padding: 11px 20px;
+        border: none;
+        background: #f47735;
+        color: #fff;
+        border-radius: 8px;
+        font-size: 14px;
+        font-weight: 600;
+        cursor: pointer;
+    }
+
+    .hc-send:hover {
+        background: #df6527;
+    }
+
+    .hc-send-row {
+        display: flex;
+        justify-content: flex-end;
+        margin-top: 16px;
+    }
+
+    .hc-info {
+        padding-bottom: 15px;
+        margin-bottom: 15px;
+        border-bottom: 1px solid #edf1f5;
+        overflow-wrap: anywhere;
+    }
+
+    .hc-info:last-child {
+        margin-bottom: 0;
+        border-bottom: 0;
+        padding-bottom: 0;
+    }
+
+    .hc-info-label {
+        display: block;
+        font-size: 12px;
+        color: #64748b;
+        margin-bottom: 6px;
+    }
+
+    .hc-info-value {
+        font-size: 14px;
+        font-weight: 600;
+    }
+
+    .hc-close p {
+        font-size: 13px;
+        color: #64748b;
+        line-height: 1.6;
+    }
+
+    .hc-close label {
+        display: block;
+        font-size: 13px;
+        font-weight: 600;
+        margin-bottom: 8px;
+    }
+
+    .hc-close-btn {
+        width: 100%;
+        border: 1px solid #dc2626;
+        color: #dc2626;
+        background: #fff;
+        padding: 11px;
+        border-radius: 8px;
+        font-weight: 600;
+        cursor: pointer;
+        margin-top: 14px;
+    }
+
+    .hc-close-btn:hover {
+        background: #fef2f2;
+    }
+
+    .hc-error {
+        background: #fef2f2;
+        color: #b91c1c;
+        padding: 14px;
+        border-radius: 8px;
+        margin-bottom: 18px;
+        font-size: 13px;
+    }
+
+    .hc-closed {
+        background: #f1f5f9;
+        border-radius: 8px;
+        padding: 18px;
+        color: #64748b;
+        font-size: 14px;
+        text-align: center;
+    }
+        /* Close ticket confirmation modal */
+
+    .hc-modal {
+        width: min(440px, calc(100% - 32px));
+        max-height: calc(100vh - 32px);
+        box-sizing: border-box;
+        padding: 28px;
+        border: 1px solid #e2e8f0;
+        border-radius: 16px;
+        background: #fff;
+        color: #142c44;
+        box-shadow: 0 20px 60px rgba(15, 23, 42, 0.25);
+        margin: auto;
+    }
+
+    .hc-modal::backdrop {
+        background: rgba(15, 23, 42, 0.60);
+        backdrop-filter: blur(2px);
+    }
+
+    .hc-modal-icon {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 52px;
+        height: 52px;
+        border-radius: 50%;
+        background: #fef2f2;
+        color: #dc2626;
+        margin-bottom: 18px;
+    }
+
+    .hc-modal h2 {
+        font-size: 21px;
+        font-weight: 700;
+        margin: 0 0 12px;
+        color: #142c44;
+    }
+
+    .hc-modal p {
+        font-size: 14px;
+        line-height: 1.7;
+        color: #64748b;
+        margin: 0 0 20px;
+    }
+
+    .hc-modal-actions {
+        display: flex;
+        justify-content: flex-end;
+        flex-wrap: wrap;
+        gap: 10px;
+        padding-top: 20px;
+        border-top: 1px solid #e2e8f0;
+    }
+
+    .hc-modal-cancel,
+    .hc-modal-confirm {
+        padding: 11px 18px;
+        border-radius: 8px;
+        font: inherit;
+        font-size: 14px;
+        font-weight: 600;
+        cursor: pointer;
+    }
+
+    .hc-modal-cancel {
+        background: #fff;
+        color: #142c44;
+        border: 1px solid #dce4ec;
+    }
+
+    .hc-modal-cancel:hover {
+        background: #f1f5f9;
+    }
+
+    .hc-modal-confirm {
+        background: #dc2626;
+        color: #fff;
+        border: 1px solid #dc2626;
+    }
+
+    .hc-modal-confirm:hover {
+        background: #b91c1c;
+    }
+
+    .hc-modal button:focus-visible {
+        outline: 2px solid #f47735;
+        outline-offset: 3px;
+    }
+
+    .hc-modal-outcome {
+        padding: 12px;
+        margin-bottom: 18px;
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        border-radius: 8px;
+        font-size: 13px;
+    }
+
+    @media (max-width: 850px) {
+        .hc-layout {
+            grid-template-columns: 1fr;
+        }
+    }
+</style>
+
+<div class="hc-detail">
+
+    <a class="hc-back" href="{% url 'helpdesk:list' %}">
+        &larr; Back to Help Centre
+    </a>
+
+    <header class="hc-heading">
+
+        <div>
+            <span class="hc-reference">
+                Ticket {{ ticket.reference }}
+            </span>
+
+            <h1>{{ ticket.subject }}</h1>
+        </div>
+
+        <span class="hc-status {{ ticket.status }}">
+            {{ ticket.status_label }}
+        </span>
+
+    </header>
+    {% if ticket.archived_at %}
+        <div class="hc-closed" style="margin-bottom: 22px;">
+            This ticket has been archived.
+            Its conversation is available for reference only.
+            No further changes can be made.
+        </div>
+    {% endif %}
+    {% if error %}
+        <div class="hc-error" role="alert">
+            {{ error }}
+        </div>
+    {% endif %}
+
+    <div class="hc-layout">
+
+        <main>
+
+            <section class="hc-card">
+
+                <h2 class="hc-card-title">
+                    Conversation
+                </h2>
+
+                <div class="hc-card-body">
+
+                    {% for entry in ticket.messages.all %}
+
+                        <article class="hc-message {% if entry.from_admin %}admin{% endif %}">
+
+                            <div class="hc-message-head">
+
+                                <div class="hc-avatar">
+                                    {% if entry.from_admin %}
+                                        HC
+                                    {% else %}
+                                        {{ entry.author.username|first|upper }}
+                                    {% endif %}
+                                </div>
+
+                                <div>
+
+                                    <div class="hc-author">
+                                        {% if entry.from_admin %}
+                                            HandyConnect Support
+                                        {% else %}
+                                            {{ entry.author }}
+                                        {% endif %}
+                                    </div>
+
+                                    <div class="hc-time">
+                                        {{ entry.created_at|date:"d M Y, H:i" }}
+                                    </div>
+
+                                </div>
+
+                            </div>
+
+                            <div class="hc-message-text">
+                                {{ entry.body|linebreaks }}
+                            </div>
+
+                        </article>
+
+                    {% empty %}
+
+                        <p>No messages yet.</p>
+
+                    {% endfor %}
+
+                </div>
+
+            </section>
+
+            {% if not ticket.is_closed and not ticket.archived_at %}
+
+                <section class="hc-card">
+
+                    <h2 class="hc-card-title">
+                        Write a Reply
+                    </h2>
+
+                    <div class="hc-card-body">
+
+                        <form class="hc-reply" method="post">
+
+                            {% csrf_token %}
+
+                            <input type="hidden"
+                                   name="action"
+                                   value="reply">
+
+                            {{ form.as_p }}
+
+                            <div class="hc-send-row">
+
+                                <button class="hc-send"
+                                        type="submit">
+                                    Send Reply
+                                </button>
+
+                            </div>
+
+                        </form>
+
+                    </div>
+
+                </section>
+
+            {% else %}
+
+                <div class="hc-closed">
+                    This ticket is closed. Its conversation
+                    history remains available for reference.
+                </div>
+
+            {% endif %}
+
+        </main>
+
+        <aside>
+
+            <section class="hc-card">
+
+                <h2 class="hc-card-title">
+                    Ticket Details
+                </h2>
+
+                <div class="hc-card-body">
+
+                    <div class="hc-info">
+                        <span class="hc-info-label">
+                            Ticket Reference
+                        </span>
+                        <span class="hc-info-value">
+                            {{ ticket.reference }}
+                        </span>
+                    </div>
+
+                    <div class="hc-info">
+                        <span class="hc-info-label">
+                            Category
+                        </span>
+                        <span class="hc-info-value">
+                            {{ ticket.get_category_display }}
+                        </span>
+                    </div>
+
+                    <div class="hc-info">
+                        <span class="hc-info-label">
+                            Status
+                        </span>
+                        <span class="hc-status {{ ticket.status }}">
+                            {{ ticket.status_label }}
+                        </span>
+                    </div>
+
+                    <div class="hc-info">
+                        <span class="hc-info-label">
+                            Submitted By
+                        </span>
+                        <span class="hc-info-value">
+                            {{ ticket.opened_by }}
+                        </span>
+                    </div>
+
+                    <div class="hc-info">
+                        <span class="hc-info-label">
+                            Date Opened
+                        </span>
+                        <span class="hc-info-value">
+                            {{ ticket.created_at|date:"d M Y, H:i" }}
+                        </span>
+                    </div>
+                    {% if ticket.job %}
+
+                        <div class="hc-info">
+                            <span class="hc-info-label">Related Job</span>
+                            <span class="hc-info-value">
+                                {{ ticket.job.reference }}
+                            </span>
+                        </div>
+
+                        <div class="hc-info">
+                            <span class="hc-info-label">Service</span>
+                            <span class="hc-info-value">
+                                {{ ticket.job.service_name }}
+                            </span>
+                        </div>
+
+                        {% if ticket.category == 'report_customer' %}
+                            <div class="hc-info">
+                                <span class="hc-info-label">Reported Customer</span>
+                                <span class="hc-info-value">
+                                    {{ ticket.job.customer.get_full_name|default:ticket.job.customer.username }}
+                                </span>
+                            </div>
+                        {% endif %}
+
+                    {% endif %}
+                    <div class="hc-info">
+                        <span class="hc-info-label">
+                            Last Updated
+                        </span>
+                        <span class="hc-info-value">
+                            {{ ticket.updated_at|date:"d M Y, H:i" }}
+                        </span>
+                    </div>
+                    {% if ticket.archived_at %}
+                        <div class="hc-info">
+                            <span class="hc-info-label">
+                                Archived On
+                            </span>
+                            <span class="hc-info-value">
+                                {{ ticket.archived_at|date:"d M Y, H:i" }}
+                            </span>
+                        </div>
+                    {% endif %}
+
+                </div>
+
+            </section>
+
+            {% if not ticket.is_closed and not ticket.archived_at %}
+
+                <section class="hc-card">
+
+                    <h2 class="hc-card-title">
+                        Close Ticket
+                    </h2>
+
+                    <div class="hc-card-body hc-close">
+
+                        <p>
+                            Close this ticket if no further
+                            assistance is required.
+                            The conversation will be retained.
+                        </p>
+
+                        <form method="post" id="hc-close-form">
+
+                            {% csrf_token %}
+
+                            <input type="hidden"
+                                   name="action"
+                                   value="close">
+
+                            {% if is_admin %}
+
+                                <label for="outcome">
+                                    Outcome
+                                </label>
+
+                                <select name="outcome" id="outcome">
+                                    <option value="resolved">
+                                        Resolved
+                                    </option>
+                                    <option value="denied">
+                                        Denied
+                                    </option>
+                                    <option value="">
+                                        Closed without outcome
+                                    </option>
+                                </select>
+
+                            {% endif %}
+
+                            <button class="hc-close-btn"
+                                    type="button"
+                                    id="hc-open-close-modal">
+                                Close Ticket
+                            </button>
+
+                            <dialog class="hc-modal"
+                                    id="hc-close-modal"
+                                    aria-labelledby="hc-modal-title"
+                                    aria-describedby="hc-modal-description">
+
+                                <div class="hc-modal-icon">
+                                    <svg width="26" height="26"
+                                        viewBox="0 0 24 24"
+                                        fill="none"
+                                        stroke="currentColor"
+                                        stroke-width="1.8"
+                                        stroke-linecap="round"
+                                        stroke-linejoin="round"
+                                        aria-hidden="true">
+
+                                        <path d="M10.3 3.9 2.5 18a2 2 0 0 0 1.7 3h15.6a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/>
+                                        <path d="M12 9v4"/>
+                                        <path d="M12 17h.01"/>
+
+                                    </svg>
+                                </div>
+
+                                <h2 id="hc-modal-title">
+                                    Close this ticket?
+                                </h2>
+
+                                <p id="hc-modal-description">
+                                    Are you sure you want to close ticket
+                                    <strong>{{ ticket.reference }}</strong>?
+                                    You will no longer be able to send replies,
+                                    but the conversation history will remain available.
+                                </p>
+
+                                {% if is_admin %}
+                                    <div class="hc-modal-outcome">
+                                        Selected outcome:
+                                        <strong id="hc-selected-outcome"></strong>
+                                    </div>
+                                {% endif %}
+
+                                <div class="hc-modal-actions">
+
+                                    <button type="button"
+                                            class="hc-modal-cancel"
+                                            id="hc-cancel-close"
+                                            autofocus>
+                                        Cancel
+                                    </button>
+
+                                    <button type="submit"
+                                            class="hc-modal-confirm">
+                                        Close Ticket
+                                    </button>
+
+                                </div>
+
+                            </dialog>
+
+                        </form>
+
+                    </div>
+
+                </section>
+
+            {% endif %}
+
+        </aside>
+
+    </div>
+
+</div>
+<script>
+(function () {
+    const modal = document.getElementById('hc-close-modal');
+    const openButton = document.getElementById('hc-open-close-modal');
+    const cancelButton = document.getElementById('hc-cancel-close');
+    const outcome = document.getElementById('outcome');
+    const outcomePreview = document.getElementById('hc-selected-outcome');
+
+    if (!modal || !openButton || !cancelButton) {
+        return;
+    }
+
+    openButton.addEventListener('click', function () {
+        if (outcome && outcomePreview) {
+            outcomePreview.textContent =
+                outcome.options[outcome.selectedIndex].text.trim();
+        }
+
+        modal.showModal();
+        cancelButton.focus();
+    });
+
+    cancelButton.addEventListener('click', function () {
+        modal.close();
+    });
+
+    modal.addEventListener('close', function () {
+        openButton.focus();
+    });
+})();
+</script>
+{% endblock %}

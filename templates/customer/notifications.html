@@ -24,7 +24,26 @@
 </div>
 <div class="cp-bar-controls">
   <div class="cp-tabs" role="group" aria-label="Filter notifications" data-cp-tabs="cp-notif-list">
-    <button type="button" data-filter="all" aria-selected="true">All notifications</button><button type="button" data-filter="unread" aria-selected="false">Unread</button><button type="button" data-filter="appointment" aria-selected="false">Appointments</button><button type="button" data-filter="complaint" aria-selected="false">Complaints</button></div>
+        <button type="button" data-filter="all" aria-selected="true">
+        All notifications
+    </button>
+
+    <button type="button" data-filter="unread" aria-selected="false">
+        Unread
+    </button>
+
+    <button type="button" data-filter="appointment" aria-selected="false">
+        Appointments
+    </button>
+
+    <button type="button" data-filter="complaint" aria-selected="false">
+        Complaints
+    </button>
+
+    <button type="button" data-filter="ticket" aria-selected="false">
+        Help Centre
+    </button>
+</div>
   <form method="post" action="{{ u_readall }}"
       data-customer-notification-form
       data-read-all-url="{% url 'notifications:mark_my_notifications_read' %}"
@@ -47,7 +66,7 @@
         data-read-url="{% url 'notifications:mark_my_notification_read' n.id %}"
         data-destination-url="{{ n.destination_url|default:'' }}"
         data-cp-tab="{{ n.kind }}{% if n.unread %} unread{% endif %}">
-        <span class="cp-event-ic"><svg class="cp-ic" aria-hidden="true"><use href="#i-{% if n.kind == 'appointment' %}calendar{% elif n.kind == 'complaint' %}flag{% elif n.kind == 'payment' %}card{% elif n.kind == 'quotation' %}file{% elif n.kind == 'feedback' %}star{% elif n.kind == 'job' %}wrench{% else %}clipboard{% endif %}"/></svg></span>
+        <span class="cp-event-ic"><svg class="cp-ic" aria-hidden="true"><use href="#i-{% if n.kind == 'appointment' %}calendar{% elif n.kind == 'complaint' %}flag{% elif n.kind == 'ticket' %}message{% elif n.kind == 'payment' %}card{% elif n.kind == 'quotation' %}file{% elif n.kind == 'feedback' %}star{% elif n.kind == 'job' %}wrench{% else %}clipboard{% endif %}"/></svg></span>
         <span class="cp-event-body"><strong>{{ n.title }}</strong><p>{{ n.detail }}</p><small>{{ n.when }} · <span data-notification-state>{% if n.unread %}Unread{% else %}Read{% endif %}</span></small></span>
         {% if n.unread %}<span class="cp-dot" role="img" aria-label="Unread"></span>{% endif %}
       </a>
