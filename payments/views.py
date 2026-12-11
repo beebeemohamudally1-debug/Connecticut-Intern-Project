@@ -26,6 +26,7 @@ from .models import (BANK_TRANSFER, Invoice, InvoicePayment, LabourEstimate, Mat
                      Payment, Penalty, Quotation, QuotationLine, Receipt, Refund, inspection_fee, invoice_amounts,
                      invoice_quotations, processing_fee_percent, request_payment_state)
 from .alerts import handyman_for, handyman_notified_on
+from . import auto_invoice
 from . import quotations as service_quotes
 from . import admin_lists
 
@@ -810,9 +811,13 @@ def quotation_detail(request, pk):
                                   pk=pk, request__customer=request.user)
     if request.method == 'POST' and quotation.is_extra:
         answer = next((a for a in ('accept', 'revision', 'decline') if a in request.POST), '')
-        done_text = {'accept': 'You approved the higher material cost. Your handyman can buy the materials now.',
+        done_text = {'accept': 'You approved the higher material cost. An invoice for the difference is in your '
+                               'Invoices: pay it so your handyman can buy the extra materials.',
                      'revision': 'Changes asked. Your handyman will send a new version.',
-                     'decline': 'You declined the higher material cost. Your request is cancelled.'}.get(answer, '')
+                     'decline': ('You declined the higher material cost. Your job continues as quoted.'
+                                 if auto_invoice.money_received(quotation.request)
+                                 else 'You declined the higher material cost. Your request is cancelled.')
+                     }.get(answer, '')
         _run(request, lambda: service_quotes.answer_higher_cost(request.user, quotation, answer,
                                                                 request.POST.get('note', '')), done_text)
         return redirect('payments:quotation_detail', pk=pk)
@@ -827,6 +832,11 @@ def quotation_detail(request, pk):
                         'Revision requested.')
         if done:
             service_quotes.notify_handyman_answer(quotation)       # Service Quotations only
+        if done and 'accept' in request.POST:
+            invoice = auto_invoice.issue_if_ready(quotation.request)     # spec 3.1: as soon as the customer approves
+            if invoice is not None:
+                messages.info(request, f'Invoice {invoice.number} is ready. Pay it by bank transfer by '
+                                       f'{invoice.due_date:%d/%m/%Y} from your Invoices.')
         return redirect('payments:quotation_detail', pk=pk)
     return render(request, 'payments/quotation_detail.html', _customer_quotation_context(quotation))
 
@@ -854,11 +864,15 @@ def _customer_quotation_context(quotation):
         } for line in lines]
         service = quotation.based_on
         approved = service_quotes.approved_materials(service)
+        invoice = auto_invoice.paid_job_invoice(quotation.request)
+        prepaid = invoice is not None and invoice.material_quotation_id is None    # paid before the receipts existed
+        unused = max(approved - quotation.total_amount, Decimal('0')) if prepaid else Decimal('0')
         context['final'] = {
             'quoted': f"{approved:,.2f}", 'actual': f"{quotation.materials_amount:,.2f}",
             'charged': f"{quotation.total_amount:,.2f}", 'capped': quotation.materials_amount > quotation.total_amount,
             'same': quotation.total_amount == approved, 'raised': approved != service.materials_amount,
             'to_pay': f"{service.amount_due:,.2f}", 'service': service,
+            'prepaid': prepaid, 'unused': f"{unused:,.2f}", 'has_unused': unused > 0,
         }
         if quotation.sent_at:
             context['prepared_at'] = timezone.localtime(quotation.sent_at).strftime('%d %b %Y')
@@ -874,6 +888,9 @@ def _customer_quotation_context(quotation):
             'before': f"{service.materials_amount:,.2f}", 'new': f"{quotation.materials_amount:,.2f}",
             'more': f"{quotation.total_amount:,.2f}", 'service': service,
             'new_total': f"{service.labour_amount + service.fee_amount + quotation.materials_amount:,.2f}",
+            'paid': auto_invoice.money_received(quotation.request),      # the job is paid: declining does not cancel it
+            'invoice': (quotation.material_invoices.filter(invoice_type=Invoice.ADDITIONAL)
+                        .exclude(status=Invoice.CANCELLED).first()),
         }
         if quotation.sent_at:
             context['prepared_at'] = timezone.localtime(quotation.sent_at).strftime('%d %b %Y')
@@ -904,6 +921,8 @@ def _customer_quotation_context(quotation):
         context['latest'] = latest if latest.pk != quotation.pk else None
         context['final_quotation'] = getattr(quotation, 'final_material', None)
         context['higher_cost'] = service_quotes.latest_higher_cost(quotation)
+        context['job_invoice'] = (quotation.request.invoices.filter(invoice_type=Invoice.JOB)
+                                  .exclude(status=Invoice.CANCELLED).order_by('-issued_at', '-pk').first())
     return context
 
 
@@ -937,8 +956,6 @@ def _ready_to_invoice():
         labour, material = invoice_quotations(service_request)
         if labour is None or labour.is_paid:
             continue
-        if labour.is_service and labour.materials_amount > 0 and material is None:
-            continue            # the final material quotation has not been sent yet
         ready.append(service_request)
     return ready
 

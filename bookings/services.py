@@ -11,7 +11,7 @@ from accounts.models import User
 from jobs.models import Job
 from notifications.models import Notification
 from notifications.services import notify_admins
-from payments.models import Quotation
+from payments.models import Invoice, Quotation
 
 from .handymen import forward_block
 from .models import Appointment, AppointmentEvent, ServiceRequest, ServiceRequestAssignment
@@ -25,7 +25,7 @@ def _require_admin(user):
 
 
 def service_payment_readiness(service_request):
-    """Require paid labour and, when issued, accepted and paid material quotations."""
+    """Require paid labour, accepted and paid material quotations, and no unpaid extra-materials invoice."""
     quotes = list(service_request.quotations.exclude(
         status__in=[Quotation.CANCELLED, Quotation.DECLINED, Quotation.REPLACED]
     ).select_related('payment').order_by('-created_at'))
@@ -39,6 +39,9 @@ def service_payment_readiness(service_request):
         'labour_paid': bool(labour and labour.is_paid),
         'material_accepted': bool(not material or material.status == Quotation.ACCEPTED),
         'material_paid': bool(not material or material.is_paid),
+        # An approved higher material cost has its own invoice: it must be paid before the service is booked
+        'extra_paid': not Invoice.objects.filter(
+            request=service_request, invoice_type=Invoice.ADDITIONAL, status=Invoice.ISSUED).exists(),
     }
     checks['ready'] = all(checks.values())
     checks['labour'] = labour
