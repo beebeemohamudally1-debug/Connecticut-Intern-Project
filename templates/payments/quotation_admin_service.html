@@ -1,7 +1,7 @@
 {% extends "base_admin.html" %}
 {% load static %}
 {% comment %}
-  Service Quotations - Service Quotation Details (admin), view only. View: payments.views.quotation_detail_admin
+  Service Quotations - Quotation Details (admin), view only. View: payments.views.quotation_detail_admin
   (it uses this template when quotation.quotation_type is 'service').
   The handyman prices the job and the quotation goes straight to the customer, with the processing fee added to
   labour. The administrator sees it and can cancel it; there is nothing to prepare, send or notify here.
@@ -14,22 +14,24 @@
   here. Approve and Send, or Return to Handyman with a reason, post to payments:quotation_check. Returned:
   q.admin_note says why; the handyman sends a new version, which is checked again.
   Older labour and material quotations still use quotation_admin_detail.html.
+  from_materials: opened from Material Quotations (?from=materials), so the breadcrumb, the sidebar and the back
+  link show Material Quotations (the materials are lines of this quotation); otherwise Service Quotations.
 {% endcomment %}
 
-{% block title %}Service Quotation Details | HandyConnect{% endblock %}
-{% block page %}labour-quotes{% endblock %}
-{% block crumb %}Service Quotations{% endblock %}
+{% block title %}Quotation Details | HandyConnect{% endblock %}
+{% block page %}{% if from_materials %}material-quotes{% else %}labour-quotes{% endif %}{% endblock %}
+{% block crumb %}{% if from_materials %}Material Quotations{% else %}Service Quotations{% endif %}{% endblock %}
 
 {% block content %}
 <link rel="stylesheet" href="{% static 'payments/css/quotation_admin_detail.css' %}">
 <link rel="stylesheet" href="{% static 'payments/css/quotation_admin_service.css' %}">
 
 {% with q=quotation customer=quotation.request.customer handyman=quotation.handyman %}
-<a class="back" href="{% url 'payments:quotation_list' %}">&larr; Back to Service Quotations</a>
+{% if from_materials %}<a class="back" href="{% url 'payments:admin_materials' %}">&larr; Back to Material Quotations</a>{% else %}<a class="back" href="{% url 'payments:quotation_list' %}">&larr; Back to Service Quotations</a>{% endif %}
 
 <div class="bar">
   <div>
-    <h1>Service Quotation Details</h1>
+    <h1>Quotation Details</h1>
     <p class="sub">Q-{{ q.pk }} &bull; {{ q.request.reference }} &bull; version {{ q.revision_number }} &bull;
       <span class="qd-pill is-{{ q.status }}{% if q.is_paid %} is-paid{% endif %}">{% if q.status == 'held' %}Held for your check{% elif q.status == 'returned' %}Returned to handyman{% elif q.status == 'sent' %}Awaiting customer{% elif q.status == 'revision_requested' %}Changes requested{% elif q.status == 'replaced' %}Replaced{% elif q.is_paid %}Paid{% else %}{{ q.get_status_display }}{% endif %}</span>
     </p>

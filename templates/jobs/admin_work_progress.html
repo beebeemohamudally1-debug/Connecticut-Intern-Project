@@ -19,8 +19,8 @@
     status_label   -> text shown in the pill
     url            -> link to this job's progress details page
   Connected: accounts/admin_views.py work_progress (every job except cancelled
-  ones, newest first). Search, filters and the page buttons work in the browser
-  on the rows sent (6 per page).
+  ones, newest first). page.jobs is one page (pager: accounts/paging.py, 5 per page); the search (q) and
+  the service and status filters are done by the server (a get form sent by static/js/admin_filters.js).
 {% endcomment %}
 
 {% block title %}Monitor Work Progress | HandyConnect{% endblock %}
@@ -37,39 +37,39 @@
   </div>
 </div>
 
-<section class="card wp-card" data-jobs data-page-size="6">
+<section class="card wp-card">
   <div class="wp-head">
     <h2>Work Progress Overview</h2>
-    <p class="mut" data-total>{{ page.jobs|length }} assigned job{{ page.jobs|length|pluralize }}</p>
+    <p class="mut">{{ pager.total }} assigned job{{ pager.total|pluralize }}</p>
   </div>
 
-  <div class="wp-tools">
+  <form class="wp-tools" method="get" data-filters>
     <label class="wp-search">
       <span class="sr-only">Search by job ID, customer or handyman</span>
       <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
-      <input class="in" type="search" placeholder="Search by job ID, customer or handyman..." data-search>
+      <input class="in" type="search" name="q" value="{{ request.GET.q }}" placeholder="Search by job ID, customer or handyman...">
     </label>
     <label>
       <span class="sr-only">Filter by service</span>
-      <select class="in" data-service>
+      <select class="in" name="service">
         <option value="">All services</option>
         {% for s in page.services %}
-        <option value="{{ s|lower }}">{{ s }}</option>
+        <option value="{{ s }}"{% if s == request.GET.service %} selected{% endif %}>{{ s }}</option>
         {% endfor %}
       </select>
     </label>
     <label>
       <span class="sr-only">Filter by status</span>
-      <select class="in" data-status>
+      <select class="in" name="status">
         <option value="">All statuses</option>
-        <option value="assigned">Assigned</option>
-        <option value="in_progress">In Progress</option>
-        <option value="delayed">Delayed</option>
-        <option value="completed">Completed</option>
+        <option value="assigned"{% if request.GET.status == 'assigned' %} selected{% endif %}>Assigned</option>
+        <option value="in_progress"{% if request.GET.status == 'in_progress' %} selected{% endif %}>In Progress</option>
+        <option value="delayed"{% if request.GET.status == 'delayed' %} selected{% endif %}>Delayed</option>
+        <option value="completed"{% if request.GET.status == 'completed' %} selected{% endif %}>Completed</option>
       </select>
     </label>
-    <button class="btn o s" type="button" data-clear>Clear Filters</button>
-  </div>
+    <a class="btn o s" href="{% url 'accounts_admin:work_progress' %}">Clear Filters</a>
+  </form>
 
   <table class="tb wp-table">
     <thead>
@@ -86,8 +86,7 @@
     </thead>
     <tbody>
       {% for j in page.jobs %}
-      <tr data-row data-service="{{ j.service|lower }}" data-status="{{ j.status }}"
-          data-text="{{ j.reference|lower }} {{ j.customer|lower }} {{ j.handyman|lower }}">
+      <tr>
         <td data-label="Job ID" class="wp-ref">{{ j.reference }}</td>
         <td data-label="Service">{{ j.service }}</td>
         <td data-label="Customer">{{ j.customer }}</td>
@@ -110,15 +109,12 @@
     </tbody>
   </table>
 
-  <p class="wp-empty" data-empty hidden>No jobs match your search.</p>
+  {% if not page.jobs %}<p class="wp-empty">{% if any_rows %}No jobs match your search.{% else %}No assigned jobs yet.{% endif %}</p>{% endif %}
 
-  <div class="wp-foot">
-    <p class="mut" data-count aria-live="polite"></p>
-    <nav class="wp-pages" aria-label="Pagination" data-pages></nav>
-  </div>
+  {% include "accounts/_pager.html" %}
 </section>
 {% endblock %}
 
 {% block page_js %}
-<script src="{% static 'jobs/js/admin_work_progress.js' %}"></script>
+<script src="{% static 'js/admin_filters.js' %}?v=2"></script>
 {% endblock %}

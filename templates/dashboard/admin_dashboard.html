@@ -9,7 +9,8 @@
 
   Data comes from the view:
     stats        - the nine numbers (customers, handymen, pending_jobs, ...)
-    activities   - the latest events: kind, text, time
+    activities   - one page of the events, newest first: kind, text, time (activities_pager: 5 per page,
+                   ?activities_page=, accounts/paging.py)
     tasks        - things waiting for the admin: key, title, text, count, url
     tasks_total  - the sum of all task counts (shown on the tab)
     All of them come from the real data (dashboard/services.py); anything missing
@@ -21,7 +22,7 @@
 {% block crumb %}Dashboard{% endblock %}
 
 {% block content %}
-<link rel="stylesheet" href="{% static 'dashboard/css/admin_dashboard.css' %}">
+<link rel="stylesheet" href="{% static 'dashboard/css/admin_dashboard.css' %}?v=3">
 
 {# Icons for the Pending Tasks list, drawn once and reused below #}
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
@@ -154,25 +155,27 @@
       <li class="act-empty">No recent activity yet.</li>
       {% endfor %}
     </ul>
+    {% include "accounts/_pager.html" with pager=activities_pager %}
   </div>
 
-  {# ----- Pending Tasks: every task, with filter buttons (dashboard/js/admin_dashboard.js) ----- #}
+  {# ----- Pending Tasks: filter links (?tasks=), 5 per page (tasks_pager, pay_pager), links end in #panel-pending ----- #}
   <div class="tab-panel" role="tabpanel" id="panel-pending" aria-labelledby="tab-pending">
 
-    {% if tasks %}
-    <div class="subtabs" role="group" aria-label="Filter tasks by category" data-filters>
-      <button class="subtab" type="button" data-filter="all" aria-pressed="true">
+    {% if categories %}
+    <nav class="subtabs" aria-label="Filter tasks by category">
+      <a class="subtab" href="?#panel-pending"{% if chosen_tasks == 'all' %} aria-current="page"{% endif %}>
         All <span class="sub-count">{{ tasks_total }}</span>
-      </button>
+      </a>
       {% for c in categories %}
-      <button class="subtab" type="button" data-filter="{{ c.key }}" aria-pressed="false">
+      <a class="subtab" href="?tasks={{ c.key }}#panel-pending"{% if chosen_tasks == c.key %} aria-current="page"{% endif %}>
         {{ c.name }}
         {% if c.count %}<span class="sub-count">{{ c.count }}</span>{% endif %}
-      </button>
+      </a>
       {% endfor %}
-    </div>
+    </nav>
 
-    <ul class="tasks" data-task-list>
+    {% if chosen_tasks != 'payments' %}
+    <ul class="tasks">
       {% for t in tasks %}
       <li class="task" data-cat="{{ t.cat }}">
         <span class="task-ico" aria-hidden="true">
@@ -192,9 +195,11 @@
       </li>
       {% endfor %}
     </ul>
+    {% include "accounts/_pager.html" with pager=tasks_pager compact=True %}
+    {% else %}
 
-    {# Payments details: only shown when the Payments filter is selected #}
-    <div class="pay-detail" data-pay-detail hidden>
+    {# Payments details: shown when the Payments filter is chosen (?tasks=payments) #}
+    <div class="pay-detail">
       <ul class="pay-summary">
         {% for p in payment_summary %}
         <li class="pay-box">
@@ -227,8 +232,10 @@
           </tbody>
         </table>
       </div>
+      {% include "accounts/_pager.html" with pager=pay_pager %}
       <p class="more"><a class="btn o s" href="{% if payments_url %}{{ payments_url }}{% else %}{% url 'payments:invoice_list' %}{% endif %}">View all payments</a></p>
     </div>
+    {% endif %}
     {% else %}
     <p class="act-empty">Nothing is waiting for you right now.</p>
     {% endif %}
@@ -238,4 +245,4 @@
 </section>
 {% endblock %}
 
-{% block page_js %}<script src="{% static 'dashboard/js/admin_dashboard.js' %}" defer></script>{% endblock %}
+{% block page_js %}<script src="{% static 'dashboard/js/admin_dashboard.js' %}?v=2" defer></script>{% endblock %}

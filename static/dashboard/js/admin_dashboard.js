@@ -3,8 +3,10 @@
    1. Tabs (Recent Activities / Pending Tasks): one panel at a
       time. Works with the mouse and with the keyboard (Left and
       Right arrows, Home, End).
-   2. Filter buttons inside Pending Tasks: All shows every task,
-      the others show only that category.
+   2. Pending Tasks: the filter buttons and the pages are links (the
+      server filters and pages). Their links end in #panel-pending, so
+      the page opens on the Pending Tasks tab; #panel-activities on the
+      Recent Activities tab.
    ========================================================== */
 (function () {
   'use strict';
@@ -42,39 +44,11 @@
       });
     });
 
-    /* Start on the first tab */
-    select(0, false);
+    /* Start on the tab named in the address (#panel-pending), else the first */
+    var start = panels.findIndex(function (p) { return p && '#' + p.id === location.hash; });
+    select(start > -1 ? start : 0, false);
   }
 
   Array.prototype.forEach.call(document.querySelectorAll('[role="tablist"]'), setup);
 
-  /* ---- Filter buttons ---- */
-  var bar = document.querySelector('[data-filters]');
-  if (!bar) { return; }
-
-  var buttons = Array.prototype.slice.call(bar.querySelectorAll('[data-filter]'));
-  var rows = Array.prototype.slice.call(document.querySelectorAll('[data-task-list] .task'));
-  var list = document.querySelector('[data-task-list]');
-  var payDetail = document.querySelector('[data-pay-detail]');
-
-  function filter(name) {
-    buttons.forEach(function (b) {
-      b.setAttribute('aria-pressed', b.getAttribute('data-filter') === name ? 'true' : 'false');
-    });
-
-    /* Payments shows its own details (numbers + table) instead of the row */
-    var showPay = name === 'payments';
-    list.hidden = showPay;
-    if (payDetail) { payDetail.hidden = !showPay; }
-
-    rows.forEach(function (row) {
-      row.hidden = !(name === 'all' || row.getAttribute('data-cat') === name);
-    });
-  }
-
-  buttons.forEach(function (b) {
-    b.addEventListener('click', function () { filter(b.getAttribute('data-filter')); });
-  });
-
-  filter('all');
 })();

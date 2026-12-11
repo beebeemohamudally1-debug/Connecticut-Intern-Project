@@ -40,5 +40,6 @@
   {% empty %}
   <p class="sub">No invoices yet. Issue one from an accepted quotation.</p>
   {% endfor %}
+  {% include "accounts/_pager.html" %}
 </div>
 {% endblock %}

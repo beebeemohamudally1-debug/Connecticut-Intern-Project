@@ -12,6 +12,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_http_methods, require_POST
 
 from accounts.models import HandymanProfile, User
+from accounts.paging import filter_by_age, filter_rows, paginate
 from dashboard.permissions import role_required
 from jobs.models import Job
 from notifications.services import notify_admins
@@ -170,8 +171,13 @@ def admin_requests(request):
         'accepted': sum(r['state'] == 'accepted' for r in rows),
     }
     services = sorted({r['service'] for r in rows})
+    shown = filter_rows(request, rows, search=('ref', 'customer', 'handyman', 'service'),
+                        exact={'service': 'service', 'status': 'state'})
+    pager = paginate(request, filter_by_age(request, shown, lambda r: r['created']), noun='request',
+                     order='Newest first')
     return render(request, 'bookings/admin_service_requests.html',
-                  {'page': {'rows': rows, 'stats': stats, 'services': services, 'states': STATES}})
+                  {'page': {'rows': pager.rows, 'stats': stats, 'services': services, 'states': STATES},
+                   'pager': pager, 'any_rows': bool(rows)})
 
 
 @role_required('admin')

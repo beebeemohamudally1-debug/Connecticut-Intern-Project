@@ -13,8 +13,8 @@
 <p class="page-sub">Requests customers sent you. Check who provides the materials before you accept.</p>
 {% include "payments/_messages.html" %}
 
-<section class="card" aria-labelledby="new-h">
-    <h2 id="new-h">Waiting for your answer ({{ new|length }})</h2>
+<section class="card" id="new-requests" aria-labelledby="new-h">
+    <h2 id="new-h">Waiting for your answer ({{ new_pagination.total }})</h2>
     {% for a in new %}{% with sr=a.service_request %}
     <article class="mat">
         <div class="jd-head">
@@ -47,10 +47,12 @@
     {% endwith %}{% empty %}
     <p class="empty">No new requests. You will get a notification when a customer chooses you.</p>
     {% endfor %}
+
+    {% include "dashboard/_handyman_pagination.html" with pagination=new_pagination pagination_label="Pending requests pagination" %}
 </section>
 
-<section class="card" aria-labelledby="old-h" style="margin-top:18px">
-    <h2 id="old-h">Answered</h2>
+<section class="card" id="answered-requests" aria-labelledby="old-h" style="margin-top:18px">
+    <h2 id="old-h">Answered ({{ answered_pagination.total }})</h2>
     {% if answered %}
     <div class="tw"><table>
         <thead><tr><th>Request</th><th>Service</th><th>Your answer</th><th>Date</th><th></th></tr></thead>
@@ -67,5 +69,7 @@
         </tbody>
     </table></div>
     {% else %}<p class="empty">Nothing answered yet.</p>{% endif %}
+
+    {% include "dashboard/_handyman_pagination.html" with pagination=answered_pagination pagination_label="Answered requests pagination" %}
 </section>
 {% endblock %}
