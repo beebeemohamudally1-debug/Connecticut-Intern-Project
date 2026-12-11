@@ -1,74 +1,12 @@
 /* Manage Skills (admin).
-   1. Lists (Skills, Skill Requests): search, the two filters, Clear Filters and the page buttons.
-      They work on the rows already on the page (data-page-size per page).
+   1. Lists (Skills, Skill Requests): the search, filters and pages are done by the server
+      (static/js/admin_filters.js sends the form).
    2. Pop-ups: [data-open] opens a <dialog class="ql-modal">, [data-close] closes it.
    3. Add / Edit form: the name is needed and must not be used by another skill.
    4. Decision form: a note is needed to reject.
    Forms with data-demo save nothing yet: they show a demo message instead.
    BACKEND: remove data-demo from a form once its view exists. */
 (function () {
-  /* ---------- 1. Lists ---------- */
-  var box = document.querySelector('[data-skills]');
-  if (box) {
-    var rows = Array.prototype.slice.call(box.querySelectorAll('[data-row]'));
-    var search = box.querySelector('[data-search]');
-    var category = box.querySelector('[data-category]');
-    var status = box.querySelector('[data-status]');
-    var empty = box.querySelector('[data-empty]');
-    var count = box.querySelector('[data-count]');
-    var pages = box.querySelector('[data-pages]');
-    var size = parseInt(box.dataset.pageSize, 10) || 5;
-    var noun = box.dataset.noun || 'skill';
-    var current = 1;
-
-    var matches = function (row) {
-      var q = search.value.trim().toLowerCase();
-      return (!q || row.dataset.text.indexOf(q) > -1) &&
-             (!category.value || row.dataset.category === category.value) &&
-             (!status.value || row.dataset.status === status.value);
-    };
-
-    var pageButton = function (label, page, extra) {
-      var btn = document.createElement('button');
-      btn.type = 'button';
-      btn.textContent = label;
-      if (extra && extra.aria) btn.setAttribute('aria-label', extra.aria);
-      if (extra && extra.disabled) btn.disabled = true;
-      if (page === current && !(extra && extra.arrow)) btn.setAttribute('aria-current', 'page');
-      btn.addEventListener('click', function () { current = page; render(); });
-      return btn;
-    };
-
-    var render = function () {
-      var found = rows.filter(matches);
-      var total = Math.max(1, Math.ceil(found.length / size));
-      if (current > total) current = total;
-      var start = (current - 1) * size;
-      rows.forEach(function (r) { r.hidden = true; });
-      found.slice(start, start + size).forEach(function (r) { r.hidden = false; });
-      empty.hidden = found.length !== 0;
-      count.textContent = found.length
-        ? 'Showing ' + (start + 1) + '–' + Math.min(start + size, found.length) + ' of ' + found.length +
-          ' ' + noun + (found.length === 1 ? '' : 's')
-        : '';
-      pages.innerHTML = '';
-      pages.hidden = total === 1;
-      if (total === 1) return;
-      pages.appendChild(pageButton('‹', Math.max(1, current - 1), { aria: 'Previous page', disabled: current === 1, arrow: true }));
-      for (var i = 1; i <= total; i++) pages.appendChild(pageButton(String(i), i));
-      pages.appendChild(pageButton('›', Math.min(total, current + 1), { aria: 'Next page', disabled: current === total, arrow: true }));
-    };
-
-    var changed = function () { current = 1; render(); };
-    search.addEventListener('input', changed);
-    [category, status].forEach(function (s) { s.addEventListener('change', changed); });
-    box.querySelector('[data-clear]').addEventListener('click', function () {
-      search.value = ''; category.value = ''; status.value = '';
-      changed();
-    });
-    render();
-  }
-
   /* ---------- 2. Pop-ups ---------- */
   document.querySelectorAll('[data-open]').forEach(function (btn) {
     btn.addEventListener('click', function () {

@@ -10,6 +10,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
+from accounts.paging import paginate
 from jobs.models import Job
 
 from .payouts import (HandymanPayout, handyman_earnings, jobs_ready_for_payout, jobs_waiting_for_customer_payment,
@@ -54,8 +55,14 @@ def payout_list(request):
     status = request.GET.get('status')
     if status in (HandymanPayout.PAID, HandymanPayout.CONFIRMED):
         payouts = payouts.filter(status=status)
+    pager = paginate(request, payouts, noun='payout', anchor='payouts')   # 5 per page, keeps ?status=
+    # the two job lists have their own page numbers, so changing one keeps the others where they are
+    ready_pager = paginate(request, ready, noun='job', param='ready_page', anchor='ready')
+    waiting_pager = paginate(request, list(jobs_waiting_for_customer_payment()), noun='job',
+                             param='waiting_page', anchor='waiting')
     return render(request, 'payments/admin_payouts.html', {
-        'ready': ready, 'waiting': jobs_waiting_for_customer_payment(), 'payouts': payouts, 'status': status,
+        'ready': ready_pager.rows, 'waiting': waiting_pager.rows, 'payouts': pager.rows, 'status': status,
+        'pager': pager, 'ready_pager': ready_pager, 'waiting_pager': waiting_pager,
     })
 
 

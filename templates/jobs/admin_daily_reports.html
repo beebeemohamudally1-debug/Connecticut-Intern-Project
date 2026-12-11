@@ -17,8 +17,8 @@
                         (WorkEvidence is explicitly linked to the report, so count by report_id)
         url          -> the Work Evidence page for this report
   A report has no status of its own, so the pill shows its percent complete.
-  Connected: accounts/admin_views.py daily_reports. The filter and page
-  buttons work in the browser on the cards sent (3 per page).
+  Connected: accounts/admin_views.py daily_reports. page.reports is one page (pager: accounts/paging.py,
+  5 per page); the handyman filter is done by the server (a get form sent by static/js/admin_filters.js).
 {% endcomment %}
 
 {% block title %}Daily Work Reports | HandyConnect{% endblock %}
@@ -35,20 +35,22 @@
     <h1>Daily Work Reports</h1>
     <p class="sub">Reports for job {{ page.reference }} &middot; {{ page.service }} &middot; {{ page.customer }}</p>
   </div>
+  <form method="get" data-filters>
   <label class="dr-filter">
     <span>Filter by handyman</span>
-    <select class="in" data-handyman>
+    <select class="in" name="handyman">
       <option value="">All handymen</option>
       {% for h in page.handymen %}
-      <option value="{{ h|lower }}">{{ h }}</option>
+      <option value="{{ h }}"{% if h == request.GET.handyman %} selected{% endif %}>{{ h }}</option>
       {% endfor %}
     </select>
   </label>
+  </form>
 </div>
 
-<section class="dr-list" data-reports data-page-size="3">
+<section class="dr-list">
   {% for r in page.reports %}
-  <article class="card dr-card" data-row data-handyman="{{ r.handyman|lower }}">
+  <article class="card dr-card">
     <div class="dr-top">
       <p class="dr-date">
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
@@ -78,15 +80,12 @@
   </article>
   {% endfor %}
 
-  <p class="dr-empty" data-empty hidden>{% if page.reports %}No reports for this handyman.{% else %}No daily reports have been submitted for this job yet.{% endif %}</p>
+  {% if not page.reports %}<p class="dr-empty">{% if any_rows %}No reports for this handyman.{% else %}No daily reports have been submitted for this job yet.{% endif %}</p>{% endif %}
 </section>
 
-<div class="dr-foot">
-  <p class="mut" data-count aria-live="polite"></p>
-  <nav class="dr-pages" aria-label="Pagination" data-pages></nav>
-</div>
+{% include "accounts/_pager.html" %}
 {% endblock %}
 
 {% block page_js %}
-<script src="{% static 'jobs/js/admin_daily_reports.js' %}"></script>
+<script src="{% static 'js/admin_filters.js' %}?v=2"></script>
 {% endblock %}

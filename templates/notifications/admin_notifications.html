@@ -6,8 +6,11 @@
   Names follow the notifications app (notifications/models.py):
     notifications  -> list of Notification: id, title, message,
                       notification_type (service_request, quotation, job,
-                      complaint, feedback, other), is_read, created_at
+                      complaint, ticket, feedback, other), is_read, created_at
     unread_count   -> number of unread notifications
+    notifications is one page (pager: accounts/paging.py, 5 per page, newest first). The filter buttons
+    are links (?show=all | unread | read | a notification_type); counts has the number for each button.
+    Marking as read updates the item, the counts and the summary on the page (admin_notifications.js).
   BACKEND: notifications:notification_list currently returns JSON. This page
   needs an HTML view that sends the list above (newest first). Reading is saved
   by POST to notifications:mark_as_read and notifications:mark_all_as_read,
@@ -20,7 +23,7 @@
 {% block crumb %}Notifications{% endblock %}
 
 {% block content %}
-<link rel="stylesheet" href="{% static 'notifications/css/admin_notifications.css' %}">
+<link rel="stylesheet" href="{% static 'notifications/css/admin_notifications.css' %}?v=3">
 
 <div class="bar">
   <div>
@@ -30,34 +33,30 @@
 </div>
 
 <div class="nt-controls">
-  <div class="nt-filters" role="group" aria-label="Filter notifications" data-filters>
-    <button class="nt-filter" type="button" data-filter="all" aria-pressed="true">All <span class="nt-count" data-count="all"></span></button>
-    <button class="nt-filter" type="button" data-filter="unread" aria-pressed="false">Unread <span class="nt-count" data-count="unread"></span></button>
-    <button class="nt-filter" type="button" data-filter="read" aria-pressed="false">Read <span class="nt-count" data-count="read"></span></button>
-    <button class="nt-filter" type="button" data-filter="service_request" aria-pressed="false">Requests <span class="nt-count" data-count="service_request"></span></button>
-    <button class="nt-filter" type="button" data-filter="quotation" aria-pressed="false">Quotations <span class="nt-count" data-count="quotation"></span></button>
-    <button class="nt-filter" type="button" data-filter="job" aria-pressed="false">Jobs <span class="nt-count" data-count="job"></span></button>
-    <button class="nt-filter" type="button" data-filter="complaint" aria-pressed="false">Complaints <span class="nt-count" data-count="complaint"></span></button>
-    <button class="nt-filter" type="button" data-filter="ticket" aria-pressed="false">Help Centre <span class="nt-count" data-count="ticket"></span></button>
-    <button class="nt-filter"
-        type="button"
-        data-filter="ticket"
-        aria-pressed="false">
+  <nav class="nt-filters" aria-label="Filter notifications">
+    <a class="nt-filter" href="?"{% if show == 'all' %} aria-current="page"{% endif %}>All <span class="nt-count" data-count="all">{{ counts.all }}</span></a>
 
-    Help Centre
+    <a class="nt-filter" href="?show=unread"{% if show == 'unread' %} aria-current="page"{% endif %}>Unread <span class="nt-count" data-count="unread">{{ counts.unread }}</span></a>
 
-    <span class="nt-count"
-          data-count="ticket">
-    </span>
+    <a class="nt-filter" href="?show=read"{% if show == 'read' %} aria-current="page"{% endif %}>Read <span class="nt-count" data-count="read">{{ counts.read }}</span></a>
 
-</button>
-    <button class="nt-filter" type="button" data-filter="feedback" aria-pressed="false">Feedback <span class="nt-count" data-count="feedback"></span></button>
-  </div>
+    <a class="nt-filter" href="?show=service_request"{% if show == 'service_request' %} aria-current="page"{% endif %}>Requests <span class="nt-count" data-count="service_request">{{ counts.service_request }}</span></a>
+
+    <a class="nt-filter" href="?show=quotation"{% if show == 'quotation' %} aria-current="page"{% endif %}>Quotations <span class="nt-count" data-count="quotation">{{ counts.quotation }}</span></a>
+
+    <a class="nt-filter" href="?show=job"{% if show == 'job' %} aria-current="page"{% endif %}>Jobs <span class="nt-count" data-count="job">{{ counts.job }}</span></a>
+
+    <a class="nt-filter" href="?show=complaint"{% if show == 'complaint' %} aria-current="page"{% endif %}>Complaints <span class="nt-count" data-count="complaint">{{ counts.complaint }}</span></a>
+
+    <a class="nt-filter" href="?show=ticket"{% if show == 'ticket' %} aria-current="page"{% endif %}>Help Centre <span class="nt-count" data-count="ticket">{{ counts.ticket }}</span></a>
+
+    <a class="nt-filter" href="?show=feedback"{% if show == 'feedback' %} aria-current="page"{% endif %}>Feedback <span class="nt-count" data-count="feedback">{{ counts.feedback }}</span></a>
+  </nav>
   <button class="btn o" type="button" data-mark-all>Mark all as read</button>
 </div>
 
 <div class="nt-layout">
-  <section class="card nt-card" aria-labelledby="nt-recent" data-notifications data-page-size="4"
+  <section class="card nt-card" aria-labelledby="nt-recent" data-notifications
            data-read-all-url="{% url 'notifications:mark_all_as_read' %}" data-csrf="{{ csrf_token }}">
     <h2 id="nt-recent">Recent activity</h2>
     <p class="mut nt-note">Newest first · Times shown in Mauritius Time</p>
@@ -78,15 +77,6 @@
           {% elif n.notification_type == 'complaint' %}
           <svg class="ico" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="M12 8v4M12 16h.01"/></svg>
           {% elif n.notification_type == 'ticket' %}
-
-          <svg class="ico" viewBox="0 0 24 24">
-
-              <path d="M4 4h16v12H9l-5 4V4z"/>
-
-              <path d="M8 9h8M8 12h5"/>
-
-          </svg>
-          {% elif n.notification_type == 'ticket' %}
           <svg class="ico" viewBox="0 0 24 24">
               <path d="M4 4h16v12H9l-5 4V4z"/>
               <path d="M8 9h8M8 12h5"/>
@@ -100,7 +90,7 @@
 
         <div class="nt-body">
           <p class="nt-title">{% if n.url %}<a class="nt-link" href="{{ n.url }}">{{ n.title }}</a>{% else %}{{ n.title }}{% endif %}</p>
-          <p class="mut nt-text">{{ n.message }}</p>
+          <p class="mut nt-text" title="{{ n.message }}">{{ n.message }}</p>
           <p class="mut nt-time"><span>{{ n.created_at|date:"M j · g:i A" }}</span> · <span data-state>{% if n.is_read %}Read{% else %}Unread{% endif %}</span></p>
         </div>
 
@@ -110,16 +100,13 @@
       {% endfor %}
     </ul>
 
-    <div class="nt-empty" data-empty hidden>
+    {% if not notifications %}<div class="nt-empty">
       <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
       <strong>Nothing here</strong>
       <span>No notifications match this filter.</span>
-    </div>
+    </div>{% endif %}
 
-    <div class="nt-foot">
-      <p class="mut" data-showing aria-live="polite"></p>
-      <nav class="nt-pages" aria-label="Pagination" data-pages></nav>
-    </div>
+    {% include "accounts/_pager.html" %}
   </section>
 
 
@@ -131,5 +118,5 @@
 {% endblock %}
 
 {% block page_js %}
-<script src="{% static 'notifications/js/admin_notifications.js' %}"></script>
+<script src="{% static 'notifications/js/admin_notifications.js' %}?v=3"></script>
 {% endblock %}

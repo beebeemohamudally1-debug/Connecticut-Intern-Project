@@ -20,6 +20,7 @@ from jobs.models import Job
 from payments.models import Invoice, Quotation, inspection_fee
 
 from .admin_views import _initials, _person_name
+from .paging import filter_rows, paginate
 
 SLOT_TIMES = {'morning': '08:00 - 12:00', 'afternoon': '13:00 - 17:00'}
 TYPE_LABEL = {Appointment.TYPE_INSPECTION: 'Inspection', Appointment.TYPE_SERVICE: 'Service'}
@@ -100,8 +101,16 @@ def _all():
 def appointments(request):
     """Manage Appointments: every appointment, newest date first."""
     rows = [_row(a) for a in _all()]
+    shown = filter_rows(request, rows, search=('ref', 'request_ref', 'customer', 'handyman', 'service'),
+                        exact={'type': 'type', 'status': 'status', 'handyman': 'handyman'})
+    today, when = timezone.localdate(), request.GET.get('date', '')
+    keep = {'today': lambda d: d == today, 'week': lambda d: today <= d <= today + timedelta(days=7),
+            'upcoming': lambda d: d >= today, 'past': lambda d: d < today}.get(when)
+    if keep:
+        shown = [r for r in shown if keep(r['date'])]
+    pager = paginate(request, shown, noun='appointment', order='Newest date first')
     page = {
-        'rows': rows,
+        'rows': pager.rows,
         'counts': {'all': len(rows),
                    'inspection': sum(1 for r in rows if r['type'] == Appointment.TYPE_INSPECTION),
                    'service': sum(1 for r in rows if r['type'] == Appointment.TYPE_SERVICE)},
@@ -109,7 +118,7 @@ def appointments(request):
         'schedule_inspection': reverse('accounts_admin:appointment_schedule', args=['inspection']),
         'schedule_service': reverse('accounts_admin:appointment_schedule', args=['service']),
     }
-    return render(request, 'bookings/admin_appointments.html', {'page': page})
+    return render(request, 'bookings/admin_appointments.html', {'page': page, 'pager': pager, 'any_rows': bool(rows)})
 
 
 @role_required('admin')
@@ -250,7 +259,9 @@ def appointment_detail(request, pk):
         'reschedule_url': reverse('accounts_admin:appointment_reschedule', args=[a.pk]),
         'list_url': reverse('accounts_admin:appointments'),
     }
-    return render(request, 'bookings/admin_appointment_detail.html', {'page': page})
+    history_pager = paginate(request, page['history'], noun='step', param='history_page', anchor='history')
+    page['history'] = history_pager.rows
+    return render(request, 'bookings/admin_appointment_detail.html', {'page': page, 'history_pager': history_pager})
 
 
 def _eligible_requests(kind):

@@ -16,6 +16,7 @@ from notifications.services import notify_user
 from services.models import Service, ServiceCategory
 
 from .admin_views import _person_name, _initials, _account_status
+from .paging import filter_rows, paginate
 from .admin_service_forms import ServiceForm
 
 @role_required('admin')
@@ -36,10 +37,22 @@ def manage_services(request):
         status=HandymanProfileRequest.STATUS_PENDING,
     ).count()
 
+    # Search (q), category (?category=<id>) and status (?status=active|inactive) on the server, 5 per page
+    services = list(services)
+    for service in services:
+        service.category_key = str(service.category_id)
+        service.status_key = 'active' if service.is_active else 'inactive'
+        service.category_name = service.category.name if service.category else ''
+    shown = filter_rows(request, services, search=('name', 'category_name'),
+                        exact={'category': 'category_key', 'status': 'status_key'})
+    pager = paginate(request, shown, noun='service')
+
     context = {
-        'services': services,
+        'services': pager.rows,
         'categories': categories,
         'pending_requests': pending_requests,
+        'pager': pager,
+        'any_rows': bool(services),
     }
 
     return render(

@@ -14,8 +14,10 @@
     invoice   -> the job invoice or None: number, total, status, tone, due, overdue, saved, receipt, pay_url,
                  receipt_info (View Receipt pop-up)
     issue_url -> Issue Invoice, '' until the checklist is complete (and no invoice or payment yet)
-    purchase  -> the material purchase request (or None), receipts -> id, amount, status, label,
+    purchase  -> the material purchase request (or None), receipts -> id, number, amount, status, label,
                  date, image, note; approved_total, material_total, difference
+  page.rows and page.receipts are one page of 5 each (quotes_pager ?quotes_page=, receipts_pager
+  ?receipts_page=; accounts/paging.py).
     final_note -> Service Quotation: where the final material quotation stands (one sentence), or ''
   Receipts: Approve / Reject post to payments:receipt_action (Reject needs a reason) and come back here.
   The final material quotation is sent by the system once every receipt is reviewed (no button here).
@@ -42,7 +44,7 @@
 
 <div class="ps-top">
   {# ---------- Quotations and payments ---------- #}
-  <section class="card ps-card">
+  <section class="card ps-card" id="quotations">
     <h2>Quotations</h2>
     {% if page.rows %}
     <table class="ps-table">
@@ -57,6 +59,7 @@
         {% endfor %}
       </tbody>
     </table>
+    {% include "accounts/_pager.html" with pager=quotes_pager compact=True %}
     <dl class="ps-sum">
       <div><dt>Owed</dt><dd>{{ page.owed }}</dd></div>
       <div><dt>Paid</dt><dd>{{ page.paid }}</dd></div>
@@ -103,7 +106,7 @@
 
 {# ---------- Material receipts ---------- #}
 {% if page.purchase and page.purchase.status == 'forwarded' %}
-<section class="card ps-card ps-receipts">
+<section class="card ps-card ps-receipts" id="receipts">
   <div class="ps-head">
     <h2>Material Receipts</h2>
     {% if page.material_total %}
@@ -119,9 +122,9 @@
   <table class="ps-table">
     <thead><tr><th>Receipt</th><th>Uploaded</th><th class="n">Amount</th><th>Status</th><th class="ps-act">Review</th></tr></thead>
     <tbody>
-      {% for r in page.receipts|slice:":4" %}
+      {% for r in page.receipts %}
       <tr>
-        <td>{% if r.image %}<a class="qd-link" href="{{ r.image }}" target="_blank" rel="noopener">Receipt {{ forloop.counter }} (view image)</a>{% else %}Receipt {{ forloop.counter }}{% endif %}</td>
+        <td>{% if r.image %}<a class="qd-link" href="{{ r.image }}" target="_blank" rel="noopener">Receipt {{ r.number }} (view image)</a>{% else %}Receipt {{ r.number }}{% endif %}</td>
         <td>{{ r.date }}</td>
         <td class="n">{{ r.amount }}</td>
         <td><span class="ps-tag is-{{ r.status }}">{{ r.label }}</span>{% if r.note %}<span class="mut ps-on">{{ r.note }}</span>{% endif %}</td>
@@ -138,7 +141,7 @@
       {% endfor %}
     </tbody>
   </table>
-  {% if page.receipts|length > 4 %}<p class="mut ps-more">+ {{ page.receipts|length|add:"-4" }} more receipts</p>{% endif %}
+  {% include "accounts/_pager.html" with pager=receipts_pager compact=True %}
   {% else %}
   <p class="mut">No receipts yet. The handyman uploads them after buying the materials.</p>
   {% endif %}
