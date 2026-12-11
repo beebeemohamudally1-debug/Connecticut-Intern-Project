@@ -272,6 +272,10 @@ class Quotation(models.Model):
         if self.is_final:          # paid together with its Service Quotation, on the same invoice
             return self.based_on_id is not None and self.based_on.is_paid
         if self.is_extra:
+            # A higher cost the customer declined, or that was withdrawn or replaced, is not a paid quotation,
+            # even when the job it belonged to is paid
+            if self.status != self.ACCEPTED:
+                return False
             # Paid on its own invoice for the difference (extra materials). Requests from the earlier way have none:
             # their job invoice, issued after the receipts, billed it.
             invoice = (self.material_invoices.filter(invoice_type=Invoice.ADDITIONAL)
