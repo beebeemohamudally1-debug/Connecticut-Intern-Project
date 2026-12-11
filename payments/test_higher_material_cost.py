@@ -40,6 +40,10 @@ class HigherCostBase(ServiceFlowBase):
         receipt.save()
         return receipt
 
+    def pay(self, invoice):
+        invoice.record_payment(self.admin, amount=invoice.total_amount, date_received=date.today(),
+                               method='bank_transfer', clear=True)
+
     def finish(self, *amounts):
         """Upload and approve receipts, then say every receipt is uploaded: returns the final quotation."""
         receipts = [self.upload(a) for a in amounts]
@@ -85,10 +89,6 @@ class SendTests(HigherCostBase):
 
 
 class AnswerTests(HigherCostBase):
-    def pay(self, invoice):
-        invoice.record_payment(self.admin, amount=invoice.total_amount, date_received=date.today(),
-                               method='bank_transfer', clear=True)
-
     def test_approve_bills_the_difference_on_its_own_invoice(self):
         job = Invoice.issue_job_if_ready(self.req)         # issued when the customer approved the quotation
         self.pay(job)
@@ -219,7 +219,9 @@ class PageTests(HigherCostBase):
 
     def test_admin_materials_compares_receipts_with_the_approved_cost(self):
         # quoted 900 of materials, higher cost 1000 approved, 980 spent: 20 under what was approved
+        self.pay(Invoice.issue_job_if_ready(self.req))      # nothing is bought before both invoices are paid
         answer_higher_cost(self.customer, self.send(), 'accept')
+        self.pay(Invoice.objects.get(invoice_type=Invoice.ADDITIONAL))
         self.upload('980').approve(self.admin)
         self.client.login(username='adm', password='x')
         page = self.client.get(reverse('payments:admin_materials'))
