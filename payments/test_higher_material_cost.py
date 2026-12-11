@@ -4,8 +4,10 @@ If the handyman buys more without asking, the customer pays only the approved am
 import tempfile
 from datetime import date
 from decimal import Decimal
+from unittest.mock import patch
 
 from django.core.exceptions import ValidationError
+from django.http import HttpResponse
 from django.test import override_settings
 from django.urls import reverse
 
@@ -157,6 +159,19 @@ class BoughtWithoutAskingTests(HigherCostBase):
 
 
 class PageTests(HigherCostBase):
+    def test_higher_cost_pdf_explains_the_new_total_and_extra_amount(self):
+        extra = self.send()
+        self.client.force_login(self.customer)
+        with patch('payments.pdf_views.payment_document_pdf', return_value=HttpResponse(b'%PDF-test')) as render_pdf:
+            response = self.client.get(reverse('payments:quotation_pdf', args=[extra.pk]))
+
+        self.assertEqual(response.status_code, 200)
+        rows = render_pdf.call_args.args[4]
+        self.assertIn(('New material total', Decimal('1000.00')), rows)
+        self.assertIn(('Amount already quoted (deducted)', Decimal('-900.00')), rows)
+        self.assertIn(('Additional amount to pay', Decimal('100.00')), rows)
+        self.assertEqual(sum(label == 'Additional amount to pay' for label, _ in rows), 1)
+
     def test_handyman_sends_it_from_my_materials(self):
         self.client.login(username='han', password='x')
         self.assertContains(self.client.get(reverse('payments:my_materials')), 'Materials cost more')
@@ -195,5 +210,6 @@ class PageTests(HigherCostBase):
         page = self.client.get(reverse('payments:quotation_detail_admin', args=[self.q.pk]))
         self.assertContains(page, 'Higher Material Cost')
         self.assertContains(page, 'The shop raised the price')
+        self.assertContains(page, reverse('payments:quotation_pdf', args=[self.q.pk]))
         status = self.client.get(reverse('accounts_admin:payment_status', args=[self.req.pk]))
         self.assertContains(status, 'Waiting for the customer to answer the higher material cost')
