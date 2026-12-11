@@ -92,10 +92,6 @@ class Ticket(models.Model):
         return self.status in (self.OPEN, self.WAITING_ADMIN)
 
     @property
-    def badge(self):
-        return {self.OPEN: 'ye', self.WAITING_ADMIN: 'ye', self.ANSWERED: 'bl', self.CLOSED: 'gr'}[self.status]
-
-    @property
     def status_label(self):
         """'Closed' becomes 'Resolved' or 'Denied' when an administrator gave an outcome."""
         if self.is_closed and self.outcome:

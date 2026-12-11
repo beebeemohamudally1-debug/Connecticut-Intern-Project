@@ -9,7 +9,7 @@ from .services import create_ticket, reply_to_ticket, close_ticket
 
 
 def visible_tickets(user, *, include_archived=False):
-    qs = Ticket.objects.all()
+    qs = Ticket.objects.select_related('opened_by')
 
     if not include_archived:
         qs = qs.filter(archived_at__isnull=True)
@@ -29,13 +29,26 @@ def base_for(user):
 def ticket_list(request):
     qs = visible_tickets(request.user)
     status = request.GET.get('status', 'open')
+
     if status == 'closed':
         qs = qs.filter(status=Ticket.CLOSED)
     else:
         status = 'open'
         qs = qs.exclude(status=Ticket.CLOSED)
-    return render(request, 'helpdesk/list.html', {'base': base_for(request.user), 'page_obj': Paginator(qs, 10).get_page(request.GET.get('page')), 'status': status, 'is_admin': get_role(request.user) == 'admin'})
 
+    return render(
+        request,
+        'helpdesk/list.html',
+        {
+            'base': base_for(request.user),
+            'page_obj': Paginator(qs, 10).get_page(
+                request.GET.get('page')
+            ),
+            'status': status,
+            'is_admin': get_role(request.user) == 'admin',
+            'is_handyman': get_role(request.user) == 'handyman',
+        }
+    )
 
 @role_required('handyman', 'customer')
 @require_http_methods(['GET', 'POST'])
@@ -105,14 +118,27 @@ def ticket_detail(request, pk):
         visible_tickets(
             request.user,
             include_archived=True,
+        ).select_related(
+            'job',
+            'job__customer',
+            'closed_by',
+        ).prefetch_related(
+            'messages__author',
         ),
         pk=pk,
     )
     if ticket.archived_at and request.method == 'POST':
-        from django.http import HttpResponseForbidden
-
-        return HttpResponseForbidden(
-            'Archived tickets are read-only.'
+        return render(
+            request,
+            'helpdesk/detail.html',
+            {
+                'base': base_for(request.user),
+                'ticket': ticket,
+                'form': ReplyForm(),
+                'error': 'Archived tickets are read-only.',
+                'is_admin': get_role(request.user) == 'admin',
+            },
+            status=403,
         )
     form = ReplyForm()
     error = ''

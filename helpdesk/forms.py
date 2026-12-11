@@ -63,9 +63,14 @@ class TicketForm(forms.Form):
             .select_related('customer', 'handyman')
         )
 
-        self.fields['job'].help_text = (
-            'Required when reporting a customer.'
-        )
+        if get_role(user) == 'handyman':
+            self.fields['job'].help_text = (
+                'Required when reporting a customer. Otherwise, optional.'
+            )
+        else:
+            self.fields['job'].help_text = (
+                'Optional. Select a related job if your enquiry concerns an existing job.'
+            )
 
     def clean(self):
         cleaned_data = super().clean()

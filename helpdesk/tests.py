@@ -1122,6 +1122,12 @@ class TicketArchiveTests(TestCase):
         )
 
         self.assertEqual(response.status_code, 403)
+        self.assertTemplateUsed(response, 'helpdesk/detail.html')
+        self.assertContains(
+            response,
+            'Archived tickets are read-only.',
+            status_code=403,
+        )
         self.assertFalse(
             ticket.messages.exists()
         )
@@ -1138,6 +1144,12 @@ class TicketArchiveTests(TestCase):
         )
 
         self.assertEqual(response.status_code, 403)
+        self.assertTemplateUsed(response, 'helpdesk/detail.html')
+        self.assertContains(
+            response,
+            'Archived tickets are read-only.',
+            status_code=403,
+        )
 
     def test_archived_ticket_has_no_action_forms(self):
         ticket = self.make_ticket(Ticket.CLOSED, 60)
@@ -1152,3 +1164,53 @@ class TicketArchiveTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertNotContains(response, 'Write a Reply')
         self.assertNotContains(response, 'Close Ticket')
+
+class TicketQueryTests(TestCase):
+
+    def test_admin_ticket_list_has_no_n_plus_one_queries(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        admin = User.objects.create_user(
+            username='query_admin',
+            password=PASSWORD,
+            role='admin',
+            is_staff=True,
+        )
+
+        self.client.force_login(admin)
+
+        def make_ticket(index):
+            customer = User.objects.create_user(
+                username=f'query_customer_{index}',
+                password=PASSWORD,
+                role='customer',
+            )
+
+            return Ticket.objects.create(
+                opened_by=customer,
+                category='general',
+                subject=f'Query test ticket {index}',
+            )
+
+        make_ticket(0)
+
+        url = reverse('helpdesk:list')
+
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.get(url)
+
+        self.assertEqual(response.status_code, 200)
+        baseline = len(queries)
+
+        for index in range(1, 6):
+            make_ticket(index)
+
+        with self.assertNumQueries(baseline):
+            response = self.client.get(url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            len(response.context['page_obj'].object_list),
+            6,
+        )

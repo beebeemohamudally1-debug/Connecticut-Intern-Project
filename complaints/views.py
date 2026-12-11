@@ -65,6 +65,7 @@ def complaint_create(request):
     from django.urls import reverse
 
     role = get_role(request.user)
+
     if role == 'handyman':
         from urllib.parse import urlencode
 
@@ -94,11 +95,6 @@ def complaint_create(request):
         return redirect(
             f'{url}?{urlencode(params)}'
         )
-
-    from_handyman_portal = (
-        role == 'handyman'
-        and request.POST.get('source') == 'handyman_portal'
-    )
 
     jobs = jobs_for(request.user)
 
@@ -152,47 +148,7 @@ def complaint_create(request):
             f'Complaint {c.reference} submitted.'
         )
 
-        if from_handyman_portal:
-            url = reverse('dashboard:report_customer')
-            return redirect(f'{url}?complaint={c.pk}')
-
         return redirect('complaints:detail', pk=c.pk)
-
-    if request.method == 'POST' and from_handyman_portal:
-        complaints = complaints_for(request.user).order_by('-created_at', '-pk')
-        selected = complaints.filter(
-            submitted_by=request.user
-        ).first()
-
-        context = {
-            'jobs': jobs,
-            'form': form,
-            'selected_complaint': selected,
-        }
-
-        context.update(
-            paginate_complaints(request, complaints, selected)
-        )
-
-        if selected:
-            context.update({
-                'thread': _visible_messages(
-                    selected, request.user, role
-                ),
-                'case_log': selected.log.select_related('actor'),
-                'case_evidence': selected.evidence.filter(
-                    uploaded_by=request.user
-                ),
-            })
-
-            if not selected.is_resolved:
-                context['reply_form'] = ReplyForm()
-
-        return render(
-            request,
-            'dashboard/handyman_report_customer.html',
-            context
-        )
 
     return render(request, 'complaints/complaint_form.html', {
         'base_template': base_template_for(request.user),

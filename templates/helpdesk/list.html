@@ -171,6 +171,11 @@
         color: #a85b13;
     }
 
+    .hc-status.waiting_admin {
+        background: #fef3c7;
+        color: #92400e;
+    }
+
     .hc-status.answered {
         background: #dcfce7;
         color: #166534;
@@ -319,7 +324,7 @@
 
         <div class="hc-header-actions">
 
-            {% if request.user.role == 'handyman' %}
+            {% if is_handyman %}
 
             <a class="hc-btn-secondary"
                href="{% url 'dashboard:report_customer' %}">
