@@ -182,6 +182,8 @@ def payment_status(request, request_id):
             rows.append({
                 'title': title, 'ref': f'Q-{q.pk}', 'amount': _money(q.total_amount) + ' more',
                 'status': status, 'tone': tone, 'paid_on': paid_on,
+                # A higher cost the customer declined (or that was withdrawn) leaves nothing to pay
+                'closed': q.status in (Quotation.DECLINED, Quotation.CANCELLED, Quotation.REPLACED),
                 'url': reverse('payments:quotation_detail_admin', args=[q.extra_for_id]) + '#higher-cost',
             })
             continue
@@ -206,7 +208,9 @@ def payment_status(request, request_id):
             'paid_on': (f'{q.payment.date_received:%d %b %Y} · {q.payment.get_method_display()}' if q.is_paid else ''),
             'url': reverse('payments:quotation_detail_admin', args=[q.pk]),
         })
-    all_paid = bool(rows) and all(r['status'] == 'Paid' for r in rows)
+    # Rows with nothing left to pay (a declined higher cost) do not stop the request counting as fully paid
+    open_rows = [r for r in rows if not r.get('closed')]
+    all_paid = bool(open_rows) and all(r['status'] == 'Paid' for r in open_rows)
 
     # ---------- Job invoice (payments team's pages) ----------
     invoice = (Invoice.objects.filter(request=sr, invoice_type=Invoice.JOB)
