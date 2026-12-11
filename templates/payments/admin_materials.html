@@ -45,7 +45,7 @@
 {% block content %}
 <link rel="stylesheet" href="{% static 'payments/css/admin_labour_quotations.css' %}?v=3">
 <link rel="stylesheet" href="{% static 'payments/css/admin_quotation_lists.css' %}">
-<link rel="stylesheet" href="{% static 'payments/css/admin_materials.css' %}?v=4">
+<link rel="stylesheet" href="{% static 'payments/css/admin_materials.css' %}?v=5">
 
 <div class="bar">
   <div>
@@ -239,12 +239,13 @@
       {% endfor %}
     </ul>
 
-    <dl class="mq-recon">
+    <dl class="mq-recon{% if p.higher_cost_approved %} has-higher{% endif %}">
       <div><dt>Approved receipts</dt><dd>MUR {{ p.approved_total|floatformat:"2g" }}</dd></div>
-      <div><dt>{% if p.quotation.is_service %}Materials quoted{% else %}Material quotation{% endif %}</dt><dd>MUR {{ p.material_total|floatformat:"2g" }}</dd></div>
+      <div><dt>{% if p.quotation.is_service %}Materials quoted{% else %}Material quotation{% endif %}</dt><dd>MUR {{ p.quoted_materials|floatformat:"2g" }}</dd></div>
+      {% if p.higher_cost_approved %}<div><dt>Higher cost approved</dt><dd>MUR {{ p.material_total|floatformat:"2g" }}</dd></div>{% endif %}
       <div class="{% if p.difference < 0 %}over{% endif %}"><dt>Difference</dt><dd>MUR {{ p.difference|floatformat:"2g" }}</dd></div>
     </dl>
-    {% if p.receipts_waiting %}<p class="mut mq-note">{{ p.receipts_waiting }} receipt{{ p.receipts_waiting|pluralize }} still to be checked on the Payment Status page. A negative difference means more was spent than quoted.</p>{% endif %}
+    {% if p.receipts_waiting %}<p class="mut mq-note">{{ p.receipts_waiting }} receipt{{ p.receipts_waiting|pluralize }} still to be checked on the Payment Status page. A negative difference means more was spent than {% if p.higher_cost_approved %}approved{% else %}quoted{% endif %}.</p>{% endif %}
 
     <div class="ql-btns">
       <button class="btn o" type="button" data-close>Close</button>
