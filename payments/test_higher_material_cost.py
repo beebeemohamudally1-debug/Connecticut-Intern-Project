@@ -217,6 +217,26 @@ class PageTests(HigherCostBase):
         self.assertEqual(self.req.status, 'cancelled')
         self.assertContains(self.client.get(reverse('payments:quotation_detail', args=[extra.pk])), 'Your request was cancelled')
 
+    def test_admin_materials_compares_receipts_with_the_approved_cost(self):
+        # quoted 900 of materials, higher cost 1000 approved, 980 spent: 20 under what was approved
+        answer_higher_cost(self.customer, self.send(), 'accept')
+        self.upload('980').approve(self.admin)
+        self.client.login(username='adm', password='x')
+        page = self.client.get(reverse('payments:admin_materials'))
+        p = next(x for x in page.context['purchase_requests'] if x.pk == self.purchase.pk)
+        self.assertEqual((p.quoted_materials, p.material_total, p.difference),
+                         (Decimal('900.00'), Decimal('1000.00'), Decimal('20.00')))
+        self.assertTrue(p.higher_cost_approved)
+        self.assertContains(page, 'Higher cost approved')
+
+    def test_admin_materials_without_a_higher_cost(self):
+        self.upload('950').approve(self.admin)
+        self.client.login(username='adm', password='x')
+        page = self.client.get(reverse('payments:admin_materials'))
+        p = next(x for x in page.context['purchase_requests'] if x.pk == self.purchase.pk)
+        self.assertEqual((p.material_total, p.difference, p.higher_cost_approved), (Decimal('900.00'), Decimal('-50.00'), False))
+        self.assertNotContains(page, 'Higher cost approved')
+
     def test_admin_sees_it(self):
         extra = self.send()
         self.client.login(username='adm', password='x')

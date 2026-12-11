@@ -9,6 +9,7 @@
    - After the swap, the page's own scripts run again on the new content (the pop-ups, buttons,
      back links...), the same as after a normal page load.
    - Lists keep their shape from one page to the next: same column widths, same height (see steady).
+   - Inside a pop-up or a tab panel, only that pop-up or panel is updated (see update), so it does not flicker.
    - If anything goes wrong (another page, an error, no fetch), the page simply loads as before. */
 (function () {
   var main = document.getElementById('main');
@@ -103,6 +104,47 @@
   window.hcSteady = steady;
   steady();
 
+  /* A page number or filter clicked inside a pop-up (Job History) or a tab panel (Dashboard) only
+     updates that pop-up or panel, and keeps the elements that did not change. The pop-up stays open,
+     the tab stays selected and nothing else on the screen is touched, so nothing flickers.
+     The state the page's scripts set (open, hidden, selected tab, column widths) is kept. */
+  var KEEP = { open: 1, hidden: 1, 'aria-selected': 1, tabindex: 1, style: 1, inert: 1, 'aria-hidden': 1 };
+
+  function syncAttributes(live, next) {
+    Array.prototype.slice.call(live.attributes).forEach(function (a) {
+      if (!KEEP[a.name] && !next.hasAttribute(a.name)) live.removeAttribute(a.name);
+    });
+    Array.prototype.forEach.call(next.attributes, function (a) {
+      if (!KEEP[a.name] && live.getAttribute(a.name) !== a.value) live.setAttribute(a.name, a.value);
+    });
+  }
+
+  function update(live, next) {                 // make live look like next, changing as little as possible
+    var a = live.childNodes, b = next.childNodes;
+    if (/^(TBODY|UL|OL)$/.test(live.tagName) || a.length !== b.length) {     // rows: take the new ones
+      live.replaceChildren.apply(live, Array.prototype.map.call(b, function (n) { return document.importNode(n, true); }));
+      return;
+    }
+    for (var i = 0; i < b.length; i++) {
+      var x = a[i], y = b[i];
+      if (x.nodeType !== y.nodeType || (x.nodeType === 1 && x.tagName !== y.tagName)) {
+        live.replaceChild(document.importNode(y, true), x);
+      } else if (x.nodeType === 3 || x.nodeType === 8) {
+        if (x.nodeValue !== y.nodeValue) x.nodeValue = y.nodeValue;
+      } else if (x.nodeType === 1) {
+        syncAttributes(x, y);
+        update(x, y);
+      }
+    }
+  }
+
+  function regionFor(origin, doc) {
+    var region = origin && origin.closest && origin.closest('dialog[id], [role="tabpanel"][id]');
+    if (!region || !main.contains(region)) return null;
+    var next = doc.getElementById(region.id);
+    return next ? { live: region, next: next } : null;
+  }
+
   function samePage(url) {
     return url.origin === location.origin && url.pathname === location.pathname;
   }
@@ -112,7 +154,7 @@
     return el ? el.textContent.replace(/\s+/g, ' ').trim() : '';
   }
 
-  function go(href, push) {
+  function go(href, push, origin) {
     var url = new URL(href, location.href);
     if (!samePage(url)) { location.href = url.href; return; }
     var mine = ++busy;
@@ -139,6 +181,21 @@
         if (push) history.pushState({ hcSwap: true }, '', url.href);
         var y = window.scrollY;
         document.title = doc.title;
+
+        var part = regionFor(origin, doc);
+        if (part) {
+          var before = part.live.getBoundingClientRect().height;
+          update(part.live, part.next);
+          steady();
+          // a tab panel keeps at least the height it had, so a filter with fewer tasks does not pull the page up
+          if (part.live.getAttribute('role') === 'tabpanel' && part.live.getBoundingClientRect().height < before) {
+            part.live.style.minHeight = before + 'px';
+          }
+          window.scrollTo(0, y);
+          main.removeAttribute('aria-busy');
+          return;
+        }
+
         main.innerHTML = next.innerHTML;
         steady();
         window.scrollTo(0, y);
@@ -175,7 +232,7 @@
     var url = new URL(a.href);
     if (!samePage(url) || (url.search === location.search && url.hash)) return;   // only a jump in the page
     e.preventDefault();
-    go(url.href, true);
+    go(url.href, true, a);
   });
 
   /* Browser Back / Forward between these pages */

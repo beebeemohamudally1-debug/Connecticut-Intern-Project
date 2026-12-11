@@ -415,9 +415,13 @@ def admin_materials(request):
         p.receipt_list = list(p.receipts.all())
         p.receipts_waiting = sum(1 for r in p.receipt_list if r.status == MaterialReceipt.SUBMITTED)
         p.approved_total = sum((r.amount_spent for r in p.receipt_list if r.status == MaterialReceipt.APPROVED), Decimal('0'))
-        # A Service Quotation holds labour too, so only its materials part is compared with the receipts
-        p.material_total = ((p.quotation.materials_amount if p.quotation.is_service else p.quotation.total_amount)
-                            if p.quotation else None)
+        # A Service Quotation holds labour too, so only its materials part is compared with the receipts.
+        # If the customer approved a higher material cost, the receipts are compared with that amount.
+        p.quoted_materials = ((p.quotation.materials_amount if p.quotation.is_service else p.quotation.total_amount)
+                              if p.quotation else None)
+        p.material_total = (service_quotes.approved_materials(p.quotation)
+                            if p.quotation and p.quotation.is_service else p.quoted_materials)
+        p.higher_cost_approved = p.quotation is not None and p.material_total != p.quoted_materials
         p.difference = (p.material_total - p.approved_total) if p.quotation else None
         # Both quotations accepted and paid -> the service can be scheduled (FR-A-9 part C)
         labour = (p.quotation if p.quotation and p.quotation.is_service else
