@@ -1,19 +1,50 @@
-"""Money that follows by itself from what the customer approved (spec 3.1, 5.7a).
+"""Money that follows by itself from what the customer approved (spec 3.1, 5.5a, 5.7a).
 
 * issue_if_ready: the job invoice, as soon as the customer approves the Service Quotation.
+* issue_additional_if_ready: the invoice for an approved higher material cost, paid before the extra is bought.
 * record_unused_materials: the part of the material money that was not spent, recorded as a refund.
 This module must not import payments.views or payments.quotations."""
 
+from decimal import Decimal
+
+from django.db.models import Sum
 from django.urls import reverse
 
 from notifications.services import notify_admins, notify_user
 
-from .models import Invoice, Refund
+from .models import Invoice, InvoicePayment, Refund
 
 
 def paid_job_invoice(service_request):
     """The job invoice of this request when the customer has paid it in full, else None."""
     return Invoice.objects.filter(request=service_request, invoice_type=Invoice.JOB, status=Invoice.PAID).first()
+
+
+def money_received(service_request):
+    """True when the customer has paid something (a confirmed transfer) on this request's job invoice."""
+    return InvoicePayment.objects.filter(invoice__request=service_request, invoice__invoice_type=Invoice.JOB,
+                                         status=InvoicePayment.CLEARED).exists()
+
+
+def issue_additional_if_ready(extra):
+    """Bill the difference of a higher material cost the customer approved (spec 5.5a, 5.12), tell the customer
+    and the administrators, and return the invoice (None when nothing was issued)."""
+    invoice = Invoice.issue_additional_if_ready(extra)
+    if invoice is None:
+        return None
+    reference = extra.request.reference
+    notify_user(
+        extra.request.customer, 'other', 'Invoice for the extra materials',
+        f'{reference} \u00b7 Invoice {invoice.number} for MUR {invoice.total_amount:,.2f} covers the higher material '
+        f'cost you approved. Pay it by bank transfer by {invoice.due_date:%d/%m/%Y}; your handyman buys the extra '
+        'materials once the payment is confirmed.',
+        url=reverse('payments:invoice_detail', args=[invoice.pk]))
+    notify_admins(
+        'other', 'Invoice issued for extra materials',
+        f'{reference} \u00b7 Invoice {invoice.number} (MUR {invoice.total_amount:,.2f}) was issued automatically for '
+        'an approved higher material cost. Confirm the transfer so the handyman can buy.',
+        url=reverse('payments:invoice_list'))
+    return invoice
 
 
 def issue_if_ready(service_request):
@@ -45,9 +76,11 @@ def record_unused_materials(final):
         return None             # older requests: the invoice follows the final quotation, nothing was prepaid
     if invoice.refunds.filter(reason=Refund.UNUSED_MATERIALS).exclude(status=Refund.CANCELLED).exists():
         return None
-    paid_for = invoice.materials_amount
+    paid_for = invoice.materials_amount + (
+        Invoice.objects.filter(request=final.request, invoice_type=Invoice.ADDITIONAL, status=Invoice.PAID)
+        .aggregate(total=Sum('materials_amount'))['total'] or Decimal('0'))
     if final.total_amount > paid_for:
-        # A higher material cost was approved after the invoice was paid. The difference is not billed yet.
+        # Safety net: the receipts cost more than was paid (the extra is paid before it is bought, so this is rare)
         notify_admins(
             'other', 'Extra materials not yet paid',
             f'{final.request.reference} \u00b7 The materials cost MUR {final.total_amount - paid_for:,.2f} more than '

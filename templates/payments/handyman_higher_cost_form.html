@@ -22,7 +22,7 @@
 {% if previous %}
 <div class="hq-ask" role="note"><strong>The customer asked for changes</strong><p>{{ previous.customer_note|linebreaksbr }}</p></div>
 {% else %}
-<div class="hq-ask" role="note"><strong>Do not buy yet</strong><p>Enter the real prices. The customer approves the new total before you buy. If they decline, the request is cancelled.</p></div>
+<div class="hq-ask" role="note"><strong>Do not buy yet</strong><p>Enter the real prices. The customer approves the new total and pays the difference before you buy. If they decline, you buy nothing extra; the request is cancelled only if nothing is paid yet.</p></div>
 {% endif %}
 
 <form method="post" class="hq-grid" data-quote-form data-base="{{ approved|stringformat:'s' }}" novalidate>
@@ -60,7 +60,7 @@
       <div><dt>New materials total</dt><dd data-sum="materials">MUR 0.00</dd></div>
       <div class="hq-total"><dt>More to approve</dt><dd data-sum="more">MUR 0.00</dd></div>
     </dl>
-    <p class="muted small">Receipt uploads wait until the customer answers.</p>
+    <p class="muted small">Receipt uploads wait until the customer answers and pays the difference.</p>
     <button class="btn hq-send" type="submit">{% if previous %}Send new version{% else %}Send to customer{% endif %}</button>
     <a class="btn-o hq-send" href="{% url 'payments:my_materials' %}">Cancel</a>
   </aside>

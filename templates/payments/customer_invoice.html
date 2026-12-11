@@ -15,11 +15,16 @@
 </div>
 <div class="g2">
   <div class="card">
+    {% if invoice.is_additional %}
+    <h2>Extra materials</h2>
+    <div class="row"><span>The higher material cost you approved. Your handyman buys the extra materials once this is paid.</span><span>MUR {{ invoice.materials_amount|floatformat:"2g" }}</span></div>
+    {% else %}
     <h2>Included work</h2>
     <div class="row"><span>{{ invoice.labour_quotation.work_description|linebreaksbr }}</span><span>MUR {{ invoice.labour_amount|floatformat:"2g" }}</span></div>
-    {% if invoice.material_quotation %}
-    <h2 style="margin-top:24px">Materials with receipts</h2>
-    <div class="row"><span><i class="th"></i>{{ invoice.material_quotation.work_description|linebreaksbr }}</span><span>MUR {{ invoice.materials_amount|floatformat:"2g" }}</span></div>
+    {% if invoice.material_quotation or invoice.materials_amount %}
+    <h2 style="margin-top:24px">Materials</h2>
+    <div class="row"><span><i class="th"></i>{% if invoice.material_quotation %}{{ invoice.material_quotation.work_description|linebreaksbr }}{% else %}Materials as quoted. If less is spent, the unused money is refunded to you.{% endif %}</span><span>MUR {{ invoice.materials_amount|floatformat:"2g" }}</span></div>
+    {% endif %}
     {% endif %}
     <div class="row t"><span>Invoice total</span><span>MUR {{ invoice.total_amount|floatformat:"2g" }}</span></div>
     <div class="row"><span class="mut">Confirmed so far</span><span>MUR {{ confirmed|floatformat:"2g" }}</span></div>

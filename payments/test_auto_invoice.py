@@ -134,3 +134,22 @@ class AutoInvoiceTests(TestCase):
         quotation = self.service_quotation()
         self.accept_through_the_page(quotation)
         self.assertNotIn(self.req, _ready_to_invoice())
+
+    def test_the_amount_due_stays_the_invoiced_amount_when_the_materials_cost_less(self):
+        quotation = self.service_quotation(materials='400', status=Quotation.ACCEPTED)
+        invoice = Invoice.issue_job(None, self.req, default_due_date())
+        self.final_quotation(quotation, '380')
+        self.assertEqual(quotation.amount_due, invoice.total_amount)       # locked: 1,550, not 1,530
+
+    def test_additional_invoice_only_for_an_approved_higher_cost(self):
+        quotation = self.service_quotation(materials='400', status=Quotation.ACCEPTED)
+        extra = Quotation.objects.create(
+            request=self.req, quotation_type=Quotation.EXTRA, extra_for=quotation, work_description='Price up',
+            handyman_note='Price up', materials_amount=D('450'), total_amount=D('50'), status=Quotation.SENT,
+            created_by=self.admin)
+        self.assertIsNone(Invoice.issue_additional_if_ready(extra))       # not approved yet
+        extra.status = Quotation.ACCEPTED
+        extra.save()
+        invoice = Invoice.issue_additional_if_ready(extra)
+        self.assertEqual((invoice.invoice_type, invoice.total_amount, invoice.number[:3]), (Invoice.ADDITIONAL, D('50'), 'ADD'))
+        self.assertIsNone(Invoice.issue_additional_if_ready(extra))       # only once

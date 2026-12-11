@@ -124,7 +124,7 @@
 {% if higher_costs %}
 <section class="card qd-activity" id="higher-cost">
   <h2>Higher Material Cost</h2>
-  <p class="mut qs-small">Sent by the handyman before buying, when the materials cost more than quoted. The customer approves, asks for changes or declines (the request is cancelled). Nothing to do here. Approved materials now: MUR {{ approved_materials|floatformat:"2g" }}.</p>
+  <p class="mut qs-small">Sent by the handyman before buying, when the materials cost more than quoted. The customer approves, asks for changes or declines (the request is cancelled only when nothing is paid yet). An approved one has its own invoice for the difference, which you confirm on Invoices. Nothing else to do here. Approved materials now: MUR {{ approved_materials|floatformat:"2g" }}.</p>
   <table class="qd-table qs-versions qs-higher">
     <thead><tr><th>Sent</th><th class="n">New materials</th><th class="n">More</th><th>Status</th><th>Reason</th><th>Customer asked</th></tr></thead>
     <tbody>
@@ -133,7 +133,7 @@
         <td>{{ h.sent_at|date:"d M Y"|default:"-" }}</td>
         <td class="n">MUR {{ h.materials_amount|floatformat:"2g" }}</td>
         <td class="n">MUR {{ h.total_amount|floatformat:"2g" }}</td>
-        <td><span class="qd-pill is-{{ h.status }}">{% if h.status == 'sent' %}Awaiting customer{% elif h.status == 'cancelled' %}Withdrawn{% elif h.status == 'declined' %}Declined, request cancelled{% else %}{{ h.get_status_display }}{% endif %}</span></td>
+        <td><span class="qd-pill is-{{ h.status }}">{% if h.status == 'sent' %}Awaiting customer{% elif h.status == 'cancelled' %}Withdrawn{% elif h.status == 'declined' %}Declined{% else %}{{ h.get_status_display }}{% endif %}</span></td>
         <td>{{ h.handyman_note }}</td>
         <td>{{ h.customer_note|default:"-" }}</td>
       </tr>

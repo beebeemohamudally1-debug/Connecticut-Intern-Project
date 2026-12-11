@@ -11,7 +11,7 @@ from django.urls import reverse
 
 from notifications.models import Notification
 
-from .models import Invoice, MaterialPurchaseRequest, MaterialReceipt, Quotation, request_payment_state
+from .models import Invoice, MaterialPurchaseRequest, MaterialReceipt, Quotation, Refund, request_payment_state
 from .quotations import (answer_higher_cost, approved_materials, higher_cost_issue, receipts_done,
                          send_final_if_ready, send_higher_cost, withdraw_higher_cost)
 from .test_final_material_quotation import image
@@ -85,23 +85,53 @@ class SendTests(HigherCostBase):
 
 
 class AnswerTests(HigherCostBase):
-    def test_approve_raises_the_approved_amount(self):
+    def pay(self, invoice):
+        invoice.record_payment(self.admin, amount=invoice.total_amount, date_received=date.today(),
+                               method='bank_transfer', clear=True)
+
+    def test_approve_bills_the_difference_on_its_own_invoice(self):
+        job = Invoice.issue_job_if_ready(self.req)         # issued when the customer approved the quotation
+        self.pay(job)
         extra = self.send()
         answer_higher_cost(self.customer, extra, 'accept')
         self.purchase.refresh_from_db()
         self.assertEqual((approved_materials(self.q), self.purchase.estimated_cost), (Decimal('1000.00'),) * 2)
-        self.assertEqual(self.purchase.upload_issue, '')
         self.assertTrue(Notification.objects.filter(recipient=self.handyman, title__startswith='Higher material cost approved').exists())
         self.assertIn('already approved', higher_cost_issue(self.handyman, self.purchase))
-        final = self.finish('980')                          # actual cost, up to the approved 1000
-        self.assertEqual((final.total_amount, final.materials_amount), (Decimal('980.00'),) * 2)
-        invoice = Invoice.issue_job(self.admin, self.req, date.today())
-        self.assertEqual(invoice.total_amount, Decimal('1150.00') + Decimal('980.00'))
-        self.assertEqual(request_payment_state(self.req), 'unpaid')       # the approved higher cost is not a payment of its own
-        invoice.record_payment(self.admin, amount=invoice.total_amount, date_received=date.today(), method='bank_transfer', clear=True)
+        more = Invoice.objects.get(invoice_type=Invoice.ADDITIONAL)         # spec 5.5a, 5.12
+        self.assertEqual((more.total_amount, more.material_quotation, more.issued_by, more.status),
+                         (Decimal('100.00'), extra, None, Invoice.ISSUED))
+        self.assertTrue(Notification.objects.filter(recipient=self.customer, title='Invoice for the extra materials').exists())
+        self.assertIn('extra materials', self.purchase.upload_issue)        # nothing is bought before it is paid
+        with self.assertRaises(ValidationError):
+            self.upload('980')
+        self.assertEqual(request_payment_state(self.req), 'partial')
+        self.pay(more)
         extra.refresh_from_db()
         self.assertTrue(extra.is_paid)
         self.assertEqual(request_payment_state(self.req), 'paid')
+        self.assertEqual(self.purchase.upload_issue, '')
+        final = self.finish('980')                          # actual cost, up to the approved 1000
+        self.assertEqual((final.total_amount, final.materials_amount), (Decimal('980.00'),) * 2)
+        refund = Refund.objects.get()                       # paid 900 + 100 for materials, 980 spent
+        self.assertEqual((refund.amount, refund.reason, refund.status), (Decimal('20.00'), Refund.UNUSED_MATERIALS, Refund.PENDING))
+
+    def test_decline_before_payment_cancels_the_unpaid_invoice(self):
+        job = Invoice.issue_job_if_ready(self.req)
+        answer_higher_cost(self.customer, self.send(), 'decline')
+        job.refresh_from_db()
+        self.req.refresh_from_db()
+        self.assertEqual((job.status, self.req.status), (Invoice.CANCELLED, 'cancelled'))
+
+    def test_decline_after_payment_keeps_the_job_open(self):
+        self.pay(Invoice.issue_job_if_ready(self.req))
+        answer_higher_cost(self.customer, self.send(), 'decline')
+        self.req.refresh_from_db()
+        self.q.refresh_from_db()
+        self.assertEqual((self.req.status == 'cancelled', self.q.status), (False, 'accepted'))
+        self.assertEqual(Invoice.objects.filter(invoice_type=Invoice.ADDITIONAL).count(), 0)
+        self.assertTrue(Notification.objects.filter(recipient=self.admin, title__startswith='Higher material cost declined').exists())
+        self.assertTrue(Notification.objects.filter(recipient=self.handyman, title__startswith='Higher material cost declined').exists())
 
     def test_ask_for_changes_then_a_new_version(self):
         extra = self.send()

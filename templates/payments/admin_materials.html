@@ -12,8 +12,8 @@
     receipts          -> every MaterialReceipt (not used on this page)
   Flow (FR-A-9 part B): the admin approves the purchase request and sends the material quotation to
   the customer (forward()); the customer approves it; the handyman buys and uploads receipts; the
-  admin reviews them. The material quotation is then paid with the service quotation (part C), and
-  once both are paid the Receipts pop-up offers Schedule Appointment.
+  admin reviews them. The materials are paid on the job invoice, issued when the customer approves the
+  quotation. Once the invoice is paid the Receipts pop-up offers Schedule Appointment.
   Stage of each purchase request (data-status):
     admin     -> submitted, waiting for the admin (Review pop-up)
     revision  -> handyman resubmitted a request attached to an existing quotation
@@ -45,7 +45,7 @@
 <div class="bar">
   <div>
     <h1>Material Quotations</h1>
-    <p class="sub">The customer approves the material cost before the materials are bought. It is paid with the service quotation, with no margin.</p>
+    <p class="sub">The customer approves the material cost before the materials are bought. It is paid on the job invoice when the customer approves the quotation, with no margin.</p>
   </div>
   {% if messages %}<div class="ql-msg" role="status">{% include "payments/_messages.html" %}</div>{% endif %}
 </div>

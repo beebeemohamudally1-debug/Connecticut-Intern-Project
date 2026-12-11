@@ -19,7 +19,7 @@
 <div class="bar">
   <div>
     <h1>Material Quotations</h1>
-    <p class="sub">The customer approves the material cost before the materials are bought. It is paid with the service quotation, with no margin.</p>
+    <p class="sub">The customer approves the material cost before the materials are bought. It is paid on the job invoice when the customer approves the quotation, with no margin.</p>
   </div>
   {% if messages %}<div class="ql-msg" role="status">{% include "payments/_messages.html" %}</div>{% endif %}
 </div>
@@ -41,7 +41,7 @@
     <div class="lq-stat-top"><p class="lq-stat-label">Accepted, unpaid</p>
       <span class="lq-chip"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg></span></div>
     <p class="lq-stat-num" data-stat="unpaid">00</p>
-    <p class="lq-stat-hint">Paid with the service quotation</p>
+    <p class="lq-stat-hint">Paid on the job invoice</p>
   </div>
   <div class="card lq-stat lq-s-accepted">
     <div class="lq-stat-top"><p class="lq-stat-label">Paid</p>

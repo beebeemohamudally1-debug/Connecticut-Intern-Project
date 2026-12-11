@@ -10,15 +10,18 @@ in step with those lines so receipts can still be uploaded and reviewed against 
 After the customer approves, the handyman buys the materials, uploads each receipt and says when every
 receipt is uploaded. Once the administrator has reviewed them all (none waiting, no rejected receipt
 still to replace), the system sends the Final Material Quotation: the actual cost, one line per approved
-receipt, always sent even when it matches the quotation. The customer only reads it, and the job invoice
-bills labour + fee + this actual cost, paid before the work starts.
+receipt, always sent even when it matches the quotation. The customer only reads it. The job invoice was issued
+when the customer approved the quotation (spec 3.1) and bills labour + fee + the materials as quoted, so the
+customer already paid for the materials. Any unused amount is recorded as a refund (spec 5.7a).
 
 Higher material cost: before buying anything, the handyman checks the prices. If the materials will cost
 more than the approved quotation, they send the new prices (send_higher_cost) instead of buying. Receipt
 uploads wait for the customer's answer:
-    approve          the new material total is used (approved_materials); the handyman buys
+    approve          the new material total is used (approved_materials). The system issues an invoice for the
+                     difference; the handyman buys once the customer has paid it (spec 5.5a, 5.12)
     ask for changes  the handyman sends a new version, or withdraws it if the original price now works
-    decline          the request is cancelled: nothing was bought, so nobody pays anything
+    decline          nothing extra is bought. The request is cancelled only when nothing is paid yet (its unpaid
+                     invoice is cancelled too); a job that is already paid stays open for the administrator
 If the handyman buys more than approved without asking, the final material quotation charges only the
 approved amount (the receipts total is still shown).
 
@@ -45,7 +48,7 @@ from notifications.services import notify_admins, notify_user
 from services.models import Service, ServiceCategory
 
 from . import auto_invoice
-from .models import (LabourEstimate, MaterialPurchaseRequest, MaterialReceipt, Quotation, QuotationLine,
+from .models import (Invoice, InvoicePayment, LabourEstimate, MaterialPurchaseRequest, MaterialReceipt, Quotation, QuotationLine,
                      processing_fee_percent)
 
 CENT = Decimal('0.01')
@@ -496,7 +499,8 @@ def withdraw_higher_cost(handyman, extra):
 
 def answer_higher_cost(customer, extra, answer, note=''):
     """The customer approves ('accept'), asks for changes ('revision') or declines ('decline').
-    Declining cancels the request: nothing was bought yet."""
+    Approving issues an invoice for the difference. Declining cancels the request when nothing is paid yet;
+    a job that is already paid stays open."""
     if not extra.is_extra:
         raise ValidationError("This is not a higher material cost.")
     service, ref = extra.extra_for, extra.request.reference
@@ -514,16 +518,19 @@ def answer_higher_cost(customer, extra, answer, note=''):
             extra.request_revision(customer, note)
         elif answer == 'decline':
             extra.decline(customer)
-            paid = service.is_paid          # already paid: the job is not cancelled, the administrator decides
+            paid = auto_invoice.money_received(service.request)     # money paid: the job is not cancelled
             if not paid:
                 _cancel_request(service)
         else:
             raise ValidationError("Unknown answer.")
     url = reverse('payments:my_materials')
     if answer == 'accept':
+        additional = auto_invoice.issue_additional_if_ready(extra)      # spec 5.5a: paid before the extra is bought
         title, message = (f"Higher material cost approved for {ref}",
                           f"The customer approved MUR {extra.materials_amount:,.2f} for the materials of {ref}. "
-                          "You can buy them now and upload each receipt.")
+                          + (f"They now pay the difference (invoice {additional.number}). Buy the materials once "
+                             "the administrator confirms the payment." if additional is not None
+                             else "You can buy them now and upload each receipt."))
     elif answer == 'revision':
         title, message = (f"Changes asked on the higher cost for {ref}",
                           f"The customer asked for changes to the higher material cost for {ref}: {extra.customer_note}")
@@ -549,9 +556,12 @@ def answer_higher_cost(customer, extra, answer, note=''):
 
 
 def _cancel_request(service):
-    """The customer declined a higher cost: the request and its unpaid Service Quotation are cancelled."""
+    """The customer declined a higher cost before paying anything: the request, its Service Quotation and its
+    unpaid invoices are cancelled."""
     service.status = Quotation.CANCELLED
     service.save(update_fields=['status'])
+    (Invoice.objects.filter(request=service.request, status=Invoice.ISSUED)
+     .exclude(payments__status=InvoicePayment.CLEARED).update(status=Invoice.CANCELLED))
     service_request = service.request
     service_request.status = 'cancelled'
     service_request.save(update_fields=['status', 'updated_at'])

@@ -1,6 +1,7 @@
 """Admin portal - Payment Status: one service request's quotations and material receipts, checked
-before the job invoice is issued (FR-A-9 part B: the material quotation is paid at the actual cost,
-after the receipts are reviewed). Then it hands over to the payments team's invoice pages.
+and the job invoice. The invoice is issued automatically when the customer approves the Service Quotation
+(spec 3.1) with the materials as quoted, so the receipts are checked after payment. A higher material cost
+has its own invoice for the difference (spec 5.5a). Then it hands over to the payments team's invoice pages.
 
 This view only READS the database (admin only).
   - Receipts: Approve / Reject post to the existing payments:receipt_action view and come back here.
@@ -11,7 +12,7 @@ BACKEND (payments):
     see materials_state). No request yet means the page waits for one.
   - Service Quotation: the final material quotation is sent by the system (payments/quotations.py,
     send_final_if_ready) once the handyman has uploaded every receipt and each one is reviewed. This page
-    shows it; Invoice.issue_job refuses to bill materials without it.
+    shows it. The customer already paid the quoted materials; the unused amount becomes a refund.
   - Older material quotations (made before Service Quotations) are still only held back on this page.
 """
 from decimal import Decimal
@@ -161,24 +162,39 @@ def payment_status(request, request_id):
         if not q:
             continue
         if q.is_extra:
+            # The difference has its own invoice, paid before the extra is bought (older requests: none)
+            extra_invoice = (q.material_invoices.filter(invoice_type=Invoice.ADDITIONAL)
+                             .exclude(status=Invoice.CANCELLED).first())
+            if extra_invoice is not None and q.status == Quotation.ACCEPTED:
+                owed += extra_invoice.total_amount
+                if extra_invoice.status == Invoice.PAID:
+                    paid += extra_invoice.total_amount
+            if q.is_paid:
+                status, tone = 'Paid', 'paid'
+                paid_on = f'Invoice {extra_invoice.number}' if extra_invoice else 'Paid on the job invoice'
+            elif extra_invoice is not None and q.status == Quotation.ACCEPTED:
+                status, tone = 'Invoice unpaid', 'wait'
+                paid_on = f'Invoice {extra_invoice.number}: confirm the transfer on Invoices'
+            else:
+                status, tone = QUOTE_LABEL.get(q.status, q.get_status_display()), ('ok' if q.status == Quotation.ACCEPTED else 'wait')
+                paid_on = 'Answered by the customer before buying'
             rows.append({
                 'title': title, 'ref': f'Q-{q.pk}', 'amount': _money(q.total_amount) + ' more',
-                'status': 'Paid' if q.is_paid else QUOTE_LABEL.get(q.status, q.get_status_display()),
-                'tone': 'paid' if q.is_paid else ('ok' if q.status == Quotation.ACCEPTED else 'wait'),
-                'paid_on': 'Paid with the service quotation' if q.is_paid else 'Answered by the customer before buying',
+                'status': status, 'tone': tone, 'paid_on': paid_on,
                 'url': reverse('payments:quotation_detail_admin', args=[q.extra_for_id]) + '#higher-cost',
             })
             continue
         accepted = q.status == Quotation.ACCEPTED
         if accepted:
-            owed += q.amount_due          # Service Quotation: labour + fee + the actual material cost once sent
+            owed += q.amount_due          # Service Quotation: the invoice total once issued (locked)
             if q.is_paid:
                 paid += q.payment.amount
         if q.is_final:
             rows.append({
                 'title': title, 'ref': f'Q-{q.pk}', 'amount': _money(q.total_amount),
                 'status': 'Paid' if q.is_paid else 'Sent to customer', 'tone': 'paid' if q.is_paid else 'ok',
-                'paid_on': 'Paid with the service quotation' if q.is_paid else 'Actual material cost, nothing to accept',
+                'paid_on': ('Materials were paid on the job invoice' if q.is_paid
+                            else 'Actual material cost, nothing to accept'),
                 'url': reverse('payments:quotation_detail_admin', args=[q.based_on_id]),
             })
             continue
@@ -245,7 +261,8 @@ def payment_status(request, request_id):
         'invoice': inv,
         # Issue Invoice only once everything is checked and nothing is paid yet
         'issue_url': (reverse('payments:invoice_issue', args=[sr.pk]) + back
-                      if ready and not inv and rows and not any(r['status'] == 'Paid' for r in rows) else ''),
+                      if (ready or (service and service.status == Quotation.ACCEPTED)) and not inv and rows
+                      and not any(r['status'] == 'Paid' for r in rows) else ''),
         'invoices_url': reverse('payments:invoice_list'),
     }
     return render(request, 'payments/admin_payment_status.html', {'page': page})
