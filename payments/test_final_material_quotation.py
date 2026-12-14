@@ -16,7 +16,7 @@ from notifications.models import Notification
 from .models import Invoice, MaterialPurchaseRequest, MaterialReceipt, Payment
 from .quotations import receipts_done, send_final_if_ready
 from .test_service_quotation import ServiceFlowBase
-
+from bookings.models import ServiceRequest
 
 def image():
     buffer = BytesIO()
@@ -121,6 +121,75 @@ class FinalMaterialQuotationTests(ServiceFlowBase):
         self.assertContains(page, 'Final material quotation sent')
         self.assertContains(page, 'Issue Invoice')
         self.assertContains(page, reverse('payments:invoice_issue', args=[self.req.pk]))
+
+    def test_receipt_upload_returns_to_correct_material_page(self):
+        for i in range(5):
+            MaterialPurchaseRequest.objects.create(
+                request=ServiceRequest.objects.create(
+                    customer=self.customer,
+                ),
+                handyman=self.handyman,
+                items=f'New material request {i}',
+                estimated_cost=Decimal('500.00'),
+            )
+
+        self.client.force_login(self.handyman)
+
+        materials_url = reverse('payments:my_materials')
+        expected_url = (
+            materials_url
+            + f'?material={self.purchase.pk}'
+            + f'#material-{self.purchase.pk}'
+        )
+
+        first_page = self.client.get(materials_url)
+
+        self.assertNotIn(
+            self.purchase,
+            first_page.context['purchases'],
+        )
+
+        upload_url = reverse(
+            'payments:receipt_upload',
+            args=[self.purchase.pk],
+        )
+
+        response = self.client.post(
+            upload_url,
+            {
+                'image': image(),
+                'amount_spent': '850.00',
+            },
+        )
+
+        self.assertRedirects(response, expected_url)
+
+        self.assertTrue(
+            MaterialReceipt.objects.filter(
+                purchase_request=self.purchase,
+                amount_spent=Decimal('850.00'),
+            ).exists()
+        )
+
+        page = self.client.get(
+            materials_url,
+            {'material': self.purchase.pk},
+        )
+
+        self.assertEqual(
+            page.context['pagination']['page'].number,
+            2,
+        )
+
+        self.assertIn(
+            self.purchase,
+            page.context['purchases'],
+        )
+
+        self.assertContains(
+            page,
+            f'id="material-{self.purchase.pk}"',
+        )
 
     def test_only_the_handyman_and_only_with_receipts(self):
         with self.assertRaises(ValidationError):

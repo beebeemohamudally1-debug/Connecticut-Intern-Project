@@ -210,7 +210,8 @@ class PageTests(HigherCostBase):
         self.assertContains(self.client.get(url), 'Mixer tap')
         post = {'material_description': ['Mixer tap', 'Washer'], 'material_quantity': ['1', '4'],
                 'material_unit_price': ['950', '12.50'], 'reason': 'Price went up'}
-        self.assertRedirects(self.client.post(url, post), reverse('payments:my_materials'))
+        expected_url = reverse('payments:my_materials') + f'?material={self.purchase.pk}#material-{self.purchase.pk}'
+        self.assertRedirects(self.client.post(url, post), expected_url)
         extra = Quotation.objects.get(quotation_type='extra')
         page = self.client.get(reverse('payments:my_materials'))
         self.assertContains(page, 'Waiting for the customer')

@@ -13,7 +13,7 @@
       <thead><tr><th>Request</th><th>Materials</th><th>Approved (MUR)</th><th>Quotation</th><th>Receipts</th><th></th></tr></thead>
       <tbody>
       {% for p in purchases %}
-        <tr>
+        <tr id="material-{{ p.pk }}">
           <th scope="row" style="white-space:nowrap">{{ p.request.reference }}</th>
           <td>{{ p.items|linebreaksbr }}</td>
           <td>{% if p.cost %}{{ p.cost.approved|floatformat:"2g" }}{% if p.cost.approved != p.quotation.materials_amount %}<div class="muted small">Quoted {{ p.quotation.materials_amount|floatformat:"2g" }}</div>{% endif %}{% else %}{{ p.estimated_cost|floatformat:"2g" }}{% endif %}</td>

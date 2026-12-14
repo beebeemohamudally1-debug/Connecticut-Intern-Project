@@ -76,6 +76,109 @@ class HandymanPaginationTests(PayoutBase):
                 )
                 self.assertEqual(response.status_code, 200)
 
+    def test_material_target_opens_correct_page(self):
+        purchases = []
+
+        for i in range(12):
+            purchase = MaterialPurchaseRequest.objects.create(
+                request=ServiceRequest.objects.create(
+                    customer=self.customer
+                ),
+                handyman=self.handyman,
+                items=f'Material {i}',
+                estimated_cost=Decimal('900.00'),
+            )
+            purchases.append(purchase)
+
+        url = reverse('payments:my_materials')
+
+        for target, expected_page in [
+            (purchases[11], 1),
+            (purchases[6], 2),
+            (purchases[0], 3),
+        ]:
+            with self.subTest(target=target.pk):
+                response = self.client.get(
+                    url, {'material': target.pk}
+                )
+
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(
+                    response.context['pagination']['page'].number,
+                    expected_page,
+                )
+                self.assertIn(
+                    target,
+                    response.context['purchases'],
+                )
+                self.assertContains(
+                    response,
+                    f'id="material-{target.pk}"',
+                )
+
+                pagination = response.context['pagination']
+
+                for link in [
+                    pagination['previous_url'],
+                    pagination['next_url'],
+                ]:
+                    if link:
+                        self.assertNotIn('material=', link)
+                        self.assertTrue(
+                            link.endswith('#materials-list')
+                        )
+
+    def test_material_target_cannot_access_other_handyman(self):
+        private = MaterialPurchaseRequest.objects.create(
+            request=ServiceRequest.objects.create(
+                customer=self.customer
+            ),
+            handyman=self.other_handyman,
+            items='Private material request',
+            estimated_cost=Decimal('500.00'),
+        )
+
+        response = self.client.get(
+            reverse('payments:my_materials'),
+            {'material': private.pk},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn(
+            private,
+            response.context['purchases'],
+        )
+        self.assertNotContains(
+            response,
+            'Private material request',
+        )
+
+    def test_invalid_material_target_falls_back_to_page(self):
+        for i in range(7):
+            MaterialPurchaseRequest.objects.create(
+                request=ServiceRequest.objects.create(
+                    customer=self.customer
+                ),
+                handyman=self.handyman,
+                items=f'Material {i}',
+                estimated_cost=Decimal('900.00'),
+            )
+
+        url = reverse('payments:my_materials')
+
+        for value in ['invalid', '-1', '999999999', '']:
+            with self.subTest(material=value):
+                response = self.client.get(
+                    url,
+                    {'material': value, 'page': 2},
+                )
+
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(
+                    response.context['pagination']['page'].number,
+                    2,
+                )
+
     def test_earlier_estimates_pagination(self):
         estimates = []
 

@@ -46,7 +46,7 @@ from django.utils import timezone
 from bookings.models import ServiceRequestAssignment
 from notifications.services import notify_admins, notify_user
 from services.models import Service, ServiceCategory
-
+from .material_navigation import material_request_url
 from . import auto_invoice
 from .models import (Invoice, InvoicePayment, LabourEstimate, MaterialPurchaseRequest, MaterialReceipt, Quotation, QuotationLine,
                      processing_fee_percent)
@@ -523,7 +523,9 @@ def answer_higher_cost(customer, extra, answer, note=''):
                 _cancel_request(service)
         else:
             raise ValidationError("Unknown answer.")
-    url = reverse('payments:my_materials')
+    url = material_request_url(
+        getattr(service, 'purchase_request', None)
+    )
     if answer == 'accept':
         additional = auto_invoice.issue_additional_if_ready(extra)      # spec 5.5a: paid before the extra is bought
         title, message = (f"Higher material cost approved for {ref}",
@@ -667,7 +669,9 @@ def _notify_final_sent(final):
                     + (f" Your receipts came to MUR {final.materials_amount:,.2f}, more than the approved "
                        f"MUR {agreed:,.2f}: the difference is not charged to the customer."
                        if final.materials_amount > final.total_amount else ''),
-                    url=reverse('payments:my_materials'))
+                    url=material_request_url(
+                        getattr(service, 'purchase_request', None)
+                    ))
 
 
 # ------------------------------------------------------------- notifications
