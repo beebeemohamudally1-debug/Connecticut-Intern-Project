@@ -23,6 +23,7 @@ def remind_overdue(today=None):
     today = today or timezone.localdate()
     overdue = (Invoice.objects.filter(status=Invoice.ISSUED, due_date__lt=today, request__isnull=False)
                .exclude(invoice_type=Invoice.SUBSCRIPTION)          # subscriptions have their own reminders
+               .exclude(request__status='cancelled')                # nothing is owed on a cancelled request
                .select_related('request', 'request__customer').order_by('due_date', 'pk'))
     reminded = []
     for invoice in overdue:

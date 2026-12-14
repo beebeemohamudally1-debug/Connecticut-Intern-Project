@@ -29,6 +29,7 @@ from .alerts import handyman_for, handyman_notified_on
 from . import auto_invoice
 from . import quotations as service_quotes
 from . import admin_lists
+from . import payment_notices
 
 from django.conf import settings
 
@@ -1029,6 +1030,7 @@ def invoice_record_payment(request, pk):
                     left = f'MUR {receipt.balance_after:,.2f}' if receipt.balance_after else 'nothing, the invoice is paid in full'
                     messages.success(request, f'Payment of MUR {payment.amount:,.2f} confirmed. '
                                               f'Receipt {receipt.number} issued. Still to pay: {left}.')
+                    payment_notices.payment_confirmed(payment)       # spec 3.6: the customer (and the handyman) are told
                 else:
                     messages.info(request, f'This payment was already confirmed (receipt {receipt.number}). Nothing was added twice.')
                 invoice.refresh_from_db()
