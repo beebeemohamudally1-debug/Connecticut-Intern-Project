@@ -1224,6 +1224,11 @@ def invoice_detail(request, pk):
             if data.get('proof'):
                 report.proof = data['proof']
             report.save()
+            # Spec 3.4: the admin is told, with a link that opens the confirm page on this reported transfer
+            notify_admins('other', 'Transfer reported',
+                          f'{invoice.request.reference} · {invoice.number}: the customer reported MUR {report.amount:,.2f} '
+                          f'(reference {report.reference}). Check the bank account, then confirm it.',
+                          url=reverse('payments:invoice_record_payment', args=[invoice.pk]) + f'?submission={report.pk}')
             messages.success(request, 'Thank you. We will check the bank account and confirm your payment. '
                                       'Your balance changes once it is confirmed.')
             return redirect('payments:invoice_detail', pk=invoice.pk)
