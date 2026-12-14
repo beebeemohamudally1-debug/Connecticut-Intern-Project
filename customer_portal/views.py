@@ -117,13 +117,24 @@ def _appt_row(a):
 
 
 def _kind(n):
+    if n.notification_type == 'ticket':
+        return 'ticket'
+
     t = (n.title + ' ' + n.notification_type).lower()
+
     if 'appointment' in t or 'visit' in t:
         return 'appointment'
+
     if 'payment' in t:
         return 'payment'
-    return {'service_request': 'request', 'quotation': 'quotation', 'job': 'job', 'complaint': 'complaint',
-            'feedback': 'feedback'}.get(n.notification_type, 'other')
+
+    return {
+        'service_request': 'request',
+        'quotation': 'quotation',
+        'job': 'job',
+        'complaint': 'complaint',
+        'feedback': 'feedback',
+    }.get(n.notification_type, 'other')
 
 
 # ---------------------------------------------------------------- requests

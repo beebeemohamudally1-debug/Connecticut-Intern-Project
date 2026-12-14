@@ -1,51 +1,259 @@
-{% load static %}<!DOCTYPE html>
+{% load static %}
+<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+
     <title>Notifications | HandyConnect</title>
+
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap">
+
     <link rel="stylesheet" href="{% static 'dashboard/css/handyman_base.css' %}">
     <link rel="stylesheet" href="{% static 'dashboard/css/handyman_notifs.css' %}">
     <link rel="stylesheet" href="{% static 'dashboard/css/handyman_theme.css' %}">
     <link rel="stylesheet" href="{% static 'dashboard/css/handyman_pagination.css' %}">
     <link rel="stylesheet" href="{% static 'css/notification_dropdown.css' %}">
+
+    <style>
+        .tabs {
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+
+        .note .note-content {
+            display: flex;
+            align-items: flex-start;
+            gap: 14px;
+            flex: 1;
+            min-width: 0;
+        }
+
+        .note-icon {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 44px;
+            height: 44px;
+            min-width: 44px;
+            border-radius: 10px;
+            background: #f1f5f9;
+            color: #64748b;
+        }
+
+        .note-icon svg {
+            width: 22px;
+            height: 22px;
+            fill: none;
+            stroke: currentColor;
+            stroke-width: 1.8;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+        }
+
+        .note-icon.ticket {
+            background: #fff1e7;
+            color: #e76d2c;
+        }
+
+        .note-icon.appointment {
+            background: #eaf2ff;
+            color: #2563eb;
+        }
+
+        .note-icon.job {
+            background: #e8f7ef;
+            color: #16834b;
+        }
+
+        .note-icon.complaint {
+            background: #fef2f2;
+            color: #dc2626;
+        }
+
+        .note-text {
+            flex: 1;
+            min-width: 0;
+            overflow-wrap: anywhere;
+        }
+
+        .note-text strong {
+            display: block;
+        }
+
+        .note-text p {
+            margin: 6px 0;
+        }
+
+        .note-actions {
+            display: flex;
+            align-items: center;
+            justify-content: flex-end;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+
+        .note-open {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            padding: 9px 14px;
+            border: 1px solid #f47735;
+            border-radius: 8px;
+            background: #f47735;
+            color: #ffffff;
+            font-family: inherit;
+            font-size: 13px;
+            font-weight: 600;
+            cursor: pointer;
+            white-space: nowrap;
+        }
+
+        .note-open:hover {
+            background: #df6527;
+            border-color: #df6527;
+        }
+
+        .note-open:disabled {
+            opacity: .6;
+            cursor: wait;
+        }
+
+        .note-open svg {
+            width: 15px;
+            height: 15px;
+            fill: none;
+            stroke: currentColor;
+            stroke-width: 2;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+        }
+
+        .note-category {
+            display: inline-block;
+            margin-top: 7px;
+            padding: 3px 8px;
+            border-radius: 5px;
+            background: #fff1e7;
+            color: #b85b25;
+            font-size: 11px;
+            font-weight: 600;
+        }
+
+        @media (max-width: 700px) {
+            .note {
+                flex-wrap: wrap;
+            }
+
+            .note .note-content {
+                width: 100%;
+                flex-basis: 100%;
+            }
+
+            .note-actions {
+                width: 100%;
+                justify-content: flex-end;
+            }
+
+            .tabs #all {
+                margin-left: 0 !important;
+            }
+        }
+    </style>
 </head>
-<body data-page="notifications" data-uid="{{ hc_uid|default:'guest' }}">
+
+<body data-page="notifications"
+      data-uid="{{ hc_uid|default:'guest' }}">
+
 <div class="layout">
 
     {% include "dashboard/_handyman_sidebar.html" %}
 
     <div class="main">
+
         <header class="topbar">
-            <div class="crumbs"><a href="{% url 'dashboard:handyman_dashboard' %}">Handyman Dashboard</a> / Notifications</div>
+
+            <div class="crumbs">
+                <a href="{% url 'dashboard:handyman_dashboard' %}">
+                    Handyman Dashboard
+                </a>
+                / Notifications
+            </div>
+
             <div class="topbar-right">
                 {% include "dashboard/_handyman_topbar_actions.html" %}
             </div>
+
         </header>
 
         <main class="content">
-            <h1 class="page-title">Notifications</h1>
-            <p class="page-sub" id="sub">{{ unread_count }} unread &middot; Times shown in Mauritius Time</p>
-            <div class="notice" id="err" role="alert" hidden><strong>Could not update your notifications</strong><p>Please check your connection and try again.</p></div>
 
-            <div class="tabs" role="group" aria-label="Filter">
+            <h1 class="page-title">Notifications</h1>
+
+            <p class="page-sub" id="sub">
+                {{ unread_count }} unread
+                &middot; Times shown in Mauritius Time
+            </p>
+
+            <div class="notice"
+                 id="err"
+                 role="alert"
+                 hidden>
+
+                <strong>
+                    Could not update your notifications
+                </strong>
+
+                <p>
+                    Please check your connection and try again.
+                </p>
+
+            </div>
+
+            <!-- Notification filters -->
+
+            <div class="tabs"
+                 role="group"
+                 aria-label="Filter notifications">
+
                 <a href="?filter=all"
-                class="tab{% if active_filter == 'all' %} active{% endif %}">All</a>
+                   class="tab{% if active_filter == 'all' %} active{% endif %}"
+                   {% if active_filter == 'all' %}aria-current="page"{% endif %}>
+                    All
+                </a>
 
                 <a href="?filter=unread"
-                class="tab{% if active_filter == 'unread' %} active{% endif %}">Unread</a>
+                   class="tab{% if active_filter == 'unread' %} active{% endif %}"
+                   {% if active_filter == 'unread' %}aria-current="page"{% endif %}>
+                    Unread
+                </a>
 
                 <a href="?filter=appointment"
-                class="tab{% if active_filter == 'appointment' %} active{% endif %}">Appointments</a>
+                   class="tab{% if active_filter == 'appointment' %} active{% endif %}"
+                   {% if active_filter == 'appointment' %}aria-current="page"{% endif %}>
+                    Appointments
+                </a>
 
                 <a href="?filter=job"
-                class="tab{% if active_filter == 'job' %} active{% endif %}">Job in progress</a>
+                   class="tab{% if active_filter == 'job' %} active{% endif %}"
+                   {% if active_filter == 'job' %}aria-current="page"{% endif %}>
+                    Job in progress
+                </a>
 
                 <a href="?filter=complaint"
-                class="tab{% if active_filter == 'complaint' %} active{% endif %}">Complaints</a>
+                   class="tab{% if active_filter == 'complaint' %} active{% endif %}"
+                   {% if active_filter == 'complaint' %}aria-current="page"{% endif %}>
+                    Complaints
+                </a>
+
+                <a href="?filter=ticket"
+                   class="tab{% if active_filter == 'ticket' %} active{% endif %}"
+                   {% if active_filter == 'ticket' %}aria-current="page"{% endif %}>
+                    Help Centre
+                </a>
 
                 <button type="button"
                         class="btn-o"
@@ -53,124 +261,559 @@
                         style="margin-left:auto"
                         data-url="{% url 'notifications:mark_my_notifications_read' %}"
                         {% if not unread_count %}disabled{% endif %}>
+
                     Mark all as read
+
                 </button>
+
             </div>
 
-            <form id="notification-csrf" hidden>{% csrf_token %}</form>
+            <form id="notification-csrf" hidden>
+                {% csrf_token %}
+            </form>
+
+            <!-- Notification list -->
+
             <section class="card" id="notification-list">
+
                 <ul style="padding:0;margin:0" id="list">
+
                     {% for n in notifications %}
-                    <li class="note{% if not n.is_read %} unread{% endif %}" data-kind="{{ n.kind }}" data-notification-id="{{ n.id }}">
-                        <div>
-                            <strong>{{ n.title }}</strong>
-                            <p>{{ n.message }}</p>
-                            <small>{{ n.when }} &middot; <span data-notification-state>{% if n.is_read %}Read{% else %}Unread{% endif %}</span></small>
+
+                    <li class="note{% if not n.is_read %} unread{% endif %}"
+                        data-kind="{{ n.kind }}"
+                        data-notification-id="{{ n.id }}">
+
+                        <div class="note-content">
+
+                            <!-- Notification icon -->
+
+                            <span class="note-icon {{ n.kind }}"
+                                  aria-hidden="true">
+
+                                {% if n.kind == 'ticket' %}
+
+                                <svg viewBox="0 0 24 24">
+                                    <path d="M4 4h16v12H9l-5 4V4z"/>
+                                    <path d="M8 9h8M8 12h5"/>
+                                </svg>
+
+                                {% elif n.kind == 'appointment' %}
+
+                                <svg viewBox="0 0 24 24">
+                                    <rect x="3" y="5" width="18"
+                                          height="16" rx="2"/>
+                                    <path d="M8 3v4M16 3v4M3 10h18"/>
+                                    <path d="m9 15 2 2 4-4"/>
+                                </svg>
+
+                                {% elif n.kind == 'job' %}
+
+                                <svg viewBox="0 0 24 24">
+                                    <rect x="3" y="7" width="18"
+                                          height="14" rx="2"/>
+                                    <path d="M8 7V5a2 2 0 0 1 2-2h4
+                                             a2 2 0 0 1 2 2v2"/>
+                                    <path d="M3 13h18M10 13v2h4v-2"/>
+                                </svg>
+
+                                {% elif n.kind == 'complaint' %}
+
+                                <svg viewBox="0 0 24 24">
+                                    <path d="M12 22s8-4 8-11V5
+                                             l-8-3-8 3v6c0 7 8 11 8 11z"/>
+                                    <path d="M12 8v5M12 16h.01"/>
+                                </svg>
+
+                                {% else %}
+
+                                <svg viewBox="0 0 24 24">
+                                    <path d="M6 8a6 6 0 1 1 12 0
+                                             c0 7 3 9 3 9H3s3-2 3-9"/>
+                                    <path d="M10 21a2 2 0 0 0 4 0"/>
+                                </svg>
+
+                                {% endif %}
+
+                            </span>
+
+                            <!-- Notification information -->
+
+                            <div class="note-text">
+
+                                <strong>{{ n.title }}</strong>
+
+                                <p>{{ n.message }}</p>
+
+                                <small>
+
+                                    {{ n.when }}
+
+                                    &middot;
+
+                                    <span data-notification-state>
+
+                                        {% if n.is_read %}
+                                            Read
+                                        {% else %}
+                                            Unread
+                                        {% endif %}
+
+                                    </span>
+
+                                </small>
+
+                                {% if n.kind == 'ticket' %}
+
+                                <div>
+                                    <span class="note-category">
+                                        Help Centre
+                                    </span>
+                                </div>
+
+                                {% endif %}
+
+                            </div>
+
                         </div>
-                        {% if not n.is_read %}
-                        <button type="button" class="btn-o mark-read" data-url="{% url 'notifications:mark_my_notification_read' n.id %}">Mark read</button>
-                        {% endif %}
+
+                        <!-- Notification actions -->
+
+                        <div class="note-actions">
+
+                            {% if n.url %}
+
+                            <button type="button"
+                                    class="note-open"
+                                    data-destination-url="{{ n.url }}"
+                                    data-read-url="{% url 'notifications:mark_my_notification_read' n.id %}"
+                                    data-is-read="{% if n.is_read %}1{% else %}0{% endif %}">
+
+                                {% if n.kind == 'ticket' %}
+                                    View Ticket
+                                {% else %}
+                                    View Details
+                                {% endif %}
+
+                                <svg viewBox="0 0 24 24"
+                                     aria-hidden="true">
+                                    <path d="M7 17 17 7M7 7h10v10"/>
+                                </svg>
+
+                            </button>
+
+                            {% endif %}
+
+                            {% if not n.is_read %}
+
+                            <button type="button"
+                                    class="btn-o mark-read"
+                                    data-url="{% url 'notifications:mark_my_notification_read' n.id %}">
+
+                                Mark read
+
+                            </button>
+
+                            {% endif %}
+
+                        </div>
+
                     </li>
+
                     {% endfor %}
+
                 </ul>
-                <p class="empty" id="none" {% if notifications %}hidden{% endif %}>Nothing to show here.</p>
+
+                <!-- Empty state -->
+
+                <p class="empty"
+                   id="none"
+                   {% if notifications %}hidden{% endif %}>
+
+                    {% if active_filter == 'ticket' %}
+
+                        No Help Centre notifications yet.
+
+                    {% elif active_filter == 'unread' %}
+
+                        You have no unread notifications.
+
+                    {% else %}
+
+                        Nothing to show here.
+
+                    {% endif %}
+
+                </p>
+
                 {% include "dashboard/_handyman_pagination.html" with pagination=pagination pagination_label="Notifications pagination" %}
+
             </section>
+
         </main>
+
     </div>
+
 </div>
 
+<!-- Profile header -->
+
 <script>
-(function () {   /* header: saved profile name/photo + name menu */
+(function () {
+
     var uid = document.body.getAttribute('data-uid') || 'guest';
-    try {   /* show the saved profile name and photo in the header of every page */
-        var pf = JSON.parse(localStorage.getItem('hc:' + uid + ':profile') || 'null');
-        var av = document.querySelector('.user .avatar'), nm = document.querySelector('.user .uname');
+
+    try {
+
+        var pf = JSON.parse(
+            localStorage.getItem(
+                'hc:' + uid + ':profile'
+            ) || 'null'
+        );
+
+        var av = document.querySelector('.user .avatar');
+        var nm = document.querySelector('.user .uname');
+
         if (pf && !Array.isArray(pf)) {
-            if (pf.photo && av) { av.textContent = ''; av.style.background = 'url(' + pf.photo + ') center/cover'; }
-            if (pf.first && nm) nm.textContent = (pf.first + ' ' + (pf.last || '')).trim();
+
+            if (pf.photo && av) {
+                av.textContent = '';
+                av.style.background =
+                    'url(' + pf.photo + ') center/cover';
+            }
+
+            if (pf.first && nm) {
+                nm.textContent = (
+                    pf.first + ' ' + (pf.last || '')
+                ).trim();
+            }
+
         }
+
     } catch (e) {}
-    var um = document.querySelector('.user-menu');   /* name menu: My profile + Log out */
+
+    var um = document.querySelector('.user-menu');
+
     if (um) {
-        var ub = um.querySelector('.user'), mn = um.querySelector('.menu');
-        var closeMenu = function () { mn.hidden = true; ub.setAttribute('aria-expanded', 'false'); };
+
+        var ub = um.querySelector('.user');
+        var mn = um.querySelector('.menu');
+
+        var closeMenu = function () {
+            mn.hidden = true;
+            ub.setAttribute('aria-expanded', 'false');
+        };
+
         ub.addEventListener('click', function (e) {
-            e.stopPropagation(); var open = mn.hidden; mn.hidden = !open; ub.setAttribute('aria-expanded', String(open));
-            if (open) { var f = mn.querySelector('a, button'); if (f) f.focus(); }
+
+            e.stopPropagation();
+
+            var open = mn.hidden;
+
+            mn.hidden = !open;
+
+            ub.setAttribute(
+                'aria-expanded',
+                String(open)
+            );
+
+            if (open) {
+
+                var f = mn.querySelector('a, button');
+
+                if (f) f.focus();
+
+            }
+
         });
-        document.addEventListener('click', function (e) { if (!um.contains(e.target)) closeMenu(); });
-        document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !mn.hidden) { closeMenu(); ub.focus(); } });
+
+        document.addEventListener('click', function (e) {
+
+            if (!um.contains(e.target)) {
+                closeMenu();
+            }
+
+        });
+
+        document.addEventListener('keydown', function (e) {
+
+            if (e.key === 'Escape' && !mn.hidden) {
+
+                closeMenu();
+                ub.focus();
+
+            }
+
+        });
+
     }
+
 })();
 </script>
-<script src="{% static 'js/notification_dropdown.js' %}" defer></script>
+
+<!-- Shared notification dropdown -->
+
+<script src="{% static 'js/notification_dropdown.js' %}"
+        defer></script>
+
+<!-- Notification page functionality -->
 
 <script>
 document.addEventListener('DOMContentLoaded', function () {
+
     var csrfToken = document.querySelector(
         '#notification-csrf input[name="csrfmiddlewaretoken"]'
     ).value;
 
+    var errorNotice = document.getElementById('err');
+
     var busy = false;
 
+    async function saveReadState(url) {
+
+        if (!url) {
+            throw new Error('Missing notification URL');
+        }
+
+        var response = await fetch(url, {
+
+            method: 'POST',
+
+            credentials: 'same-origin',
+
+            headers: {
+                'X-CSRFToken': csrfToken
+            }
+
+        });
+
+        if (!response.ok || response.redirected) {
+
+            throw new Error(
+                'Unable to update notification'
+            );
+
+        }
+
+        var result = await response.json();
+
+        if (result.success !== true) {
+
+            throw new Error(
+                'Unable to update notification'
+            );
+
+        }
+
+        return result;
+
+    }
+
+    // Mark one or all notifications as read.
+
     async function markRead(button) {
+
         if (busy) return;
 
         busy = true;
+
         button.disabled = true;
 
-        document.getElementById('err').hidden = true;
+        errorNotice.hidden = true;
 
         try {
-            var response = await fetch(button.dataset.url, {
-                method: 'POST',
-                credentials: 'same-origin',
-                headers: {
-                    'X-CSRFToken': csrfToken
-                }
-            });
 
-            if (!response.ok || response.redirected) {
-                throw new Error('Unable to update notification');
-            }
-
-            var result = await response.json();
-
-            if (!result.success) {
-                throw new Error('Unable to update notification');
-            }
+            await saveReadState(button.dataset.url);
 
             window.location.reload();
 
         } catch (error) {
-            document.getElementById('err').hidden = false;
+
+            console.error(error);
+
+            errorNotice.hidden = false;
+
             button.disabled = false;
+
             busy = false;
+
         }
+
     }
 
-    document.querySelectorAll('.mark-read').forEach(function (button) {
-        button.addEventListener('click', function () {
-            markRead(button);
-        });
-    });
+    // Open the associated ticket or other relevant page.
 
-    document.getElementById('all').addEventListener('click', function () {
-        markRead(this);
-    });
+    async function openNotification(button) {
 
-    document.addEventListener('notifications:updated', function (event) {
-        if (!event.detail || event.detail.source !== 'dropdown') {
-            return;
+        if (busy) return;
+
+        busy = true;
+
+        button.disabled = true;
+
+        errorNotice.hidden = true;
+
+        try {
+
+            var destination = new URL(
+                button.dataset.destinationUrl,
+                window.location.origin
+            );
+
+            // Only allow navigation within HandyConnect.
+
+            if (
+                destination.origin !== window.location.origin ||
+                !['http:', 'https:'].includes(destination.protocol)
+            ) {
+
+                throw new Error(
+                    'Invalid notification destination'
+                );
+
+            }
+
+            // Save the read state before navigating.
+
+            if (button.dataset.isRead !== '1') {
+
+                await saveReadState(
+                    button.dataset.readUrl
+                );
+
+                button.dataset.isRead = '1';
+
+            }
+
+            window.location.assign(destination.href);
+
+        } catch (error) {
+
+            console.error(error);
+
+            errorNotice.hidden = false;
+
+            button.disabled = false;
+
+            busy = false;
+
         }
 
-        window.location.reload();
-    });
+    }
+
+    // Individual mark-read buttons.
+
+    document.querySelectorAll('.mark-read')
+        .forEach(function (button) {
+
+            button.addEventListener('click', function () {
+
+                markRead(button);
+
+            });
+
+        });
+
+    // Mark all notifications as read.
+
+    document.getElementById('all')
+        .addEventListener('click', function () {
+
+            markRead(this);
+
+        });
+
+    // Open notification buttons.
+
+    document.querySelectorAll('.note-open')
+        .forEach(function (button) {
+
+            button.addEventListener('click', function () {
+
+                openNotification(button);
+
+            });
+
+        });
+
+    // Synchronise updates from the notification dropdown.
+
+    document.addEventListener(
+        'notifications:updated',
+        function (event) {
+
+            if (
+                !event.detail ||
+                event.detail.source !== 'dropdown'
+            ) {
+
+                return;
+
+            }
+
+            // The shared dropdown handles navigation for
+            // individual notifications. Avoid interrupting it.
+
+            if (event.detail.all) {
+
+                window.location.reload();
+
+            } else {
+
+                var rows = document.querySelectorAll(
+                    '[data-notification-id]'
+                );
+
+                rows.forEach(function (row) {
+
+                    if (
+                        row.dataset.notificationId !==
+                        String(event.detail.notificationId)
+                    ) {
+                        return;
+                    }
+
+                    row.classList.remove('unread');
+
+                    var state = row.querySelector(
+                        '[data-notification-state]'
+                    );
+
+                    if (state) {
+                        state.textContent = 'Read';
+                    }
+
+                    var markButton = row.querySelector(
+                        '.mark-read'
+                    );
+
+                    if (markButton) {
+                        markButton.remove();
+                    }
+
+                    var openButton = row.querySelector(
+                        '.note-open'
+                    );
+
+                    if (openButton) {
+                        openButton.dataset.isRead = '1';
+                    }
+
+                });
+
+                // Refresh the filtered list and unread count
+                // after the dropdown has had time to navigate.
+
+                // Individual dropdown navigation is handled
+                // by notification_dropdown.js.
+
+            }
+
+        }
+    );
+
 });
 </script>
-
-
 
 </body>
 </html>

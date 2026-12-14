@@ -11,6 +11,7 @@ class Notification(models.Model):
         ('quotation', 'Quotation Update'),
         ('job', 'Job Update'),
         ('complaint', 'Complaint'),
+        ('ticket', 'Help Centre Ticket'),
         ('feedback', 'Customer Feedback'),
         ('other', 'Other'),
     ]

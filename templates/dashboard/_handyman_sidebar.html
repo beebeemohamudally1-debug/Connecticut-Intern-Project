@@ -32,10 +32,18 @@
         <a href="{% url 'payments:my_subscription' %}"{% if url_name == 'my_subscription' or url_name == 'subscription_receipt' %} class="active" aria-current="page"{% endif %}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg>My Subscription</a>
     </nav>
 
-    <a class="help-card{% if url_name == 'report_customer' %} active{% endif %}" href="{% url 'dashboard:report_customer' %}"{% if url_name == 'report_customer' %} aria-current="page"{% endif %}>
+    <a class="help-card{% if request.resolver_match.namespace == 'helpdesk' %} active{% endif %}"
+        href="{% url 'helpdesk:list' %}"
+        {% if request.resolver_match.namespace == 'helpdesk' %}aria-current="page"{% endif %}>
+
         <strong>Need a hand?</strong>
-        <span>File a complaint or contact the admin directly.</span>
-        <b>Go to complaints &rarr;</b>
+
+        <span>
+            Report a customer, raise an issue or contact the admin.
+        </span>
+
+        <b>Go to Help Centre &rarr;</b>
+
     </a>
     <p class="copyright">HandyConnect &copy; 2026</p>
 </aside>
