@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap">
     <link rel="stylesheet" href="{% static 'dashboard/css/handyman_base.css' %}">
     <link rel="stylesheet" href="{% static 'dashboard/css/handyman_profile.css' %}">
+    <link rel="stylesheet" href="{% static 'dashboard/css/handyman_pagination.css' %}">
     <link rel="stylesheet" href="{% static 'dashboard/css/handyman_theme.css' %}">
     <link rel="stylesheet" href="{% static 'css/notification_dropdown.css' %}">
 </head>
@@ -109,6 +110,7 @@
                 </form>
             </section>
 
+
             <!-- ================= Skills ================= -->
             <section id="tab-skills" role="tabpanel" aria-labelledby="t-skills" hidden>
                 <section class="card sk-sum" aria-label="Skill summary">
@@ -124,10 +126,12 @@
                         <section class="card">
                             <div class="card-head"><h2>My skills</h2><span class="b" id="sk-count"></span></div>
                             <ul class="list" id="sk-list"></ul>
+                            <div id="sk-pagination"></div>
                         </section>
                         <section class="card">
                             <div class="card-head"><h2>My skill requests</h2><span class="b ye" id="rq-count"></span></div>
                             <ul class="list reqs" id="rq-list"></ul>
+                            <div id="rq-pagination"></div>
                         </section>
                     </div>
                     <section class="card">
@@ -166,6 +170,7 @@
                     <div class="card-head"><h2>Reference work history</h2><span class="b" id="wh-count"></span></div>
                     <p class="muted small lead">Your completed jobs, with the customer&rsquo;s rating and comment once the administrator has approved the review.</p>
                     <ul class="refs" id="wh-list"></ul>
+                    <div id="wh-pagination"></div>
                 </section>
             </section>
 
@@ -384,17 +389,109 @@
     function clearSkill() { $('s-form').reset(); $('s-custom-wrap').hidden = true; ['e-pick', 'e-custom', 'e-why', 'e-file'].forEach(function (i) { err(i); }); }
     $('s-clear').onclick = clearSkill;
 
+/* ---------- profile pagination ---------- */
+var PROFILE_PAGE_SIZE = 5;
+
+var profilePages = {
+    skills: 1,
+    requests: 1,
+    history: 1
+};
+
+function paginateProfile(items, key, containerId, render) {
+    var total = items.length;
+    var pageCount = Math.max(1, Math.ceil(total / PROFILE_PAGE_SIZE));
+
+    var page = Math.max(
+        1,
+        Math.min(profilePages[key], pageCount)
+    );
+
+    profilePages[key] = page;
+
+    var start = (page - 1) * PROFILE_PAGE_SIZE;
+    var end = Math.min(start + PROFILE_PAGE_SIZE, total);
+
+    var container = $(containerId);
+    container.innerHTML = '';
+
+    if (total > 0) {
+        var summary = HC.el(
+            'p',
+            'muted small',
+            'Showing ' + (start + 1) + '–' + end + ' of ' + total
+        );
+
+        container.appendChild(summary);
+    }
+
+    if (pageCount > 1) {
+        var nav = HC.el('nav');
+        nav.setAttribute('aria-label', key + ' pagination');
+
+        nav.style.display = 'flex';
+        nav.style.flexWrap = 'wrap';
+        nav.style.alignItems = 'center';
+        nav.style.gap = '8px';
+        nav.style.marginTop = '10px';
+
+        function addButton(label, target, disabled, current) {
+            var button = HC.el(
+                'button',
+                current ? 'btn s' : 'btn-o s',
+                label
+            );
+
+            button.type = 'button';
+            button.disabled = disabled;
+
+            if (current) {
+                button.setAttribute('aria-current', 'page');
+            }
+
+            button.onclick = function () {
+                profilePages[key] = target;
+                render();
+            };
+
+            nav.appendChild(button);
+        }
+
+        addButton('Previous', page - 1, page === 1, false);
+
+        for (var i = 1; i <= pageCount; i++) {
+            if (
+                i === 1 ||
+                i === pageCount ||
+                Math.abs(i - page) <= 1
+            ) {
+                addButton(String(i), i, i === page, i === page);
+            } else if (
+                i === page - 2 ||
+                i === page + 2
+            ) {
+                nav.appendChild(HC.el('span', 'muted', '…'));
+            }
+        }
+
+        addButton('Next', page + 1, page === pageCount, false);
+
+        container.appendChild(nav);
+    }
+
+    return items.slice(start, end);
+}
     function renderSkills() {
         var sk = SKILLS, rq = allReqs(), ul = $('sk-list'), rl = $('rq-list');
         $('sk-count').textContent = sk.length + ' skill' + (sk.length === 1 ? '' : 's'); ul.innerHTML = '';
         if (!sk.length) ul.appendChild(HC.el('li', 'mut', 'No approved skills yet. Request one on the right.'));
-        sk.forEach(function (s) {
+        paginateProfile(sk, 'skills', 'sk-pagination', renderSkills).forEach(function (s) {
             var li = HC.el('li'), l = HC.el('span', 'skill'); l.innerHTML = '<svg class="dia" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9 9-9 9-9-9z"/><path d="M12 8l4 4-4 4-4-4z"/></svg>';
             l.appendChild(document.createTextNode(s.name)); l.appendChild(HC.el('small', 'muted', s.category || '')); li.appendChild(l); li.appendChild(badge('Approved', 'gr')); ul.appendChild(li);
         });
         var pend = rq.filter(isPending).length; $('rq-count').textContent = pend + ' pending'; rl.innerHTML = '';
         if (!rq.length) rl.appendChild(HC.el('li', 'mut', 'No skill requests yet.'));
-        rq.forEach(function (r) {
+        paginateProfile(rq, 'requests', 'rq-pagination', renderSkills).forEach(function (r) {
             var li = HC.el('li'), t = HC.el('div', 'rq'); t.appendChild(HC.el('strong', '', r.skill));
             var bits = [r.id]; if (r.action && r.action !== 'Add') bits.push(r.action); if (r.category) bits.push(r.category); bits.push(r.submitted); if (r.note) bits.push(r.note); if (!r.server) bits.push('on this device only');
             t.appendChild(HC.el('small', 'muted', bits.join(' \u00b7 '))); li.appendChild(t);
@@ -435,7 +532,7 @@
     /* ---------- work history ---------- */
     function renderHistory() {
         var jobs = SD.history || [], ul = $('wh-list'); ul.innerHTML = '';
-        jobs.forEach(function (j) {
+        paginateProfile(jobs, 'history', 'wh-pagination', renderHistory).forEach(function (j) {
             var li = HC.el('li'), h = HC.el('div', 'ref-top'); h.appendChild(HC.el('strong', '', j.title));
             h.appendChild(HC.el('span', 'stars', j.stars ? '\u2605'.repeat(j.stars) + '\u2606'.repeat(5 - j.stars) : (j.reviewed ? 'Review pending approval' : 'Awaiting feedback')));
             li.appendChild(h); li.appendChild(HC.el('p', 'muted small', j.customer + ' \u00b7 ' + j.id + (j.date ? ' \u00b7 ' + j.date : '')));

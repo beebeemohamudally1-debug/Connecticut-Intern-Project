@@ -9,7 +9,7 @@ from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_POST
-
+from dashboard.pagination import paginate as handyman_paginate
 from accounts.paging import paginate
 from jobs.models import Job
 
@@ -110,12 +110,56 @@ def payout_detail(request, pk):
 # ================================================================== handyman
 @_role('handyman')
 def my_earnings(request):
+    payouts = (
+        HandymanPayout.objects
+        .filter(handyman=request.user)
+        .select_related('job')
+        .order_by('-date_paid', '-pk')
+    )
+
+    ready = (
+        jobs_ready_for_payout()
+        .filter(handyman=request.user)
+        .select_related('customer')
+        .order_by('-pk')
+    )
+
+    waiting = (
+        jobs_waiting_for_customer_payment()
+        .filter(handyman=request.user)
+        .select_related('customer')
+        .order_by('-pk')
+    )
+
+    pending_jobs = [
+        {'job': job, 'customer_paid': True}
+        for job in ready
+    ] + [
+        {'job': job, 'customer_paid': False}
+        for job in waiting
+    ]
+
+    payout_pagination = handyman_paginate(
+        request,
+        payouts,
+        parameter='payout_page',
+        anchor='my-payouts',
+    )
+
+    pending_pagination = handyman_paginate(
+        request,
+        pending_jobs,
+        parameter='pending_page',
+        anchor='pending-payouts',
+    )
+
     return render(request, 'payments/handyman_earnings.html', {
         'role': 'handyman',
         'earnings': handyman_earnings(request.user),
-        'payouts': HandymanPayout.objects.filter(handyman=request.user).select_related('job'),
-        'ready': jobs_ready_for_payout().filter(handyman=request.user),
-        'waiting': jobs_waiting_for_customer_payment().filter(handyman=request.user),
+        'payouts': payout_pagination['page'].object_list,
+        'pending_jobs': pending_pagination['page'].object_list,
+        'payout_pagination': payout_pagination,
+        'pending_pagination': pending_pagination,
     })
 
 

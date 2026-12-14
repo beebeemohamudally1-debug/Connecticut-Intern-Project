@@ -1,7 +1,7 @@
 import uuid
 from decimal import Decimal
 from functools import wraps
-
+from dashboard.pagination import paginate as handyman_paginate
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
@@ -511,15 +511,59 @@ def receipt_action(request, pk):
 # ================================================================= handyman
 @role_required('handyman')
 def my_estimates(request):
-    """My Quotations: requests waiting for a quotation, the handyman's Service Quotations (latest version
-    of each) and any estimates from the earlier process."""
-    quotes = (Quotation.objects.filter(quotation_type=Quotation.SERVICE, labour_estimate__handyman=request.user)
-              .exclude(status=Quotation.REPLACED).select_related('request', 'request__customer', 'payment')
-              .order_by('-created_at'))
-    earlier = (LabourEstimate.objects.filter(handyman=request.user)
-               .exclude(quotations__quotation_type=Quotation.SERVICE).select_related('request'))
+    """Display the handyman's quotation lists with independent pagination."""
+
+    waiting = sorted(
+        service_quotes.waiting_for_quotation(request.user),
+        key=lambda sr: (sr.created_at, sr.pk),
+        reverse=True,
+    )
+
+    quotes = (
+        Quotation.objects.filter(
+            quotation_type=Quotation.SERVICE,
+            labour_estimate__handyman=request.user,
+        )
+        .exclude(status=Quotation.REPLACED)
+        .select_related('request', 'request__customer', 'payment')
+        .order_by('-created_at', '-pk')
+    )
+
+    earlier = (
+        LabourEstimate.objects.filter(handyman=request.user)
+        .exclude(quotations__quotation_type=Quotation.SERVICE)
+        .select_related('request')
+        .order_by('-pk')
+    )
+
+    waiting_pagination = handyman_paginate(
+        request,
+        waiting,
+        parameter='waiting_page',
+        anchor='waiting-quotations',
+    )
+
+    quotation_pagination = handyman_paginate(
+        request,
+        quotes,
+        parameter='quotation_page',
+        anchor='sent-quotations',
+    )
+
+    estimate_pagination = handyman_paginate(
+        request,
+        earlier,
+        parameter='estimate_page',
+        anchor='earlier-estimates',
+    )
+
     return render(request, 'payments/my_estimates.html', {
-        'waiting': service_quotes.waiting_for_quotation(request.user), 'quotations': quotes, 'estimates': earlier,
+        'waiting': waiting_pagination['page'].object_list,
+        'quotations': quotation_pagination['page'].object_list,
+        'estimates': estimate_pagination['page'].object_list,
+        'waiting_pagination': waiting_pagination,
+        'quotation_pagination': quotation_pagination,
+        'estimate_pagination': estimate_pagination,
     })
 
 
@@ -634,11 +678,29 @@ def estimate_resubmit(request, pk):
 
 @role_required('handyman')
 def my_materials(request):
-    purchases = list(MaterialPurchaseRequest.objects.filter(handyman=request.user)
-                     .select_related('request', 'quotation').prefetch_related('receipts'))
-    for p in purchases:
+    purchases = (
+        MaterialPurchaseRequest.objects
+        .filter(handyman=request.user)
+        .select_related('request', 'quotation')
+        .prefetch_related('receipts')
+        .order_by('-pk')
+    )
+
+    pagination = handyman_paginate(
+        request,
+        purchases,
+        anchor='materials-list',
+    )
+
+    visible_purchases = pagination['page'].object_list
+
+    for p in visible_purchases:
         p.cost = _material_cost(request.user, p)
-    return render(request, 'payments/my_materials.html', {'purchases': purchases})
+
+    return render(request, 'payments/my_materials.html', {
+        'purchases': visible_purchases,
+        'pagination': pagination,
+    })
 
 
 def _material_cost(handyman, purchase):
