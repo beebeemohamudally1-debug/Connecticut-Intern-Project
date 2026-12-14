@@ -757,6 +757,19 @@ class Invoice(models.Model):
         return self.status == self.ISSUED and self.due_date < timezone.localdate()
 
     @property
+    def processing_fee(self):
+        """The processing fee included in labour_amount (0 when there is none)."""
+        quotation = self.labour_quotation
+        if self.invoice_type != self.JOB or quotation is None:
+            return Decimal('0')
+        fee = quotation.fee_amount or Decimal('0')
+        return fee if 0 < fee < self.labour_amount else Decimal('0')
+
+    @property
+    def labour_without_fee(self):
+        return self.labour_amount - self.processing_fee
+    
+    @property
     def handyman(self):
         """The handyman who accepted the request (or who owns the subscription), if any."""
         if self.is_subscription:

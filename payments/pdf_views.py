@@ -69,7 +69,8 @@ def quotation_pdf(request, pk):
         detail_parts.append(f'Service: {quotation.service.name}')
     if quotation.work_description:
         detail_parts.append(quotation.work_description)
-    if quotation.handyman_note:
+    note = (quotation.handyman_note or '').strip()
+    if note and note != (quotation.work_description or '').strip():
         detail_parts.append(f'Handyman note: {quotation.handyman_note}')
     if quotation.based_on_id:
         detail_parts.append(f'Completes quotation Q-{quotation.based_on_id}')
@@ -92,6 +93,8 @@ def invoice_pdf(request, pk):
     _allow_admin_or_customer(request.user, customer)
     rows = []
     details = []
+    if invoice.request_id and invoice.request.reference:      # subscription invoices have no request
+        details.append(f'Service request: {invoice.request.reference}')
     if invoice.is_subscription:
         rows.append(('Handyman subscription', invoice.total_amount))
         details.append(f'{invoice.get_subscription_plan_display() if invoice.subscription_plan else "Subscription"} plan')
@@ -107,13 +110,15 @@ def invoice_pdf(request, pk):
             details.append(invoice.material_quotation.work_description)
     else:
         labour_description = invoice.labour_quotation.work_description if invoice.labour_quotation_id else ''
-        rows.append((f'Labour — {labour_description}' if labour_description else 'Labour', invoice.labour_amount))
+        rows.append((f'Labour — {labour_description}' if labour_description else 'Labour', invoice.labour_without_fee))
+        if invoice.processing_fee:
+            percent = invoice.labour_quotation.fee_percent
+            fee_label = f'Processing fee ({percent:.2f}% of labour)' if percent else 'Processing fee'
+            rows.append((fee_label, invoice.processing_fee)) if labour_description else 'Labour', invoice.labour_amount))
         if invoice.materials_amount:
             material_description = invoice.material_quotation.work_description if invoice.material_quotation_id else ''
             rows.append((f'Materials — {material_description}' if material_description else 'Materials', invoice.materials_amount))
         service_request = invoice.request
-        if service_request.reference:
-            details.append(f'Service request: {service_request.reference}')
         if service_request.service_category:
             details.append(f'Service: {service_request.service_category}')
         if service_request.service_address:
