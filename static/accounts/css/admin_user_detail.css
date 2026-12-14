@@ -699,3 +699,18 @@
 .vf-next { margin: 14px 0 0; padding: 10px 12px; border-radius: 10px; background: #FFF3DF; color: #7A4E0E; font-size: 13.5px; line-height: 1.45; }
 .vf-next a { color: inherit; font-weight: 600; }
 
+
+/* Fit a laptop screen (about 1520 x 770) with the page numbers under Recent Service Requests */
+.back { margin-bottom: 8px; }
+.bar { margin-bottom: 12px; }
+.ud-grid.rows { gap: 16px; }
+.ud-grid.rows > .card { padding: 18px 28px; }
+.ud-grid.rows .reqs li { min-height: 40px; }
+.ud-grid.rows .pg-foot { margin-top: 6px; }
+.hp-grid.vf { gap: 20px; }
+.back { margin-bottom: 4px; }
+.ud-grid.rows { gap: 12px; }
+.ud-grid.rows > .card { padding: 14px 28px; }
+.hp-grid { gap: 12px; }
+.hp-grid > .card { padding-top: 12px; padding-bottom: 12px; }
+.hp-verify { padding-top: 10px; padding-bottom: 10px; }

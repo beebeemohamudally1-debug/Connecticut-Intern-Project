@@ -18,19 +18,19 @@
   display: inline-flex; align-items: center; gap: 8px;
   height: 36px; padding: 0 14px;
   font: inherit; font-size: 14px; font-weight: 600;
-  color: var(--muted); white-space: nowrap; cursor: pointer;
+  color: var(--muted); white-space: nowrap; cursor: pointer; text-decoration: none;
   background: var(--white);
   border: 1px solid var(--border); border-radius: 8px;
 }
 .nt-filter:hover { color: var(--navy); border-color: var(--navy); }
-.nt-filter[aria-pressed="true"] { color: var(--white); background: var(--navy); border-color: var(--navy); }
+.nt-filter[aria-current="page"] { color: var(--white); background: var(--navy); border-color: var(--navy); }
 .nt-filter:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 .nt-count {
   min-width: 20px; padding: 0 6px;
   font-size: 12px; line-height: 20px; text-align: center;
   color: var(--navy); background: var(--light-blue); border-radius: 10px;
 }
-.nt-filter[aria-pressed="true"] .nt-count { color: var(--navy); background: var(--white); }
+.nt-filter[aria-current="page"] .nt-count { color: var(--navy); background: var(--white); }
 .nt-controls .btn { flex-shrink: 0; padding: 10px 18px; }
 
 /* ---------- Two columns ---------- */
@@ -127,4 +127,25 @@
 @media (prefers-reduced-motion: reduce) {
   .nt-item, .nt-card { transition: none; }
   .nt-item:hover { transform: none; }
+}
+/* Fit a laptop screen (about 1520 x 770) with the page numbers:
+   the time sits on the title's line (right side), and a little less space between the blocks */
+.bar .sub { margin-bottom: 0; }
+.nt-controls { margin: 8px 0 12px; }
+.nt-card { padding: 16px 24px; }
+.nt-note { margin-bottom: 10px; }
+.nt-body { display: grid; grid-template-columns: 1fr auto; column-gap: 16px; }
+.nt-title { grid-column: 1; }
+.nt-time { grid-column: 2; grid-row: 1; margin-top: 2px; white-space: nowrap; }
+.nt-text { grid-column: 1 / -1; }
+.nt-card .pg-foot { margin-top: 8px; }
+.nt-footnote { margin-top: 8px; }
+@media (max-width: 640px) {
+  .nt-body { display: block; }
+  .nt-time { margin-top: 4px; }
+}
+/* Every notification is the same height (the message stays on one line, the full text shows on hover),
+   so the list does not change height from page to page */
+@media (min-width: 641px) {
+  .nt-text { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 }

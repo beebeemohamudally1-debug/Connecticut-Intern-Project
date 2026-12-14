@@ -9,6 +9,7 @@ from django.views.decorators.http import require_POST
 
 from jobs.permissions import base_template_for, get_role, role_required
 from jobs.views import jobs_for
+from dashboard.pagination import paginate_complaints
 from .forms import ComplaintForm, EnquiryForm, ReplyForm, ResolutionForm
 from .models import Complaint, ComplaintEvidence, ComplaintLog, ComplaintMessage
 from .signals import (complaint_enquiry_sent, complaint_response_received,
@@ -129,17 +130,20 @@ def complaint_create(request):
         return redirect('complaints:detail', pk=c.pk)
 
     if request.method == 'POST' and from_handyman_portal:
-        complaints = complaints_for(request.user).order_by('-created_at')
+        complaints = complaints_for(request.user).order_by('-created_at', '-pk')
         selected = complaints.filter(
             submitted_by=request.user
         ).first()
 
         context = {
             'jobs': jobs,
-            'complaints': complaints,
             'form': form,
             'selected_complaint': selected,
         }
+
+        context.update(
+            paginate_complaints(request, complaints, selected)
+        )
 
         if selected:
             context.update({

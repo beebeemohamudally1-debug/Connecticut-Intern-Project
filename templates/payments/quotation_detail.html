@@ -29,18 +29,18 @@
 </div>
 
 {% if quotation.is_final %}
-<div class="cp-notice{% if quotation.is_paid %} is-ok{% endif %}" data-hook="state-final"><svg class="cp-ic" aria-hidden="true"><use href="#i-file"/></svg><div><strong>{% if quotation.is_paid %}Paid with your invoice{% else %}The actual cost of your materials{% endif %}</strong><p>Your handyman bought the materials and the receipts were checked. {% if final.capped %}The receipts came to MUR {{ final.actual }}, more than the MUR {{ final.quoted }} you approved, so you pay only MUR {{ final.charged }}.{% elif final.same %}The cost is the same as you approved.{% else %}You approved MUR {{ final.quoted }}; the actual cost is MUR {{ final.actual }}.{% endif %} You do not need to answer: it is for your information{% if not quotation.is_paid %}, and it will be on your invoice, paid before the work starts{% endif %}.</p></div></div>
+<div class="cp-notice{% if quotation.is_paid %} is-ok{% endif %}" data-hook="state-final"><svg class="cp-ic" aria-hidden="true"><use href="#i-file"/></svg><div><strong>{% if quotation.is_paid %}Paid with your invoice{% else %}The actual cost of your materials{% endif %}</strong><p>Your handyman bought the materials and the receipts were checked. {% if final.capped %}The receipts came to MUR {{ final.actual }}, more than the MUR {{ final.quoted }} you approved, so you pay only MUR {{ final.charged }}.{% elif final.same %}The cost is the same as you approved.{% else %}You approved MUR {{ final.quoted }}; the actual cost is MUR {{ final.actual }}.{% endif %} You do not need to answer: it is for your information{% if final.prepaid %}. You already paid for the materials with your invoice{% if final.has_unused %}, so the unused MUR {{ final.unused }} is refunded to you (see Payment History){% else %}, so nothing more is due{% endif %}{% elif not quotation.is_paid %}, and it will be on your invoice, paid before the work starts{% endif %}.</p></div></div>
 {% elif quotation.is_extra %}
 {% if quotation.status == 'sent' %}
-<div class="cp-notice is-warn" data-hook="state-higher"><svg class="cp-ic" aria-hidden="true"><use href="#i-clock"/></svg><div><strong>Your materials cost more than quoted</strong><p>Your handyman checked the prices before buying anything. The materials now cost MUR {{ higher.new }} instead of MUR {{ higher.before }}. Approve the new cost, ask for changes, or decline. Declining cancels your request; you pay nothing.</p></div></div>
+<div class="cp-notice is-warn" data-hook="state-higher"><svg class="cp-ic" aria-hidden="true"><use href="#i-clock"/></svg><div><strong>Your materials cost more than quoted</strong><p>Your handyman checked the prices before buying anything. The materials now cost MUR {{ higher.new }} instead of MUR {{ higher.before }}. Approve the new cost, ask for changes, or decline. {% if higher.paid %}Declining keeps your job as quoted; the extra materials are not bought and you pay nothing more.{% else %}Declining cancels your request; you pay nothing.{% endif %}</p></div></div>
 {% elif quotation.status == 'accepted' %}
-<div class="cp-notice is-ok"><svg class="cp-ic" aria-hidden="true"><use href="#i-check-circle"/></svg><div><strong>You approved the higher cost</strong><p>Your handyman buys the materials at up to MUR {{ higher.new }}. You pay the actual cost from the receipts on your invoice.</p></div></div>
+<div class="cp-notice is-ok"><svg class="cp-ic" aria-hidden="true"><use href="#i-check-circle"/></svg><div><strong>You approved the higher cost</strong><p>You pay the difference, MUR {{ higher.more }}, on a separate invoice{% if higher.invoice %} ({{ higher.invoice.number }}){% endif %}. Your handyman buys the materials, up to MUR {{ higher.new }}, once the payment is confirmed.{% if higher.invoice and quotation.is_paid %} It is paid.{% elif higher.invoice %} <a class="cp-link" href="{% url 'payments:invoice_detail' higher.invoice.pk %}">Open the invoice</a>{% endif %}</p></div></div>
 {% elif quotation.status == 'revision_requested' %}
 <div class="cp-notice is-warn"><svg class="cp-ic" aria-hidden="true"><use href="#i-clock"/></svg><div><strong>Changes asked</strong><p>You asked: “{{ quotation.customer_note }}”. Your handyman will send a new version.</p></div></div>
 {% elif quotation.status == 'replaced' %}
 <div class="cp-notice"><svg class="cp-ic" aria-hidden="true"><use href="#i-file"/></svg><div><strong>This is an earlier version</strong><p>Your handyman sent a new version after your changes.</p></div></div>
 {% elif quotation.status == 'declined' %}
-<div class="cp-notice is-bad"><svg class="cp-ic" aria-hidden="true"><use href="#i-x-circle"/></svg><div><strong>You declined the higher cost</strong><p>Your request was cancelled and nothing was bought. You can request new help at any time.</p></div></div>
+<div class="cp-notice is-bad"><svg class="cp-ic" aria-hidden="true"><use href="#i-x-circle"/></svg><div><strong>You declined the higher cost</strong><p>{% if higher.paid %}Your job continues as quoted. The extra materials are not bought and you pay nothing more.{% else %}Your request was cancelled and nothing was bought. You can request new help at any time.{% endif %}</p></div></div>
 {% elif quotation.status == 'cancelled' %}
 <div class="cp-notice"><svg class="cp-ic" aria-hidden="true"><use href="#i-file"/></svg><div><strong>Withdrawn by your handyman</strong><p>The materials stay at MUR {{ higher.before }}, as in your quotation.</p></div></div>
 {% endif %}
@@ -51,9 +51,9 @@
 {% elif quotation.status == 'cancelled' and higher_cost.status == 'declined' %}
 <div class="cp-notice is-bad"><svg class="cp-ic" aria-hidden="true"><use href="#i-x-circle"/></svg><div><strong>Request cancelled</strong><p>You declined the higher material cost, so the request was cancelled. Nothing was bought.</p></div></div>
 {% elif quotation.status == 'accepted' and not quotation.is_paid and final_quotation %}
-<div class="cp-notice is-warn" data-hook="state-payment-due"><svg class="cp-ic" aria-hidden="true"><use href="#i-clock"/></svg><div><strong>Quote accepted · offline payment due</strong><p>Your materials were bought and the actual cost was sent to you. <a class="cp-link" href="{% url 'payments:quotation_detail' final_quotation.pk %}">See the final material cost</a></p></div></div>
+<div class="cp-notice is-warn" data-hook="state-payment-due"><svg class="cp-ic" aria-hidden="true"><use href="#i-clock"/></svg><div><strong>Quote accepted · payment due</strong><p>Your materials were bought and the actual cost was sent to you. <a class="cp-link" href="{% url 'payments:quotation_detail' final_quotation.pk %}">See the final material cost</a></p></div></div>
 {% elif quotation.status == 'accepted' and not quotation.is_paid %}
-<div class="cp-notice is-warn" data-hook="state-payment-due"><svg class="cp-ic" aria-hidden="true"><use href="#i-clock"/></svg><div><strong>Quote accepted · offline payment due</strong><p>Pay the full amount offline. The administrator will record your payment, then your visit is confirmed.</p></div></div>
+<div class="cp-notice is-warn" data-hook="state-payment-due"><svg class="cp-ic" aria-hidden="true"><use href="#i-clock"/></svg><div><strong>Quote accepted · payment due</strong><p>{% if job_invoice %}Your invoice {{ job_invoice.number }} is ready: MUR {{ job_invoice.total_amount|floatformat:"2g" }}, to pay by bank transfer by {{ job_invoice.due_date|date:"d/m/Y" }}. <a class="cp-link" href="{% url 'payments:invoice_detail' job_invoice.pk %}">Open the invoice</a>{% else %}Your invoice is being prepared. You will be told when it is ready to pay.{% endif %}</p></div></div>
 {% elif quotation.is_paid %}
 <div class="cp-notice is-ok" data-hook="state-paid"><svg class="cp-ic" aria-hidden="true"><use href="#i-check-circle"/></svg><div><strong>Payment verified</strong><p>Thank you. Your appointment is confirmed.</p></div></div>
 {% elif quotation.status == 'revision_requested' %}
@@ -92,7 +92,7 @@
       </dl>
       <hr class="cp-divider">
       <div class="cp-total"><span>{% if quotation.status == 'accepted' %}Extra you approved{% elif quotation.status == 'sent' %}More to approve{% else %}Extra amount{% endif %}</span><strong data-hook="total">MUR {{ higher.more }}</strong></div>
-      <p class="cp-tiny">{% if quotation.status == 'sent' %}If you approve, your quotation total becomes MUR {{ higher.new_total }} (labour, fee and the new materials). You pay the actual cost from the receipts, up to this amount, on your invoice. {% elif quotation.status == 'accepted' %}Your quotation total is now up to MUR {{ higher.new_total }}. {% endif %}<a class="cp-link" href="{% url 'payments:quotation_detail' higher.service.pk %}">See your service quotation</a></p>
+      <p class="cp-tiny">{% if quotation.status == 'sent' %}If you approve, your quotation total becomes MUR {{ higher.new_total }} (labour, fee and the new materials). If you approve, you pay only the difference, MUR {{ higher.more }}, on a separate invoice before your handyman buys the extra materials. {% elif quotation.status == 'accepted' %}Your quotation total is now up to MUR {{ higher.new_total }}. {% endif %}<a class="cp-link" href="{% url 'payments:quotation_detail' higher.service.pk %}">See your service quotation</a></p>
       {% elif final %}
       <dl class="cp-details" data-hook="final">
         <div class="cp-detail"><dt>{% if final.raised %}Materials you approved (higher cost){% else %}Materials in your quotation{% endif %}</dt><dd>MUR {{ final.quoted }}</dd></div>
@@ -100,10 +100,10 @@
       </dl>
       <hr class="cp-divider">
       <div class="cp-total"><span>{% if final.capped %}Material cost you pay{% else %}Actual material cost{% endif %}</span><strong data-hook="total">MUR {{ quotation.total_amount|floatformat:"2g" }}</strong></div>
-      <p class="cp-tiny">Your invoice is labour, the processing fee and this actual cost: MUR {{ final.to_pay }} in total. <a class="cp-link" href="{% url 'payments:quotation_detail' final.service.pk %}">See your service quotation</a></p>
+      <p class="cp-tiny">{% if final.prepaid %}You paid for the materials with your invoice (MUR {{ final.quoted }} approved){% if final.has_unused %}; the unused MUR {{ final.unused }} is refunded to you{% endif %}.{% else %}Your invoice is labour, the processing fee and this actual cost: MUR {{ final.to_pay }} in total.{% endif %} <a class="cp-link" href="{% url 'payments:quotation_detail' final.service.pk %}">See your service quotation</a></p>
       {% else %}
       <div class="cp-total"><span>Total to approve</span><strong data-hook="total">MUR {{ quotation.total_amount|floatformat:"2g" }}</strong></div>
-      <p class="cp-tiny">Fixed total. Scope changes need a new approved quote. Pay offline after acceptance; confirmation follows full payment verification.</p>
+      <p class="cp-tiny">Fixed total. Scope changes need a new approved quote. Once you approve, an invoice is issued to pay by bank transfer; your appointment is confirmed after the administrator verifies the payment.</p>
       {% if higher_cost and higher_cost.status != 'replaced' %}<p class="cp-small"><strong>Higher material cost:</strong> MUR {{ higher_cost.total_amount|floatformat:"2g" }} more · {{ higher_cost.get_status_display }}. <a class="cp-link" href="{% url 'payments:quotation_detail' higher_cost.pk %}">View</a></p>{% endif %}
       {% if final_quotation %}<p class="cp-small"><strong>Final material cost:</strong> MUR {{ final_quotation.total_amount|floatformat:"2g" }} from the approved receipts. <a class="cp-link" href="{% url 'payments:quotation_detail' final_quotation.pk %}">View</a></p>{% endif %}
       {% endif %}
@@ -112,7 +112,7 @@
       <form method="post" class="cp-actions" data-hook="decision">
         {% csrf_token %}
         <button class="cp-btn is-primary" name="accept" value="1" type="submit" data-cp-confirm="Approve MUR {{ higher.more }} more for the materials? Your handyman will then buy them.">Approve higher cost</button>
-        <button class="cp-btn is-light" name="decline" value="1" type="submit" data-cp-confirm="Decline the higher cost? This cancels your request. Nothing has been bought, so you pay nothing.">Decline and cancel request</button>
+        <button class="cp-btn is-light" name="decline" value="1" type="submit" data-cp-confirm="{% if higher.paid %}Decline the higher cost? Your job continues as quoted and nothing extra is bought.{% else %}Decline the higher cost? This cancels your request. Nothing has been bought, so you pay nothing.{% endif %}">{% if higher.paid %}Decline higher cost{% else %}Decline and cancel request{% endif %}</button>
       </form>
       <hr class="cp-divider">
       <form method="post" data-hook="revision">
@@ -123,7 +123,7 @@
       {% elif quotation.status == 'sent' and not quotation.is_final %}
       <form method="post" class="cp-actions" data-hook="decision">
         {% csrf_token %}
-        <button class="cp-btn is-primary" name="accept" value="1" type="submit" data-cp-confirm="Accept this quotation for MUR {{ quotation.total_amount }}? You will then pay offline.">Accept quotation</button>
+        <button class="cp-btn is-primary" name="accept" value="1" type="submit" data-cp-confirm="Accept this quotation for MUR {{ quotation.total_amount }}? You will then get an invoice to pay by bank transfer.">Accept quotation</button>
         <button class="cp-btn is-light" name="decline" value="1" type="submit" data-cp-confirm="Decline this quotation? You can request help again later.">Decline quotation</button>
       </form>
       <hr class="cp-divider">
@@ -177,13 +177,13 @@
     </section>
     <section class="cp-panel" data-hook="payment"><h2>Payment</h2>
       <dl class="cp-details">
-        <div class="cp-detail"><dt>Status</dt><dd>{% if quotation.is_paid %}Paid{% elif quotation.is_extra and quotation.status != 'accepted' %}Nothing to pay{% elif quotation.is_extra %}On your job invoice{% else %}Unpaid{% endif %}</dd></div>
+        <div class="cp-detail"><dt>Status</dt><dd>{% if quotation.is_paid %}Paid{% elif quotation.is_extra and quotation.status != 'accepted' %}Nothing to pay{% elif quotation.is_extra %}On a separate invoice{% else %}Unpaid{% endif %}</dd></div>
         {% if quotation.is_paid and not quotation.is_final and not quotation.is_extra %}
         <div class="cp-detail"><dt>Received</dt><dd>{{ quotation.payment.date_received }}</dd></div>
         <div class="cp-detail"><dt>Method</dt><dd>{{ quotation.payment.get_method_display }}</dd></div>
         {% endif %}
       </dl>
-      {% if not quotation.is_paid and quotation.status == 'accepted' and not quotation.is_extra %}<p class="cp-small">Pay the full amount offline. The administrator will record your payment.</p>{% endif %}
+      {% if not quotation.is_paid and quotation.status == 'accepted' and not quotation.is_extra %}<p class="cp-small">Pay the invoice by bank transfer. The administrator confirms it when the transfer arrives.</p>{% endif %}
     </section>
   </aside>
 </div>

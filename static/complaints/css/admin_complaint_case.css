@@ -100,3 +100,9 @@
 .cc-flash { margin: 0 0 14px; }
 .cc-flash p { margin: 0 0 6px; padding: 10px 16px; font-size: 14px; font-weight: 600; color: #11836D; background: #E6F6EF; border: 1px solid #CDEBDD; border-radius: 10px; }
 .cc-flash p.error { color: #B74555; background: #FEEDF0; border-color: #F5C9D0; }
+/* Fit a laptop screen (about 1520 x 770): a little less space between and inside the cards */
+.cc-top { gap: 16px; margin-bottom: 12px; }
+.cc-card { padding: 14px 24px; }
+.cc-links { gap: 16px; margin-bottom: 8px; }
+.cc-links { margin-bottom: 0; }
+.cc-top { margin-bottom: 10px; }

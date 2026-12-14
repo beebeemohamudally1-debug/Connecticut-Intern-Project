@@ -1,0 +1,17 @@
+{% comment %}
+  Admin list pages: the "Showing 1–5 of 12 ..." line and the page links (accounts.paging.paginate).
+  Use: {% include "accounts/_pager.html" %} with `pager` in the context. Styles: .pg-foot in static/css/admin.css.
+  A small list inside a page uses `with pager=... compact=True`: nothing is shown while it fits on one page.
+{% endcomment %}
+{% if pager.total and not compact or pager.has_pages %}
+<div class="pg-foot" data-per-page="{{ pager.page.paginator.per_page }}">
+  <p class="mut" aria-live="polite">{{ pager.summary }}</p>
+  {% if pager.has_pages %}
+  <nav class="pg-pages" aria-label="Pagination">
+    {% if pager.previous_url %}<a href="{{ pager.previous_url }}" aria-label="Previous page">&lsaquo;</a>{% else %}<span class="pg-off" aria-hidden="true">&lsaquo;</span>{% endif %}
+    {% for link in pager.links %}{% if link %}<a href="{{ link.url }}"{% if link.current %} aria-current="page"{% endif %}>{{ link.number }}</a>{% else %}<span class="pg-gap" aria-hidden="true">&hellip;</span>{% endif %}{% endfor %}
+    {% if pager.next_url %}<a href="{{ pager.next_url }}" aria-label="Next page">&rsaquo;</a>{% else %}<span class="pg-off" aria-hidden="true">&rsaquo;</span>{% endif %}
+  </nav>
+  {% endif %}
+</div>
+{% endif %}

@@ -1,6 +1,6 @@
 /* Service Quotations - Labour estimates and Quotations tabs (admin).
    Fills the number cards and the customer filter from the rows, and runs the review pop-ups.
-   Load it before admin_labour_quotations.js (search, filters and pages). */
+   Load it before admin_labour_quotations.js (the "Estimate approved" pop-up). */
 (function () {
   var rows = Array.prototype.slice.call(document.querySelectorAll('[data-row]'));
 

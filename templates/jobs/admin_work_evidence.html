@@ -29,8 +29,8 @@
   The form sends `reason` (required). If the job is already flagged,
   jobs:flag removes the flag instead, so the pop-up then asks to remove it
   (no reason needed).
-  Connected: accounts/admin_views.py work_evidence. Photos are shown 3 per
-  page with page buttons in the browser.
+  Connected: accounts/admin_views.py work_evidence. Photos are shown 5 per page by the server
+  (pager: accounts/paging.py, ?photos_page=).
 {% endcomment %}
 
 {% block title %}Work Evidence | HandyConnect{% endblock %}
@@ -38,7 +38,7 @@
 {% block crumb %}Work Progress{% endblock %}
 
 {% block content %}
-<link rel="stylesheet" href="{% static 'jobs/css/admin_work_evidence.css' %}?v=2">
+<link rel="stylesheet" href="{% static 'jobs/css/admin_work_evidence.css' %}?v=3">
 
 <a class="we-back" href="{{ page.back_url }}">&larr; {{ page.back_label }}</a>
 
@@ -64,7 +64,7 @@
   <span class="b wp-{{ page.status }}">{{ page.status_label }}</span>
 </section>
 
-<section class="card we-card" data-photos data-page-size="3" aria-label="Uploaded site photographs">
+<section class="card we-card" id="photos" aria-label="Uploaded site photographs">
   <div class="we-head">
     <h2>
       {% if page.report_date %}
@@ -73,12 +73,12 @@
         All job photographs
       {% endif %}
     </h2>
-    <p class="mut">{{ page.photos|length }} photo{{ page.photos|length|pluralize }} uploaded</p>
+    <p class="mut">{{ pager.total }} photo{{ pager.total|pluralize }} uploaded</p>
   </div>
 
   <div class="we-grid">
     {% for p in page.photos %}
-    <figure class="we-photo" data-item>
+    <figure class="we-photo">
       {% if p.url %}
       <a class="we-img" href="{{ p.url }}" target="_blank" rel="noopener"><img src="{{ p.url }}" alt="{{ p.caption|default:'Site photograph' }}"></a>
       {% else %}
@@ -114,10 +114,7 @@
     {% endfor %}
   </div>
 
-  <div class="we-foot" data-foot hidden>
-    <p class="mut" data-count aria-live="polite"></p>
-    <nav class="we-pages" aria-label="Photo pages" data-pages></nav>
-  </div>
+  {% include "accounts/_pager.html" with compact=True %}
 </section>
 
 <section class="card we-card" aria-label="Completion notes">
@@ -195,5 +192,5 @@
 {% endblock %}
 
 {% block page_js %}
-<script src="{% static 'jobs/js/admin_work_evidence.js' %}?v=2"></script>
+<script src="{% static 'jobs/js/admin_work_evidence.js' %}?v=3"></script>
 {% endblock %}

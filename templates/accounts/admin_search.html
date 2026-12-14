@@ -6,9 +6,9 @@
   Data comes from the view as `page`:
     page.q       -> the search text
     page.total   -> number of matches in all groups
-    page.limit   -> results shown per group (the rest is only counted)
-    page.groups  -> key (users, jobs, requests), title, count,
-                    rows: title, sub, tag, tone (ok, bad, info), url
+    page.groups  -> key (users, jobs, requests), title, count, pager (5 per page, ?users_page= /
+                    ?jobs_page= / ?requests_page=, accounts/paging.py),
+                    rows (one page): title, sub, tag, tone (ok, bad, info), url
   Users search name, username, email and phone; jobs search reference, service,
   address and the customer or handyman name; service requests search reference,
   category, address and the customer or contact name.
@@ -32,7 +32,7 @@
 {% if page.q %}
 <section class="sr-grid" aria-label="Search results">
   {% for g in page.groups %}
-  <div class="card sr-group">
+  <div class="card sr-group" id="{{ g.key }}">
     <h2>{{ g.title }} <span class="sr-count">{{ g.count }}</span></h2>
     {% if g.rows %}
     <ul class="sr-list">
@@ -45,7 +45,7 @@
       </li>
       {% endfor %}
     </ul>
-    {% if g.count > page.limit %}<p class="sr-more">{{ g.count }} found. Showing the first {{ page.limit }}: try a longer search.</p>{% endif %}
+    {% include "accounts/_pager.html" with pager=g.pager compact=True %}
     {% else %}
     <p class="sr-empty">No {{ g.title|lower }} match.</p>
     {% endif %}

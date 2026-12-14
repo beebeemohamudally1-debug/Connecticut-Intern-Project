@@ -10,6 +10,7 @@ from django.views.decorators.http import require_POST
 from dashboard.permissions import role_required
 
 from .admin_views import _local_date, _person_name
+from .paging import paginate
 from .models import HandymanProfile, ProviderDocument
 
 TEMPLATE = 'accounts/admin_handyman_verify.html'
@@ -54,10 +55,17 @@ def _applicant(profile, error=''):
     }
 
 
+def _render(request, applicant):
+    """The page, with the documents cut into pages (5 per page, ?docs_page=)."""
+    pager = paginate(request, applicant['documents'], noun='document', param='docs_page', anchor='documents')
+    applicant['documents'] = pager.rows
+    return render(request, TEMPLATE, {'applicant': applicant, 'docs_pager': pager})
+
+
 @role_required('admin')
 def handyman_verify(request, pk):
     """Registration Verification: one handyman's documents and, while pending, the decision form."""
-    return render(request, TEMPLATE, {'applicant': _applicant(_profile_of(pk))})
+    return _render(request, _applicant(_profile_of(pk)))
 
 
 def _notify(profile, approved, notes):
@@ -84,8 +92,7 @@ def handyman_decide(request, pk):
     if decision not in ('approve', 'reject'):
         return redirect('accounts_admin:handyman_verify', pk=pk)
     if decision == 'reject' and not notes:
-        return render(request, TEMPLATE, {'applicant': _applicant(
-            profile, error='Write the reason for rejecting this registration.')})
+        return _render(request, _applicant(profile, error='Write the reason for rejecting this registration.'))
     approved = decision == 'approve'
     profile.status = HandymanProfile.STATUS_ACTIVE if approved else HandymanProfile.STATUS_REJECTED
     profile.rejection_reason = '' if approved else notes

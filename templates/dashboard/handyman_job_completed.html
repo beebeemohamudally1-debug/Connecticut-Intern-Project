@@ -17,7 +17,7 @@
 
 {% if works %}
 <div class="wk">
-    <nav class="wk-list" aria-label="Completed jobs">
+    <nav class="wk-list" id="completed-jobs" aria-label="Completed jobs">
         {% for w in works %}
         <a class="wk-item{% if w == current %} on{% endif %}" href="?job={{ w.key }}"{% if w == current %} aria-current="true"{% endif %}>
             <span class="ref">{{ w.ref }}</span>
@@ -26,6 +26,8 @@
             <span class="pill completed">{% if w.job.payout_stage == 'finished_work' %}Paid out{% elif w.job.payout_stage == 'waiting_for_payout' %}Waiting for payout{% else %}Completed{% endif %}</span>
         </a>
         {% endfor %}
+
+        {% include "dashboard/_handyman_pagination.html" with pagination=pagination pagination_label="Completed jobs pagination" %}
     </nav>
 
     {% with w=current here=request.get_full_path %}

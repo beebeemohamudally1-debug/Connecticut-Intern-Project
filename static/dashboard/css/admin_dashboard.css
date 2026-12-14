@@ -286,6 +286,7 @@
   color: var(--muted);
   white-space: nowrap;
   cursor: pointer;
+  text-decoration: none;
   background: var(--white);
   border: 1px solid var(--line);
   border-radius: 18px;
@@ -296,7 +297,7 @@
   border-color: var(--navy);
 }
 
-.subtab[aria-pressed="true"] {
+.subtab[aria-current="page"] {
   color: var(--white);
   background: var(--navy);
   border-color: var(--navy);
@@ -466,4 +467,38 @@
   .act-time {
     margin-left: 44px;
   }
+}
+/* ----------------------------------------------------------
+   Fit a laptop screen (about 1520 x 770) without a scroll bar,
+   on both tabs: stat cards keep their size, one row of filter buttons
+   (it scrolls sideways if it does not fit), shorter rows.
+   ---------------------------------------------------------- */
+.bar .sub { margin-bottom: 0; }
+.tabs-card { padding-bottom: 8px; }
+.tabs { margin-bottom: 6px; overflow-y: hidden; }   /* no up/down arrows on Windows */
+.stats { margin-bottom: 16px; }
+.tab { height: 40px; }
+.activities li { min-height: 44px; }
+.subtabs { flex-wrap: nowrap; gap: 6px; margin: 2px 0 4px; padding-bottom: 2px; overflow-x: auto; }
+.subtab { height: 32px; padding: 0 12px; font-size: 13px; }
+.task { min-height: 44px; padding: 3px 0; }
+.task-body strong, .task-body span { line-height: 1.3; }
+.tabs-card .pg-foot { margin-top: 6px; }
+.task-ico { flex-basis: 34px; width: 34px; height: 34px; }
+.task .btn { padding-top: 6px; padding-bottom: 6px; }
+
+/* Payments filter: the three totals become a short line under the table, next to the page numbers
+   and "View all payments", so this view fits the screen too */
+@media (min-width: 1024px) {
+  .pay-detail:not([hidden]) { display: grid; grid-template-columns: auto 1fr auto; align-items: center; column-gap: 16px; }
+  .pay-detail .table-wrap { grid-column: 1 / -1; grid-row: 1; }
+  .pay-summary { display: flex; grid-row: 2; gap: 16px; margin: 6px 0 0; }
+  .pay-box { display: flex; align-items: baseline; gap: 6px; padding: 0; background: none; border: 0; }
+  .pay-box:hover { border-color: transparent; box-shadow: none; transform: none; }
+  .pay-num { display: inline; font-size: 15px; }
+  .pay-detail .pg-foot { grid-row: 2; }
+  .pay-detail .more { grid-row: 2; margin: 6px 0 0; }
+  .pay-detail .tb th { height: 36px; }
+  .pay-detail .tb td { height: 40px; }
+  .pay-detail .tb .btn { padding-top: 5px; padding-bottom: 5px; }
 }

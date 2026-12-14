@@ -997,3 +997,33 @@ body[data-page="help"] .sb [data-nav="help"] {
         right: -55px;
     }
 }
+
+/* ---------- List pages: "Showing 1-5 of 12" and the page links (templates/accounts/_pager.html) ---------- */
+.pg-foot { display: flex; flex: 1 1 auto; align-items: center; justify-content: space-between; gap: 16px; margin-top: 10px; font-size: 14px; }
+.pg-foot p { margin: 0; }
+.pg-pages { display: flex; align-items: center; gap: 4px; color: var(--muted); }
+.pg-pages a, .pg-pages span {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 32px; height: 32px; padding: 0 8px;
+  font-size: 14px; color: var(--text); text-decoration: none;
+  border: 1px solid transparent; border-radius: 8px;
+}
+.pg-pages a:hover:not([aria-current]) { color: var(--blue); background: #EAF1FF; }
+.pg-pages a[aria-current="page"] { color: var(--white); background: var(--navy); }
+.pg-pages .pg-off { opacity: 0.4; }
+.pg-pages .pg-gap { min-width: 20px; padding: 0; }
+.pg-pages a:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+@media (max-width: 640px) { .pg-foot { flex-direction: column; align-items: flex-start; } }
+/* The search and filter form of a list page (static/js/admin_filters.js): Clear Filters is a link */
+form[data-filters] a.btn { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+@media (max-width: 1023px) { form[data-filters] > a.btn { grid-column: 1 / -1; } }
+
+/* Admin pages fit one laptop screen (about 1520 × 770 inside the browser) without a scroll bar:
+   a little less space above and below the page content than the shared .main rule (style.css). */
+@media (min-width: 1024px) { .pane > .main { padding-top: 24px; padding-bottom: 12px; } }
+form[data-filters] label { margin-bottom: 0; }   /* the filter boxes sit in one row: no space under them */
+
+/* Invisible rows that keep a short last page as tall as the others (admin_swap.js) */
+@media print { .pg-fill { display: none !important; } }
+html.rp-preview .pg-fill { display: none !important; }
+.pg-fill, .pg-fill > td { border-color: transparent !important; box-shadow: none !important; }

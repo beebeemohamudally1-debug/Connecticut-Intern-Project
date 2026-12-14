@@ -10,10 +10,19 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/6.1/ref/settings/
 """
 
+import os
 from pathlib import Path
 from decimal import Decimal
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
+
+# Load secrets (e.g. RESEND_API_KEY) from a .env file next to manage.py, if one exists.
+# .env is git-ignored, so keys never get committed. See .env.example.
+try:
+    from dotenv import load_dotenv
+    load_dotenv(BASE_DIR / '.env')
+except ImportError:
+    pass
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 # Optional branding for generated payment PDFs. Set the BRN/VAT values and logo path
@@ -155,11 +164,41 @@ STATIC_URL = 'static/'
 # Email
 # https://docs.djangoproject.com/en/6.1/topics/email/#topic-email-configuration
 
-MAILERS = {
-    'default': {
-        'BACKEND': 'django.core.mail.backends.console.EmailBackend',
-    },
-}
+# Where emails (OTP codes, password-changed notices, verification decisions, ...) go.
+# Set these in .env (see .env.example). Checked in this order:
+#   1. GMAIL_ADDRESS + GMAIL_APP_PASSWORD -> sent from that Gmail account to ANY address, no domain needed.
+#   2. RESEND_API_KEY                     -> sent through Resend (without a verified domain it only
+#                                            reaches your own Resend account email).
+#   3. Neither                            -> printed in the server terminal (development default).
+GMAIL_ADDRESS = os.environ.get('GMAIL_ADDRESS', '').strip()
+GMAIL_APP_PASSWORD = os.environ.get('GMAIL_APP_PASSWORD', '').replace(' ', '').strip()
+RESEND_API_KEY = os.environ.get('RESEND_API_KEY', '').strip()
+
+if GMAIL_ADDRESS and GMAIL_APP_PASSWORD:
+    _smtp = {'host': 'smtp.gmail.com', 'username': GMAIL_ADDRESS, 'password': GMAIL_APP_PASSWORD}
+    # Gmail only sends "From" the signed-in account, so the sender is fixed to it.
+    DEFAULT_FROM_EMAIL = f'HandyConnect <{GMAIL_ADDRESS}>'
+elif RESEND_API_KEY:
+    _smtp = {'host': 'smtp.resend.com', 'username': 'resend', 'password': RESEND_API_KEY}
+    DEFAULT_FROM_EMAIL = (os.environ.get('DEFAULT_FROM_EMAIL', '').strip()
+                          or 'HandyConnect <onboarding@resend.dev>')
+else:
+    _smtp = None
+    DEFAULT_FROM_EMAIL = 'HandyConnect <no-reply@handyconnect.local>'
+
+if _smtp:
+    MAILERS = {
+        'default': {
+            'BACKEND': 'django.core.mail.backends.smtp.EmailBackend',
+            'OPTIONS': {**_smtp, 'port': 587, 'use_tls': True, 'timeout': 10},
+        },
+    }
+else:
+    MAILERS = {
+        'default': {
+            'BACKEND': 'django.core.mail.backends.console.EmailBackend',
+        },
+    }
 
 STATICFILES_DIRS = [BASE_DIR / 'static']
 MEDIA_URL = '/media/'

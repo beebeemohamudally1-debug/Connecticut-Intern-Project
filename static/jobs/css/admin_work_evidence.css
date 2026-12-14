@@ -187,3 +187,7 @@ a.we-img:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) {
   a.we-img:hover img { transform: none; }
 }
+
+/* Fit a laptop screen (about 1534 x 766) with a little room to spare */
+.we-strip { margin-bottom: 10px; }
+.we-card { margin-bottom: 8px; }

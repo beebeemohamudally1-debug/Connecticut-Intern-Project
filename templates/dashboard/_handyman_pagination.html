@@ -1,0 +1,60 @@
+{% if pagination.total %}
+<div class="hc-pagination">
+    <p class="hc-pagination-count">
+        Showing {{ pagination.start }}–{{ pagination.end }}
+        of {{ pagination.total }}
+    </p>
+
+    {% if pagination.page.has_other_pages %}
+    <nav class="hc-pagination-nav"
+         aria-label="{{ pagination_label|default:'Pagination' }}">
+
+        {% if pagination.previous_url %}
+        <a class="hc-page-link"
+           href="{{ pagination.previous_url }}"
+           aria-label="Previous page">
+            &lsaquo;
+        </a>
+        {% else %}
+        <span class="hc-page-link is-disabled"
+              aria-disabled="true">
+            &lsaquo;
+        </span>
+        {% endif %}
+
+        {% for link in pagination.links %}
+            {% if link.ellipsis %}
+            <span class="hc-page-ellipsis">&hellip;</span>
+
+            {% elif link.current %}
+            <span class="hc-page-link is-current"
+                  aria-current="page">
+                {{ link.number }}
+            </span>
+
+            {% else %}
+            <a class="hc-page-link"
+               href="{{ link.url }}"
+               aria-label="Page {{ link.number }}">
+                {{ link.number }}
+            </a>
+            {% endif %}
+        {% endfor %}
+
+        {% if pagination.next_url %}
+        <a class="hc-page-link"
+           href="{{ pagination.next_url }}"
+           aria-label="Next page">
+            &rsaquo;
+        </a>
+        {% else %}
+        <span class="hc-page-link is-disabled"
+              aria-disabled="true">
+            &rsaquo;
+        </span>
+        {% endif %}
+
+    </nav>
+    {% endif %}
+</div>
+{% endif %}
