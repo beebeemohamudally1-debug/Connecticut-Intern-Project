@@ -12,7 +12,11 @@
     {% include "payments/_form_fields.html" %}
     <div style="display:flex;gap:12px;margin-top:12px">
       <button class="btn">{{ button }}</button>
-      {% if back_url %}<a class="btn o" href="{% url back_url %}">Cancel</a>{% endif %}
+      {% if back_href %}
+        <a class="btn o" href="{{ back_href }}">Cancel</a>
+      {% elif back_url %}
+        <a class="btn o" href="{% url back_url %}">Cancel</a>
+      {% endif %}
     </div>
   </form>
 </div>

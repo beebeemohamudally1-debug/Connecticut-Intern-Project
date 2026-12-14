@@ -1,7 +1,7 @@
 import uuid
 from decimal import Decimal
 from functools import wraps
-
+from dashboard.pagination import paginate as handyman_paginate
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
@@ -13,7 +13,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
-
+from .material_navigation import material_request_url as _material_request_url
 from accounts.paging import paginate
 from bookings.models import ServiceRequest, ServiceRequestAssignment
 from notifications.services import notify_admins, notify_user
@@ -60,10 +60,18 @@ def _run(request, action, success):
         return False
 
 
-def _form_page(request, form, *, title, subtitle='', base, nav, button='Save', back='', extra=''):
+def _form_page(request, form, *, title, subtitle='', base, nav,
+               button='Save', back='', extra='', back_href=''):
     return render(request, 'payments/form_page.html', {
-        'form': form, 'title': title, 'subtitle': subtitle, 'base_template': base,
-        'nav_page': nav, 'button': button, 'back_url': back, 'extra': extra,
+        'form': form,
+        'title': title,
+        'subtitle': subtitle,
+        'base_template': base,
+        'nav_page': nav,
+        'button': button,
+        'back_url': back,
+        'back_href': back_href,
+        'extra': extra,
         'role': request.user.role,
     })
 
@@ -329,7 +337,7 @@ def quotation_send_to_handyman(request, pk):
             if quotation.quotation_type == Quotation.MATERIAL:
                 purchase = get_object_or_404(MaterialPurchaseRequest, quotation=quotation)
                 purchase.request_revision(request.user, note)
-                handyman, destination = purchase.handyman, 'payments:my_materials'
+                handyman, destination = purchase.handyman, _material_request_url(purchase)
             else:
                 estimate = quotation.labour_estimate
                 handyman = estimate.handyman if estimate else handyman_for(quotation)
@@ -343,11 +351,11 @@ def quotation_send_to_handyman(request, pk):
                     quotation.labour_estimate = estimate
                     quotation.save(update_fields=['labour_estimate'])
                 estimate.request_revision(request.user, note)
-                destination = 'payments:my_estimates'
+                destination = reverse('payments:my_estimates')
             notify_user(
                 handyman, 'quotation', 'Quotation update requested',
                 f'The administrator sent you a quotation update request for '
-                f'{quotation.request.reference}: {note}', reverse(destination),
+                f'{quotation.request.reference}: {note}', destination,
             )
     except ValidationError as error:
         messages.error(request, ' '.join(error.messages))
@@ -483,7 +491,7 @@ def material_request_action(request, pk):
             notify_user(
                 purchase.handyman, 'quotation', 'Material request update requested',
                 f'The administrator asked you to revise the material request for '
-                f'{purchase.request.reference}: {note.strip()}', reverse('payments:my_materials'),
+                f'{purchase.request.reference}: {note.strip()}', _material_request_url(purchase),
             )
     return redirect('payments:admin_materials')
 
@@ -511,15 +519,59 @@ def receipt_action(request, pk):
 # ================================================================= handyman
 @role_required('handyman')
 def my_estimates(request):
-    """My Quotations: requests waiting for a quotation, the handyman's Service Quotations (latest version
-    of each) and any estimates from the earlier process."""
-    quotes = (Quotation.objects.filter(quotation_type=Quotation.SERVICE, labour_estimate__handyman=request.user)
-              .exclude(status=Quotation.REPLACED).select_related('request', 'request__customer', 'payment')
-              .order_by('-created_at'))
-    earlier = (LabourEstimate.objects.filter(handyman=request.user)
-               .exclude(quotations__quotation_type=Quotation.SERVICE).select_related('request'))
+    """Display the handyman's quotation lists with independent pagination."""
+
+    waiting = sorted(
+        service_quotes.waiting_for_quotation(request.user),
+        key=lambda sr: (sr.created_at, sr.pk),
+        reverse=True,
+    )
+
+    quotes = (
+        Quotation.objects.filter(
+            quotation_type=Quotation.SERVICE,
+            labour_estimate__handyman=request.user,
+        )
+        .exclude(status=Quotation.REPLACED)
+        .select_related('request', 'request__customer', 'payment')
+        .order_by('-created_at', '-pk')
+    )
+
+    earlier = (
+        LabourEstimate.objects.filter(handyman=request.user)
+        .exclude(quotations__quotation_type=Quotation.SERVICE)
+        .select_related('request')
+        .order_by('-pk')
+    )
+
+    waiting_pagination = handyman_paginate(
+        request,
+        waiting,
+        parameter='waiting_page',
+        anchor='waiting-quotations',
+    )
+
+    quotation_pagination = handyman_paginate(
+        request,
+        quotes,
+        parameter='quotation_page',
+        anchor='sent-quotations',
+    )
+
+    estimate_pagination = handyman_paginate(
+        request,
+        earlier,
+        parameter='estimate_page',
+        anchor='earlier-estimates',
+    )
+
     return render(request, 'payments/my_estimates.html', {
-        'waiting': service_quotes.waiting_for_quotation(request.user), 'quotations': quotes, 'estimates': earlier,
+        'waiting': waiting_pagination['page'].object_list,
+        'quotations': quotation_pagination['page'].object_list,
+        'estimates': estimate_pagination['page'].object_list,
+        'waiting_pagination': waiting_pagination,
+        'quotation_pagination': quotation_pagination,
+        'estimate_pagination': estimate_pagination,
     })
 
 
@@ -634,11 +686,56 @@ def estimate_resubmit(request, pk):
 
 @role_required('handyman')
 def my_materials(request):
-    purchases = list(MaterialPurchaseRequest.objects.filter(handyman=request.user)
-                     .select_related('request', 'quotation').prefetch_related('receipts'))
-    for p in purchases:
+    purchases = (
+        MaterialPurchaseRequest.objects
+        .filter(handyman=request.user)
+        .select_related('request', 'quotation')
+        .prefetch_related('receipts')
+        .order_by('-pk')
+    )
+
+    page_number = None
+    target = request.GET.get('material')
+
+    if target:
+        try:
+            target_id = int(target)
+        except (ValueError, TypeError):
+            target_id = None
+
+        if target_id:
+            position = next(
+                (
+                    index
+                    for index, pk in enumerate(
+                        purchases.values_list('pk', flat=True)
+                    )
+                    if pk == target_id
+                ),
+                None,
+            )
+
+            if position is not None:
+                page_number = position // 5 + 1
+
+    pagination = handyman_paginate(
+        request,
+        purchases,
+        per_page=5,
+        page_number=page_number,
+        drop_parameters=('material',),
+        anchor='materials-list',
+    )
+
+    visible_purchases = pagination['page'].object_list
+
+    for p in visible_purchases:
         p.cost = _material_cost(request.user, p)
-    return render(request, 'payments/my_materials.html', {'purchases': purchases})
+
+    return render(request, 'payments/my_materials.html', {
+        'purchases': visible_purchases,
+        'pagination': pagination,
+    })
 
 
 def _material_cost(handyman, purchase):
@@ -659,8 +756,13 @@ def _material_cost(handyman, purchase):
 def _higher_cost_page(request, purchase, *, rows, reason, previous=None):
     service = purchase.quotation
     return render(request, 'payments/handyman_higher_cost_form.html', {
-        'purchase': purchase, 'service': service, 'previous': previous, 'rows': rows or [{}], 'reason': reason,
+        'purchase': purchase,
+        'service': service,
+        'previous': previous,
+        'rows': rows or [{}],
+        'reason': reason,
         'approved': service.materials_amount,
+        'back_href': _material_request_url(purchase),
     })
 
 
@@ -672,7 +774,7 @@ def higher_cost_send(request, pk):
     issue = service_quotes.higher_cost_issue(request.user, purchase)
     if issue:
         messages.error(request, issue)
-        return redirect('payments:my_materials')
+        return redirect(_material_request_url(purchase))
     if request.method == 'POST':
         rows, reason = _material_rows(request.POST), request.POST.get('reason', '')
         try:
@@ -682,7 +784,7 @@ def higher_cost_send(request, pk):
             return _higher_cost_page(request, purchase, rows=rows, reason=reason)
         messages.success(request, f'Higher cost sent to the customer: MUR {extra.total_amount:,.2f} more. '
                                   'Buy nothing until they answer.')
-        return redirect('payments:my_materials')
+        return redirect(_material_request_url(purchase))
     return _higher_cost_page(request, purchase, rows=service_quotes.material_lines_for_form(purchase.quotation), reason='')
 
 
@@ -694,7 +796,7 @@ def higher_cost_revise(request, pk):
     purchase = get_object_or_404(MaterialPurchaseRequest, quotation=extra.extra_for, handyman=request.user)
     if extra.status != Quotation.REVISION_REQUESTED:
         messages.error(request, 'A new version can be sent only after the customer asks for changes.')
-        return redirect('payments:my_materials')
+        return redirect(_material_request_url(purchase))
     if request.method == 'POST':
         rows, reason = _material_rows(request.POST), request.POST.get('reason', '')
         try:
@@ -703,7 +805,7 @@ def higher_cost_revise(request, pk):
             messages.error(request, ' '.join(error.messages))
             return _higher_cost_page(request, purchase, rows=rows, reason=reason, previous=extra)
         messages.success(request, f'New version sent to the customer: MUR {new.total_amount:,.2f} more.')
-        return redirect('payments:my_materials')
+        return redirect(_material_request_url(purchase))
     return _higher_cost_page(request, purchase, rows=service_quotes.material_lines_for_form(extra),
                              reason=extra.handyman_note, previous=extra)
 
@@ -711,10 +813,26 @@ def higher_cost_revise(request, pk):
 @role_required('handyman')
 @require_POST
 def higher_cost_withdraw(request, pk):
-    extra = get_object_or_404(Quotation, pk=pk, quotation_type=Quotation.EXTRA, labour_estimate__handyman=request.user)
-    _run(request, lambda: service_quotes.withdraw_higher_cost(request.user, extra),
-         'Higher cost withdrawn. Buy the materials at the approved price and upload the receipts.')
-    return redirect('payments:my_materials')
+    extra = get_object_or_404(
+        Quotation,
+        pk=pk,
+        quotation_type=Quotation.EXTRA,
+        labour_estimate__handyman=request.user,
+    )
+
+    purchase = get_object_or_404(
+        MaterialPurchaseRequest,
+        quotation=extra.extra_for,
+        handyman=request.user,
+    )
+
+    _run(
+        request,
+        lambda: service_quotes.withdraw_higher_cost(request.user, extra),
+        'Higher cost withdrawn. Buy the materials at the approved price and upload the receipts.',
+    )
+
+    return redirect(_material_request_url(purchase))
 
 
 @role_required('handyman')
@@ -743,7 +861,7 @@ def material_request_resubmit(request, pk):
         MaterialPurchaseRequest.objects.select_related('request'), pk=pk, handyman=request.user)
     if purchase.status != MaterialPurchaseRequest.REVISION_REQUESTED:
         messages.error(request, 'This material request is not waiting for a revision.')
-        return redirect('payments:my_materials')
+        return redirect(_material_request_url(purchase))
     form = MaterialRequestForm(request.POST or None, instance=purchase)
     if request.method == 'POST' and form.is_valid():
         try:
@@ -753,18 +871,25 @@ def material_request_resubmit(request, pk):
             _form_error(form, error)
         else:
             _send_purchase_request(request, purchase)
-            return _next_or(request, 'payments:my_materials')
+            return _next_or(request, _material_request_url(purchase))
     extra = f"Administrator's note: {purchase.admin_note}" if purchase.admin_note else ''
-    return _form_page(request, form, title='Revise material request', subtitle=f'Request {purchase.request.reference}',
-                      base='dashboard/handyman_base.html', nav='materials', button='Send revised request',
-                      back='payments:my_materials', extra=extra)
+    return _form_page(
+        request, form,
+        title='Revise material request',
+        subtitle=f'Request {purchase.request.reference}',
+        base='dashboard/handyman_base.html',
+        nav='materials',
+        button='Send revised request',
+        back_href=_material_request_url(purchase),
+        extra=extra,
+    )
 
 @role_required('handyman')
 def receipt_upload(request, pk):
     purchase = get_object_or_404(MaterialPurchaseRequest, pk=pk, handyman=request.user)
     if purchase.quotation and purchase.quotation.is_service and purchase.upload_issue:
         messages.error(request, purchase.upload_issue)
-        return redirect('payments:my_materials')
+        return redirect(_material_request_url(purchase))
     form = MaterialReceiptForm(request.POST or None, request.FILES or None)
     if request.method == 'POST' and form.is_valid():
         receipt = form.save(commit=False)
@@ -776,10 +901,16 @@ def receipt_upload(request, pk):
             _form_error(form, error)
         else:
             messages.success(request, 'Receipt uploaded for review.')
-            return _next_or(request, 'payments:my_materials')
-    return _form_page(request, form, title='Upload receipt', subtitle=f'Request {purchase.request.reference}',
-                      base='dashboard/handyman_base.html', nav='materials', button='Upload receipt', back='payments:my_materials')
-
+            return _next_or(request, _material_request_url(purchase))
+    return _form_page(
+        request, form,
+        title='Upload receipt',
+        subtitle=f'Request {purchase.request.reference}',
+        base='dashboard/handyman_base.html',
+        nav='materials',
+        button='Upload receipt',
+        back_href=_material_request_url(purchase),
+    )
 
 @role_required('handyman')
 @require_POST
@@ -793,7 +924,7 @@ def receipts_done(request, pk):
     else:
         messages.success(request, 'Every receipt is approved: the final material quotation was sent to the customer.'
                          if final else 'Thank you. The administrator will review your receipts.')
-    return redirect('payments:my_materials')
+    return redirect(_material_request_url(purchase))
 
 
 # ================================================================== customer
