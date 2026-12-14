@@ -1214,3 +1214,386 @@ class TicketQueryTests(TestCase):
             len(response.context['page_obj'].object_list),
             6,
         )
+
+class TicketClosureNotificationTests(TestCase):
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.customer = User.objects.create_user(
+            username='closure_customer',
+            password=PASSWORD,
+            role='customer',
+        )
+        cls.handyman = User.objects.create_user(
+            username='closure_handyman',
+            password=PASSWORD,
+            role='handyman',
+        )
+        cls.admin = User.objects.create_user(
+            username='closure_admin',
+            password=PASSWORD,
+            role='admin',
+            is_staff=True,
+        )
+        cls.other_customer = User.objects.create_user(
+            username='closure_other',
+            password=PASSWORD,
+            role='customer',
+        )
+
+    def make_ticket(self, owner):
+        return create_ticket(
+            user=owner,
+            category='general',
+            subject='Closure notification test',
+            body='Please assist with this issue.',
+        )
+
+    def closure_notifications(self, ticket):
+        return Notification.objects.filter(
+            notification_type='ticket',
+            title='Help Centre Ticket Closed',
+            url=reverse(
+                'helpdesk:detail',
+                kwargs={'pk': ticket.pk},
+            ),
+        )
+
+    def assert_closure_notification(
+        self, ticket, recipient, outcome=''
+    ):
+        notifications = self.closure_notifications(ticket)
+
+        self.assertEqual(notifications.count(), 1)
+
+        notification = notifications.get()
+
+        self.assertEqual(notification.recipient, recipient)
+        self.assertIn(ticket.reference, notification.message)
+        self.assertFalse(notification.is_read)
+
+        if outcome:
+            self.assertIn(
+                outcome,
+                notification.message,
+            )
+        else:
+            self.assertNotIn(
+                'Outcome:',
+                notification.message,
+            )
+
+    def test_admin_resolves_customer_ticket(self):
+        ticket = self.make_ticket(self.customer)
+
+        close_ticket(
+            ticket=ticket,
+            user=self.admin,
+            outcome=Ticket.RESOLVED,
+        )
+
+        self.assert_closure_notification(
+            ticket, self.customer, 'Resolved'
+        )
+
+    def test_admin_denies_handyman_ticket(self):
+        ticket = self.make_ticket(self.handyman)
+
+        close_ticket(
+            ticket=ticket,
+            user=self.admin,
+            outcome=Ticket.DENIED,
+        )
+
+        self.assert_closure_notification(
+            ticket, self.handyman, 'Denied'
+        )
+
+    def test_admin_closes_without_outcome(self):
+        ticket = self.make_ticket(self.customer)
+
+        close_ticket(
+            ticket=ticket,
+            user=self.admin,
+        )
+
+        self.assert_closure_notification(
+            ticket, self.customer
+        )
+
+    def test_customer_closure_notifies_admin(self):
+        ticket = self.make_ticket(self.customer)
+
+        close_ticket(
+            ticket=ticket,
+            user=self.customer,
+        )
+
+        self.assert_closure_notification(
+            ticket, self.admin
+        )
+
+    def test_handyman_closure_notifies_admin(self):
+        ticket = self.make_ticket(self.handyman)
+
+        close_ticket(
+            ticket=ticket,
+            user=self.handyman,
+        )
+
+        self.assert_closure_notification(
+            ticket, self.admin
+        )
+
+    def test_admin_reply_and_closure_notify_separately(self):
+        ticket = self.make_ticket(self.customer)
+
+        reply_to_ticket(
+            ticket=ticket,
+            user=self.admin,
+            body='Your issue has been investigated.',
+        )
+
+        close_ticket(
+            ticket=ticket,
+            user=self.admin,
+            outcome=Ticket.RESOLVED,
+        )
+
+        self.assert_closure_notification(
+            ticket, self.customer, 'Resolved'
+        )
+
+        self.assertEqual(
+            Notification.objects.filter(
+                recipient=self.customer,
+                notification_type='ticket',
+                title='Help Centre Ticket Answered',
+                url=reverse(
+                    'helpdesk:detail',
+                    kwargs={'pk': ticket.pk},
+                ),
+            ).count(),
+            1,
+        )
+
+    def test_repeated_closure_creates_no_duplicate(self):
+        ticket = self.make_ticket(self.customer)
+
+        close_ticket(
+            ticket=ticket,
+            user=self.admin,
+            outcome=Ticket.RESOLVED,
+        )
+
+        with self.assertRaises(ValidationError):
+            close_ticket(
+                ticket=ticket,
+                user=self.admin,
+                outcome=Ticket.RESOLVED,
+            )
+
+        self.assert_closure_notification(
+            ticket, self.customer, 'Resolved'
+        )
+
+    def test_unauthorised_closure_creates_no_notification(self):
+        ticket = self.make_ticket(self.customer)
+
+        with self.assertRaises(PermissionDenied):
+            close_ticket(
+                ticket=ticket,
+                user=self.other_customer,
+            )
+
+        self.assertFalse(
+            self.closure_notifications(ticket).exists()
+        )
+
+        ticket.refresh_from_db()
+        self.assertFalse(ticket.is_closed)
+
+    def test_invalid_outcome_creates_no_notification(self):
+        ticket = self.make_ticket(self.customer)
+
+        with self.assertRaises(ValidationError):
+            close_ticket(
+                ticket=ticket,
+                user=self.admin,
+                outcome='invalid',
+            )
+
+        self.assertFalse(
+            self.closure_notifications(ticket).exists()
+        )
+
+        ticket.refresh_from_db()
+        self.assertFalse(ticket.is_closed)
+
+class DemoTicketResetTests(TestCase):
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.demo_customer = User.objects.create_user(
+            username='demo_test_customer',
+            password=PASSWORD,
+            role='customer',
+        )
+        cls.demo_handyman = User.objects.create_user(
+            username='demo_test_handyman',
+            password=PASSWORD,
+            role='handyman',
+        )
+        cls.demo_admin = User.objects.create_user(
+            username='demo_test_admin',
+            password=PASSWORD,
+            role='admin',
+            is_staff=True,
+        )
+        cls.real_customer = User.objects.create_user(
+            username='regular_test_customer',
+            password=PASSWORD,
+            role='customer',
+        )
+
+    def make_ticket(self, owner, **kwargs):
+        ticket = Ticket.objects.create(
+            opened_by=owner,
+            subject='Demo reset test',
+            **kwargs,
+        )
+
+        TicketMessage.objects.create(
+            ticket=ticket,
+            author=owner,
+            body='Original ticket message.',
+        )
+
+        return ticket
+
+    def reset_demo(self):
+        from payments.management.commands.seed_demo import Command
+
+        command = Command(stdout=StringIO())
+        command.reset()
+
+    def test_reset_removes_demo_tickets_and_messages(self):
+        for owner in (self.demo_customer, self.demo_handyman):
+            for status in (Ticket.OPEN, Ticket.CLOSED):
+                ticket = self.make_ticket(
+                    owner,
+                    status=status,
+                )
+
+                TicketMessage.objects.create(
+                    ticket=ticket,
+                    author=self.demo_admin,
+                    body='Administrator response.',
+                    from_admin=True,
+                )
+
+        self.make_ticket(
+            self.demo_customer,
+            status=Ticket.CLOSED,
+            closed_at=timezone.now() - timedelta(days=60),
+            archived_at=timezone.now(),
+        )
+
+        self.reset_demo()
+
+        self.assertFalse(Ticket.objects.exists())
+        self.assertFalse(TicketMessage.objects.exists())
+
+        self.assertFalse(
+            User.objects.filter(
+                username__startswith='demo_'
+            ).exists()
+        )
+
+    def test_reset_preserves_non_demo_ticket_history(self):
+        real_ticket = self.make_ticket(self.real_customer)
+        demo_ticket = self.make_ticket(self.demo_customer)
+
+        message_id = real_ticket.messages.get().pk
+
+        self.reset_demo()
+
+        self.assertTrue(
+            Ticket.objects.filter(pk=real_ticket.pk).exists()
+        )
+        self.assertTrue(
+            TicketMessage.objects.filter(
+                pk=message_id,
+                body='Original ticket message.',
+            ).exists()
+        )
+        self.assertTrue(
+            User.objects.filter(pk=self.real_customer.pk).exists()
+        )
+        self.assertFalse(
+            Ticket.objects.filter(pk=demo_ticket.pk).exists()
+        )
+
+    def test_reset_rejects_demo_author_in_non_demo_ticket(self):
+        real_ticket = self.make_ticket(self.real_customer)
+        demo_ticket = self.make_ticket(self.demo_customer)
+
+        reply = TicketMessage.objects.create(
+            ticket=real_ticket,
+            author=self.demo_admin,
+            body='Administrator response to genuine ticket.',
+            from_admin=True,
+        )
+
+        with self.assertRaises(CommandError):
+            self.reset_demo()
+
+        self.assertTrue(
+            Ticket.objects.filter(pk=real_ticket.pk).exists()
+        )
+        self.assertTrue(
+            Ticket.objects.filter(pk=demo_ticket.pk).exists()
+        )
+        self.assertTrue(
+            TicketMessage.objects.filter(pk=reply.pk).exists()
+        )
+        self.assertTrue(
+            User.objects.filter(pk=self.demo_admin.pk).exists()
+        )
+
+    def test_normal_deletion_remains_prohibited(self):
+        ticket = self.make_ticket(self.demo_customer)
+        message = ticket.messages.get()
+
+        with self.assertRaises(RuntimeError):
+            ticket.delete()
+
+        with self.assertRaises(RuntimeError):
+            Ticket.objects.filter(pk=ticket.pk).delete()
+
+        with self.assertRaises(RuntimeError):
+            message.delete()
+
+        with self.assertRaises(RuntimeError):
+            TicketMessage.objects.filter(pk=message.pk).delete()
+
+        self.assertTrue(
+            Ticket.objects.filter(pk=ticket.pk).exists()
+        )
+        self.assertTrue(
+            TicketMessage.objects.filter(pk=message.pk).exists()
+        )
+
+    def test_reset_can_be_repeated_safely(self):
+        self.make_ticket(self.demo_customer)
+
+        self.reset_demo()
+        self.reset_demo()
+
+        self.assertFalse(Ticket.objects.exists())
+        self.assertFalse(TicketMessage.objects.exists())
+        self.assertFalse(
+            User.objects.filter(
+                username__startswith='demo_'
+            ).exists()
+        )

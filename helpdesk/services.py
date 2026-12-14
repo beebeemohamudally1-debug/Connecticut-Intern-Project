@@ -176,7 +176,7 @@ def reply_to_ticket(*, ticket, user, body):
 
 @transaction.atomic
 def close_ticket(*, ticket, user, outcome=''):
-    """Close a ticket permanently without deleting its history."""
+    """Close a ticket permanently and notify the other party."""
 
     ticket = Ticket.objects.select_for_update().get(
         pk=ticket.pk
@@ -187,8 +187,10 @@ def close_ticket(*, ticket, user, outcome=''):
     if ticket.is_closed or ticket.archived_at:
         raise ValidationError('This ticket is already closed.')
 
+    is_admin = get_role(user) == 'admin'
+
     if outcome:
-        if get_role(user) != 'admin':
+        if not is_admin:
             raise PermissionDenied
 
         if outcome not in (Ticket.RESOLVED, Ticket.DENIED):
@@ -206,6 +208,40 @@ def close_ticket(*, ticket, user, outcome=''):
         'closed_at',
         'updated_at',
     ])
+
+    ticket_url = reverse(
+        'helpdesk:detail',
+        kwargs={'pk': ticket.pk},
+    )
+
+    if is_admin:
+        message = (
+            f'Admin has closed ticket {ticket.reference}.'
+        )
+
+        if outcome:
+            message += (
+                f' Outcome: {ticket.get_outcome_display()}.'
+            )
+
+        notify_user(
+            recipient=ticket.opened_by,
+            notification_type='ticket',
+            title='Help Centre Ticket Closed',
+            message=message,
+            url=ticket_url,
+        )
+
+    else:
+        notify_admins(
+            notification_type='ticket',
+            title='Help Centre Ticket Closed',
+            message=(
+                f'The ticket owner has closed '
+                f'ticket {ticket.reference}.'
+            ),
+            url=ticket_url,
+        )
 
     return ticket
 

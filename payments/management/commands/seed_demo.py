@@ -10,7 +10,9 @@ and remove. It prints the links to open at the end.
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from io import BytesIO
-
+from django.core.management.base import CommandError
+from django.db.models import QuerySet
+from helpdesk.models import Ticket, TicketMessage
 from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand
 from django.db import transaction
@@ -79,8 +81,35 @@ class Command(BaseCommand):
             u.save()
         return u
 
+    @transaction.atomic
     def reset(self):
         demo = {'request__customer__username__startswith': 'demo_'}
+
+        # Help Centre: remove demo-owned ticket history only during
+        # an explicit demo reset. Normal deletion remains prohibited.
+        demo_tickets = Ticket.objects.filter(
+            opened_by__username__startswith='demo_'
+        )
+
+        # Protect genuine ticket history if a demo administrator
+        # has participated in a non-demo user's conversation.
+        if TicketMessage.objects.filter(
+            author__username__startswith='demo_'
+        ).exclude(ticket__in=demo_tickets).exists():
+            raise CommandError(
+                'Cannot reset demo users because a demo account '
+                'has messages in a non-demo Help Centre ticket.'
+            )
+
+        demo_messages = TicketMessage.objects.filter(
+            ticket__in=demo_tickets
+        )
+
+        # Explicitly bypass the protected QuerySet.delete overrides
+        # for this narrowly scoped demo cleanup.
+        QuerySet.delete(demo_messages)
+        QuerySet.delete(demo_tickets)
+        
         # Handyman subscriptions (payments team): their invoices have no service request
         from payments.subscriptions import HandymanSubscription, SubscriptionReminder
         subs = HandymanSubscription.objects.filter(handyman__username__startswith='demo_')
