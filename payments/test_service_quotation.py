@@ -200,12 +200,13 @@ class AnswerAndRevisionTests(ServiceFlowBase):
         self.assertEqual(q.status, 'accepted')
         self.assertTrue(Notification.objects.filter(recipient=self.handyman, title__startswith='Quotation approved').exists())
 
-    def test_invoice_waits_for_the_final_material_quotation(self):
+    def test_invoice_is_issued_on_approval_with_the_quoted_materials(self):
         q = self.submit()
         q.accept(self.customer)
         self.assertEqual(invoice_quotations(self.req), (q, None))
-        with self.assertRaises(ValidationError):      # materials are billed at the actual cost only
-            Invoice.issue_job(self.admin, self.req, date.today())
+        invoice = Invoice.issue_job(self.admin, self.req, date.today())       # spec 3.1: no waiting for receipts
+        self.assertEqual((invoice.labour_amount, invoice.materials_amount, invoice.total_amount),
+                         (Decimal('1150.00'), Decimal('900.00'), Decimal('2050.00')))
 
     def test_invoice_without_materials(self):
         q = self.submit(materials=[])

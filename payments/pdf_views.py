@@ -54,6 +54,8 @@ def invoice_pdf(request, pk):
         description = f'{invoice.get_subscription_plan_display() if invoice.subscription_plan else "Subscription"} plan'
     elif invoice.is_inspection:
         rows.append(('Inspection fee', invoice.total_amount))
+    elif invoice.is_additional:
+        rows.append(('Extra materials (higher material cost approved)', invoice.materials_amount))
     else:
         rows.append(('Labour', invoice.labour_amount))
         if invoice.materials_amount:

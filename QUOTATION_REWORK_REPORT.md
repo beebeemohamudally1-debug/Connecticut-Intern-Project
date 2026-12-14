@@ -20,9 +20,10 @@ quotation is sent automatically; step 8: the quotation checks).
 6. Approved: that version is the agreed record. Payment Status, the job invoice and scheduling read it.
 7. Materials: the handyman checks the prices **before buying anything**. If they are higher than the
    quotation, they click **Materials cost more** on **My Materials** and send the new prices with a reason,
-   instead of buying. The customer approves (the new amount is used), asks for changes (the handyman sends a
-   new version, or withdraws it) or declines (the request is **cancelled**: nothing was bought). Receipt
-   uploads wait for the answer. Then the handyman buys, uploads each receipt, and clicks
+   instead of buying. The customer approves (the new amount is used, and an invoice for the difference is
+   issued, paid before the extra is bought), asks for changes (the handyman sends a new version, or withdraws
+   it) or declines (nothing extra is bought; the request is **cancelled** only if nothing is paid yet).
+   Receipt uploads wait for the answer and the payment. Then the handyman buys, uploads each receipt, and clicks
    **All receipts uploaded**. After that only a replacement for a rejected receipt can be uploaded.
 8. The administrator approves or rejects each receipt on Payment Status.
 9. Once no receipt is waiting (and no rejected one is still to be replaced), the system sends the
@@ -30,8 +31,11 @@ quotation is sent automatically; step 8: the quotation checks).
    when the cost is the same. The customer and the handyman are notified; the customer only reads it.
    If the receipts come to more than the customer approved (the handyman bought without asking), the
    customer pays only the approved amount.
-10. Issue Invoice opens. The invoice is labour + fee + the actual material cost, paid before the work
-    starts. Then the appointment is scheduled. Jobs without materials skip steps 7 to 9.
+10. The job invoice is issued by the system as soon as the customer approves the quotation (spec 3.1). It is
+    labour + fee + the materials as quoted, and its amounts are locked. The customer pays it by bank transfer
+    before the work starts. The handyman buys the materials only after the payment is confirmed. After the
+    final material quotation, any unused amount is recorded as a refund (spec 5.7a). Then the appointment is
+    scheduled. Jobs without materials skip steps 7 to 9.
 11. The administrator sees every quotation and can cancel one. The only decision is on held quotations;
     there is nothing to prepare, send or notify.
 
@@ -134,8 +138,11 @@ the system sends it.
 | `seed_demo` | Garden fence repair: one receipt to approve (approve it to see the final quotation sent). Bathroom tap replacement: final sent, ready to invoice (same cost). Paid jobs: final sent, then a job invoice paid by bank transfer and cleared (with its receipt). Gate repair: no receipts yet. |
 
 Differences from the spec (agreed): the handyman's **All receipts uploaded** button is the trigger instead
-of the Job Completion page, because the customer pays the actual cost **before** the work starts. So there is
-no refund or credit for unused money.
+of the Job Completion page. The customer pays the quoted materials on the job invoice when they approve the
+quotation (spec 3.1), before anything is bought, so the final material quotation shows the actual cost and
+**any unused amount is recorded as a pending refund** (spec 5.7a), which the administrator completes (or
+turns into a credit) on Refunds and credits. Requests that were invoiced the earlier way (after the final
+material quotation) are unchanged.
 
 # Step 8: quotation checks
 
@@ -183,11 +190,13 @@ bought"). Before, a final material quotation above the estimate was simply charg
 The administrator has nothing to do: the higher cost shows on the Service Quotation details, Payment Status
 and the Service Requests Next Action.
 
-Differences from the spec (agreed): it happens **before the job** (in this flow the materials are bought
-before the work starts), the difference is **paid on the job invoice** with everything else (still before
-the work starts) instead of a separate payment, and a decline **cancels the request** (the spec does not
-say). It can be sent only before any receipt is uploaded, and only once approved (a new version replaces
-one the customer asked to change).
+Differences from the spec (agreed): it happens **before the job** (the materials are bought before the work
+starts). When the customer approves, the system issues **an invoice for the difference** (ADD-...), as the
+spec says (5.5a, 5.12): the handyman buys the extra materials only after the administrator confirms that
+payment, and the unused-materials refund counts both payments. A decline **cancels the request and its unpaid
+invoices** when nothing has been paid; once the job invoice has money on it, a decline keeps the job open and
+the administrator decides. It can be sent only before any receipt is uploaded, and only once approved (a new
+version replaces one the customer asked to change).
 
 | File | Change |
 | --- | --- |
@@ -267,6 +276,6 @@ one the customer asked to change).
 - Admin confirming who provides the materials, customer-provided materials and extra materials during the
   job (task 6, spec 5.9 to 5.13).
 - If a rejected receipt cannot be replaced (for example it was a mistake), the final quotation waits: there
-  is no "skip" yet. Quotation PDFs (task 4). Invoice issued automatically on approval (task 3).
+  is no "skip" yet. Quotation PDFs (task 4).
 - The dashboard's quotation count also counts replaced versions.
 - The minimum number of words lives in `settings.py` until a Settings page exists.
