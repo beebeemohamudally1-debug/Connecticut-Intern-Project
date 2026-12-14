@@ -196,6 +196,7 @@ class PageTests(HigherCostBase):
             response = self.client.get(reverse('payments:quotation_pdf', args=[extra.pk]))
 
         self.assertEqual(response.status_code, 200)
+        self.assertEqual(render_pdf.call_args.args[0], 'Higher Material Cost')
         rows = render_pdf.call_args.args[4]
         self.assertIn(('New material total', Decimal('1000.00')), rows)
         self.assertIn(('Amount already quoted (deducted)', Decimal('-900.00')), rows)

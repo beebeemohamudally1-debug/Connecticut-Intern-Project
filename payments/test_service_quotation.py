@@ -1,10 +1,12 @@
 """Service Quotation, step 1: the new fields and lines, the fee setting, and the migration that
 fills lines for the older labour and material quotations."""
 from decimal import Decimal
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
+from django.http import HttpResponse
 from django.test import TestCase, TransactionTestCase, override_settings
 
 from bookings.models import ServiceRequest
@@ -224,6 +226,17 @@ class AnswerAndRevisionTests(ServiceFlowBase):
 
 
 class PageTests(ServiceFlowBase):
+    def test_service_quotation_pdf_keeps_its_document_title(self):
+        q = self.submit()
+        self.client.force_login(self.customer)
+        with patch('payments.pdf_views.payment_document_pdf', return_value=HttpResponse(b'%PDF-test')) as render_pdf:
+            response = self.client.get(reverse('payments:quotation_pdf', args=[q.pk]))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(render_pdf.call_args.args[0], 'Service Quotation')
+        rows = render_pdf.call_args.args[4]
+        self.assertTrue(any(row[0].startswith('Processing fee') for row in rows))
+
     def test_handyman_create_from_the_waiting_list(self):
         self.client.login(username='han', password='x')
         page = self.client.get(reverse('payments:my_estimates'))

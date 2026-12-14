@@ -42,8 +42,8 @@ def quotation_pdf(request, pk):
             quantity = f'{line.quantity:,.2f}'.rstrip('0').rstrip('.')
             unit_price = f'MUR {line.unit_price:,.2f} each'
             description = line.description or line.get_line_type_display()
-            label = description if line.line_type == QuotationLine.FEE else f'{line.get_line_type_display()}: {description}'
-            rows.append((f'{label} ({quantity} x {unit_price})', line.total))
+            line_label = description if line.line_type == QuotationLine.FEE else f'{line.get_line_type_display()}: {description}'
+            rows.append((f'{line_label} ({quantity} x {unit_price})', line.total))
     elif quotation.is_service:
         # Older service quotations may predate QuotationLine records.
         rows.append(('Labour', quotation.labour_amount))
@@ -84,30 +84,53 @@ def quotation_pdf(request, pk):
 
 def invoice_pdf(request, pk):
     invoice = get_object_or_404(
-        Invoice.objects.select_related('request__customer', 'subscription__handyman'), pk=pk,
+        Invoice.objects.select_related(
+            'request__customer', 'labour_quotation', 'material_quotation', 'subscription__handyman',
+        ), pk=pk,
     )
     customer = invoice.subscription.handyman if invoice.is_subscription else invoice.request.customer
     _allow_admin_or_customer(request.user, customer)
     rows = []
-    description = invoice.reason
+    details = []
     if invoice.is_subscription:
         rows.append(('Handyman subscription', invoice.total_amount))
-        description = f'{invoice.get_subscription_plan_display() if invoice.subscription_plan else "Subscription"} plan'
+        details.append(f'{invoice.get_subscription_plan_display() if invoice.subscription_plan else "Subscription"} plan')
+        if invoice.period_start and invoice.period_end:
+            details.append(f'Coverage period: {invoice.period_start:%d/%m/%Y} to {invoice.period_end:%d/%m/%Y}')
     elif invoice.is_inspection:
         rows.append(('Inspection fee', invoice.total_amount))
+        if invoice.reason:
+            details.append(invoice.reason)
     elif invoice.is_additional:
         rows.append(('Extra materials (higher material cost approved)', invoice.materials_amount))
+        if invoice.material_quotation_id:
+            details.append(invoice.material_quotation.work_description)
     else:
-        rows.append(('Labour', invoice.labour_amount))
+        labour_description = invoice.labour_quotation.work_description if invoice.labour_quotation_id else ''
+        rows.append((f'Labour — {labour_description}' if labour_description else 'Labour', invoice.labour_amount))
         if invoice.materials_amount:
-            rows.append(('Materials', invoice.materials_amount))
+            material_description = invoice.material_quotation.work_description if invoice.material_quotation_id else ''
+            rows.append((f'Materials — {material_description}' if material_description else 'Materials', invoice.materials_amount))
+        service_request = invoice.request
+        if service_request.reference:
+            details.append(f'Service request: {service_request.reference}')
+        if service_request.service_category:
+            details.append(f'Service: {service_request.service_category}')
+        if service_request.service_address:
+            details.append(f'Service address: {service_request.service_address}')
+        if service_request.problem_description:
+            details.append(f'Requested work: {service_request.problem_description}')
     rows.append(('Total', invoice.total_amount))
     confirmed = invoice.confirmed_total
     if confirmed:
-        rows += [('Confirmed payments', confirmed), ('Balance due', invoice.balance)]
+        rows.append(('Payments confirmed', confirmed))
+    rows.append(('Balance due', invoice.balance))
+    details.append(f'Payment due by: {invoice.due_date:%d/%m/%Y}')
+    if invoice.payment_instructions:
+        details.append(f'Payment instructions: {invoice.payment_instructions}')
     return payment_document_pdf(
         'Invoice', invoice.number, invoice.issued_at.date(), _user_lines(customer), rows,
-        description, invoice.get_status_display(),
+        '\n'.join(details), invoice.get_status_display(),
     )
 
 
