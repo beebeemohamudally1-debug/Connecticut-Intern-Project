@@ -54,9 +54,9 @@
                     <div class="muted small">{{ hours }} h recorded on this job</div>
                 </div>
                 {% if open_log %}
-                <form method="post" action="{% url 'jobs:clock_out' w.job.pk %}">{% csrf_token %}<input type="hidden" name="next" value="{{ here }}"><button class="btn-o" type="submit">Clock out</button></form>
+                <form method="post" action="{% url 'jobs:clock_out' w.job.pk %}" data-capture-location>{% csrf_token %}<input type="hidden" name="next" value="{{ here }}"><button class="btn-o" type="submit">Clock out</button><p class="muted small" data-location-status role="status" aria-live="polite" style="margin:6px 0 0"></p></form>
                 {% else %}
-                <form method="post" action="{% url 'jobs:clock_in' w.job.pk %}">{% csrf_token %}<input type="hidden" name="next" value="{{ here }}"><button class="btn" type="submit">Clock in</button></form>
+                <form method="post" action="{% url 'jobs:clock_in' w.job.pk %}" data-capture-location>{% csrf_token %}<input type="hidden" name="next" value="{{ here }}"><button class="btn" type="submit">Clock in</button><p class="muted small" data-location-status role="status" aria-live="polite" style="margin:6px 0 0"></p></form>
                 {% endif %}
             </div>
             {% if logs %}<ul class="logs">{% for l in logs|slice:":5" %}<li>{{ l.arrived_at|date:"j M, H:i" }} &rarr; {% if l.clocked_out_at %}{{ l.clocked_out_at|date:"H:i" }} ({{ l.hours }} h){% else %}now{% endif %}</li>{% endfor %}</ul>{% endif %}
@@ -94,16 +94,19 @@
         <section class="sec" aria-labelledby="done-h">
             <h3 id="done-h">Finish the job</h3>
             {% if w.receipts_missing %}<div class="notice"><strong>Upload your receipts first</strong><p>{{ w.receipts_missing|length }} approved material request{{ w.receipts_missing|length|pluralize }} still need{{ w.receipts_missing|length|pluralize:"s," }} a receipt so you can be repaid.</p></div>{% endif %}
-            <form class="wk-form" method="post" action="{% url 'jobs:complete' w.job.pk %}">
+            <form class="wk-form" method="post" action="{% url 'jobs:complete' w.job.pk %}"{% if open_log %} data-capture-location{% endif %}>
                 {% csrf_token %}<input type="hidden" name="next" value="{% url 'dashboard:job_completed' %}?job={{ w.key }}">
                 <label for="done-notes">Completion notes <i>*</i></label>
                 <textarea class="in" id="done-notes" name="completion_notes" rows="3" required placeholder="What you finished, anything the customer should know"></textarea>
+                {% if open_log %}<p class="muted small">Completing the job also clocks you out and records your location.</p>{% endif %}
                 <button class="btn" type="submit">Submit job as completed</button>
+                <p class="muted small" data-location-status role="status" aria-live="polite" style="margin:6px 0 0"></p>
             </form>
         </section>
     </section>
     {% endwith %}
 </div>
+<script src="{% static 'jobs/js/geolocation.js' %}" defer></script>
 {% else %}
 <section class="card"><p class="empty">No job in progress. Start a booked job from <a href="{% url 'dashboard:assigned_jobs' %}">Assigned Jobs</a> by clocking in.</p></section>
 {% endif %}
