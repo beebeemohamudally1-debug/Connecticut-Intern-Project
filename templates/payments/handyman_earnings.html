@@ -15,8 +15,8 @@
   <div class="card"><div class="mut" style="font-size:13px">Jobs waiting for a payout</div><div class="stat">{{ earnings.ready_for_payout }}</div></div>
 </div>
 
-<div class="card" style="margin-bottom:24px">
-  <h2>My payouts</h2>
+<div class="card" id="my-payouts" style="margin-bottom:24px">
+  <h2>My payouts ({{ payout_pagination.total }})</h2>
   <table class="tb">
     <thead><tr><th>Number</th><th>Job</th><th>Date paid</th><th>Amount (MUR)</th><th>Status</th><th></th></tr></thead>
     <tbody>
@@ -34,23 +34,42 @@
     {% endfor %}
     </tbody>
   </table>
+  {% include "dashboard/_handyman_pagination.html" with pagination=payout_pagination pagination_label="Payout history pagination" %}
 </div>
 
-<div class="card">
-  <h2>Completed jobs not paid out yet</h2>
+<div class="card" id="pending-payouts">
+  <h2>Completed jobs not paid out yet ({{ pending_pagination.total }})</h2>
+
   <table class="tb">
-    <thead><tr><th>Job</th><th>Customer</th><th>Where it stands</th></tr></thead>
+    <thead>
+      <tr>
+        <th>Job</th>
+        <th>Customer</th>
+        <th>Where it stands</th>
+      </tr>
+    </thead>
+
     <tbody>
-    {% for job in ready %}
-      <tr><td>{{ job.reference }} · {{ job.service_name }}</td><td>{{ job.customer }}</td><td><span class="b ye">Customer paid, payout pending</span></td></tr>
+    {% for item in pending_jobs %}
+      <tr>
+        <td>{{ item.job.reference }} · {{ item.job.service_name }}</td>
+        <td>{{ item.job.customer }}</td>
+        <td>
+          {% if item.customer_paid %}
+            <span class="b ye">Customer paid, payout pending</span>
+          {% else %}
+            <span class="b">Waiting for the customer's payment</span>
+          {% endif %}
+        </td>
+      </tr>
+    {% empty %}
+      <tr>
+        <td colspan="3" class="mut">Nothing is waiting.</td>
+      </tr>
     {% endfor %}
-    {% for job in waiting %}
-      <tr><td>{{ job.reference }} · {{ job.service_name }}</td><td>{{ job.customer }}</td><td><span class="b">Waiting for the customer's payment</span></td></tr>
-    {% endfor %}
-    {% if not ready and not waiting %}
-      <tr><td colspan="3" class="mut">Nothing is waiting.</td></tr>
-    {% endif %}
     </tbody>
   </table>
+
+  {% include "dashboard/_handyman_pagination.html" with pagination=pending_pagination pagination_label="Pending payouts pagination" %}
 </div>
 {% endblock %}
