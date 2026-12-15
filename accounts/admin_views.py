@@ -65,7 +65,7 @@ def profile(request):
         'saved': request.GET.get('saved') == '1'})
 # ---------- Manage Users (section 3): real accounts.User and accounts.HandymanProfile data ----------
 # Suspend / reactivate / delete are in admin_actions.py and registration verification in
-# admin_verification.py. Not in the backend yet: availability (shown as "Not recorded").
+# admin_verification.py. Availability, experience and photo are what the handyman saved on My Profile.
 
 def _profile(u):
     """The handyman's HandymanProfile, or None (customers, or a handyman without one)."""
@@ -272,7 +272,11 @@ def handyman_profile(request, pk):
         'id': f'USR-{u.pk:04d}', 'verified': verified,
         'status': _account_status(u), 'email': u.email or '-', 'phone': u.phone or '-',
         'areas': areas or (u.region.name if u.region else 'Not recorded'),
-        'availability': 'Not recorded',   # no availability field in the backend yet
+        'availability': profile.get_availability_display() if profile else 'Not recorded',
+        'experience': (f'{profile.years_experience} year{"" if profile.years_experience == 1 else "s"}'
+                       if profile and profile.years_experience is not None else 'Not given'),
+        'about': profile.bio if profile else '',
+        'photo': profile.photo_url if profile else '',
         'registered': _local_date(u.date_joined),
         'subscription': _subscription(u),
         'completed': sum(1 for j in jobs if j.status == Job.COMPLETED),

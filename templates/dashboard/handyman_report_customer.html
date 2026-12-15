@@ -28,6 +28,7 @@
         </header>
 
         <main class="content" id="main" data-me="{{ hc_name|default:'You' }}">
+            {% include "_back_link.html" %}
             <h1 class="page-title">Complaint History</h1>
 
             <p class="page-sub">
@@ -50,7 +51,7 @@
 
                     <a class="btn-o"
                     href="{% url 'helpdesk:list' %}">
-                        Back to Help Centre
+                        Go to Help Centre
                     </a>
                 </div>
             </div>

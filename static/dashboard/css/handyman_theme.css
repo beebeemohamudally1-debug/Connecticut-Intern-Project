@@ -176,5 +176,16 @@ thead th{background:var(--bg);color:var(--muted)}
 .content .b.bl{background:var(--info);color:var(--navy)}
 .content .btn.accent{background:var(--btn-primary);color:#FFFFFF}
 .content .filters .in{margin-bottom:0}
+.content .hc-new select{height:auto;min-height:46px}          /* the ticket form has its own padding, which cut the text off */
 .content .card:has(>table){overflow-x:auto}          /* wide tables scroll inside their card, not the page */
 @media (max-width:1023px){.content .g2{grid-template-columns:minmax(0,1fr)}}
+
+/* ---------- 11. Back link at the top of every page except the dashboard (templates/_back_link.html) ---------- */
+.back-link{display:inline-flex;align-items:center;min-height:32px;margin:-12px 0 8px;font-size:14px;font-weight:600;color:var(--navy)}
+.back-link:hover{text-decoration:underline}
+@media (max-width:1023px){.back-link{min-height:44px}}
+@media print{.back-link{display:none}}
+
+/* ---------- 12. Photo inside an avatar: covers the initials, which show again if the photo cannot load ---------- */
+.avatar{position:relative;overflow:hidden}
+.avatar img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}

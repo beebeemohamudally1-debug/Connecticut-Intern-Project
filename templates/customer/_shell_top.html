@@ -66,4 +66,5 @@
     </header>
     <main class="cp-main" id="cp-main" tabindex="-1">
       <div class="cp-page">
+        {% include "_back_link.html" %}
         {% if messages %}<ul class="cp-msgs" role="status">{% for m in messages %}<li class="{{ m.tags }}"><span>{{ m }}</span><button type="button" aria-label="Dismiss" data-cp-dismiss>&times;</button></li>{% endfor %}</ul>{% endif %}

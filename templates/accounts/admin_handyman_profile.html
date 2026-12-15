@@ -21,7 +21,7 @@
   skills_pager, services_pager, history_pager: 5 per page from the server (accounts/paging.py,
   ?skills_page= / ?services_page= / ?history_page=). A history page link ends in #history, which
   opens the Job History pop-up again (admin_user_detail.js).
-  Not in the backend yet: availability ("Not recorded"). Suspend / Reactivate / Delete
+  Availability, experience, About and photo come from the handyman's My Profile. Suspend / Reactivate / Delete
   post to admin_actions.py; registration documents open Registration Verification.
   The three pop-ups live in _user_modals.html (screens 05, 06, 07).
 {% endcomment %}
@@ -31,7 +31,7 @@
 {% block crumb %}Users{% endblock %}
 
 {% block content %}
-<link rel="stylesheet" href="{% static 'accounts/css/admin_user_detail.css' %}?v=6">
+<link rel="stylesheet" href="{% static 'accounts/css/admin_user_detail.css' %}?v=7">
 {% url 'accounts_admin:users' as users_url %}
 
 <a class="back" href="{{ users_url|default:'#' }}">&larr; Back to Manage Users</a>
@@ -59,7 +59,7 @@
 <div class="hp-grid">
   <section class="card cd-card hp-profile" aria-label="Handyman overview">
     <div class="cd-id">
-      <span class="avatar big" aria-hidden="true">{{ handyman.initials }}</span>
+      <span class="avatar big" aria-hidden="true">{{ handyman.initials }}{% if handyman.photo %}<img src="{{ handyman.photo }}" alt="" onerror="this.remove()">{% endif %}</span>
       <div>
         <h2>{{ handyman.name }}</h2>
         {% if handyman.verified %}<span class="b gr">Verified</span>{% elif handyman.verified is False %}<span class="b ye">Not verified</span>{% endif %}
@@ -70,6 +70,8 @@
       <div><dt>Phone</dt><dd>{{ handyman.phone }}</dd></div>
       <div><dt>Service areas</dt><dd>{{ handyman.areas }}</dd></div>
       <div><dt>Availability</dt><dd>{{ handyman.availability }}</dd></div>
+      <div><dt>Experience</dt><dd>{{ handyman.experience }}</dd></div>
+      {% if handyman.about %}<div class="hp-about"><dt>About</dt><dd>{{ handyman.about|linebreaksbr }}</dd></div>{% endif %}
     </dl>
   </section>
 

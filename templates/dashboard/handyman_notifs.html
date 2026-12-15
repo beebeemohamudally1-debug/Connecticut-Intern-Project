@@ -192,6 +192,7 @@
         </header>
 
         <main class="content">
+            {% include "_back_link.html" %}
 
             <h1 class="page-title">Notifications</h1>
 
@@ -462,37 +463,6 @@
 
 <script>
 (function () {
-
-    var uid = document.body.getAttribute('data-uid') || 'guest';
-
-    try {
-
-        var pf = JSON.parse(
-            localStorage.getItem(
-                'hc:' + uid + ':profile'
-            ) || 'null'
-        );
-
-        var av = document.querySelector('.user .avatar');
-        var nm = document.querySelector('.user .uname');
-
-        if (pf && !Array.isArray(pf)) {
-
-            if (pf.photo && av) {
-                av.textContent = '';
-                av.style.background =
-                    'url(' + pf.photo + ') center/cover';
-            }
-
-            if (pf.first && nm) {
-                nm.textContent = (
-                    pf.first + ' ' + (pf.last || '')
-                ).trim();
-            }
-
-        }
-
-    } catch (e) {}
 
     var um = document.querySelector('.user-menu');
 

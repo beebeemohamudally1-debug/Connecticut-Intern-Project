@@ -514,8 +514,15 @@ class Command(BaseCommand):
             handymen[1]: ['Light fitting installation', 'Interior wall painting'],
             jean: ['Drain unblocking'], amir: ['Pipe leak repair'],
         }
+        about = {   # availability, years of experience, About me: what the handyman types on My Profile
+            handymen[0]: ('weekdays', 8, 'Plumber from Port Louis. I fix leaks, taps and water heaters, and leave the place clean.'),
+            handymen[1]: ('all_week', 5, 'Electrician and painter. Evenings on request.'),
+            jean: ('weekends', 2, ''), amir: ('on_request', None, ''),
+        }
         for user, status, names in profiles:
-            profile = HandymanProfile.objects.create(user=user, status=status)
+            availability, years, bio = about[user]
+            profile = HandymanProfile.objects.create(user=user, status=status, availability=availability,
+                                                     years_experience=years, bio=bio)
             profile.skills.set([skill[n] for n in names])
             chosen = list(Service.objects.filter(name__in=offered[user]))
             profile.services.set(chosen)

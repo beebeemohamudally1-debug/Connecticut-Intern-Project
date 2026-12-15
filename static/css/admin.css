@@ -1028,3 +1028,8 @@ form[data-filters] label { margin-bottom: 0; }   /* the filter boxes sit in one 
 @media print { .pg-fill { display: none !important; } }
 html.rp-preview .pg-fill { display: none !important; }
 .pg-fill, .pg-fill > td { border-color: transparent !important; box-shadow: none !important; }
+
+/* Back link at the top of a sub-page (js/admin_back.js makes it return to the page the admin came from) */
+.back { display: inline-block; margin-bottom: 12px; font-size: 14px; font-weight: 600; color: #2A69B5; text-decoration: none; }
+.back:hover { text-decoration: underline; }
+@media print { .back { display: none; } }

@@ -75,6 +75,8 @@
 .cp-user summary:hover { background: var(--cp-bg); }
 .cp-avatar { width: 34px; height: 34px; border-radius: 50%; background: var(--cp-blue-bg); color: var(--cp-navy); display: grid; place-items: center; font-size: 11px; font-weight: 700; flex: none; text-transform: uppercase; }
 .cp-avatar.is-lg { width: 42px; height: 42px; font-size: 14px; }
+.cp-avatar:has(img) { position: relative; overflow: hidden; }
+.cp-avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .cp-user-name { font-size: 12px; font-weight: 700; }
 .cp-user .cp-ic { width: 14px; height: 14px; color: var(--cp-muted); }
 .cp-menu { position: absolute; right: 0; top: calc(100% + 8px); z-index: 50; min-width: 200px; padding: 8px; border: 1px solid var(--cp-line); border-radius: 12px; background: #fff; box-shadow: 0 16px 40px rgba(19, 45, 73, .14); }
@@ -338,8 +340,13 @@
 .cp-pick-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 
 /* ---------- Print (receipt / summary) ---------- */
+/* ---------- Back link at the top of every page except Services (templates/_back_link.html) ---------- */
+.cp .back-link { display: inline-flex; align-items: center; width: fit-content; min-height: 32px; margin: -12px 0 -14px; font-size: 14px; font-weight: 600; color: var(--cp-navy); }
+.cp .back-link:hover { text-decoration: underline; }
+@media (max-width: 1023px) { .cp .back-link { min-height: 44px; } }
+
 @media print {
-  .cp-side, .cp-top, .cp-foot, .cp-scrim, .cp-no-print { display: none !important; }
+  .cp-side, .cp-top, .cp-foot, .cp-scrim, .cp-no-print, .cp .back-link { display: none !important; }
   .cp { display: block; background: #fff; }
   .cp-work { margin: 0; }
   .cp-main { padding: 0; }

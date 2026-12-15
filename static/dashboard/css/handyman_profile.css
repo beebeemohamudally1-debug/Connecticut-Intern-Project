@@ -36,3 +36,19 @@
 
 /* Skills tab: approved / pending / rejected / withdrawn summary */
 .sk-sum{margin-bottom:18px}.sk-sum .pf-stats{justify-content:start}
+
+/* Profile form: photo, regions, errors */
+a.tab{display:inline-flex;align-items:center;color:var(--muted)}a.tab.active{color:var(--ink)}
+.content .photo-pick{display:inline-flex;width:auto;margin:0}.sr-only:focus-visible{outline:none}.photo-row>div:has(.sr-only:focus-visible) .photo-pick{outline:2px solid var(--orange);outline-offset:2px}
+.content .photo-rm{display:inline-flex;align-items:center;margin:0 0 0 14px;font-weight:400}.content .photo-rm input{margin:0}
+.photo-note{margin:0 0 16px;font-size:13px}.photo-note.is-bad{background:var(--danger-bg);color:var(--danger)}
+.regions{min-width:0;margin:0 0 16px;padding:0;border:0}.regions legend{padding:0;margin:0}.regions>.muted{margin:4px 0 10px}
+.region-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:4px 16px}
+.region-grid .check{display:flex;align-items:center;min-height:36px;margin:0;font-weight:400}.region-grid .check input{margin:0}
+.regions .err{margin:8px 0 0}
+#p-form [aria-invalid="true"]{border-color:var(--danger)}
+.count.over{color:var(--danger);font-weight:600}
+@media(max-width:1023px){.region-grid .check{min-height:44px}}
+.content .b{text-align:center}
+.notice.bad{background:var(--danger-bg);color:var(--danger);font-weight:600}.notice.ok{font-weight:600;color:var(--green)}
+@media(max-width:560px){.content .photo-rm{margin:10px 0 0}}

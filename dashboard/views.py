@@ -1,4 +1,9 @@
-from django.shortcuts import render
+import logging
+
+from django.contrib import messages
+from django.contrib.auth.decorators import login_required
+from django.http import FileResponse, Http404
+from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from zoneinfo import ZoneInfo
 from django.utils import timezone
@@ -12,6 +17,8 @@ from .services import (
     get_admin_pending_tasks,
     get_admin_payment_details,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def _handyman_page(name, template):
@@ -282,9 +289,8 @@ def job_completed(request):
 
 
 def _handyman_profile_data(user):
-    """Read-only data for the My Profile page, taken from the existing models (nothing is saved here).
+    """Read-only data for the Skills and Work history tabs of My Profile (the Profile tab is profile_form.py).
 
-    - profile: name, phone, region, About me (HandymanProfile.bio) and account status
     - skills: approved skills (HandymanProfile.skills)
     - requests: skill requests (bookings.HandymanProfileRequest, request_type = skill)
     - history: completed jobs (jobs.Job) with the customer's rating and comment once the review is approved
@@ -353,15 +359,6 @@ def _handyman_profile_data(user):
         })
 
     return {
-        'profile': {
-            'first': user.first_name,
-            'last': user.last_name,
-            'phone': user.phone or '',
-            'region': user.region.name if user.region_id else '',
-            'about': profile.bio if profile is not None else '',
-            'status': profile.status if profile is not None else '',
-            'status_label': profile.get_status_display() if profile is not None else 'Not registered',
-        },
         'skills': skills,
         'requests': requests,
         'history': history,
@@ -378,9 +375,73 @@ def _handyman_profile_data(user):
 
 @role_required('handyman')
 def handyman_profile(request):
+    """My profile. The Profile tab is a normal form: name and phone (User), and regions, experience, availability,
+    About me and photo (HandymanProfile). Customers and the administrator see the saved details."""
+    from accounts.models import HandymanProfile
+    from .profile_form import HandymanProfileForm
+
+    profile = HandymanProfile.objects.select_related('user').filter(user=request.user).first()
+    form = None
+    if profile is not None:
+        form = HandymanProfileForm(request.POST or None, request.FILES or None, instance=profile)
+        if request.method == 'POST':
+            if form.is_valid():
+                try:
+                    form.save()
+                except OSError:
+                    logger.exception('Could not save the profile photo of handyman %s', request.user.pk)
+                    form.add_error('new_photo', 'Your photo could not be stored, so nothing was saved. Try again.')
+                else:
+                    messages.success(request, 'Profile saved. Customers and the administrator now see these details.')
+                    return redirect('dashboard:handyman_profile')
+            else:
+                messages.error(request, 'Nothing was saved yet. Check the fields marked below.')
+            if request.FILES:
+                form.photo_lost = True          # a browser never sends a chosen file twice
+    elif request.method == 'POST':
+        messages.error(request, 'Your handyman profile is not set up yet. Contact the administrator from the Help Centre.')
+        return redirect('dashboard:handyman_profile')
+
+    tab = request.GET.get('tab')
     return render(request, 'dashboard/handyman_profile.html', {
         'profile_data': _handyman_profile_data(request.user),
+        'profile': HandymanProfile.objects.filter(user=request.user).prefetch_related('categories').first(),
+        'form': form,
+        'chosen_regions': _chosen_regions(form),
+        'tab': tab if tab in PROFILE_TABS else 'profile',
     })
+
+
+PROFILE_TABS = ('profile', 'skills', 'history', 'plan')
+
+
+def _chosen_regions(form):
+    """Ids of the ticked regions as text: what was just sent, else what is saved."""
+    if form is None:
+        return []
+    value = form['service_areas'].value() or []
+    return [str(getattr(area, 'pk', area)) for area in value]
+
+
+@login_required
+def handyman_photo(request, user_id):
+    """A handyman's photo. Signed-in people see it while the handyman is approved and active;
+    the handyman and the administrators always do. Anything else is a 404."""
+    from accounts.models import HandymanProfile
+
+    profile = get_object_or_404(HandymanProfile.objects.select_related('user'), user_id=user_id)
+    viewer, owner = request.user, profile.user
+    is_admin = viewer.is_staff and (viewer.is_superuser or viewer.role == 'admin')
+    listed = profile.is_approved and owner.is_active and not owner.is_suspended
+    if not profile.photo or not (is_admin or viewer.pk == owner.pk or listed):
+        raise Http404
+    try:
+        response = FileResponse(profile.photo.open('rb'), content_type='image/jpeg')
+    except FileNotFoundError:
+        raise Http404
+    response['X-Content-Type-Options'] = 'nosniff'
+    response['Cache-Control'] = 'private, max-age=86400'      # a new photo has a new address (photo_url)
+    return response
 
 
 
