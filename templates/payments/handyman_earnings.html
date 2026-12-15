@@ -28,7 +28,7 @@
 
 <div class="card" id="my-payouts" style="margin-bottom:24px">
   <h2>My payouts ({{ payout_pagination.total }})</h2>
-  <table class="tb">
+  <div style="overflow-x:auto;-webkit-overflow-scrolling:touch"><table class="tb">
     <thead><tr><th>Number</th><th>Job</th><th>Date paid</th><th>Amount (MUR)</th><th>Status</th><th></th></tr></thead>
     <tbody>
     {% for p in payouts %}
@@ -44,24 +44,24 @@
       <tr><td colspan="6" class="mut">No payouts yet.</td></tr>
     {% endfor %}
     </tbody>
-  </table>
+  </table></div>
   {% include "dashboard/_handyman_pagination.html" with pagination=payout_pagination pagination_label="Payout history pagination" %}
 </div>
 
 {% if batches %}
 <div class="card" id="statements" style="margin-bottom:24px">
   <h2>Payout statements</h2>
-  <table class="tb">
+  <div style="overflow-x:auto;-webkit-overflow-scrolling:touch"><table class="tb">
     <thead><tr><th>Statement</th><th>Payout day</th><th>Total (MUR)</th><th></th></tr></thead>
     <tbody>{% for b in batches %}<tr><td>{{ b.number }}</td><td>{{ b.cycle_date|date:"d/m/Y" }}</td><td>{{ b.total }}</td><td><a href="{% url 'payments:batch_detail' b.pk %}">{% if b.is_confirmed %}View{% else %}Confirm{% endif %}</a></td></tr>{% endfor %}</tbody>
-  </table>
+  </table></div>
 </div>
 {% endif %}
 
 <div class="card" id="pending-payouts">
   <h2>Completed jobs not paid out yet ({{ pending_pagination.total }})</h2>
 
-  <table class="tb">
+  <div style="overflow-x:auto;-webkit-overflow-scrolling:touch"><table class="tb">
     <thead>
       <tr>
         <th>Job</th>
@@ -90,7 +90,7 @@
       </tr>
     {% endfor %}
     </tbody>
-  </table>
+  </table></div>
 
   {% include "dashboard/_handyman_pagination.html" with pagination=pending_pagination pagination_label="Pending payouts pagination" %}
 </div>

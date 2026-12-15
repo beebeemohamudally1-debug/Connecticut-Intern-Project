@@ -14,7 +14,7 @@
 <div class="card">
   <p class="mut">{{ batch.handyman }} · payout day {{ batch.cycle_date|date:"d/m/Y" }} · bank account:
     {% if bank %}{{ bank.bank_name }}, {{ bank.account_holder }}, {{ bank.masked_number }}{% else %}not provided{% endif %}</p>
-  <table class="tb">
+  <div style="overflow-x:auto;-webkit-overflow-scrolling:touch"><table class="tb">
     <thead><tr><th>Payout</th><th>Job</th><th>Labour (MUR)</th><th>Materials reimbursed (MUR)</th><th>Total (MUR)</th><th>Status</th></tr></thead>
     <tbody>
     {% for p in lines %}
@@ -27,7 +27,7 @@
     {% endfor %}
       <tr><td colspan="2"><strong>Total</strong></td><td>{{ batch.labour_total }}</td><td>{{ batch.materials_total }}</td><td><strong>{{ batch.total }}</strong></td><td></td></tr>
     </tbody>
-  </table>
+  </table></div>
   {% if role == 'handyman' and not batch.is_confirmed %}
   <form method="post" action="{% url 'payments:batch_confirm' batch.pk %}" enctype="multipart/form-data" style="margin-top:20px">
     {% csrf_token %}
