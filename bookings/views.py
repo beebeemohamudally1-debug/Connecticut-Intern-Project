@@ -503,8 +503,10 @@ def handyman_request_inspection(request, pk):
         messages.success(request, 'Inspection requested. The administrator has been told.')
     except ValidationError as error:
         messages.error(request, ' '.join(error.messages))
+    nxt = request.POST.get('next', '')   # back to the page (and page number) the form came from
+    if nxt and url_has_allowed_host_and_scheme(nxt, allowed_hosts={request.get_host()}, require_https=request.is_secure()):
+        return redirect(nxt)
     return redirect('dashboard:job_requests')
-
 
 @login_required
 def my_appointments(request):

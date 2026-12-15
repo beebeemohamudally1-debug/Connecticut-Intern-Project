@@ -3,7 +3,7 @@ from datetime import datetime, time, timedelta
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import transaction, IntegrityError
 from django.urls import reverse
 from django.utils import timezone
 
@@ -455,13 +455,18 @@ def cancel_appointment(appointment, admin_user, reason):
 
 
 
+INSPECTION_REASON_MAX = 500
+
+
 @transaction.atomic
 def request_inspection(service_request, handyman, reason):
     """The handyman who accepted the request asks for a site visit before quoting."""
-    sr = ServiceRequest.objects.select_for_update().get(pk=service_request.pk)
-    reason = (reason or '').strip()[:500]
+    sr = ServiceRequest.objects.select_for_update().select_related('customer').get(pk=service_request.pk)
+    reason = (reason or '').strip()
     if not reason:
         raise ValidationError('Say why you need to inspect the job.')
+    if len(reason) > INSPECTION_REASON_MAX:
+        raise ValidationError(f'Keep the reason under {INSPECTION_REASON_MAX} characters.')
     if sr.status != ServiceRequest.STATUS_ASSIGNED or not sr.handyman_responses.filter(
             handyman=handyman, status=ServiceRequestAssignment.STATUS_ACCEPTED).exists():
         raise ValidationError('You can request an inspection only for a request you accepted and have not booked.')
@@ -469,8 +474,16 @@ def request_inspection(service_request, handyman, reason):
         raise ValidationError('A quotation already exists for this request.')
     if sr.inspection_requests.filter(handyman=handyman).exists():
         raise ValidationError('You already requested an inspection for this request.')
-    inspection = InspectionRequest.objects.create(service_request=sr, handyman=handyman, reason=reason)
+    try:
+        with transaction.atomic():
+            inspection = InspectionRequest.objects.create(service_request=sr, handyman=handyman, reason=reason)
+    except IntegrityError:
+        raise ValidationError('You already requested an inspection for this request.')
     notify_admins('service_request', 'Inspection requested',
                   f'{_name(handyman)} asked to inspect {sr.reference}: {reason}',
                   reverse('bookings:admin_request_detail', args=[sr.pk]))
+    _notify(sr.customer, 'service_request', 'The handyman needs to inspect your job',
+            f'{_name(handyman)} needs to see the job for {sr.reference} before quoting. '
+            'The administrator will arrange the visit.',
+            reverse('bookings:my_request_detail', args=[sr.pk]))
     return inspection
