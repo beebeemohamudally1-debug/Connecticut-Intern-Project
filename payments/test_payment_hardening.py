@@ -6,11 +6,12 @@ from uuid import uuid4
 
 from django.urls import reverse
 
-from bookings.models import ServiceRequestAssignment
+from bookings.models import ServiceRequest, ServiceRequestAssignment
 from bookings.services import service_payment_readiness
 from notifications.models import Notification
 
-from .models import Invoice, Refund, request_payment_state
+from .material_navigation import material_request_url
+from .models import Invoice, MaterialPurchaseRequest, Quotation, Refund, request_payment_state
 from .overdue import remind_overdue
 from .payment_notices import payment_confirmed
 from .quotations import answer_higher_cost, send_higher_cost
@@ -31,6 +32,17 @@ class PaymentNoticeTests(OverdueFlowBase):
         super().setUp()
         ServiceRequestAssignment.objects.update_or_create(
             service_request=self.req, handyman=self.handyman, defaults={'status': 'accepted'})
+        self.set_materials(ServiceRequest.MATERIALS_HANDYMAN, Decimal('100.00'))
+
+    def set_materials(self, provider, amount):
+        """Who provides the materials, and how much of the invoice is materials (the total stays the same)."""
+        ServiceRequest.objects.filter(pk=self.req.pk).update(materials_provider=provider)
+        Invoice.objects.filter(pk=self.invoice.pk).update(materials_amount=amount)
+        self.req.refresh_from_db()
+        self.invoice.refresh_from_db()
+
+    def handyman_notes(self):
+        return Notification.objects.filter(recipient=self.handyman, title__startswith='Invoice paid')
 
     def confirm(self, amount, reference):
         payment, _ = self.invoice.confirm_payment(self.admin, amount=amount, date_received=date.today(),
@@ -52,6 +64,34 @@ class PaymentNoticeTests(OverdueFlowBase):
         self.assertIn('paid in full', Notification.objects.get(recipient=self.customer, title='Payment confirmed').message)
         note = Notification.objects.get(recipient=self.handyman, title__startswith='Invoice paid')
         self.assertIn(self.invoice.number, note.message)
+
+    def test_the_materials_notice_opens_the_purchase_request(self):
+        purchase = MaterialPurchaseRequest.objects.create(
+            request=self.req, handyman=self.handyman, items='Tap', estimated_cost=Decimal('100.00'))
+        payment_confirmed(self.confirm(self.invoice.total_amount, 'R1'))
+        note = self.handyman_notes().get()
+        self.assertEqual(note.title, 'Invoice paid: you can buy the materials')
+        self.assertEqual(note.url, material_request_url(purchase))
+
+    def test_no_materials_notice_when_the_customer_provides_the_materials(self):
+        self.set_materials(ServiceRequest.MATERIALS_CUSTOMER, Decimal('0.00'))
+        payment_confirmed(self.confirm(self.invoice.total_amount, 'R1'))
+        self.assertFalse(self.handyman_notes().filter(title__contains='buy the materials').exists())
+        ready = service_payment_readiness(self.req)['ready']
+        self.assertEqual(self.handyman_notes().filter(title__contains='can now be scheduled').exists(), ready)
+
+    def test_no_materials_notice_when_the_invoice_has_no_materials(self):
+        self.set_materials(ServiceRequest.MATERIALS_HANDYMAN, Decimal('0.00'))
+        payment_confirmed(self.confirm(self.invoice.total_amount, 'R1'))
+        self.assertFalse(self.handyman_notes().filter(title__contains='buy the materials').exists())
+
+    def test_no_materials_notice_when_the_final_material_quotation_exists(self):
+        service = self.invoice.labour_quotation
+        Quotation.objects.create(request=self.req, quotation_type=Quotation.FINAL, work_description='Receipts',
+                                 total_amount=Decimal('90.00'), status=Quotation.SENT, based_on=service,
+                                 created_by=self.handyman)
+        payment_confirmed(self.confirm(self.invoice.total_amount, 'R1'))
+        self.assertFalse(self.handyman_notes().filter(title__contains='buy the materials').exists())
 
     def test_the_admin_confirm_page_sends_the_notice_once(self):
         self.client.login(username='adm', password='x')

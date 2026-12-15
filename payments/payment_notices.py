@@ -1,15 +1,17 @@
 """Notifications when the administrator confirms a bank transfer (spec 3.6)."""
-from django.urls import reverse
+from django.urls import NoReverseMatch, reverse
 
+from bookings.models import ServiceRequest
 from notifications.services import notify_user
 
-from .models import Invoice
+from .material_navigation import material_request_url
+from .models import Invoice, MaterialPurchaseRequest, Quotation
 
 
 def payment_confirmed(payment):
     """Tell the customer that a transfer was confirmed (with the balance left and a link to the receipt). When an
-    invoice for the job or for extra materials is now paid in full, tell the handyman that the materials can be
-    bought. Call it once, right after a payment was newly confirmed."""
+    invoice for the job or for extra materials is now paid in full, tell the handyman what comes next: buy the
+    materials (only when he has some to buy) or schedule the job. Call it once, right after a payment was newly confirmed."""
     invoice = payment.invoice
     if invoice.request_id is None:            # subscriptions have no customer here
         return
@@ -23,9 +25,42 @@ def payment_confirmed(payment):
     notify_user(service_request.customer, 'other', 'Payment confirmed', f'{service_request.reference} · {text}',
                 url=reverse('payments:receipt_detail', args=[receipt.pk]))
     if receipt.balance_after == 0 and invoice.invoice_type in (Invoice.JOB, Invoice.ADDITIONAL):
+        _tell_handyman(invoice, service_request)
+
+
+def _materials_to_buy(invoice, service_request):
+    """True only when the handyman really has materials to buy now: this invoice bills materials, the handyman
+    (not the customer) provides them, and the final material quotation does not exist yet (on older jobs the
+    invoice was issued after the materials were bought)."""
+    if not invoice.materials_amount or invoice.materials_amount <= 0:
+        return False
+    if service_request.materials_provider != ServiceRequest.MATERIALS_HANDYMAN:
+        return False
+    service = invoice.labour_quotation          # the Service Quotation (for extra materials: the one it raises)
+    if service is None or not service.is_service:
+        return False                            # the older labour and material quotations: bought before the invoice
+    return not Quotation.objects.filter(based_on=service).exists()
+
+
+def _tell_handyman(invoice, service_request):
+    handyman = invoice.handyman
+    if handyman is None:
+        return
+    ref = f'{service_request.reference} · {invoice.number}'
+    if _materials_to_buy(invoice, service_request):
+        purchase = (MaterialPurchaseRequest.objects.filter(request=service_request, handyman=handyman)
+                    .order_by('-pk').first())
         what = ('The extra materials are paid for. You can now buy them and upload the receipts.'
                 if invoice.invoice_type == Invoice.ADDITIONAL else
-                'The invoice is paid in full. You can now buy the materials (if any) and upload the receipts.')
-        notify_user(invoice.handyman, 'other', 'Invoice paid: you can buy the materials',
-                    f'{service_request.reference} · {invoice.number}. {what}',
-                    url=reverse('payments:my_materials'))
+                'The invoice is paid in full. You can now buy the materials and upload the receipts.')
+        notify_user(handyman, 'other', 'Invoice paid: you can buy the materials', f'{ref}. {what}',
+                    url=material_request_url(purchase))
+        return
+    from bookings.services import service_payment_readiness       # local import avoids a circular import
+    if invoice.invoice_type == Invoice.JOB and service_payment_readiness(service_request)['ready']:
+        try:
+            url = reverse('bookings:handyman_requests')
+        except NoReverseMatch:
+            url = ''
+        notify_user(handyman, 'other', 'Invoice paid: the job can now be scheduled',
+                    f'{ref}. The invoice is paid in full. You can now propose a date for the job.', url=url)
