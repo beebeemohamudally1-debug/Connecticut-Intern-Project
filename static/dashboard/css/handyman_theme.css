@@ -135,16 +135,46 @@ thead th{background:var(--bg);color:var(--muted)}
     .card{padding:16px}
     .page-title,.content h1{font-size:28px}
     .modal,.modal.wide{width:90%}
-    /* mobile: the sidebar becomes a top bar with a horizontally scrolling menu */
-    .layout{flex-direction:column}
-    .sidebar{position:static;width:100%;height:auto;padding:12px 16px 8px;overflow:visible}
-    .brand{padding:0 0 8px}
-    .workspace,.help-card,.copyright{display:none}
-    .nav{flex-direction:row;gap:4px;overflow-x:auto;scrollbar-width:none;margin:0 -16px;padding:0 16px 4px}
-    .nav::-webkit-scrollbar{display:none}
-    .nav a{flex-shrink:0;white-space:nowrap;padding:8px 12px;font-size:14px}
     .topbar .uname,.topbar .chev{display:none}
     .crumbs{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;margin-right:12px}
     .menu{right:-8px}
 }
 @media (prefers-reduced-motion:reduce){.spinner,.skeleton{animation:none}}
+
+/* ---------- 9. Menu drawer: below 1024px the sidebar slides in from the left (handyman_nav.js) ---------- */
+.nav-open,.nav-close{display:none;align-items:center;justify-content:center;width:44px;height:44px;padding:0;border-radius:8px;cursor:pointer;font:inherit}
+.nav-open{flex-shrink:0;margin-right:12px;background:#FFFFFF;border:1px solid var(--line);color:var(--navy)}
+.nav-close{position:absolute;top:14px;right:10px;background:none;border:0;color:#c9d5e3}
+.nav-close:hover{color:#FFFFFF}
+.nav-scrim{display:none}
+.topbar .crumbs{margin-right:auto}
+@media (max-width:1023px){
+    .nav-open,.nav-close{display:inline-flex}
+    .sidebar{position:fixed;inset:0 auto 0 0;z-index:60;width:min(272px,86vw);height:100dvh;padding:20px 14px;visibility:hidden;transform:translateX(-100%);transition:transform .22s ease,visibility 0s .22s}
+    .nav a{padding:12px;font-size:14px}
+    .workspace{display:flex}
+    .nav-label,.copyright{display:block}
+    .help-card span{display:inline}
+    .nav-is-open{overflow:hidden}
+    .nav-is-open .sidebar{visibility:visible;transform:none;transition:transform .22s ease;box-shadow:0 0 48px rgba(13,34,57,.4)}
+    .nav-is-open .nav-scrim{display:block;position:fixed;inset:0;z-index:55;background:rgba(13,34,57,.5)}
+}
+@media (prefers-reduced-motion:reduce){.sidebar,.nav-is-open .sidebar{transition:none}}
+
+/* ---------- 10. Pages shared with the admin and customer portals (jobs, complaints, payout details) ----------
+   They use the class names of css/style.css, which the handyman portal does not load. */
+.content{--white:#FFFFFF;--light-blue:var(--info);--border:var(--line-strong);--red:var(--danger)}
+.content>.bar{display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:16px;height:auto;margin:0 0 8px;background:none;border-radius:0;overflow:visible}
+.content>.bar span{width:auto;height:auto;transition:none}
+.content>.bar .b{display:inline-block}.content>.bar>.b{flex-shrink:0}
+.content .g2{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:24px;align-items:start}
+.content .g2 .card{margin-bottom:0}
+.content .g2 table{min-width:0}
+.content .card>.row{display:flex;justify-content:space-between;gap:16px;padding:12px 0;border-bottom:1px solid var(--line);font-size:14px}
+.content .card>.row>:last-child{text-align:right;overflow-wrap:anywhere}
+.content .card>.row.t{font-size:16px;font-weight:700;border-bottom:0}
+.content .b.bl{background:var(--info);color:var(--navy)}
+.content .btn.accent{background:var(--btn-primary);color:#FFFFFF}
+.content .filters .in{margin-bottom:0}
+.content .card:has(>table){overflow-x:auto}          /* wide tables scroll inside their card, not the page */
+@media (max-width:1023px){.content .g2{grid-template-columns:minmax(0,1fr)}}

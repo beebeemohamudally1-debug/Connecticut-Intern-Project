@@ -496,6 +496,8 @@ def handyman_respond(request, pk):
 
 @login_required
 def my_appointments(request):
+    if request.user.role == 'handyman':
+        return redirect('dashboard:assigned_jobs')   # appointment notifications link here for both sides
     if request.user.role != 'customer':
         raise PermissionDenied
     appointments = Appointment.objects.filter(

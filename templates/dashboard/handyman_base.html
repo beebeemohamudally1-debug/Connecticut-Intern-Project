@@ -54,6 +54,7 @@
 
     <div class="main">
         <header class="topbar">
+            {% include "dashboard/_handyman_menu_button.html" %}
             <div class="crumbs"><a href="{% url 'dashboard:handyman_dashboard' %}">Handyman Dashboard</a>{% block crumbs %}{% endblock %}</div>
             <div class="topbar-right">
                 {% include "dashboard/_handyman_topbar_actions.html" %}
