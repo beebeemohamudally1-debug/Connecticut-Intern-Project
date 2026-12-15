@@ -33,6 +33,7 @@ urlpatterns = [
     path('bookings/', include('bookings.urls')),
     path('jobs/', include('jobs.urls')),
     path('complaints/', include('complaints.urls')),
+    path('admin-portal/settings/', include('site_settings.urls')),
     path('admin-portal/', include('accounts.admin_urls')),
     path('dashboard/', include('dashboard.urls')),
     path('reports/', include('reports.urls')),

@@ -30,6 +30,7 @@ Quotation checks: before a Service Quotation (or a new version) reaches the cust
 customer. The administrator approves it (sent to the customer) or returns it to the handyman with a
 reason; the handyman fixes it and sends it again, and the checks run again.
     price            total outside the price range the admin set for the service (Manage Services)
+    high amount      total above the quotation hold amount on the admin Settings page (none when it is empty)
     missing details  work to be done, or parts or areas, is empty
     too short        the work to be done has fewer than QUOTATION_MIN_WORDS words (settings.py, default 5)
     does not match   the description shares no word with the service, its category or their keywords
@@ -46,6 +47,7 @@ from django.utils import timezone
 from bookings.models import ServiceRequestAssignment
 from notifications.services import notify_admins, notify_user
 from services.models import Service, ServiceCategory
+from site_settings.values import current as current_settings
 from .material_navigation import material_request_url
 from . import auto_invoice
 from .models import (Invoice, InvoicePayment, LabourEstimate, MaterialPurchaseRequest, MaterialReceipt, Quotation, QuotationLine,
@@ -311,6 +313,10 @@ def check_quotation(quotation, work_to_do, parts_or_areas):
                      else f"at least MUR {low:,.2f}" if low is not None else f"up to MUR {high:,.2f}")
             reasons.append(f"Price: the total MUR {total:,.2f} is outside the usual range for {svc.name} "
                            f"({shown}).")
+    hold = current_settings().quotation_hold_amount
+    if hold is not None and quotation.total_amount > hold:
+        reasons.append(f"High amount: the total MUR {quotation.total_amount:,.2f} is above MUR {hold:,.2f}, "
+                       "so an administrator checks it first.")
     expected = _match_words(quotation)
     if expected and not (_words(f"{work_to_do} {parts_or_areas}") & expected):
         asked = quotation.service.name if quotation.service_id else quotation.request.service_category
