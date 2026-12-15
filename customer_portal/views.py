@@ -25,7 +25,7 @@ from bookings.attachments import check_photos, save_photos
 from bookings.handymen import handyman_choices, other_handymen
 from bookings.models import ServiceRequestAssignment as Offer
 from django.conf import settings
-from bookings.services import can_choose_another, send_request
+from bookings.services import can_choose_another, respond_to_appointment, send_request
 
 # ---------------------------------------------------------------- helpers
 _STATUS = {
@@ -108,11 +108,18 @@ def _appt_row(a):
     label, tone = _APPT.get(a.status, (a.get_status_display(), 'info'))
     req = a.service_request
     job = req.jobs.first()
-    return {'reference': f'AP-{a.pk}', 'service': _title(req), 'title': _title(req), 'date': a.appointment_date.strftime('%a, %b %d'),
+    waiting = a.status == 'pending' and a.customer_response == 'pending'
+    declined = a.status == 'pending' and a.customer_response == 'rejected'
+    if declined:
+        label, tone = 'You declined this date', 'bad'
+    elif waiting:
+        label, tone = 'Waiting for your answer', 'warn'
+    return {'pk': a.pk, 'can_respond': waiting, 'respond_url': reverse('customer_portal:appointment_respond', args=[a.pk]),
+            'reference': a.reference, 'service': _title(req), 'title': _title(req), 'date': a.appointment_date.strftime('%a, %b %d'),
             'session': _SLOT.get(a.time_slot, a.get_time_slot_display()), 'address': req.service_address,
             'provider_name': a.handyman.get_full_name() or a.handyman.username, 'provider_initials': _initials(a.handyman),
             'status_label': label, 'status_tone': tone, 'status': a.status,
-            'upcoming': a.appointment_date >= date.today() and a.status in ('pending', 'confirmed'),
+            'upcoming': a.appointment_date >= date.today() and a.status in ('pending', 'confirmed') and not declined,
             'url': reverse('jobs:detail', args=[job.pk]) if job else ''}
 
 
@@ -337,6 +344,27 @@ def appointments(request):
     qs = Appointment.objects.filter(service_request__customer=request.user).select_related('service_request', 'handyman')
     return render(request, 'customer/appointments.html', {'appointments': [_appt_row(a) for a in qs]})
 
+@role_required('customer')
+@require_POST
+def appointment_respond(request, pk):
+    appointment = get_object_or_404(Appointment, pk=pk, service_request__customer=request.user)
+    action = request.POST.get('action')
+    if action not in ('accept', 'reject'):
+        messages.error(request, 'Choose accept or decline.')
+    else:
+        try:
+            done = respond_to_appointment(appointment, request.user, action == 'accept')
+        except ValidationError as error:
+            messages.error(request, ' '.join(error.messages))
+        else:
+            if action == 'reject':
+                messages.success(request, 'You declined this date. The handyman can propose another one.')
+            elif done.status == 'confirmed':
+                messages.success(request, 'Date accepted. Your appointment is confirmed.')
+            else:
+                messages.success(request, 'Date accepted. HandyConnect will confirm it shortly.')
+    return redirect('customer_portal:appointments')
+
 
 # ---------------------------------------------------------------- notifications
 @role_required('customer')
@@ -446,7 +474,7 @@ def history(request):
         a = r.appointments.order_by('-appointment_date').first()
         row = _row(r)
         records.append({'request_ref': r.reference, 'service': _title(r), 'url': row['url'], 'quotation_label': row['quote_label'],
-                        'appointment_label': f"AP-{a.pk} · {a.appointment_date.strftime('%b %d')} {'AM' if a.time_slot == 'morning' else 'PM'}" if a else 'Not confirmed',
+                        'appointment_label': f"{a.reference} · {a.appointment_date.strftime('%b %d')} {'AM' if a.time_slot == 'morning' else 'PM'}" if a else 'Not confirmed',
                         'progress_label': row['status_label']})
 
     payments = [{'job_ref': f'{r.request_reference} · {r.code}', 'amount': f'{r.amount:,.0f}',

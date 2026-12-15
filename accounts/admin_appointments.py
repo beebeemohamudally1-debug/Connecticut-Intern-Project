@@ -27,7 +27,7 @@ TYPE_LABEL = {Appointment.TYPE_INSPECTION: 'Inspection', Appointment.TYPE_SERVIC
 
 
 def _ref(a):
-    return f'APT-{1000 + a.pk}'
+    return a.reference
 
 
 def _when(a):

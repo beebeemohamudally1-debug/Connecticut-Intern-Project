@@ -7,7 +7,7 @@
 {% block title %}Appointments | HandyConnect{% endblock %}
 {% block page %}customer-appointments{% endblock %}
 {% block content %}
-<div class="cp-head"><div><h1>Your appointments</h1><p>Visits are confirmed after the administrator verifies your offline payment.</p></div></div>
+<div class="cp-head"><div><h1>Your appointments</h1><p>Once your payment is confirmed, the handyman proposes a date. Accept it and your visit is booked.</p></div></div>
 <div class="cp-bar-controls"><div class="cp-tabs" role="group" aria-label="Filter appointments" data-cp-tabs="cp-appts"><button type="button" data-filter="all" aria-selected="true">All</button><button type="button" data-filter="upcoming" aria-selected="false">Upcoming</button><button type="button" data-filter="past" aria-selected="false">Past</button></div></div>
 <div class="cp-events" id="cp-appts" data-hook="appointment-list">
   {% for a in appointments %}
@@ -15,6 +15,13 @@
     <div class="cp-panel-row"><div><h2>{{ a.service }}</h2><p class="cp-small">{{ a.reference }}</p></div>{% include "customer/_badge.html" with tone=a.status_tone label=a.status_label %}</div>
     <div class="cp-person"><span class="cp-avatar is-lg" data-keep="1">{{ a.provider_initials }}</span><div><strong>{{ a.provider_name }}</strong><span>Verified professional · Skills checked</span></div></div>
     <dl class="cp-details"><div class="cp-detail"><dt>Date</dt><dd>{{ a.date }}</dd></div><div class="cp-detail"><dt>Session</dt><dd>{{ a.session }}</dd></div><div class="cp-detail"><dt>Address</dt><dd>{{ a.address }}</dd></div></dl>
+    {% if a.can_respond %}
+    <form method="post" action="{{ a.respond_url }}" class="cp-actions">
+      {% csrf_token %}
+      <button class="cp-btn" type="submit" name="action" value="accept">Accept date</button>
+      <button class="cp-btn is-light" type="submit" name="action" value="reject">Decline</button>
+    </form>
+    {% endif %}
     {% if a.url %}<a class="cp-btn is-light" href="{{ a.url }}">View appointment</a>{% endif %}
   </article>
   {% empty %}

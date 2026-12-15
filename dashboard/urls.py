@@ -15,4 +15,5 @@ urlpatterns = [
     path('handyman/report-customer/', views.report_customer, name='report_customer'),
     path('handyman/profile/', views.handyman_profile, name='handyman_profile'),
     path('handyman/notifications/', views.notifications, name='notifications'),
+    path('handyman/assigned-jobs/<int:request_id>/propose-date/', views.propose_date, name='propose_date'),
 ]

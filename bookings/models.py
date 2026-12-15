@@ -215,6 +215,11 @@ class Appointment(models.Model):
 
     def __str__(self):
         return f'{self.service_request.reference} · {self.appointment_date} · {self.handyman}'
+    
+    @property
+    def reference(self):
+        """One reference for every portal."""
+        return f'APT-{1000 + self.pk}'
 
     def clean(self):
         errors = {}
