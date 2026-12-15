@@ -4,7 +4,8 @@
   My profile. View: dashboard.views.handyman_profile.
   Profile tab: a normal form (dashboard/profile_form.py): name and phone on the account; regions, experience,
   availability, About me and photo on the handyman profile. Customers see them when they choose a handyman.
-  Context: form (None when the account has no handyman profile), profile, chosen_regions, tab, profile_data.
+  Work history tab: completed jobs from the server, 5 per page (?history_page=), with the time from the clock-ins.
+  Context: form (None when the account has no handyman profile), profile, chosen_regions, tab, history, profile_data.
   The open tab is in the address (?tab=), so refresh and Back keep it. Behaviour: dashboard/js/handyman_profile.js
 {% endcomment %}
 {% block title %}My Profile | HandyConnect{% endblock %}
@@ -171,12 +172,29 @@
 
 <!-- ================= Work history ================= -->
 <section id="tab-history" role="tabpanel" aria-labelledby="t-history"{% if tab != 'history' %} hidden{% endif %}>
-    <section class="card">
-        <div class="card-head"><h2>Reference work history</h2><span class="b" id="wh-count"></span></div>
-        <p class="muted small lead">Your completed jobs, with the customer&rsquo;s rating and comment once the administrator has approved the review.</p>
-        <ul class="refs" id="wh-list"></ul>
-        <div id="wh-pagination"></div>
-    </section>
+    <section class="card" id="work-history">
+        <div class="card-head"><h2>Work history</h2><span class="b">{{ history.total }} job{{ history.total|pluralize }}</span></div>
+        <p class="muted small lead">Every job you completed, with the time you spent on site. The customer&rsquo;s rating and comment appear once the administrator has approved the review.</p>
+        {% if history.total %}
+        <ul class="refs">
+            {% for job in history.page %}
+            <li>
+                <div class="ref-top">
+                    <strong>{{ job.service_name }}</strong>
+                    {% if job.review.status == 'approved' %}<span class="stars" role="img" aria-label="{{ job.review.rating }} out of 5 stars">{% for n in '12345' %}{% if forloop.counter <= job.review.rating %}&#9733;{% else %}&#9734;{% endif %}{% endfor %}</span>
+                    {% elif job.review.status == 'pending' %}<span class="muted small">Review waiting for approval</span>
+                    {% elif not job.review %}<span class="muted small">No review yet</span>{% endif %}
+                </div>
+                <p class="muted small">{{ job.customer.get_full_name|default:job.customer.username }} &middot; {{ job.reference }} &middot; {{ job.completed_at|default:job.updated_at|date:"j M Y" }}</p>
+                <p class="ref-time{% if not job.finished_visits %} is-none{% endif %}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>{% if job.finished_visits %}Time taken: <strong>{{ job.time_taken_label }}</strong>{% else %}{{ job.time_taken_label }}{% endif %}</p>
+                {% if job.review.status == 'approved' and job.review.comment %}<p class="ref-text">&ldquo;{{ job.review.comment }}&rdquo;</p>{% endif %}
+            </li>
+            {% endfor %}
+        </ul>
+        {% include "dashboard/_handyman_pagination.html" with pagination=history pagination_label="Work history pages" %}
+        {% else %}
+        <p class="empty">No completed jobs yet. Finished jobs and customer reviews will appear here. <a href="{% url 'dashboard:assigned_jobs' %}"><b>See your assigned jobs</b></a></p>
+        {% endif %}
 </section>
 
 <!-- ================= Subscription ================= -->
@@ -280,8 +298,7 @@ var PROFILE_PAGE_SIZE = 5;
 
 var profilePages = {
     skills: 1,
-    requests: 1,
-    history: 1
+    requests: 1
 };
 
 function paginateProfile(items, key, containerId, render) {
@@ -415,21 +432,7 @@ function paginateProfile(items, key, containerId, render) {
         });
     };
 
-    /* ---------- work history ---------- */
-    function renderHistory() {
-        var jobs = SD.history || [], ul = $('wh-list'); ul.innerHTML = '';
-        paginateProfile(jobs, 'history', 'wh-pagination', renderHistory).forEach(function (j) {
-            var li = HC.el('li'), h = HC.el('div', 'ref-top'); h.appendChild(HC.el('strong', '', j.title));
-            h.appendChild(HC.el('span', 'stars', j.stars ? '\u2605'.repeat(j.stars) + '\u2606'.repeat(5 - j.stars) : (j.reviewed ? 'Review pending approval' : 'Awaiting feedback')));
-            li.appendChild(h); li.appendChild(HC.el('p', 'muted small', j.customer + ' \u00b7 ' + j.id + (j.date ? ' \u00b7 ' + j.date : '')));
-            if (j.text) li.appendChild(HC.el('p', 'ref-text', '\u201C' + j.text + '\u201D'));
-            ul.appendChild(li);
-        });
-        if (!jobs.length) ul.appendChild(HC.el('li', 'mut', 'No completed jobs yet. Finished jobs and customer reviews will appear here.'));
-        $('wh-count').textContent = jobs.length + ' job' + (jobs.length === 1 ? '' : 's');
-    }
-
-    buildPick(); renderSkills(); renderHistory(); counts();
+    buildPick(); renderSkills(); counts();
 })();
 </script>
 {% endblock %}

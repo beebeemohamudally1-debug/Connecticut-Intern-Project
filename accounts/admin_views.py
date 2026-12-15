@@ -252,7 +252,7 @@ def _approved_values(u, kind):
 def handyman_profile(request, pk):
     """Handyman Profile: account, jobs, and the skills, services and areas of the HandymanProfile."""
     u = get_object_or_404(User.objects.select_related('region'), pk=pk, role='handyman')
-    jobs = list(Job.objects.filter(handyman=u).select_related('customer'))
+    jobs = list(Job.objects.filter(handyman=u).select_related('customer').prefetch_related('time_logs'))
     latest = jobs[0] if jobs else None          # newest first
     profile = _profile(u)
     if profile:
@@ -289,6 +289,7 @@ def handyman_profile(request, pk):
             'ref': j.reference, 'service': j.service_name, 'customer': _person_name(j.customer),
             'status': j.status, 'status_label': j.get_status_display(),
             'date': timezone.localtime(j.completed_at or j.scheduled_start or j.created_at).strftime('%d %b %Y'),
+            'time': j.time_taken_label if j.status == Job.COMPLETED or j.finished_visits else '-',
             'url': reverse('accounts_admin:work_progress_job', args=[j.pk]),
         } for j in jobs],
     }

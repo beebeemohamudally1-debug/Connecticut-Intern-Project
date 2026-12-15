@@ -288,6 +288,11 @@ class Command(BaseCommand):
                                      scheduled_start=when - timedelta(days=1))
             Job.objects.filter(pk=job.pk).update(created_at=when - timedelta(days=5))
             review_jobs.append(job)
+            # Finished visits, in minutes, so the work history shows the time taken. The last job has none.
+            visits = dict(enumerate([(120, 75), (95,), (240,), (60, 30), (150,), (45,)], 1)).get(len(review_jobs), ())
+            for day, spent in enumerate(reversed(visits)):
+                out = when - timedelta(hours=3, days=day)
+                TimeLog.objects.create(job=job, arrived_at=out - timedelta(minutes=spent), clocked_out_at=out)
             review = Review.objects.create(job=job, customer=customers[c], rating=rating, comment=comment)
             done = status != 'pending'
             Review.objects.filter(pk=review.pk).update(

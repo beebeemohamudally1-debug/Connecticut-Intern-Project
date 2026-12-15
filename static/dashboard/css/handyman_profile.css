@@ -52,3 +52,4 @@ a.tab{display:inline-flex;align-items:center;color:var(--muted)}a.tab.active{col
 .content .b{text-align:center}
 .notice.bad{background:var(--danger-bg);color:var(--danger);font-weight:600}.notice.ok{font-weight:600;color:var(--green)}
 @media(max-width:560px){.content .photo-rm{margin:10px 0 0}}
+.refs .ref-time{display:flex;align-items:center;gap:6px;margin-top:8px;font-size:13px}.ref-time svg{flex-shrink:0;color:var(--orange)}.ref-time.is-none,.ref-time.is-none svg{color:var(--muted)}

@@ -133,13 +133,14 @@
   <p class="mut">{{ handyman.name }} &bull; {{ handyman.completed }} completed, {{ handyman.assigned }} open</p>
   {% if handyman.history %}
   <table class="hp-jobs">
-    <thead><tr><th>Job</th><th>Customer</th><th>Date</th><th>Status</th><th></th></tr></thead>
+    <thead><tr><th>Job</th><th>Customer</th><th>Date</th><th>Time taken</th><th>Status</th><th></th></tr></thead>
     <tbody>
       {% for j in handyman.history %}
       <tr>
         <td><strong>{{ j.ref }}</strong><span class="mut">{{ j.service }}</span></td>
         <td>{{ j.customer }}</td>
         <td>{{ j.date }}</td>
+        <td>{{ j.time }}</td>
         <td><span class="hp-st is-{{ j.status }}">{{ j.status_label }}</span></td>
         <td><a class="btn o s" href="{{ j.url }}">View</a></td>
       </tr>

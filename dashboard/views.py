@@ -289,18 +289,15 @@ def job_completed(request):
 
 
 def _handyman_profile_data(user):
-    """Read-only data for the Skills and Work history tabs of My Profile (the Profile tab is profile_form.py).
+    """Read-only data for the Skills tab of My Profile and the counts at the top of the page.
 
     - skills: approved skills (HandymanProfile.skills)
     - requests: skill requests (bookings.HandymanProfileRequest, request_type = skill)
-    - history: completed jobs (jobs.Job) with the customer's rating and comment once the review is approved
     - catalog / categories: active skills and categories for the "Request a skill" form
     """
-    from django.core.exceptions import ObjectDoesNotExist
     from accounts.models import HandymanProfile
     from bookings.models import HandymanProfileRequest
     from jobs.models import Job
-    from reviews.models import Review
     from services.models import ServiceCategory, Skill
 
     tz = ZoneInfo('Indian/Mauritius')
@@ -341,27 +338,10 @@ def _handyman_profile_data(user):
         })
 
     jobs = Job.objects.filter(handyman=user)
-    history = []
-    for job in jobs.filter(status=Job.COMPLETED).select_related('customer').order_by('-completed_at', '-created_at')[:50]:
-        try:
-            review = job.review
-        except ObjectDoesNotExist:
-            review = None
-        approved = review is not None and review.status == Review.APPROVED
-        history.append({
-            'id': job.reference,
-            'title': job.service_name,
-            'customer': job.customer.get_full_name() or job.customer.get_username(),
-            'date': day(job.completed_at or job.updated_at),
-            'stars': review.rating if approved else 0,
-            'text': review.comment if approved else '',
-            'reviewed': review is not None,
-        })
 
     return {
         'skills': skills,
         'requests': requests,
-        'history': history,
         'stats': {
             'assigned': jobs.filter(status__in=Job.OPEN_STATUSES).count(),
             'completed': jobs.filter(status=Job.COMPLETED).count(),
@@ -409,7 +389,18 @@ def handyman_profile(request):
         'form': form,
         'chosen_regions': _chosen_regions(form),
         'tab': tab if tab in PROFILE_TABS else 'profile',
+        'history': paginate(request, _work_history(request.user), parameter='history_page', anchor='work-history',
+                            set_parameters={'tab': 'history'}),
     })
+
+
+def _work_history(user):
+    """Every job the handyman completed, newest first, with what the page shows: customer, review and time on site."""
+    from jobs.models import Job
+
+    return (Job.objects.filter(handyman=user, status=Job.COMPLETED)
+            .select_related('customer', 'review').prefetch_related('time_logs')
+            .order_by('-completed_at', '-pk'))
 
 
 PROFILE_TABS = ('profile', 'skills', 'history', 'plan')
