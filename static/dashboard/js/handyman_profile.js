@@ -1,4 +1,4 @@
-/* My profile (handyman): tabs, the photo preview and the character counter.
+/* My profile (handyman): tabs, the skill request form, the photo preview and the character counter.
    Everything is saved by the form itself, so the page also works without this script. */
 (function () {
     /* ---------- tabs: links that switch without reloading; the address keeps the open tab ---------- */
@@ -32,6 +32,24 @@
     /* old links end in #skills, #history or #plan */
     var old = document.getElementById('t-' + location.hash.slice(1));
     if (old && tabs.indexOf(old) >= 0) show(old);
+
+    /* one click, one request; the button comes back if the user returns with the browser's Back button */
+    function sendOnce(form, waiting) {
+        var button = form.querySelector('button[type="submit"]'), label = button.textContent;
+        form.addEventListener('submit', function () { setTimeout(function () { button.disabled = true; button.textContent = waiting; }, 0); });
+        window.addEventListener('pageshow', function () { button.disabled = false; button.textContent = label; });
+    }
+
+    /* ---------- skill request: the name and category are only needed for a skill that is not in the list ---------- */
+    var pick = document.getElementById('s-pick');
+    if (pick) {
+        var own = document.getElementById('s-custom-wrap');
+        var ownFields = function () { own.hidden = pick.value !== 'custom'; };
+        pick.addEventListener('change', function () { ownFields(); if (!own.hidden) document.getElementById('s-custom').focus(); });
+        window.addEventListener('pageshow', ownFields);
+        ownFields();
+        sendOnce(document.getElementById('s-form'), 'Sending…');
+    }
 
     /* ---------- profile form ---------- */
     var form = document.getElementById('p-form');
@@ -79,11 +97,11 @@
         setTimeout(function () { free(); picture(saved); say(''); counter(); removeRow.hidden = !saved; }, 0);
     });
 
-    /* one click, one save; the button comes back if the user returns with the browser's Back button */
-    var button = form.querySelector('button[type="submit"]');
-    form.addEventListener('submit', function () { setTimeout(function () { button.disabled = true; button.textContent = 'Saving…'; }, 0); });
-    window.addEventListener('pageshow', function () { button.disabled = false; button.textContent = 'Save changes'; });
+    sendOnce(form, 'Saving…');
+})();
 
-    var wrong = form.querySelector('[aria-invalid="true"]') || form.querySelector('.err');
-    if (wrong) { if (wrong.focus) wrong.focus(); wrong.scrollIntoView({ block: 'center' }); }
+/* After a refused form: go to the first field to correct, on whichever tab is open */
+(function () {
+    var wrong = document.querySelector('[role="tabpanel"]:not([hidden]) [aria-invalid="true"], [role="tabpanel"]:not([hidden]) .err');
+    if (wrong) { wrong.focus(); wrong.scrollIntoView({ block: 'center' }); }
 })();

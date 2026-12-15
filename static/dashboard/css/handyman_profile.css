@@ -29,13 +29,9 @@
 .modal-icon.warn{background:#FFE6D5;color:#8A3A0B}.modal-icon.ok{background:#DDF3EC;color:#13866C}
 .modal-actions{display:flex;justify-content:center;gap:12px;margin-top:24px;padding-top:24px;border-top:1px solid var(--line)}.modal-actions .btn,.modal-actions .btn-o{margin:0}
 .page-foot{display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-top:28px;font-size:11px;color:var(--muted)}
-#toast{position:sticky;top:8px;z-index:5;box-shadow:0 6px 16px rgba(20,48,77,.12)}
 @media(max-width:1023px){.plans{grid-template-columns:1fr}.pf-stats{grid-template-columns:repeat(2,auto)}}
 @media(max-width:560px){.modal-actions{flex-direction:column-reverse}.modal-actions button{width:100%}.photo-row{flex-direction:column;align-items:flex-start}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
-
-/* Skills tab: approved / pending / rejected / withdrawn summary */
-.sk-sum{margin-bottom:18px}.sk-sum .pf-stats{justify-content:start}
 
 /* Profile form: photo, regions, errors */
 a.tab{display:inline-flex;align-items:center;color:var(--muted)}a.tab.active{color:var(--ink)}
@@ -53,3 +49,5 @@ a.tab{display:inline-flex;align-items:center;color:var(--muted)}a.tab.active{col
 .notice.bad{background:var(--danger-bg);color:var(--danger);font-weight:600}.notice.ok{font-weight:600;color:var(--green)}
 @media(max-width:560px){.content .photo-rm{margin:10px 0 0}}
 .refs .ref-time{display:flex;align-items:center;gap:6px;margin-top:8px;font-size:13px}.ref-time svg{flex-shrink:0;color:var(--orange)}.ref-time.is-none,.ref-time.is-none svg{color:var(--muted)}
+.reqs li{align-items:flex-start}.reqs .b{flex-shrink:0}.rq strong{overflow-wrap:anywhere}.rq .rq-note{margin-top:4px;font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+#s-form [aria-invalid="true"]{border-color:var(--danger)}

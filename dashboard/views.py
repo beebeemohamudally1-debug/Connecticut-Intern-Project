@@ -5,6 +5,7 @@ from django.contrib.auth.decorators import login_required
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
+from django.views.decorators.http import require_POST
 from zoneinfo import ZoneInfo
 from django.utils import timezone
 from notifications.models import Notification
@@ -288,69 +289,63 @@ def job_completed(request):
 
 
 
-def _handyman_profile_data(user):
-    """Read-only data for the Skills tab of My Profile and the counts at the top of the page.
-
-    - skills: approved skills (HandymanProfile.skills)
-    - requests: skill requests (bookings.HandymanProfileRequest, request_type = skill)
-    - catalog / categories: active skills and categories for the "Request a skill" form
-    """
+def _profile_page(request, *, form=None, skill_form=None, tab='profile'):
+    """My profile, with its four tabs. form and skill_form are passed in when they hold errors to show."""
     from accounts.models import HandymanProfile
-    from bookings.models import HandymanProfileRequest
     from jobs.models import Job
     from services.models import ServiceCategory, Skill
+    from .profile_form import HandymanProfileForm
+    from .skill_form import SkillRequestForm
 
-    tz = ZoneInfo('Indian/Mauritius')
-
-    def day(value):
-        if not value:
-            return ''
-        if hasattr(value, 'hour'):
-            value = timezone.localtime(value, tz)
-        return value.strftime('%d %b %Y').lstrip('0')
-
-    profile = HandymanProfile.objects.filter(user=user).first()
-    skills = []
-    if profile is not None:
-        skills = [{'name': s.name, 'category': s.category.name if s.category else ''}
-                  for s in profile.skills.select_related('category').order_by('name')]
-
-    skill_category = dict(Skill.objects.filter(category__isnull=False).values_list('name', 'category__name'))
-    status_label = {
-        HandymanProfileRequest.STATUS_PENDING: 'Pending review',
-        HandymanProfileRequest.STATUS_APPROVED: 'Approved',
-        HandymanProfileRequest.STATUS_REJECTED: 'Rejected',
-    }
-    requests = []
-    for r in HandymanProfileRequest.objects.filter(
-            handyman=user, request_type=HandymanProfileRequest.TYPE_SKILL).order_by('-submitted_at'):
-        name = r.requested_value or r.current_value
-        requests.append({
-            'id': f'SKR-{100 + r.pk}',   # same reference format as the admin skill pages
-            'skill': name,
-            'action': r.get_action_display(),
-            'category': skill_category.get(name, ''),
-            'why': r.reason,
-            'submitted': day(r.submitted_at),
-            'status': status_label.get(r.status, r.get_status_display()),
-            'note': r.admin_note,
-            'server': True,
-        })
-
+    user = request.user
+    profile = HandymanProfile.objects.filter(user=user).prefetch_related('categories').first()
+    if form is None and profile is not None:
+        form = HandymanProfileForm(instance=HandymanProfile.objects.select_related('user').get(pk=profile.pk))
+    skills = profile.skills.select_related('category').order_by('name') if profile else []
+    asked = _skill_requests(user)
+    taken = {name.lower() for name in [s.name for s in skills] + [r['skill'] for r in asked if r['pending']]}
     jobs = Job.objects.filter(handyman=user)
-
-    return {
-        'skills': skills,
-        'requests': requests,
+    return render(request, 'dashboard/handyman_profile.html', {
+        'profile': profile,
+        'form': form,
+        'chosen_regions': _chosen_regions(form),
+        'tab': tab if tab in PROFILE_TABS else 'profile',
         'stats': {
             'assigned': jobs.filter(status__in=Job.OPEN_STATUSES).count(),
             'completed': jobs.filter(status=Job.COMPLETED).count(),
+            'skills': len(skills),
+            'pending': sum(r['pending'] for r in asked),
+            'rejected': sum(r['tone'] == 're' for r in asked),
         },
-        'catalog': [[s.name, s.category.name if s.category else 'Other']
-                    for s in Skill.objects.filter(is_active=True).select_related('category').order_by('name')],
-        'categories': list(ServiceCategory.objects.filter(is_active=True).order_by('name')
-                           .values_list('name', flat=True)),
-    }
+        'skills': paginate(request, skills, parameter='skills_page', anchor='my-skills', set_parameters={'tab': 'skills'}),
+        'skill_requests': paginate(request, asked, parameter='requests_page', anchor='my-requests',
+                                   set_parameters={'tab': 'skills'}),
+        'skill_form': skill_form or SkillRequestForm(handyman=user),
+        'skill_options': [(s, s.name.lower() in taken) for s in
+                          Skill.objects.filter(is_active=True).select_related('category').order_by('name')],
+        'categories': ServiceCategory.objects.filter(is_active=True).order_by('name'),
+        'history': paginate(request, _work_history(user), parameter='history_page', anchor='work-history',
+                            set_parameters={'tab': 'history'}),
+    })
+
+
+def _skill_requests(user):
+    """The handyman's skill requests, newest first, with the administrator's answer."""
+    from accounts.skill_requests import details, skill_of
+    from bookings.models import HandymanProfileRequest as Request
+
+    labels = {Request.STATUS_PENDING: ('Pending review', 'ye'), Request.STATUS_APPROVED: ('Approved', 'gr'),
+              Request.STATUS_REJECTED: ('Rejected', 're')}
+    rows = []
+    for r in Request.objects.filter(handyman=user, request_type=Request.TYPE_SKILL).order_by('-submitted_at', '-pk'):
+        label, tone = labels.get(r.status, (r.get_status_display(), ''))
+        rows.append({
+            'ref': f'SKR-{100 + r.pk}',               # same reference as the admin skill pages
+            'skill': skill_of(r), 'action': r.action, 'current': r.current_value, 'submitted': r.submitted_at,
+            'status': label, 'tone': tone, 'pending': r.status == Request.STATUS_PENDING, 'note': r.admin_note,
+            'reason': details(r)['reason'],
+        })
+    return rows
 
 
 @role_required('handyman')
@@ -360,38 +355,48 @@ def handyman_profile(request):
     from accounts.models import HandymanProfile
     from .profile_form import HandymanProfileForm
 
+    if request.method != 'POST':
+        return _profile_page(request, tab=request.GET.get('tab'))
     profile = HandymanProfile.objects.select_related('user').filter(user=request.user).first()
-    form = None
-    if profile is not None:
-        form = HandymanProfileForm(request.POST or None, request.FILES or None, instance=profile)
-        if request.method == 'POST':
-            if form.is_valid():
-                try:
-                    form.save()
-                except OSError:
-                    logger.exception('Could not save the profile photo of handyman %s', request.user.pk)
-                    form.add_error('new_photo', 'Your photo could not be stored, so nothing was saved. Try again.')
-                else:
-                    messages.success(request, 'Profile saved. Customers and the administrator now see these details.')
-                    return redirect('dashboard:handyman_profile')
-            else:
-                messages.error(request, 'Nothing was saved yet. Check the fields marked below.')
-            if request.FILES:
-                form.photo_lost = True          # a browser never sends a chosen file twice
-    elif request.method == 'POST':
+    if profile is None:
         messages.error(request, 'Your handyman profile is not set up yet. Contact the administrator from the Help Centre.')
         return redirect('dashboard:handyman_profile')
+    form = HandymanProfileForm(request.POST, request.FILES, instance=profile)
+    if form.is_valid():
+        try:
+            form.save()
+        except OSError:
+            logger.exception('Could not save the profile photo of handyman %s', request.user.pk)
+            form.add_error('new_photo', 'Your photo could not be stored, so nothing was saved. Try again.')
+        else:
+            messages.success(request, 'Profile saved. Customers and the administrator now see these details.')
+            return redirect('dashboard:handyman_profile')
+    else:
+        messages.error(request, 'Nothing was saved yet. Check the fields marked below.')
+    form.photo_lost = bool(request.FILES)          # a browser never sends a chosen file twice
+    return _profile_page(request, form=form)
 
-    tab = request.GET.get('tab')
-    return render(request, 'dashboard/handyman_profile.html', {
-        'profile_data': _handyman_profile_data(request.user),
-        'profile': HandymanProfile.objects.filter(user=request.user).prefetch_related('categories').first(),
-        'form': form,
-        'chosen_regions': _chosen_regions(form),
-        'tab': tab if tab in PROFILE_TABS else 'profile',
-        'history': paginate(request, _work_history(request.user), parameter='history_page', anchor='work-history',
-                            set_parameters={'tab': 'history'}),
-    })
+
+@role_required('handyman')
+@require_POST
+def skill_request(request):
+    """Skills tab: ask the administrator to add a skill."""
+    from .skill_form import SkillRequestForm
+
+    form = SkillRequestForm(request.POST, request.FILES, handyman=request.user)
+    sent = None
+    if form.is_valid():
+        try:
+            sent = form.save()
+        except OSError:
+            logger.exception('Could not save the certificate of handyman %s', request.user.pk)
+            form.add_error('certificate', 'Your file could not be stored, so nothing was sent. Try again.')
+    if sent is None:
+        messages.error(request, 'Your request was not sent. Check the fields marked below.')
+        form.file_lost = bool(request.FILES)
+        return _profile_page(request, skill_form=form, tab='skills')
+    messages.success(request, f'Your request for {sent.requested_value} was sent. The administrator will review it.')
+    return redirect(reverse('dashboard:handyman_profile') + '?tab=skills')
 
 
 def _work_history(user):

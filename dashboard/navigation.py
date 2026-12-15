@@ -51,6 +51,7 @@ PARENTS = {
     'payments:payout_detail': _EARNINGS,
     'payments:subscription_receipt': _SUBSCRIPTION,
     'dashboard:report_customer': _HELP,
+    'dashboard:skill_request': ('dashboard:handyman_profile', 'My Profile'),      # shown again when it has errors
     # both
     'jobs:detail': _JOBS,
     'complaints:detail': _COMPLAINTS,
@@ -64,7 +65,7 @@ FORMS = {
     'customer_portal:new_request', 'bookings:create_request', 'reviews:submit_review', 'complaints:create',
     'helpdesk:new', 'payments:estimate_submit', 'payments:estimate_resubmit', 'payments:handyman_quotation_revise',
     'payments:material_request_submit', 'payments:material_request_resubmit', 'payments:receipt_upload',
-    'payments:higher_cost_send', 'payments:higher_cost_revise',
+    'payments:higher_cost_send', 'payments:higher_cost_revise', 'dashboard:skill_request',
 }
 
 

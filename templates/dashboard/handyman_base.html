@@ -76,7 +76,7 @@
 (function () {
     try {   /* older versions kept a copy of the profile and sample jobs in the browser: the server has the real ones */
         var uid = document.body.getAttribute('data-uid') || 'guest';
-        ['profile', 'jobs', 'requests', 'complaints'].forEach(function (n) { localStorage.removeItem('hc:' + uid + ':' + n); });
+        ['profile', 'jobs', 'requests', 'complaints', 'skillRequestsUi'].forEach(function (n) { localStorage.removeItem('hc:' + uid + ':' + n); });
     } catch (e) {}
     var um = document.querySelector('.user-menu');   /* name menu: My profile + Log out */
     if (um) {
