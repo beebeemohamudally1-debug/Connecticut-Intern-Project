@@ -64,21 +64,20 @@
             <td><span class="pill {% if a.status == 'accepted' %}approved{% elif a.status == 'rejected' %}rejected{% else %}declined{% endif %}">{{ a.get_status_display }}</span></td>
             <td>{{ a.responded_at|default:a.sent_at|date:"j M Y" }}</td>
             <td>{% if a.status == 'accepted' %}<a href="{% url 'dashboard:assigned_jobs' %}?job=r{{ a.service_request_id }}">Open</a>
-                {% with sr=a.service_request %}
-                {% if sr.inspection_requests.all %}
-                <p class="muted small">Inspection: {{ sr.inspection_requests.all.0.get_status_display }}</p>
-                {% elif sr.status == 'assigned' and not sr.quotations.all %}
+                {% if a.inspection %}
+                <p class="muted small">Inspection: {{ a.inspection.get_status_display }}</p>
+                {% elif a.can_request_inspection %}
                 <details>
                     <summary>Request inspection</summary>
                     <form class="wk-form" method="post" action="{% url 'bookings:handyman_request_inspection' a.pk %}">
                         {% csrf_token %}
+                        <input type="hidden" name="next" value="{{ request.get_full_path }}">
                         <label for="reason-{{ a.pk }}">Why do you need to visit?</label>
                         <textarea class="in" id="reason-{{ a.pk }}" name="reason" rows="2" maxlength="500" required></textarea>
                         <button class="btn" type="submit">Send</button>
                     </form>
                 </details>
                 {% endif %}
-                {% endwith %}
             {% endif %}</td>
         </tr>
         {% endfor %}

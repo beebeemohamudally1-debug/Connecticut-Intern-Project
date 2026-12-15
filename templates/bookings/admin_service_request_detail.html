@@ -71,6 +71,33 @@
   </section>
 </div>
 
+
+{% if page.inspections %}
+<section class="card sr-box">
+  <h2>Inspection Request</h2>
+  {% for i in page.inspections %}
+  <p><strong>{{ i.handyman.get_full_name|default:i.handyman.username }}</strong>, {{ i.created_at|date:"d M Y" }} ({{ i.get_status_display }})</p>
+  <p class="sr-text">{{ i.reason }}</p>
+  {% endfor %}
+</section>
+{% endif %}
+
+
+{% if page.inspections %}
+<section class="card sr-box">
+  <h2>Inspection Request</h2>
+  {% for i in page.inspections %}
+  <dl class="sr-dl sr-one">
+    <div><dt>Handyman</dt><dd>{{ i.handyman.get_full_name|default:i.handyman.username }}</dd></div>
+    <div><dt>Requested on</dt><dd>{{ i.created_at|date:"d M Y" }}</dd></div>
+    <div><dt>Status</dt><dd>{{ i.get_status_display }}</dd></div>
+    <div><dt>Reason</dt><dd class="sr-text">{{ i.reason }}</dd></div>
+  </dl>
+  {% endfor %}
+</section>
+{% endif %}
+
+
 <section class="card sr-next">
   <div>
     <h2>Next Action</h2>

@@ -146,7 +146,7 @@ def handyman_dashboard(request):
 
 @role_required('handyman')
 def job_requests(request):
-    from bookings.models import ServiceRequestAssignment
+    from bookings.models import ServiceRequestAssignment, ServiceRequest
 
     assignments = (
         ServiceRequestAssignment.objects
@@ -181,12 +181,24 @@ def job_requests(request):
         anchor='answered-requests',
     )
 
+    answered = list(answered_pagination['page'].object_list)
+    for a in answered:
+        sr = a.service_request
+        # this handyman's own inspection request (not another handyman's), and whether they may ask for one
+        a.inspection = next((i for i in sr.inspection_requests.all() if i.handyman_id == request.user.id), None)
+        a.can_request_inspection = (
+            a.status == ServiceRequestAssignment.STATUS_ACCEPTED
+            and sr.status == ServiceRequest.STATUS_ASSIGNED
+            and a.inspection is None
+            and not sr.quotations.all()
+        )
+
     return render(
         request,
         'dashboard/handyman_job_requests.html',
         {
             'new': list(new_pagination['page'].object_list),
-            'answered': list(answered_pagination['page'].object_list),
+            'answered': answered,
             'new_pagination': new_pagination,
             'answered_pagination': answered_pagination,
         }
