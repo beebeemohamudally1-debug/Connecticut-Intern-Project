@@ -1,0 +1,39 @@
+{% extends base_template %}
+{% block title %}Statement {{ batch.number }} | HandyConnect{% endblock %}
+{% block page %}payouts{% endblock %}
+{% block content %}
+<div class="bar">
+  <div>
+    <div class="lab">{% if is_admin %}Admin · Payouts{% else %}Handyman · Earnings{% endif %}</div>
+    <h1>Payout statement {{ batch.number }}</h1>
+  </div>
+  <span class="b {% if batch.is_confirmed %}gr{% else %}ye{% endif %}">{% if batch.is_confirmed %}Confirmed{% else %}Please confirm{% endif %}</span>
+</div>
+{% include "payments/_messages.html" %}
+<div class="card">
+  <p class="mut">{{ batch.handyman }} · payout day {{ batch.cycle_date|date:"d/m/Y" }} · bank account:
+    {% if bank %}{{ bank.bank_name }}, {{ bank.account_holder }}, {{ bank.masked_number }}{% else %}not provided{% endif %}</p>
+  <table class="tb">
+    <thead><tr><th>Payout</th><th>Job</th><th>Labour (MUR)</th><th>Materials reimbursed (MUR)</th><th>Total (MUR)</th><th>Status</th></tr></thead>
+    <tbody>
+    {% for p in lines %}
+      <tr>
+        <td><a href="{% url 'payments:payout_detail' p.pk %}">{{ p.number }}</a></td>
+        <td>{{ p.job.reference }} · {{ p.job.service_name }}</td>
+        <td>{{ p.labour_amount }}</td><td>{{ p.materials_amount }}</td><td>{{ p.amount }}</td>
+        <td><span class="b {% if p.is_confirmed %}gr{% else %}ye{% endif %}">{{ p.get_status_display }}</span></td>
+      </tr>
+    {% endfor %}
+      <tr><td colspan="2"><strong>Total</strong></td><td>{{ batch.labour_total }}</td><td>{{ batch.materials_total }}</td><td><strong>{{ batch.total }}</strong></td><td></td></tr>
+    </tbody>
+  </table>
+  {% if role == 'handyman' and not batch.is_confirmed %}
+  <form method="post" action="{% url 'payments:batch_confirm' batch.pk %}" enctype="multipart/form-data" style="margin-top:20px">
+    {% csrf_token %}
+    <label for="proof_image">Proof of payment (optional, JPG or PNG)</label>
+    <input class="in" id="proof_image" name="proof_image" type="file" accept=".jpg,.jpeg,.png">
+    <button class="btn" style="margin-top:12px">I received this whole statement</button>
+  </form>
+  {% endif %}
+</div>
+{% endblock %}
