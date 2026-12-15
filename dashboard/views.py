@@ -155,7 +155,7 @@ def job_requests(request):
             'service_request',
             'service_request__customer'
         )
-        .prefetch_related('service_request__attachments')
+        .prefetch_related('service_request__attachments', 'service_request__inspection_requests','service_request__quotations')
         .order_by('-sent_at', '-pk')
     )
 
