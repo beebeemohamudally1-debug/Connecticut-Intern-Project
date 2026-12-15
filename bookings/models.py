@@ -371,13 +371,10 @@ class ServiceRequestAttachment(models.Model):
 
 
 class InspectionRequest(models.Model):
-    """A handyman asks for a site visit because the job cannot be priced from the photos."""
-    REQUESTED, ACCEPTED, DECLINED = 'requested', 'accepted', 'declined'
-    STATUS_CHOICES = [
-        (REQUESTED, 'Requested'),
-        (ACCEPTED, 'Accepted by customer'),
-        (DECLINED, 'Declined by customer'),
-    ]
+    """A handyman asks for a site visit because the job cannot be priced from the photos.
+    Admin schedules the visit. The customer's accept / decline comes in a later change."""
+    REQUESTED = 'requested'
+    STATUS_CHOICES = [(REQUESTED, 'Requested')]
 
     service_request = models.ForeignKey(
         ServiceRequest, on_delete=models.CASCADE, related_name='inspection_requests')
