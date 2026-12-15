@@ -368,3 +368,31 @@ class ServiceRequestAttachment(models.Model):
 
     def get_absolute_url(self):
         return reverse('bookings:attachment_file', args=[self.pk])
+
+
+class InspectionRequest(models.Model):
+    """A handyman asks for a site visit because the job cannot be priced from the photos."""
+    REQUESTED, ACCEPTED, DECLINED = 'requested', 'accepted', 'declined'
+    STATUS_CHOICES = [
+        (REQUESTED, 'Requested'),
+        (ACCEPTED, 'Accepted by customer'),
+        (DECLINED, 'Declined by customer'),
+    ]
+
+    service_request = models.ForeignKey(
+        ServiceRequest, on_delete=models.CASCADE, related_name='inspection_requests')
+    handyman = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='inspection_requests')
+    reason = models.TextField(max_length=500)
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=REQUESTED)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['service_request', 'handyman'], name='one_inspection_per_handyman_request'),
+        ]
+
+    def __str__(self):
+        return f'{self.service_request.reference} inspection ({self.status})'
