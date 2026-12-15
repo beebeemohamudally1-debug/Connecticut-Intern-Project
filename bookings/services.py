@@ -14,7 +14,7 @@ from notifications.services import notify_admins
 from payments.models import Invoice, Quotation
 
 from .handymen import forward_block
-from .models import Appointment, AppointmentEvent, ServiceRequest, ServiceRequestAssignment
+from .models import Appointment, AppointmentEvent, InspectionRequest, ServiceRequest, ServiceRequestAssignment
 
 
 def _require_admin(user):
@@ -452,3 +452,25 @@ def cancel_appointment(appointment, admin_user, reason):
                 f'Appointment APT-{1000 + appointment.pk} for {sr.reference} was cancelled: {reason[:200]}',
                 reverse('bookings:my_appointments'))
     return appointment
+
+
+
+@transaction.atomic
+def request_inspection(service_request, handyman, reason):
+    """The handyman who accepted the request asks for a site visit before quoting."""
+    sr = ServiceRequest.objects.select_for_update().get(pk=service_request.pk)
+    reason = (reason or '').strip()[:500]
+    if not reason:
+        raise ValidationError('Say why you need to inspect the job.')
+    if sr.status != ServiceRequest.STATUS_ASSIGNED or not sr.handyman_responses.filter(
+            handyman=handyman, status=ServiceRequestAssignment.STATUS_ACCEPTED).exists():
+        raise ValidationError('You can request an inspection only for a request you accepted and have not booked.')
+    if Quotation.objects.filter(request=sr).exists():
+        raise ValidationError('A quotation already exists for this request.')
+    if sr.inspection_requests.filter(handyman=handyman).exists():
+        raise ValidationError('You already requested an inspection for this request.')
+    inspection = InspectionRequest.objects.create(service_request=sr, handyman=handyman, reason=reason)
+    notify_admins('service_request', 'Inspection requested',
+                  f'{_name(handyman)} asked to inspect {sr.reference}: {reason}',
+                  reverse('bookings:admin_request_detail', args=[sr.pk]))
+    return inspection
