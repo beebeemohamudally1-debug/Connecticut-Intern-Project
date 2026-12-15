@@ -1,0 +1,202 @@
+"""Every customer list shows 5 items a page and every item can be reached (accounts/paging.py)."""
+from datetime import date, timedelta
+from decimal import Decimal
+from io import StringIO
+
+from django.contrib.auth import get_user_model
+from django.core.management import CommandError, call_command
+from django.db import connection
+from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
+from django.utils import timezone
+
+from accounts.models import HandymanProfile
+from bookings.models import Appointment, ServiceRequest
+from complaints.models import Complaint
+from jobs.models import Job
+from payments.models import HandymanSubscription, Invoice, InvoicePayment, Penalty, Quotation, Receipt
+from reviews.models import Review
+
+User = get_user_model()
+
+
+class Records(TestCase):
+    """One customer with any number of records. Everything has the same creation time, the hardest case for pages."""
+
+    def setUp(self):
+        make = User.objects.create_user
+        self.admin = make('admin1', password='x', role='admin', is_staff=True)
+        self.customer = make('cust1', password='x', role='customer', first_name='Ann')
+        self.other = make('cust2', password='x', role='customer')
+        self.handyman = make('hand1', password='x', role='handyman', first_name='Mo')
+        HandymanProfile.objects.create(user=self.handyman, status=HandymanProfile.STATUS_ACTIVE)
+        self.now, self.today = timezone.now(), timezone.localdate()
+        self.client.force_login(self.customer)
+
+    def same_time(self, model, field='created_at'):
+        model.objects.update(**{field: self.now})
+
+    def requests_(self, n, customer=None, **more):
+        rows = [ServiceRequest.objects.create(**{
+            'customer': customer or self.customer, 'service_category': 'Plumbing', 'problem_description': f'Leak {i}',
+            'service_address': 'x', 'status': 'submitted', **more}) for i in range(n)]
+        self.same_time(ServiceRequest)
+        return rows
+
+    def jobs(self, n, customer=None, **more):
+        rows = [Job.objects.create(**{'customer': customer or self.customer, 'handyman': self.handyman, 'service_name': f'Tap {i}',
+                                      'description': 'x', 'address': 'x', **more}) for i in range(n)]
+        self.same_time(Job)
+        return rows
+
+    def quotations(self, n, customer=None):
+        Quotation.objects.bulk_create([Quotation(request=r, created_by=self.admin, status=Quotation.SENT, total_amount=100)
+                                       for r in self.requests_(n, customer)])
+        self.same_time(Quotation)
+
+    def invoices(self, n, customer=None):
+        rows = [Invoice.objects.create(number=f'T-{r.pk}', request=r, total_amount=100, issued_by=self.admin,
+                                       due_date=self.today) for r in self.requests_(n, customer)]
+        Invoice.objects.update(issued_at=self.now)
+        return rows
+
+    def payments(self, n, customer=None):
+        for invoice in self.invoices(n, customer):
+            InvoicePayment.objects.create(invoice=invoice, amount=10, date_received=self.today, status=InvoicePayment.PENDING,
+                                          submitted_by=customer or self.customer, reference='r')
+
+    def penalties(self, n, customer=None):
+        for _ in range(n):
+            Penalty.objects.create(user=customer or self.customer, reason='missed_appointment', amount=Decimal('500'),
+                                   issued_by=self.admin, issued_at=self.now)
+
+    def complaints(self, n, customer=None):
+        for job in self.jobs(n, customer):
+            Complaint.objects.create(job=job, submitted_by=job.customer, against=self.handyman, subject='Late', description='x')
+        self.same_time(Complaint)
+
+    def reviews(self, n, customer=None):
+        for job in self.jobs(n, customer, status=Job.COMPLETED, completed_at=self.now):
+            Review.objects.create(job=job, customer=job.customer, rating=5, comment='Good')
+        self.same_time(Review)
+
+    def appointments(self, n, customer=None, day=None, **more):
+        # A handyman has one visit per slot, so each visit is one day after the last
+        day = day or self.today + timedelta(days=3 + Appointment.objects.count())
+        rows = [Appointment.objects.create(**{'service_request': r, 'handyman': self.handyman, 'time_slot': 'morning',
+                                              'appointment_date': day + timedelta(days=i), 'status': 'confirmed', **more})
+                for i, r in enumerate(self.requests_(n, customer))]
+        self.same_time(Appointment)
+        return rows
+
+    def everything(self, url, key, page_key='page', pager_key='pager', identity=None, **query):
+        """Follow 'next' to the last page. Returns the rows of every page."""
+        pages, number = [], 1
+        while True:
+            context = self.client.get(url, {**query, page_key: number}).context
+            pages.append(list(context[key]))
+            if not context[pager_key].next_url:
+                return pages
+            number += 1
+
+
+class SimpleListTests(Records):
+    LISTS = (   # page, the list in its context, what makes the records
+        ('customer_portal:requests', 'requests', 'requests_'), ('payments:my_quotations', 'quotations', 'quotations'),
+        ('payments:payment_history', 'rows', 'payments'), ('payments:my_invoices', 'invoices', 'invoices'),
+        ('payments:my_penalties', 'penalties', 'penalties'), ('jobs:list', 'jobs', 'jobs'),
+        ('complaints:list', 'complaints', 'complaints'), ('reviews:my_reviews', 'reviews', 'reviews'),
+        ('bookings:my_requests', 'requests', 'requests_'), ('bookings:my_appointments', 'appointments', 'appointments'),
+    )
+
+    def test_five_a_page_and_only_my_own(self):
+        for url_name, key, make in self.LISTS:
+            url = reverse(url_name)
+            with self.subTest(page=url_name):
+                self.assertEqual(self.client.get(url).context['pager'].total, 0)
+                self.assertNotContains(self.client.get(url), 'class="cp-pager"')
+            getattr(self, make)(3, self.other)
+            for more, sizes in ((1, [1]), (4, [5]), (1, [5, 1]), (6, [5, 5, 2])):
+                getattr(self, make)(more)
+                with self.subTest(page=url_name, sizes=sizes):
+                    pages = self.everything(url, key)
+                    self.assertEqual([len(p) for p in pages], sizes)
+                    self.assertEqual('aria-label="Pages"' in self.client.get(url).content.decode(), len(sizes) > 1)
+            rows = [str(sorted(r.items())) if isinstance(r, dict) else r.pk for p in pages for r in p]
+            if key != 'penalties':                       # 12 penalties look the same on the page
+                self.assertEqual(len(set(rows)), 12)     # nothing twice, nothing missing
+            for wrong in ('abc', '-1', '0', '999', ''):
+                with self.subTest(page=url_name, number=wrong):
+                    self.assertEqual(self.client.get(url, {'page': wrong}).status_code, 200)
+            for model in (Penalty, Review, Complaint, InvoicePayment, Invoice, Quotation, Appointment, Job, ServiceRequest):
+                model.objects.all().delete()
+
+    def test_a_long_list_does_not_need_more_queries(self):
+        for url_name, _, make in self.LISTS:
+            getattr(self, make)(5)
+            counts = []
+            for more in (0, 7):
+                if more:
+                    getattr(self, make)(more)
+                with CaptureQueriesContext(connection) as queries:
+                    self.client.get(reverse(url_name))
+                counts.append(len(queries))
+            with self.subTest(page=url_name):
+                self.assertEqual(*counts)
+
+    def test_page_links_keep_the_search_and_a_search_starts_at_page_one(self):
+        self.requests_(7), self.requests_(7, service_category='Painting', problem_description='Wall')
+        url = reverse('customer_portal:requests')
+        page = self.client.get(url, {'q': 'paint', 'status': 'submitted', 'page': 2})
+        self.assertEqual((page.context['pager'].total, len(page.context['requests'])), (7, 2))
+        self.assertEqual(page.context['pager'].previous_url, '?q=paint&status=submitted')
+        self.assertNotContains(page, 'name="page"')      # the search form does not send the page number
+        self.assertContains(self.client.get(url, {'q': 'zzz'}), 'No requests match your search.')
+        self.jobs(6)
+        self.assertEqual(self.client.get(reverse('jobs:list'), {'q': 'Tap'}).context['pager'].next_url, '?q=Tap&page=2')
+
+    def test_the_administrator_gets_the_admin_page_links_on_shared_lists(self):
+        self.jobs(6, due_date=self.today - timedelta(days=1)), self.complaints(6)
+        self.client.force_login(self.admin)
+        for url_name in ('jobs:list', 'complaints:list'):
+            page = self.client.get(reverse(url_name))
+            self.assertContains(page, 'class="pg-foot"')
+            self.assertNotContains(page, 'cp-pager')
+        late = self.client.get(reverse('jobs:list'), {'delayed': '1', 'page': 2})
+        self.assertEqual((late.context['pager'].total, len(late.context['jobs'])), (6, 1))
+        self.assertEqual(late.context['pager'].previous_url, '?delayed=1')
+
+    def test_handyman_receipts(self):
+        sub = HandymanSubscription.objects.create(handyman=self.handyman)
+        for i in range(7):
+            invoice = Invoice.objects.create(number=f'S-{i}', invoice_type=Invoice.SUBSCRIPTION, subscription=sub,
+                                             total_amount=10, issued_by=self.admin, due_date=self.today, status=Invoice.PAID,
+                                             period_start=self.today, period_end=self.today)
+            paid = InvoicePayment.objects.create(invoice=invoice, amount=10, date_received=self.today, cleared_at=self.now,
+                                                 status=InvoicePayment.CLEARED, reference='r')
+            Receipt.objects.get_or_create(payment=paid, defaults={'invoice': invoice, 'number': f'R-{i}', 'amount': 10})
+        self.client.force_login(self.handyman)
+        url = reverse('payments:my_subscription')
+        page = self.client.get(url)
+        self.assertEqual(len(page.context['receipts']), 5)
+        self.assertEqual(page.context['receipt_pages']['next_url'], '?receipts_page=2#receipts')
+        self.assertContains(page, 'id="receipts"', count=1)
+        self.assertEqual(len(self.client.get(url, {'receipts_page': 2}).context['receipts']), 2)
+
+
+@override_settings(DEBUG=True)
+class SeedPagesTests(TestCase):
+    """The demo data for testing the pages by hand."""
+
+    def test_it_fills_the_lists_once_and_seed_demo_can_remove_it(self):
+        with self.assertRaises(CommandError):
+            call_command('seed_pages', stdout=StringIO())           # seed_demo first
+        call_command('seed_demo', stdout=StringIO())
+        for _ in range(2):
+            call_command('seed_pages', stdout=StringIO())
+        self.assertEqual(Penalty.objects.filter(user__username='demo_aisha').count(), 12)
+        call_command('seed_demo', '--reset', stdout=StringIO())
+        self.assertFalse(Penalty.objects.exists() or ServiceRequest.objects.filter(problem_description__startswith='Page test').exists())
+        with override_settings(DEBUG=False), self.assertRaises(CommandError):
+            call_command('seed_pages', stdout=StringIO())

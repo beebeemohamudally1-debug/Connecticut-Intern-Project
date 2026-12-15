@@ -24,7 +24,7 @@ from complaints.models import Complaint, ComplaintEvidence, ComplaintLog, Compla
 from jobs.models import Job, ProgressReport, TimeLog, WorkEvidence
 from reviews.models import Review
 from payments.models import (Invoice, InvoicePayment, LabourEstimate, MaterialPurchaseRequest, MaterialReceipt,
-                             Payment, Quotation, Receipt)
+                             Payment, Penalty, Quotation, Receipt)
 from payments.quotations import (answer_higher_cost, return_held, revise_service_quotation, send_final_if_ready,
                                  send_higher_cost, submit_service_quotation)
 from services.models import Service
@@ -139,6 +139,7 @@ class Command(BaseCommand):
         ServiceRequestAssignment.objects.filter(service_request__customer__username__startswith='demo_').delete()
         HandymanProfileRequest.objects.filter(handyman__username__startswith='demo_').delete()
         ServiceRequest.objects.filter(customer__username__startswith='demo_').delete()
+        Penalty.objects.filter(user__username__startswith='demo_').delete()
         User.objects.filter(username__startswith='demo_').delete()
         try:   # demo skills (Manage Skills), including the names used by older versions of this command
             from services.models import Skill

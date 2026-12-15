@@ -32,6 +32,7 @@
     {% if j.is_flagged and role == 'admin' %}<span class="b re">Flagged</span>{% endif %}</td>
   <td><a class="btn s o" href="{% url 'jobs:detail' j.pk %}">Open</a></td>
 </tr>{% empty %}<tr><td colspan="7" class="mut">No jobs found.</td></tr>{% endfor %}
-</tbody></table></div>
+</tbody></table>
+{% include "accounts/_pager.html" %}</div>
 {% endif %}
 {% endblock %}

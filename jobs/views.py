@@ -8,6 +8,7 @@ from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
+from accounts.paging import paginate
 from .forms import (
     CompletionForm,
     EvidenceForm,
@@ -50,13 +51,15 @@ def job_list(request):
         jobs = jobs.filter(status=status)
     if role == 'admin' and handyman.isdigit():
         jobs = jobs.filter(handyman_id=int(handyman))
-    jobs = list(jobs)
+    jobs = jobs.order_by('-created_at', '-pk')
     if request.GET.get('delayed'):
         jobs = [j for j in jobs if j.is_delayed]
     if request.GET.get('flagged') and role == 'admin':
         jobs = [j for j in jobs if j.is_flagged]
+    pager = paginate(request, jobs, noun='job', order='Newest first')
     context = {
-        'base_template': base_template_for(request.user), 'role': role, 'jobs': jobs,
+        'base_template': base_template_for(request.user), 'role': role, 'jobs': pager.rows, 'pager': pager,
+        'filtered': any(request.GET.get(name) for name in ('q', 'status', 'handyman', 'delayed', 'flagged')),
         'status_choices': Job.STATUS_CHOICES, 'f': request.GET,
         'handymen': get_user_model().objects.filter(role='handyman') if role == 'admin' else [],
     }

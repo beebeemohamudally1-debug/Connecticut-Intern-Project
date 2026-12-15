@@ -339,6 +339,16 @@
 .cp-pick:has(input:checked) { border-color: var(--cp-navy); box-shadow: 0 0 0 1px var(--cp-navy); }
 .cp-pick-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 
+/* ---------- Page links under a list (templates/customer/_pager.html) ---------- */
+.cp-pager { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding-top: 16px; border-top: 1px solid var(--cp-line); }
+.cp-pages { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+.cp .cp-pages a, .cp-pages span { display: inline-flex; align-items: center; justify-content: center; min-width: 34px; height: 34px; padding: 0 10px; border: 1px solid var(--cp-line); border-radius: 8px; background: #fff; color: var(--cp-navy); font-size: 12px; font-weight: 600; }
+.cp .cp-pages a:hover { border-color: var(--cp-navy); }
+.cp .cp-pages a[aria-current="page"] { background: var(--cp-navy); border-color: var(--cp-navy); color: #fff; }
+.cp-pages .is-off { opacity: .4; }
+.cp-pages .is-gap { min-width: 20px; padding: 0; border: 0; background: none; color: var(--cp-muted); }
+.cp-paged { scroll-margin-top: 98px; }   /* a page link lands below the fixed top bar */
+
 /* ---------- Print (receipt / summary) ---------- */
 /* ---------- Back link at the top of every page except Services (templates/_back_link.html) ---------- */
 .cp .back-link { display: inline-flex; align-items: center; width: fit-content; min-height: 32px; margin: -12px 0 -14px; font-size: 14px; font-weight: 600; color: var(--cp-navy); }
@@ -394,6 +404,10 @@
   .cp-summary { flex-direction: column; align-items: flex-start; gap: 12px; }
   .cp-detail { flex-direction: column; gap: 2px; }
   .cp-detail dd { text-align: left; }
+  .cp-pager { flex-direction: column; justify-content: center; }
+  .cp-pages { justify-content: center; }
+  .cp .cp-pages a, .cp-pages span { min-width: 40px; height: 40px; }
+  .cp-pages .is-gap { min-width: 16px; }
   /* tables become stacked cards */
   .cp-table.is-stack thead { display: none; }
   .cp-table.is-stack, .cp-table.is-stack tbody, .cp-table.is-stack tr, .cp-table.is-stack td { display: block; width: 100%; }

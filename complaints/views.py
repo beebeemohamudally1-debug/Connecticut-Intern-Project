@@ -9,6 +9,7 @@ from django.views.decorators.http import require_POST
 
 from jobs.permissions import base_template_for, get_role, role_required
 from jobs.views import jobs_for
+from accounts.paging import paginate
 from dashboard.pagination import paginate_complaints
 from .forms import ComplaintForm, EnquiryForm, ReplyForm, ResolutionForm
 from .models import Complaint, ComplaintEvidence, ComplaintLog, ComplaintMessage
@@ -53,9 +54,11 @@ def complaint_list(request):
             Q(submitted_by__username__icontains=q) | Q(against__username__icontains=q))
     if role == 'admin' and by in ('customer', 'handyman'):
         items = items.filter(submitted_by__role=by)
+    pager = paginate(request, items.order_by('-created_at', '-pk'), noun='complaint', order='Newest first')
     return render(request, 'complaints/complaint_list.html', {
         'base_template': base_template_for(request.user), 'role': role,
-        'complaints': items, 'status_choices': Complaint.STATUS_CHOICES, 'f': request.GET,
+        'complaints': pager.rows, 'pager': pager, 'filtered': bool(q or status or by),
+        'status_choices': Complaint.STATUS_CHOICES, 'f': request.GET,
         'user_id': request.user.pk,
     })
 

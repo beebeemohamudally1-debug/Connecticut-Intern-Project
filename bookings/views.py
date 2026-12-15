@@ -279,9 +279,9 @@ def admin_notify_rejection(request, pk):
 def my_requests(request):
     if request.user.role != 'customer':
         raise PermissionDenied
-    return render(request, 'bookings/my_requests.html', {
-        'requests': _requests().filter(customer=request.user),
-    })
+    pager = paginate(request, _requests().filter(customer=request.user).order_by('-created_at', '-pk'),
+                     noun='request', order='Newest first')
+    return render(request, 'bookings/my_requests.html', {'requests': pager.rows, 'pager': pager})
 
 
 @login_required
@@ -502,8 +502,9 @@ def my_appointments(request):
         raise PermissionDenied
     appointments = Appointment.objects.filter(
         service_request__customer=request.user,
-    ).select_related('service_request', 'handyman').order_by('-created_at')
-    return render(request, 'bookings/my_appointments.html', {'appointments': appointments})
+    ).select_related('service_request', 'handyman').order_by('-created_at', '-pk')
+    pager = paginate(request, appointments, noun='appointment', order='Newest first')
+    return render(request, 'bookings/my_appointments.html', {'appointments': pager.rows, 'pager': pager})
 
 
 @require_POST

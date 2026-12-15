@@ -14,6 +14,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from accounts.models import User
+from accounts.paging import paginate
 from bookings.models import Appointment, ServiceRequest
 from dashboard.permissions import role_required
 from jobs.models import Job
@@ -147,8 +148,9 @@ def requests_list(request):
         qs = qs.filter(Q(reference__icontains=q) | Q(service_category__icontains=q) | Q(problem_description__icontains=q))
     if status:
         qs = qs.filter(status=status)
+    pager = paginate(request, qs.order_by('-created_at', '-pk'), noun='request', order='Newest first')
     return render(request, 'customer/requests.html', {
-        'requests': [_row(r) for r in qs], 'f': request.GET,
+        'requests': [_row(r) for r in pager.rows], 'pager': pager, 'f': request.GET, 'filtered': bool(q or status),
         'status_choices': [('requested', 'Awaiting quote'), ('submitted', 'Waiting for handyman'), ('reviewing', 'Declined · choose another'), ('assigned', 'Handyman accepted'),
                            ('booked', 'Scheduled'), ('completed', 'Completed'), ('cancelled', 'Cancelled')]})
 
