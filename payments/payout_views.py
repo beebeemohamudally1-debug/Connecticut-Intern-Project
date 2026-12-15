@@ -15,7 +15,7 @@ from jobs.models import Job
 
 from .bank_details import bank_details_of
 from .payouts import (HandymanPayout, PayoutBatch, default_amounts, handyman_earnings, jobs_waiting_for_customer_payment,
-                      payable_limit, payout_queue)
+                      amounts_warning, payable_limit, payout_queue)
 
 ADMIN_BASE, HANDYMAN_BASE = 'base_admin.html', 'jobs/base_user.html'
 
@@ -90,10 +90,12 @@ def payout_record(request, job_id):
             messages.success(request, f'Payout {payout.number} recorded.')
             return redirect('payments:payout_detail', pk=payout.pk)
     bank = bank_details_of(job.handyman)
+    warning = amounts_warning(job)
     hint = (f"Customer paid MUR {invoice.total_amount} (invoice {invoice.number}). The handyman can get at most "
             f"MUR {payable_limit(job, invoice)}: the labour without the platform fee plus the materials, less any "
             f"dispute refund or held amount. Suggested: labour {'MUR ' + str(labour) if labour is not None else 'not known, enter it'}, "
             f"materials MUR {materials} from approved receipts. "
+            + ((warning + " ") if warning else "")
             + (f"Send it to {bank.bank_name}, {bank.account_holder}, account {bank.account_number}." if bank
                else "Bank details: not provided by the handyman yet."))
     return render(request, 'payments/form_page.html', {

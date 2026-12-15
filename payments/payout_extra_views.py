@@ -10,8 +10,11 @@ from django.views.decorators.http import require_POST
 from accounts.models import User
 
 from .bank_details import HandymanBankDetails, bank_details_of
-from .payout_views import ADMIN_BASE, HANDYMAN_BASE, _role
+from .payout_views import ADMIN_BASE, _role
 from .payouts import HandymanPayout, PayoutBatch, cycle_date_for, default_amounts, payout_queue
+
+
+HANDYMAN_LAYOUT = 'dashboard/handyman_base.html'        # the handyman layout with the sidebar, as My earnings uses
 
 
 class BankDetailsForm(forms.ModelForm):
@@ -34,11 +37,7 @@ def bank_details(request):
         details.save()
         messages.success(request, 'Your bank details were saved.')
         return redirect('payments:my_earnings')
-    return render(request, 'payments/form_page.html', {
-        'form': form, 'title': 'My bank details', 'subtitle': 'Where the administrator sends your payouts.',
-        'base_template': HANDYMAN_BASE, 'nav_page': 'earnings', 'button': 'Save',
-        'back_url': 'payments:my_earnings', 'extra': '',
-    })
+    return render(request, 'payments/bank_details.html', {'form': form, 'role': 'handyman'})
 
 
 @_role('admin', 'handyman')
@@ -49,7 +48,7 @@ def batch_detail(request, pk):
         raise Http404
     return render(request, 'payments/batch_detail.html', {
         'batch': batch, 'lines': batch.payouts.select_related('job').order_by('pk'), 'is_admin': is_admin,
-        'role': request.user.role, 'base_template': ADMIN_BASE if is_admin else HANDYMAN_BASE,
+        'role': request.user.role, 'base_template': ADMIN_BASE if is_admin else HANDYMAN_LAYOUT,
         'bank': bank_details_of(batch.handyman),
     })
 
@@ -83,8 +82,8 @@ def cycle_pay(request):
     paid, skipped = 0, []
     for row in rows:
         labour, materials = default_amounts(row['job'])
-        if labour is None:
-            skipped.append(row['job'].reference)
+        if labour is None or row['warning']:      # never pay less than the job is worth without saying so
+            skipped.append(f"{row['job'].reference} ({row['warning'] or 'labour not known'})")
             continue
         try:
             with transaction.atomic():

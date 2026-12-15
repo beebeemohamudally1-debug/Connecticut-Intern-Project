@@ -15,8 +15,9 @@ from notifications.models import Notification
 from .cancellation import cancel_unpaid_invoices
 from .completion import JobCompletion, confirm_overdue
 from .disputes import held_amount
-from .models import Invoice, InvoicePayment, Quotation, Refund
-from .payouts import HandymanPayout, PayoutBatch, cycle_date_for, handyman_earnings, payable_limit, payout_queue
+from .models import Invoice, InvoicePayment, MaterialReceipt, Quotation, Refund
+from .payouts import (HandymanPayout, PayoutBatch, amounts_warning, ceiling, cycle_date_for, handyman_earnings,
+                      payable_limit, payout_queue)
 from .test_payouts import PayoutBase
 
 
@@ -339,3 +340,94 @@ class CancelUnpaidInvoicesTests(PayoutBase):
         invoice.refresh_from_db()
         self.assertEqual(invoice.status, Invoice.ISSUED)
         self.assertTrue(Notification.objects.filter(recipient=self.admin, title__contains='Check the money').exists())
+
+
+class MaterialsInTheLimitTests(PayoutBase):
+    """The customer paid 12000 labour + 900 materials. Extra-materials invoices add to what the handyman can get
+    back; money refunded for unused materials takes away from it."""
+
+    def job_invoice(self, job):
+        return Invoice.objects.get(request_id=job.service_request_id, invoice_type=Invoice.JOB)
+
+    def add_extra_invoice(self, job, amount='250.00', status=Invoice.PAID):
+        return Invoice.objects.create(
+            request_id=job.service_request_id, invoice_type=Invoice.ADDITIONAL, number='ADD-TEST-0001',
+            labour_amount=Decimal('0'), materials_amount=Decimal(amount), total_amount=Decimal(amount),
+            due_date=timezone.localdate(), status=status)
+
+    def test_a_paid_higher_material_cost_is_paid_back_to_the_handyman(self):
+        job = self.make_job()
+        self.add_extra_invoice(job)                                # materials 900 + 250 = 1150
+        self.assertEqual(ceiling(self.job_invoice(job)), Decimal('13150.00'))
+        self.assertEqual(payable_limit(job), Decimal('13150.00'))
+        self.assertEqual(self.pay(job, labour_amount=Decimal('12000.00'), materials_amount=Decimal('1150.00')).amount,
+                         Decimal('13150.00'))
+
+    def test_an_unpaid_extra_invoice_does_not_count(self):
+        job = self.make_job()
+        self.add_extra_invoice(job, status=Invoice.ISSUED)
+        self.assertEqual(payable_limit(job), Decimal('12900.00'))
+
+
+    def test_money_refunded_for_unused_materials_is_not_payable(self):
+        job = self.make_job()
+        Refund.objects.create(invoice=self.job_invoice(job), reason=Refund.UNUSED_MATERIALS, amount=Decimal('150.00'),
+                              status=Refund.COMPLETED)
+        self.assertEqual(payable_limit(job), Decimal('12750.00'))
+        with self.assertRaises(ValidationError):
+            self.pay(job, labour_amount=Decimal('12000.00'), materials_amount=Decimal('900.00'))
+        self.pay(job, labour_amount=Decimal('12000.00'), materials_amount=Decimal('750.00'))
+
+    def test_a_cancelled_refund_does_not_reduce_the_limit(self):
+        job = self.make_job()
+        Refund.objects.create(invoice=self.job_invoice(job), reason=Refund.UNUSED_MATERIALS, amount=Decimal('150.00'),
+                              status=Refund.CANCELLED)
+        self.assertEqual(payable_limit(job), Decimal('12900.00'))
+
+    def test_earnings_use_the_same_limit(self):
+        job = self.make_job()
+        self.add_extra_invoice(job)
+        Refund.objects.create(invoice=self.job_invoice(job), reason=Refund.UNUSED_MATERIALS, amount=Decimal('150.00'),
+                              status=Refund.COMPLETED)
+        self.assertEqual(handyman_earnings(self.handyman)['upcoming'], Decimal('13000.00'))   # 12000 + 900 + 250 - 150
+
+    def test_the_cycle_is_not_paid_silently_when_the_amounts_do_not_fit(self):
+        job = self.make_job()
+        MaterialReceipt.objects.update(amount_spent=Decimal('5000.00'))    # receipts far above what the customer paid for
+        self.assertIn('customer paid for only', amounts_warning(job))
+        self.assertTrue([r for r in payout_queue() if r['job'] == job][0]['warning'])
+        self.client.force_login(self.admin)
+        with override_settings(PAYOUT_CUTOFF_DAYS=0):
+            r = self.client.post(reverse('payments:payout_cycle_pay'), {
+                'handyman': self.handyman.pk, 'date_paid': timezone.localdate().isoformat(), 'reference': 'B'},
+                follow=True)
+        self.assertEqual(HandymanPayout.objects.count(), 0)               # nothing was paid
+        self.assertContains(r, 'Not paid, record these one by one')
+        self.assertContains(r, job.reference)
+        page = self.client.get(reverse('payments:payout_record', args=[job.pk]))
+        self.assertContains(page, 'customer paid for only')                # the single form says it too
+
+    def test_no_warning_when_the_amounts_fit(self):
+        self.assertEqual(amounts_warning(self.make_job()), '')
+
+
+class HandymanLayoutTests(PayoutBase):
+    def test_bank_details_and_statement_use_the_handyman_layout(self):
+        payout = self.pay(self.make_job())
+        self.client.force_login(self.handyman)
+        self.assertTemplateUsed(self.client.get(reverse('payments:bank_details')), 'dashboard/handyman_base.html')
+        self.assertTemplateUsed(self.client.get(reverse('payments:batch_detail', args=[payout.batch_id])),
+                                'dashboard/handyman_base.html')
+        self.client.force_login(self.admin)
+        self.assertTemplateUsed(self.client.get(reverse('payments:batch_detail', args=[payout.batch_id])),
+                                'base_admin.html')
+
+    def test_the_bank_details_form_saves_and_shows_errors(self):
+        self.client.force_login(self.handyman)
+        bad = self.client.post(reverse('payments:bank_details'), {'bank_name': 'MCB', 'account_holder': 'H',
+                                                                  'account_number': '12'})
+        self.assertContains(bad, 'at least 6')
+        self.client.post(reverse('payments:bank_details'), {'bank_name': 'MCB', 'account_holder': 'H One',
+                                                            'account_number': '000123456789'})
+        page = self.client.get(reverse('payments:bank_details'))
+        self.assertContains(page, 'MCB')

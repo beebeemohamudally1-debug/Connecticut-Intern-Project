@@ -18,7 +18,7 @@
         <td>{{ row.job.handyman }}</td>
         <td>{{ row.job.customer }}</td>
         <td>{{ row.labour|default:"enter it" }}</td>
-        <td>{{ row.materials }}</td>
+        <td>{{ row.materials }}{% if row.warning %}<br><span class="b re">Check</span> <span class="mut">{{ row.warning }}</span>{% endif %}</td>
         <td>{{ row.limit }}{% if row.held %}<br><span class="mut">MUR {{ row.held }} held</span>{% endif %}</td>
         <td>{{ row.payout_date|date:"d/m/Y" }}</td>
         <td><a class="btn s" href="{% url 'payments:payout_record' row.job.pk %}">Record payout</a></td>

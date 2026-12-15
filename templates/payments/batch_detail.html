@@ -1,6 +1,7 @@
 {% extends base_template %}
 {% block title %}Statement {{ batch.number }} | HandyConnect{% endblock %}
-{% block page %}payouts{% endblock %}
+{% block page %}{% if is_admin %}payouts{% else %}earnings{% endif %}{% endblock %}
+{% block crumbs %}{% if not is_admin %} &rsaquo; <a href="{% url 'payments:my_earnings' %}">Earnings</a> &rsaquo; Statement{% endif %}{% endblock %}
 {% block content %}
 <div class="bar">
   <div>

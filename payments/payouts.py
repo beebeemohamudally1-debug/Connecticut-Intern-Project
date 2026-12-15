@@ -133,7 +133,7 @@ class HandymanPayout(models.Model):
         if self.platform_margin < 0:
             notes.append("The payout is more than the customer paid.")
         if self.amount > ceiling(self.invoice):
-            notes.append("The payout is more than the labour (without the platform fee) plus the materials billed.")
+            notes.append("The payout is more than the labour (without the platform fee) plus the materials paid for.")
         return notes
 
     # ---- rules ----
@@ -172,7 +172,7 @@ class HandymanPayout(models.Model):
         if total > limit:
             raise ValidationError(
                 f"The payout cannot be more than MUR {limit}: the labour without the platform fee plus the "
-                "materials billed, less any refund for a dispute and any amount still held.")
+                "materials the customer paid for, less any refund and any amount still held.")
         if date_paid > timezone.localdate():
             raise ValidationError("The payment date cannot be in the future.")
         if method not in dict(cls.METHOD_CHOICES):
@@ -272,9 +272,17 @@ class PayoutBatch(models.Model):
 
 
 def ceiling(invoice):
-    """The most the handyman can ever get from a job invoice: the labour WITHOUT the platform fee, plus the
-    materials billed (the fee is the platform's earning, spec 10)."""
-    return invoice.labour_without_fee + invoice.materials_amount
+    """The most the handyman can ever get from a job: the labour WITHOUT the platform fee (the fee is the
+    platform's earning, spec 10), plus the materials the customer paid for, which are
+      + the materials on the job invoice,
+      + the extra materials invoices of the request that are paid (a higher material cost the customer approved),
+      - the materials money refunded to the customer because it was not spent (spec 5.7a)."""
+    from .models import Invoice, Refund
+    extra = (Invoice.objects.filter(request_id=invoice.request_id, invoice_type=Invoice.ADDITIONAL, status=Invoice.PAID)
+             .aggregate(t=Sum('materials_amount'))['t'])
+    unused = (invoice.refunds.filter(reason=Refund.UNUSED_MATERIALS).exclude(status=Refund.CANCELLED)
+              .aggregate(t=Sum('amount'))['t'])
+    return invoice.labour_without_fee + invoice.materials_amount + _money(extra) - _money(unused)
 
 
 def payable_limit(job, invoice=None):
@@ -288,6 +296,27 @@ def payable_limit(job, invoice=None):
     if invoice is None:
         return Decimal('0.00')
     return max(_money(ceiling(invoice) - dispute_refunds(job) - held_amount(job)), Decimal('0.00'))
+
+
+def amounts_warning(job):
+    """'' when the approved amounts (the estimate and the approved receipts), less any dispute refund, fit in what
+    the customer paid for. Otherwise a sentence saying they do not, so nobody is paid less than the job is worth
+    without noticing. (An amount held for an open dispute is not a warning: that is the hold doing its job.)"""
+    from .disputes import dispute_refunds
+    from .models import Invoice
+    labour, materials = suggested_amounts(job)
+    if labour is None:
+        return "No approved labour estimate is linked: enter the labour amount yourself."
+    invoice = Invoice.objects.filter(request_id=job.service_request_id, invoice_type=Invoice.JOB,
+                                     status=Invoice.PAID).first()
+    if invoice is None:
+        return ""
+    wanted = max(labour - dispute_refunds(job), Decimal('0')) + materials
+    allowed = ceiling(invoice) - dispute_refunds(job)
+    if wanted > allowed:
+        return (f"The approved labour and receipts come to MUR {_money(wanted)}, but the customer paid for only "
+                f"MUR {_money(allowed)} (labour without the fee plus materials). Check the receipts and the invoices.")
+    return ""
 
 
 def default_amounts(job):
@@ -318,6 +347,7 @@ def payout_queue():
         rows.append({
             'job': job, 'problem': problem, 'labour': labour, 'materials': materials, 'held': held,
             'limit': payable_limit(job, invoice), 'payout_date': payout_date_for(job),
+            'warning': amounts_warning(job) if not problem else '',
             'can_review': bool(problem.startswith('The administrator has not reviewed')),
             'waiting_for_customer': completion is not None and completion.is_waiting,
         })
