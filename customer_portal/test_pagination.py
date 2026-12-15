@@ -15,6 +15,7 @@ from accounts.models import HandymanProfile
 from bookings.models import Appointment, ServiceRequest
 from complaints.models import Complaint
 from jobs.models import Job
+from notifications.models import Notification
 from payments.models import HandymanSubscription, Invoice, InvoicePayment, Penalty, Quotation, Receipt
 from reviews.models import Review
 
@@ -183,6 +184,81 @@ class SimpleListTests(Records):
         self.assertEqual(page.context['receipt_pages']['next_url'], '?receipts_page=2#receipts')
         self.assertContains(page, 'id="receipts"', count=1)
         self.assertEqual(len(self.client.get(url, {'receipts_page': 2}).context['receipts']), 2)
+
+
+class AppointmentTabTests(Records):
+    url = '/customer/appointments/'
+
+    def setUp(self):
+        super().setUp()
+        day = lambda n: self.today + timedelta(days=n)
+        self.far, = self.appointments(1, day=day(9))
+        self.today_pm, = self.appointments(1, day=day(0), time_slot='afternoon')
+        self.today_am, = self.appointments(1, day=day(0), status='pending')
+        self.cancelled, = self.appointments(1, day=day(4), status='cancelled')       # not coming up any more
+        self.old, = self.appointments(1, day=day(-30), status='completed')
+        self.recent, = self.appointments(1, day=day(-1), status='confirmed')
+        self.appointments(2, self.other, day=day(20))
+
+    def refs(self, *appointments):
+        return [f'AP-{a.pk}' for a in appointments]
+
+    def test_each_tab_is_filtered_and_sorted_before_it_is_cut_into_pages(self):
+        coming, past = [self.today_am, self.today_pm, self.far], [self.cancelled, self.recent, self.old]
+        for show, expected in (('upcoming', coming), ('past', past), ('all', coming + past), ('wrong', coming + past), ('', coming + past)):
+            with self.subTest(show=show):
+                pages = self.everything(self.url, 'appointments', show=show)
+                self.assertEqual([r['reference'] for p in pages for r in p], self.refs(*expected))
+                self.assertTrue(all(len(p) <= 5 for p in pages))
+
+    def test_the_tabs_are_links_and_the_page_links_keep_the_tab(self):
+        self.appointments(4, day=self.today + timedelta(days=40))
+        page = self.client.get(self.url, {'show': 'upcoming'})
+        self.assertContains(page, '<a href="?show=upcoming" class="is-current" aria-current="page">Upcoming</a>', html=True)
+        self.assertContains(page, '<a href="?show=past">Past</a>', html=True)
+        self.assertEqual(page.context['pager'].next_url, '?show=upcoming&page=2')
+
+    def test_an_empty_tab_says_so(self):
+        Appointment.objects.all().delete()
+        for show, text in (('upcoming', 'No visit coming up'), ('past', 'No past appointments'), ('all', 'No appointments yet')):
+            self.assertContains(self.client.get(self.url, {'show': show}), text)
+
+
+class NotificationTabTests(Records):
+    url = '/customer/notifications/'
+    SAMPLES = [('appointment', 'Confirmed'), ('other', 'Appointment moved'), ('job', 'Site visit today'), ('complaint', 'Complaint answered'),
+               ('complaint', 'Appointment complaint'), ('complaint', 'Payment complaint'), ('ticket', 'Ticket about a visit'),
+               ('ticket', 'Reply'), ('quotation', 'Quotation ready'), ('other', 'Payment confirmed')]
+
+    def add(self, n, recipient=None, is_read=False):
+        Notification.objects.bulk_create([Notification(
+            recipient=recipient or self.customer, notification_type=kind, title=title, message=f'm{i}', is_read=is_read)
+            for i in range(n) for kind, title in [self.SAMPLES[i % len(self.SAMPLES)]]])
+        self.same_time(Notification)
+
+    def test_more_than_100_can_be_reached(self):
+        self.add(121), self.add(3, self.other)
+        rows = [r['id'] for p in self.everything(self.url, 'notifications') for r in p]
+        self.assertEqual((len(rows), len(set(rows))), (121, 121))
+
+    def test_each_tab_holds_the_same_kinds_as_the_icons(self):
+        self.add(40), self.add(20, is_read=True), self.add(5, self.other)
+        everything = [r for p in self.everything(self.url, 'notifications') for r in p]
+        for show in ('appointment', 'complaint', 'ticket', 'unread'):
+            rows = [r['id'] for p in self.everything(self.url, 'notifications', show=show) for r in p]
+            with self.subTest(show=show):
+                self.assertEqual(rows, [r['id'] for r in everything if (r['unread'] if show == 'unread' else r['kind'] == show)])
+                self.assertGreater(len(rows), 5)
+        self.assertEqual(self.client.get(self.url, {'show': 'wrong'}).context['show'], 'all')
+
+    def test_the_unread_count_covers_every_page_and_mark_all_as_read_too(self):
+        self.add(12)
+        page = self.client.get(self.url, {'show': 'ticket', 'page': 1})
+        self.assertContains(page, '12 unread notifications')
+        self.assertContains(page, 'data-show="ticket"')
+        self.client.post(reverse('customer_portal:notifications_read_all'))
+        self.assertFalse(self.customer.notifications.filter(is_read=False).exists())
+        self.assertContains(self.client.get(self.url, {'show': 'unread'}), 'Nothing unread')
 
 
 @override_settings(DEBUG=True)

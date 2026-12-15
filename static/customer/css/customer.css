@@ -125,7 +125,7 @@
 .cp-cols.is-main-side { grid-template-columns: minmax(0, 1fr) 340px; }
 .cp-cols.is-even { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .cp-cols.is-form-side { grid-template-columns: minmax(0, 1fr) 325px; }
-.cp-cols.is-wide-side { grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr); }
+.cp-cols.is-wide-side { grid-template-columns: minmax(0, 1fr) 290px; }
 
 /* ---------- Status pill ---------- */
 .cp-badge { display: inline-flex; align-items: center; gap: 5px; width: fit-content; padding: 4px 10px; border-radius: 999px; font-size: 11px; line-height: 15px; font-weight: 600; white-space: nowrap; background: var(--cp-blue-bg); color: var(--cp-blue); }
@@ -404,6 +404,7 @@
   .cp-summary { flex-direction: column; align-items: flex-start; gap: 12px; }
   .cp-detail { flex-direction: column; gap: 2px; }
   .cp-detail dd { text-align: left; }
+  .cp-tabs { flex-wrap: wrap; }
   .cp-pager { flex-direction: column; justify-content: center; }
   .cp-pages { justify-content: center; }
   .cp .cp-pages a, .cp-pages span { min-width: 40px; height: 40px; }

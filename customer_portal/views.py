@@ -7,7 +7,7 @@ from django.contrib import messages
 from django.contrib.auth import update_session_auth_hash
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
-from django.db.models import Q
+from django.db.models import Case, F, Q, When
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -113,7 +113,6 @@ def _appt_row(a):
             'session': _SLOT.get(a.time_slot, a.get_time_slot_display()), 'address': req.service_address,
             'provider_name': a.handyman.get_full_name() or a.handyman.username, 'provider_initials': _initials(a.handyman),
             'status_label': label, 'status_tone': tone, 'status': a.status,
-            'upcoming': a.appointment_date >= date.today() and a.status in ('pending', 'confirmed'),
             'url': reverse('jobs:detail', args=[job.pk]) if job else ''}
 
 
@@ -336,20 +335,53 @@ def _steps(sr, offer, name, submitted):
 # ---------------------------------------------------------------- appointments
 @role_required('customer')
 def appointments(request):
+    """Visits to come first (the next one on top), then past and cancelled ones (the latest on top)."""
+    upcoming = Q(appointment_date__gte=timezone.localdate(), status__in=['pending', 'confirmed'])
     qs = Appointment.objects.filter(service_request__customer=request.user).select_related('service_request', 'handyman')
-    return render(request, 'customer/appointments.html', {'appointments': [_appt_row(a) for a in qs]})
+    show = request.GET.get('show')
+    if show == 'upcoming':
+        qs = qs.filter(upcoming)
+    elif show == 'past':
+        qs = qs.exclude(upcoming)
+    else:
+        show = 'all'
+    # time_slot sorts by name, so "morning" comes first when it is descending
+    qs = (qs.annotate(next_date=Case(When(upcoming, then='appointment_date')), next_slot=Case(When(upcoming, then='time_slot')))
+          .order_by(F('next_date').asc(nulls_last=True), F('next_slot').desc(nulls_last=True),
+                    '-appointment_date', 'time_slot', '-pk'))
+    pager = paginate(request, qs, noun='appointment')
+    return render(request, 'customer/appointments.html', {
+        'appointments': [_appt_row(a) for a in pager.rows], 'pager': pager, 'show': show,
+        'tabs': [('all', 'All'), ('upcoming', 'Upcoming'), ('past', 'Past')]})
 
 
 # ---------------------------------------------------------------- notifications
+# The tabs of the page. They choose the same rows as _kind() above, but in the database, so a tab covers every page.
+_VISIT = (Q(title__icontains='appointment') | Q(title__icontains='visit') | Q(notification_type='appointment')) & ~Q(notification_type='ticket')
+_NOTIFICATION_TABS = {
+    'all': ('All notifications', Q()),
+    'unread': ('Unread', Q(is_read=False)),
+    'appointment': ('Appointments', _VISIT),
+    'complaint': ('Complaints', Q(notification_type='complaint') & ~_VISIT & ~Q(title__icontains='payment')),
+    'ticket': ('Help Centre', Q(notification_type='ticket')),
+}
+
+
 @role_required('customer')
 def notifications(request):
-    items = request.user.notifications.all()[:100]
+    show = request.GET.get('show')
+    if show not in _NOTIFICATION_TABS:
+        show = 'all'
+    pager = paginate(request, request.user.notifications.filter(_NOTIFICATION_TABS[show][1]).order_by('-created_at', '-pk'),
+                     noun='notification')
     rows = [{'id': n.pk, 'title': n.title, 'detail': n.message, 'unread': not n.is_read, 'kind': _kind(n),
              'when': timezone.localtime(n.created_at, ZoneInfo('Indian/Mauritius')).strftime('%b %d · %I:%M %p'),
              'url': reverse('customer_portal:notification_open', args=[n.pk]),
-             'destination_url': n.url} for n in items]
+             'destination_url': n.url} for n in pager.rows]
     prefs = request.session.get('cp_prefs', {})
-    return render(request, 'customer/notifications.html', {'notifications': rows, 'prefs': prefs})
+    return render(request, 'customer/notifications.html', {
+        'notifications': rows, 'prefs': prefs, 'pager': pager, 'show': show,
+        'tabs': [(key, label) for key, (label, _) in _NOTIFICATION_TABS.items()]})
 
 
 @role_required('customer')
