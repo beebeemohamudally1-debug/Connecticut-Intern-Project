@@ -40,6 +40,7 @@ urlpatterns = [
     path('reviews/', include('reviews.urls')),
     path('services/', include('services.urls')),
     path('customer/', include('customer_portal.urls')),
+    path('helpdesk/', include('helpdesk.urls')),
 ]
 
 

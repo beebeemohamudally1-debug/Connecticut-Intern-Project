@@ -83,6 +83,15 @@
       <a href="{% url 'accounts_admin:complaints' %}" data-nav="complaints">
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
         Complaints</a>
+      <a href="{% url 'helpdesk:list' %}" data-nav="helpdesk">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M3 14v-3a9 9 0 0 1 18 0v3"/>
+              <rect x="3" y="12" width="4" height="7" rx="1"/>
+              <rect x="17" y="12" width="4" height="7" rx="1"/>
+              <path d="M21 19c0 2-4 3-7 3"/>
+          </svg>
+          Help Centre
+      </a>
       <a href="{% url 'payments:penalty_list' %}" data-nav="penalties">
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg>
         Penalties</a>
@@ -222,7 +231,7 @@
 <script src="{% static 'js/admin.js' %}" defer></script>
 <script src="{% static 'js/notification_dropdown.js' %}" defer></script>
 {# Page numbers, tabs and filters change the content without reloading the whole page #}
-<script src="{% static 'js/admin_swap.js' %}?v=2" defer></script>
+<script src="{% static 'js/admin_swap.js' %}?v=3" defer></script>
 <script src="{% static 'js/admin_back.js' %}" defer></script>
 {# Page-specific script (a page fills this block when it needs its own JavaScript) #}
 {% block page_js %}{% endblock %}

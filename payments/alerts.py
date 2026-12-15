@@ -14,7 +14,7 @@ from notifications.models import Notification
 from notifications.services import notify_user
 
 from .models import Quotation
-
+from .material_navigation import material_request_url
 APPROVED, ACCEPTED, DECLINED = 'approved', 'accepted', 'declined'
 
 
@@ -74,10 +74,11 @@ def notify_handyman_about_quotation(quotation, by):
 
     ref, pk = quotation.request.reference, quotation.pk
     is_material = quotation.quotation_type == Quotation.MATERIAL
+    purchase = getattr(quotation, 'purchase_request', None)
     if kind == APPROVED:
         message = (f"The customer approved material quotation Q-{pk} for {ref}. "
                    "You can now buy the materials and upload the receipts.")
-        url = reverse('payments:my_materials')
+        url = material_request_url(purchase)
     elif kind == ACCEPTED:
         message = (f"The customer accepted labour quotation Q-{pk} for {ref}. "
                    "Send your material request now, or one with a cost of 0 if no materials are needed.")
@@ -85,7 +86,11 @@ def notify_handyman_about_quotation(quotation, by):
     else:
         message = (f"The customer declined {'material' if is_material else 'labour'} quotation Q-{pk} for {ref}. "
                    f"Please do not {'buy the materials' if is_material else 'plan the job'}.")
-        url = reverse('payments:my_materials' if is_material else 'payments:my_estimates')
+        url = (
+            material_request_url(purchase)
+            if is_material
+            else reverse('payments:my_estimates')
+        )
     notification = notify_user(handyman, 'quotation', notice_title(quotation, kind), message, url=url)
     if notification is None:
         raise ValidationError("The handyman's account is inactive, so nothing was sent.")

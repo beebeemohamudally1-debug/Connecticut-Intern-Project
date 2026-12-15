@@ -4,14 +4,16 @@ If the handyman buys more without asking, the customer pays only the approved am
 import tempfile
 from datetime import date
 from decimal import Decimal
+from unittest.mock import patch
 
 from django.core.exceptions import ValidationError
+from django.http import HttpResponse
 from django.test import override_settings
 from django.urls import reverse
 
 from notifications.models import Notification
 
-from .models import Invoice, MaterialPurchaseRequest, MaterialReceipt, Quotation, request_payment_state
+from .models import Invoice, MaterialPurchaseRequest, MaterialReceipt, Quotation, Refund, request_payment_state
 from .quotations import (answer_higher_cost, approved_materials, higher_cost_issue, receipts_done,
                          send_final_if_ready, send_higher_cost, withdraw_higher_cost)
 from .test_final_material_quotation import image
@@ -39,6 +41,10 @@ class HigherCostBase(ServiceFlowBase):
         receipt.full_clean()
         receipt.save()
         return receipt
+
+    def pay(self, invoice):
+        invoice.record_payment(self.admin, amount=invoice.total_amount, date_received=date.today(),
+                               method='bank_transfer', clear=True)
 
     def finish(self, *amounts):
         """Upload and approve receipts, then say every receipt is uploaded: returns the final quotation."""
@@ -85,23 +91,49 @@ class SendTests(HigherCostBase):
 
 
 class AnswerTests(HigherCostBase):
-    def test_approve_raises_the_approved_amount(self):
+    def test_approve_bills_the_difference_on_its_own_invoice(self):
+        job = Invoice.issue_job_if_ready(self.req)         # issued when the customer approved the quotation
+        self.pay(job)
         extra = self.send()
         answer_higher_cost(self.customer, extra, 'accept')
         self.purchase.refresh_from_db()
         self.assertEqual((approved_materials(self.q), self.purchase.estimated_cost), (Decimal('1000.00'),) * 2)
-        self.assertEqual(self.purchase.upload_issue, '')
         self.assertTrue(Notification.objects.filter(recipient=self.handyman, title__startswith='Higher material cost approved').exists())
         self.assertIn('already approved', higher_cost_issue(self.handyman, self.purchase))
-        final = self.finish('980')                          # actual cost, up to the approved 1000
-        self.assertEqual((final.total_amount, final.materials_amount), (Decimal('980.00'),) * 2)
-        invoice = Invoice.issue_job(self.admin, self.req, date.today())
-        self.assertEqual(invoice.total_amount, Decimal('1150.00') + Decimal('980.00'))
-        self.assertEqual(request_payment_state(self.req), 'unpaid')       # the approved higher cost is not a payment of its own
-        invoice.record_payment(self.admin, amount=invoice.total_amount, date_received=date.today(), method='bank_transfer', clear=True)
+        more = Invoice.objects.get(invoice_type=Invoice.ADDITIONAL)         # spec 5.5a, 5.12
+        self.assertEqual((more.total_amount, more.material_quotation, more.issued_by, more.status),
+                         (Decimal('100.00'), extra, None, Invoice.ISSUED))
+        self.assertTrue(Notification.objects.filter(recipient=self.customer, title='Invoice for the extra materials').exists())
+        self.assertIn('extra materials', self.purchase.upload_issue)        # nothing is bought before it is paid
+        with self.assertRaises(ValidationError):
+            self.upload('980')
+        self.assertEqual(request_payment_state(self.req), 'partial')
+        self.pay(more)
         extra.refresh_from_db()
         self.assertTrue(extra.is_paid)
         self.assertEqual(request_payment_state(self.req), 'paid')
+        self.assertEqual(self.purchase.upload_issue, '')
+        final = self.finish('980')                          # actual cost, up to the approved 1000
+        self.assertEqual((final.total_amount, final.materials_amount), (Decimal('980.00'),) * 2)
+        refund = Refund.objects.get()                       # paid 900 + 100 for materials, 980 spent
+        self.assertEqual((refund.amount, refund.reason, refund.status), (Decimal('20.00'), Refund.UNUSED_MATERIALS, Refund.PENDING))
+
+    def test_decline_before_payment_cancels_the_unpaid_invoice(self):
+        job = Invoice.issue_job_if_ready(self.req)
+        answer_higher_cost(self.customer, self.send(), 'decline')
+        job.refresh_from_db()
+        self.req.refresh_from_db()
+        self.assertEqual((job.status, self.req.status), (Invoice.CANCELLED, 'cancelled'))
+
+    def test_decline_after_payment_keeps_the_job_open(self):
+        self.pay(Invoice.issue_job_if_ready(self.req))
+        answer_higher_cost(self.customer, self.send(), 'decline')
+        self.req.refresh_from_db()
+        self.q.refresh_from_db()
+        self.assertEqual((self.req.status == 'cancelled', self.q.status), (False, 'accepted'))
+        self.assertEqual(Invoice.objects.filter(invoice_type=Invoice.ADDITIONAL).count(), 0)
+        self.assertTrue(Notification.objects.filter(recipient=self.admin, title__startswith='Higher material cost declined').exists())
+        self.assertTrue(Notification.objects.filter(recipient=self.handyman, title__startswith='Higher material cost declined').exists())
 
     def test_ask_for_changes_then_a_new_version(self):
         extra = self.send()
@@ -157,6 +189,20 @@ class BoughtWithoutAskingTests(HigherCostBase):
 
 
 class PageTests(HigherCostBase):
+    def test_higher_cost_pdf_explains_the_new_total_and_extra_amount(self):
+        extra = self.send()
+        self.client.force_login(self.customer)
+        with patch('payments.pdf_views.payment_document_pdf', return_value=HttpResponse(b'%PDF-test')) as render_pdf:
+            response = self.client.get(reverse('payments:quotation_pdf', args=[extra.pk]))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(render_pdf.call_args.args[0], 'Higher Material Cost')
+        rows = render_pdf.call_args.args[4]
+        self.assertIn(('New material total', Decimal('1000.00')), rows)
+        self.assertIn(('Amount already quoted (deducted)', Decimal('-900.00')), rows)
+        self.assertIn(('Additional amount to pay', Decimal('100.00')), rows)
+        self.assertEqual(sum(label == 'Additional amount to pay' for label, _ in rows), 1)
+
     def test_handyman_sends_it_from_my_materials(self):
         self.client.login(username='han', password='x')
         self.assertContains(self.client.get(reverse('payments:my_materials')), 'Materials cost more')
@@ -164,7 +210,8 @@ class PageTests(HigherCostBase):
         self.assertContains(self.client.get(url), 'Mixer tap')
         post = {'material_description': ['Mixer tap', 'Washer'], 'material_quantity': ['1', '4'],
                 'material_unit_price': ['950', '12.50'], 'reason': 'Price went up'}
-        self.assertRedirects(self.client.post(url, post), reverse('payments:my_materials'))
+        expected_url = reverse('payments:my_materials') + f'?material={self.purchase.pk}#material-{self.purchase.pk}'
+        self.assertRedirects(self.client.post(url, post), expected_url)
         extra = Quotation.objects.get(quotation_type='extra')
         page = self.client.get(reverse('payments:my_materials'))
         self.assertContains(page, 'Waiting for the customer')
@@ -187,6 +234,28 @@ class PageTests(HigherCostBase):
         self.assertEqual(self.req.status, 'cancelled')
         self.assertContains(self.client.get(reverse('payments:quotation_detail', args=[extra.pk])), 'Your request was cancelled')
 
+    def test_admin_materials_compares_receipts_with_the_approved_cost(self):
+        # quoted 900 of materials, higher cost 1000 approved, 980 spent: 20 under what was approved
+        self.pay(Invoice.issue_job_if_ready(self.req))      # nothing is bought before both invoices are paid
+        answer_higher_cost(self.customer, self.send(), 'accept')
+        self.pay(Invoice.objects.get(invoice_type=Invoice.ADDITIONAL))
+        self.upload('980').approve(self.admin)
+        self.client.login(username='adm', password='x')
+        page = self.client.get(reverse('payments:admin_materials'))
+        p = next(x for x in page.context['purchase_requests'] if x.pk == self.purchase.pk)
+        self.assertEqual((p.quoted_materials, p.material_total, p.difference),
+                         (Decimal('900.00'), Decimal('1000.00'), Decimal('20.00')))
+        self.assertTrue(p.higher_cost_approved)
+        self.assertContains(page, 'Higher cost approved')
+
+    def test_admin_materials_without_a_higher_cost(self):
+        self.upload('950').approve(self.admin)
+        self.client.login(username='adm', password='x')
+        page = self.client.get(reverse('payments:admin_materials'))
+        p = next(x for x in page.context['purchase_requests'] if x.pk == self.purchase.pk)
+        self.assertEqual((p.material_total, p.difference, p.higher_cost_approved), (Decimal('900.00'), Decimal('-50.00'), False))
+        self.assertNotContains(page, 'Higher cost approved')
+
     def test_admin_sees_it(self):
         extra = self.send()
         self.client.login(username='adm', password='x')
@@ -195,5 +264,6 @@ class PageTests(HigherCostBase):
         page = self.client.get(reverse('payments:quotation_detail_admin', args=[self.q.pk]))
         self.assertContains(page, 'Higher Material Cost')
         self.assertContains(page, 'The shop raised the price')
+        self.assertContains(page, reverse('payments:quotation_pdf', args=[self.q.pk]))
         status = self.client.get(reverse('accounts_admin:payment_status', args=[self.req.pk]))
         self.assertContains(status, 'Waiting for the customer to answer the higher material cost')
