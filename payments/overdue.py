@@ -8,6 +8,7 @@ from django.db import transaction
 from django.urls import reverse
 from django.utils import timezone
 
+from bookings.models import ServiceRequest
 from notifications.models import Notification
 from notifications.services import notify_admins, notify_user
 
@@ -23,6 +24,7 @@ def remind_overdue(today=None):
     today = today or timezone.localdate()
     overdue = (Invoice.objects.filter(status=Invoice.ISSUED, due_date__lt=today, request__isnull=False)
                .exclude(invoice_type=Invoice.SUBSCRIPTION)          # subscriptions have their own reminders
+               .exclude(request__status=ServiceRequest.STATUS_CANCELLED)    # nothing is owed on a cancelled request
                .select_related('request', 'request__customer').order_by('due_date', 'pk'))
     reminded = []
     for invoice in overdue:
