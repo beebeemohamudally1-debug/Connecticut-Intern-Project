@@ -261,6 +261,87 @@ class NotificationTabTests(Records):
         self.assertContains(self.client.get(self.url, {'show': 'unread'}), 'Nothing unread')
 
 
+class HistoryTests(Records):
+    url = '/customer/history/'
+
+    def setUp(self):
+        super().setUp()
+        self.payments(2, self.other), self.jobs(2, self.other, status=Job.COMPLETED, completed_at=self.now)
+        self.ages = {}
+        for i in range(12):                     # one request, payment, visit and finished job every ten days
+            made = self.now - timedelta(days=10 * i)
+            r = ServiceRequest.objects.create(customer=self.customer, service_category='Painting' if i < 7 else 'Plumbing',
+                                              problem_description=f'Case {i:02}', service_address='x', status='completed')
+            ServiceRequest.objects.filter(pk=r.pk).update(created_at=made)
+            invoice = Invoice.objects.create(number=f'H-{i}', request=r, total_amount=100, issued_by=self.admin, due_date=self.today)
+            pay = InvoicePayment.objects.create(invoice=invoice, amount=10, date_received=made.date(), status=InvoicePayment.PENDING,
+                                                submitted_by=self.customer, reference=f'BANK{i:02}')
+            visit = Appointment.objects.create(service_request=r, handyman=self.handyman, time_slot='morning', status='completed',
+                                               appointment_date=made.date())
+            job = Job.objects.create(service_request=r, customer=self.customer, handyman=self.handyman, service_name=f'Work {i:02}',
+                                     description='x', address='x', status=Job.COMPLETED, completed_at=made)
+            quote = Quotation.objects.create(request=r, created_by=self.admin, total_amount=100, sent_at=made,
+                                             status=Quotation.HELD if i == 3 else Quotation.SENT)
+            self.ages[i] = (r, pay, visit, job, quote)
+
+    def totals(self, **query):
+        context = self.client.get(self.url, query).context
+        return tuple(context[f'{name}_pager'].total for name in ('records', 'payments', 'feedback'))
+
+    def test_every_list_has_its_own_pages(self):
+        page = self.client.get(self.url, {'records_page': 2, 'payments_page': 3})
+        shown = page.context
+        self.assertEqual([r['request_ref'] for r in shown['records']], [self.ages[i][0].reference for i in range(5, 10)])
+        self.assertEqual(len(shown['payments']), 2)
+        self.assertEqual([r['job_ref'] for r in shown['feedback']], [self.ages[i][3].reference for i in range(5)])
+        self.assertEqual(shown['feedback_pager'].next_url, '?records_page=2&payments_page=3&feedback_page=2#history-feedback')
+        self.assertEqual(shown['records_pager'].next_url, '?payments_page=3&records_page=3#history-requests')
+        for anchor in ('history-requests', 'history-payments', 'history-feedback'):
+            self.assertContains(page, f'id="{anchor}"', count=1)
+        for name in ('records', 'payments', 'feedback'):
+            rows = [str(r) for p in self.everything(self.url, name, f'{name}_page', f'{name}_pager') for r in p]
+            self.assertEqual((len(rows), len(set(rows))), (12, 12))
+            for wrong in ('abc', '-1', '999'):
+                self.assertEqual(self.client.get(self.url, {f'{name}_page': wrong}).status_code, 200)
+
+    def test_the_service_filter_works_on_the_three_lists(self):
+        self.assertEqual(self.totals(service='Painting'), (7, 7, 7))
+        self.assertEqual(self.totals(service='Plumbing'), (5, 5, 5))
+        self.assertEqual(self.totals(service='Nonsense'), (12, 12, 12))     # not in the list: shows "All services"
+        page = self.client.get(self.url, {'service': 'Painting'})
+        self.assertContains(page, '<option selected>Painting</option>', html=True)
+        self.assertEqual(page.context['records_pager'].next_url, '?service=Painting&records_page=2#history-requests')
+
+    def test_search_by_words_and_by_every_kind_of_id(self):
+        r, pay, visit, job, quote = self.ages[4]
+        for text in (r.reference, 'case 04', f'QT-{quote.pk}', f'qt {quote.pk}', f'AP-{visit.pk}', f'TRF-{pay.pk}', 'bank04',
+                     job.reference):
+            with self.subTest(text=text):
+                self.assertEqual(self.totals(q=text), (1, 1, 1))
+                self.assertEqual(self.client.get(self.url, {'q': text}).context['records'][0]['request_ref'], r.reference)
+        self.assertEqual(self.totals(q='work 04')[2], 1)
+        held = self.ages[3][4]                  # a quotation the customer has not been sent yet
+        for text in (f'QT-{held.pk}', 'QT-999999999', 'QT-' + '9' * 30, 'zzz', '%'):
+            self.assertEqual(self.totals(q=text), (0, 0, 0))
+        self.assertEqual(self.totals(q='case', service='Plumbing'), (5, 5, 5))
+
+    def test_dates(self):
+        day = lambda n: (self.today - timedelta(days=n)).isoformat()
+        self.assertEqual(self.totals(**{'from': day(21)}), (3, 3, 3))
+        self.assertEqual(self.totals(**{'from': day(21), 'to': day(5)}), (2, 2, 2))
+        self.assertEqual(self.totals(**{'from': 'soon', 'to': '2026-99-99'}), (12, 12, 12))
+        page = self.client.get(self.url, {'from': day(5), 'to': day(21)})
+        self.assertContains(page, 'The end date is before the start date')
+        self.assertContains(page, 'No payments match.')
+
+    def test_the_first_visit_has_its_own_words(self):
+        self.client.force_login(User.objects.create_user('cust3', password='x', role='customer'))
+        page = self.client.get(self.url)
+        for text in ('No requests yet.', 'No payments recorded yet.', 'Feedback unlocks once a job is completed.'):
+            self.assertContains(page, text)
+        self.assertNotContains(page, 'cp-pager')
+
+
 @override_settings(DEBUG=True)
 class SeedPagesTests(TestCase):
     """The demo data for testing the pages by hand."""

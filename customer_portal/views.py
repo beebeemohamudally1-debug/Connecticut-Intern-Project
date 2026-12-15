@@ -20,6 +20,7 @@ from dashboard.permissions import role_required
 from jobs.models import Job
 from notifications.models import Notification
 from payments.history import customer_payment_rows
+from payments.models import Quotation
 from services.models import ServiceArea, ServiceCategory
 from django.db import transaction
 from bookings.attachments import check_photos, save_photos
@@ -463,20 +464,69 @@ def profile(request):
 
 
 # ---------------------------------------------------------------- history
+def _id_in(text, *prefixes):
+    """The number in an ID typed by the customer: "QT-12" or "qt 12" gives 12 for the prefix QT. Else None."""
+    found = re.fullmatch(r'(?:%s)[-\s]?(\d{1,9})' % '|'.join(prefixes), text, re.I)
+    return int(found.group(1)) if found else None
+
+
+def _requests_about(user, text):
+    """The customer's requests that a search is about: its words, or a quotation, appointment or job ID."""
+    quotations = (Quotation.objects.filter(pk=_id_in(text, 'QT') or 0, request__customer=user)
+                  .exclude(status__in=['draft', 'held', 'returned']))          # not sent to the customer yet
+    return (Q(reference__icontains=text) | Q(service_category__icontains=text) | Q(problem_description__icontains=text)
+            | Q(pk__in=quotations.values('request'))
+            | Q(pk__in=Appointment.objects.filter(pk=_id_in(text, 'AP') or 0).values('service_request'))
+            | Q(pk__in=Job.objects.filter(reference__iexact=text, service_request__isnull=False).values('service_request')))
+
+
 @role_required('customer')
 def history(request):
-    f = request.GET
-    reqs = ServiceRequest.objects.filter(customer=request.user)
-    if f.get('q'):
-        t = f['q'].strip()
-        reqs = reqs.filter(Q(reference__icontains=t) | Q(service_category__icontains=t) | Q(problem_description__icontains=t))
-    for key, lookup in (('from', 'created_at__date__gte'), ('to', 'created_at__date__lte')):
+    """Three lists, each with its own pages. The search, service and dates apply to all three."""
+    user, f = request.user, request.GET
+    text, service = ' '.join(f.get('q', '').split()), f.get('service', '')
+    services = sorted(set(ServiceCategory.objects.filter(is_active=True).values_list('name', flat=True))
+                      | set(user.service_requests.exclude(service_category='').values_list('service_category', flat=True)))
+    if service not in services:
+        service = ''
+    days = {}
+    for key in ('from', 'to'):
         try:
-            reqs = reqs.filter(**{lookup: date.fromisoformat(f.get(key, ''))})
+            days[key] = date.fromisoformat(f.get(key, ''))
         except ValueError:
-            pass
+            days[key] = None
+    start, end = days['from'], days['to']
+
+    reqs = ServiceRequest.objects.filter(customer=user)
+    rows = customer_payment_rows(user)
+    jobs = Job.objects.filter(customer=user, status=Job.COMPLETED).select_related('review')
+    if service:
+        reqs = reqs.filter(service_category=service)
+        jobs = jobs.filter(Q(service_request__service_category=service) | Q(service_request=None, service_name=service))
+        of_service = set(reqs.values_list('reference', flat=True))
+        rows = [r for r in rows if r.request_reference in of_service]
+    if text:
+        # A payment is found by its own ID or bank reference, or by the request it paid for
+        about = set(reqs.filter(_requests_about(user, text)).values_list('reference', flat=True))
+        direct = [r for r in rows if r.code.lower() == text.lower() or text.lower() in r.reference.lower()]
+        reqs = reqs.filter(reference__in=about | {r.request_reference for r in direct})
+        rows = [r for r in rows if r in direct or r.request_reference in about]
+        jobs = jobs.filter(Q(reference__icontains=text) | Q(service_name__icontains=text) | Q(service_request__in=reqs))
+    if start:
+        reqs, jobs = reqs.filter(created_at__date__gte=start), jobs.filter(completed_at__date__gte=start)
+        rows = [r for r in rows if r.date >= start]
+    if end:
+        reqs, jobs = reqs.filter(created_at__date__lte=end), jobs.filter(completed_at__date__lte=end)
+        rows = [r for r in rows if r.date <= end]
+
+    records_pager = paginate(request, reqs.order_by('-created_at', '-pk'), noun='request', order='Newest first',
+                             param='records_page', anchor='history-requests')
+    payments_pager = paginate(request, rows, noun='payment', order='Newest first', param='payments_page',
+                              anchor='history-payments')
+    feedback_pager = paginate(request, jobs.order_by(F('completed_at').desc(nulls_last=True), '-pk'), noun='job',
+                              order='Newest first', param='feedback_page', anchor='history-feedback')
     records = []
-    for r in reqs:
+    for r in records_pager.rows:
         a = r.appointments.order_by('-appointment_date').first()
         row = _row(r)
         records.append({'request_ref': r.reference, 'service': _title(r), 'url': row['url'], 'quotation_label': row['quote_label'],
@@ -487,14 +537,18 @@ def history(request):
                  'paid_label': f"{r.date.strftime('%b %d')} · {r.method}",
                  'status_label': 'Paid · Verified' if r.confirmed else 'Awaiting verification',
                  'status_tone': 'ok' if r.confirmed else 'wait'}
-                for r in customer_payment_rows(request.user)]
+                for r in payments_pager.rows]
     feedback = []
-    for j in Job.objects.filter(customer=request.user, status=Job.COMPLETED).select_related('review'):
+    for j in feedback_pager.rows:
         rv = getattr(j, 'review', None)
         feedback.append({'job_ref': j.reference, 'eligibility': f"Completed {j.completed_at.strftime('%b %d')}" if j.completed_at else 'Completed',
                          'feedback_label': 'Submitted privately' if rv else 'Share feedback',
                          'url': '' if rv else reverse('reviews:submit_review', args=[j.pk])})
-    return render(request, 'customer/history.html', {'f': f, 'records': records, 'payments': payments, 'feedback': feedback})
+    return render(request, 'customer/history.html', {
+        'f': f, 'service': service, 'services': services, 'filtered': bool(text or service or start or end),
+        'wrong_dates': bool(start and end and end < start),
+        'records': records, 'payments': payments, 'feedback': feedback,
+        'records_pager': records_pager, 'payments_pager': payments_pager, 'feedback_pager': feedback_pager})
 
 
 # ---------------------------------------------------------------- dashboard data (used by dashboard.views.customer_dashboard)
