@@ -36,7 +36,7 @@
   {{ message }}
 </div>
 {% endfor %}
-{% if form.errors %}<div class="st-msg is-error" role="alert">Nothing was saved. Please fix the field marked in red.</div>{% endif %}
+{% if form.errors %}<div class="st-msg is-error" role="alert">Nothing was saved. Please fix the field marked in red.{% if logo_lost %} Then choose the logo again: it was not kept.{% endif %}</div>{% endif %}
 
 <form class="card st-card" method="post" enctype="multipart/form-data" novalidate data-settings>
   {% csrf_token %}
@@ -94,6 +94,8 @@
           </div>
           {% if form.logo.errors %}
           <p class="field-error" id="logo-note">{{ form.logo.errors|first }}</p>
+          {% elif logo_lost %}
+          <p class="field-error" id="logo-note">Nothing was saved, so the logo you chose was not kept. Please choose it again.</p>
           {% else %}
           <p class="st-help" id="logo-note">PNG or JPG, up to 2 MB. A square picture fits best. {% if not saved.has_logo %}<span data-temp-note>Now showing the temporary logo.</span>{% endif %}</p>
           {% endif %}
@@ -128,7 +130,7 @@
       {% include "site_settings/_field.html" with f=form.bank_name ph="[BANK NAME]" help="Printed in the payment instructions on new invoices." %}
       {% include "site_settings/_field.html" with f=form.account_number ph="[ACCOUNT NUMBER]" help="Customers pay by bank transfer to this account." %}
       {% include "site_settings/_field.html" with f=form.processing_fee_percent type="number" step="0.01" min="0" max="50" ph=saved.processing_fee_percent help="Added to labour only, between 0 and 50." %}
-      {% include "site_settings/_field.html" with f=form.inspection_fee type="number" step="0.01" min="0" ph=saved.inspection_fee help="Charged when an inspection visit is booked." %}
+      {% include "site_settings/_field.html" with f=form.inspection_fee type="number" step="0.01" min="0.01" ph=saved.inspection_fee help="Charged when an inspection visit is booked." %}
       {% include "site_settings/_field.html" with f=form.quotation_hold_amount type="number" step="0.01" min="0.01" ph="No limit" help="A quotation above this waits for admin approval. Empty: no limit." %}
     </div>
   </div>
@@ -136,7 +138,7 @@
   <div class="st-foot">
     <p class="st-updated">
       {% if row.updated_at %}
-      Last changed by {{ row.updated_by.get_full_name|default:row.updated_by.username|default:"an administrator" }} on {{ row.updated_at|date:"j M Y, H:i" }}
+      {% if row.updated_by %}Last changed by {{ row.updated_by.get_full_name|default:row.updated_by.username }} on {{ row.updated_at|date:"j M Y, H:i" }}{% else %}Last changed on {{ row.updated_at|date:"j M Y, H:i" }}{% endif %}
       {% else %}
       Not changed yet. Empty boxes use the values in grey.
       {% endif %}

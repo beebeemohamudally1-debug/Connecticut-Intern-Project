@@ -23,6 +23,7 @@ Everything is changed **on the website**: open Settings, type the new details, c
 
 - **Logo:** click **Upload logo** (or **Replace logo**), choose a picture and save. It replaces the temporary logo (the orange square with the white house) in the admin, customer and handyman portals, job pages, login pages, the home page top bar and footer, printed reports and every PDF. Tick **Remove logo** and save to go back to the temporary logo.
 - **Old documents:** PDFs are drawn when they are opened, so a new logo, BRN or VAT also shows on older PDFs. The fee %, inspection fee and bank details only apply to **new** quotations and invoices; ones already issued keep their amounts and payment instructions.
+- **Inspection fee:** must be more than 0. A MUR 0.00 invoice could never be marked paid, so the inspection could not be confirmed; free inspections would need their own flow.
 - **Quotation hold amount:** a Service Quotation with a total above it waits for admin approval ("High amount") before the customer sees it. Leave it empty for no limit.
 
 ## Test details (demo only)
@@ -32,10 +33,12 @@ A small command fills the page with **test details**, so the logo, PDFs, footer 
 ```
 python manage.py seed_settings           fill the test details
 python manage.py seed_settings --logo    also upload the home logo (orange house)
-python manage.py seed_settings --clear   empty everything again
+python manage.py seed_settings --clear   remove the test details (and the test logo) again
+python manage.py seed_settings --force   fill them even over details already saved on the page
 ```
 
 - It is **only for testing and demos**. Every value is marked "(test)" or uses a `.test` email (for example `BRN: C00000000 (test)`, `Test Bank`).
+- It **never replaces details already saved** on the page: it stops and lists them, unless `--force` is given. `--clear` only removes values that are still the test ones (and the test logo), so real details stay.
 - It does **not** touch the processing fee %, inspection fee or hold amount, because the team has not decided them yet (Feature Specification v4, "Open decisions").
 - When the real details are known, type them in **on the Settings page** (or run `--clear` first to empty the test details).
 

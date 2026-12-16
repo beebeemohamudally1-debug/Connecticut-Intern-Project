@@ -51,7 +51,8 @@ class SiteSettingsForm(forms.ModelForm):
         return self._amount('processing_fee_percent', 0, 50, 'Enter a fee between 0 and 50.')
 
     def clean_inspection_fee(self):
-        return self._amount('inspection_fee', 0, None, 'The inspection fee cannot be below 0.')
+        # 0 is refused: a MUR 0.00 invoice can never be marked paid, so the inspection could not be confirmed
+        return self._amount('inspection_fee', Decimal('0.01'), None, 'Enter an inspection fee above 0.')
 
     def clean_quotation_hold_amount(self):
         return self._amount('quotation_hold_amount', Decimal('0.01'), None,

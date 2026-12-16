@@ -1,16 +1,19 @@
 """Fill the Settings page with test details, so the logo, footer, PDFs and Contact page can be checked.
 
-    python manage.py seed_settings           fill the test details (keeps an uploaded logo)
+    python manage.py seed_settings           fill the test details
     python manage.py seed_settings --logo    also upload the home logo (orange house) as the logo
-    python manage.py seed_settings --clear   empty every field again (back to the config/settings.py values)
+    python manage.py seed_settings --clear   remove the test details (and the test logo) again
+    python manage.py seed_settings --force   fill them even over details already saved on the page
 
 Every value is marked as test data. The real details, when known, are typed in on the Settings page.
-The fee %, inspection fee and hold amount are not touched: the team has not decided them yet
+Details already saved on the page are never replaced unless --force is given, and --clear only removes
+values that are still the test ones.
+The fee %, inspection fee and hold amount are never touched: the team has not decided them yet
 (spec, "Open decisions"), so they keep whatever is on the page (empty = the current defaults).
 """
 from django.contrib.staticfiles import finders
 from django.core.files.base import ContentFile
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
 from site_settings.models import SiteSettings
@@ -27,42 +30,62 @@ TEST_DETAILS = {
     'bank_name': 'Test Bank',
     'account_number': '000 000 000 (test)',
 }
+TEST_LOGO = 'test_logo.png'          # saved as site/test_logo*.png, so --clear knows it is the test one
 
 
 def _test_logo():
     """The home logo (orange square with the white house), uploaded as if the admin had chosen it."""
     with open(finders.find(DEFAULT_LOGO), 'rb') as f:
-        return ContentFile(f.read(), name='logo.png')
+        return ContentFile(f.read(), name=TEST_LOGO)
+
+
+def _is_test_logo(row):
+    return bool(row.logo) and row.logo.name.rsplit('/', 1)[-1].startswith('test_logo')
 
 
 class Command(BaseCommand):
-    help = 'Fill the admin Settings page with test details (or empty it with --clear).'
+    help = 'Fill the admin Settings page with test details (or remove them with --clear).'
 
     def add_arguments(self, parser):
         parser.add_argument('--logo', action='store_true', help='Also upload the home logo (orange house).')
-        parser.add_argument('--clear', action='store_true', help='Empty every field, including the logo.')
+        parser.add_argument('--clear', action='store_true', help='Remove the test details and the test logo.')
+        parser.add_argument('--force', action='store_true', help='Replace details already saved on the page.')
 
     def handle(self, *args, **options):
         row = SiteSettings.objects.filter(pk=1).first() or SiteSettings(pk=1)
-        old_logo = row.logo.name if row.logo else ''
         storage = SiteSettings._meta.get_field('logo').storage
 
         if options['clear']:
-            for field in SiteSettings._meta.fields:
-                if field.name not in ('id', 'updated_by'):
-                    setattr(row, field.name, None if field.null else '')
-            row.logo = None
-            row.updated_by = None
-            row.save()
+            cleared = [name for name, value in TEST_DETAILS.items() if getattr(row, name) == value]
+            for name in cleared:
+                setattr(row, name, '')
+            old_logo = row.logo.name if _is_test_logo(row) else ''
+            if old_logo:
+                row.logo = None
+            if SiteSettings.objects.filter(pk=1).exists():
+                row.save()
             if old_logo:
                 storage.delete(old_logo)
-            self.stdout.write(self.style.SUCCESS('Settings emptied. The config/settings.py values are used again.'))
+            self.stdout.write(self.style.SUCCESS(
+                f'Removed {len(cleared)} test detail(s){" and the test logo" if old_logo else ""}. '
+                'Anything else saved on the Settings page was kept.'))
             return
 
+        real = [name for name, value in TEST_DETAILS.items() if getattr(row, name) and getattr(row, name) != value]
+        if options['logo'] and row.logo and not _is_test_logo(row):
+            real.append('logo')
+        if real and not options['force']:
+            labels = ', '.join(str(SiteSettings._meta.get_field(name).verbose_name) for name in real)
+            raise CommandError(
+                f'These are already saved on the Settings page: {labels}. Nothing was changed. '
+                'Run with --force to replace them with test details.')
+
+        old_logo = row.logo.name if row.logo else ''
         for name, value in TEST_DETAILS.items():
             setattr(row, name, value)
         if options['logo']:
             row.logo = _test_logo()
+        row.updated_by = None                 # not an administrator: the page says "Last changed on …"
         row.updated_at = timezone.now()
         row.save()
         if options['logo'] and old_logo and old_logo != row.logo.name:

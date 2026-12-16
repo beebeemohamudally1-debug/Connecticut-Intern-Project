@@ -35,12 +35,18 @@ def settings_page(request):
             messages.success(request, 'Settings saved. Pages and PDFs now use the new details.')
             return redirect(f"{request.path}?tab={tab}")
         tab = form.tab_with_error() or tab
+        # Nothing was saved, but the form has already changed `row`: show what is really saved
+        row = SiteSettings.objects.filter(pk=1).first() or SiteSettings(pk=1)
+        # The browser does not keep a chosen file after an error, so the admin must choose the logo again
+        logo_lost = bool(request.FILES.get('logo')) and 'logo' not in form.errors
     else:
         form = SiteSettingsForm(instance=row)
+        logo_lost = False
 
     return render(request, 'site_settings/admin_settings.html', {
         'form': form,
         'tab': tab,
         'saved': Site(row),
         'row': row,
+        'logo_lost': logo_lost,
     })

@@ -89,6 +89,7 @@ class SettingsPageTests(TestCase):
         cases = [
             (dict(processing_fee_percent='60'), 'payments'),
             (dict(inspection_fee='-1'), 'payments'),
+            (dict(inspection_fee='0'), 'payments'),          # a MUR 0.00 invoice could never be paid
             (dict(quotation_hold_amount='0'), 'payments'),
             (dict(email='not-an-email'), 'company'),
             (dict(logo=picture('GIF', name='logo.gif', content_type='image/gif')), 'documents'),
@@ -106,6 +107,24 @@ class SettingsPageTests(TestCase):
         response = self.client.post(self.url, form_data(tab='documents', logo=big))
         self.assertEqual(response.status_code, 200)
         self.assertFalse(SiteSettings.objects.exists())
+
+    def test_failed_save_shows_what_is_really_saved(self):
+        """A logo chosen with another wrong value: nothing is saved, and the page does not pretend it is."""
+        self.client.force_login(self.admin)
+        response = self.client.post(self.url, form_data(processing_fee_percent='60', company_name='New name',
+                                                         logo=picture()))
+        self.assertFalse(SiteSettings.objects.exists())
+        self.assertFalse(response.context['saved'].has_logo)
+        self.assertEqual(response.context['saved'].company_name, 'HandyConnect')
+        self.assertNotContains(response, 'Replace logo')
+        self.assertNotContains(response, 'Remove logo')
+        self.assertContains(response, 'Then choose the logo again')
+        self.assertContains(response, 'value="New name"')                   # what was typed is kept in the box
+
+    def test_failed_save_without_a_logo_says_nothing_about_it(self):
+        self.client.force_login(self.admin)
+        response = self.client.post(self.url, form_data(processing_fee_percent='60'))
+        self.assertNotContains(response, 'choose the logo again')
 
     def test_replace_and_remove_logo(self):
         self.client.force_login(self.admin)
@@ -150,6 +169,14 @@ class SettingsPageTests(TestCase):
         self.assertContains(page, '<title>Settings | Acme &amp; Co</title>', html=False)
         self.client.force_login(handyman)
         self.assertContains(self.client.get(reverse('jobs:list')), 'Acme &amp; Co')
+
+    def test_customer_portal_footer_uses_the_company_name(self):
+        SiteSettings.objects.create(company_name='Acme & Co')
+        customer = User.objects.create_user('cus', password='x', role='customer')
+        self.client.force_login(customer)
+        page = self.client.get(reverse('customer_portal:requests'))
+        self.assertContains(page, f'© {timezone.now().year} Acme &amp; Co · Private by default')
+        self.assertNotContains(page, 'HandyConnect · Private')
 
     def test_title_unchanged_without_a_company_name(self):
         self.client.force_login(self.admin)
@@ -262,6 +289,50 @@ class PdfTests(ServiceFlowBase):
         self.assertIn('support@handyconnect.mu', drawn)
 
 
+class LongDetailsPdfTests(TestCase):
+    """Very long details must never hang or overflow a PDF."""
+
+    def test_fit_text_always_ends(self):
+        from PIL import Image, ImageDraw
+        from payments.pdf_documents import fit_text
+        draw = ImageDraw.Draw(Image.new('RGB', (10, 10)))
+        self.assertEqual(fit_text(draw, 'W' * 40, None, 0), '')              # not even "…" fits
+        self.assertEqual(fit_text(draw, 'W' * 40, None, -50), '')            # no room at all
+        self.assertEqual(fit_text(draw, 'short', None, 1000), 'short')
+        cut = fit_text(draw, 'W' * 40, None, 60)
+        self.assertTrue(cut.endswith('…') and draw.textlength(cut) <= 60)
+
+    def test_pdf_with_the_longest_details_is_made(self):
+        from payments import pdf_documents
+        SiteSettings.objects.create(company_name='W' * 120, brn='W' * 40, vat_number='W' * 40,
+                                    address='W' * 255, phone='W' * 40, email=('w' * 60) + '@example.com')
+        response = pdf_documents.payment_document_pdf('Invoice', 'INV-2026-0001', timezone.localdate(), ['Customer'],
+                                                      [('Total', Decimal('10'))])
+        self.assertEqual(response['Content-Type'], 'application/pdf')
+        self.assertTrue(response.content.startswith(b'%PDF-'))
+
+    def test_long_company_name_is_shrunk_then_cut_to_fit(self):
+        from PIL import ImageDraw
+        from payments import pdf_documents
+        SiteSettings.objects.create(company_name='W' * 120)
+        widths, real = [], ImageDraw.ImageDraw.text
+
+        def text(self, xy, value, *args, **kwargs):
+            if str(value).startswith('WWW'):
+                widths.append((xy[0], self.textlength(str(value), font=kwargs.get('font'))))
+            return real(self, xy, value, *args, **kwargs)
+
+        ImageDraw.ImageDraw.text = text
+        try:
+            pdf_documents.payment_document_pdf('Invoice', 'INV-1', timezone.localdate(), ['C'], [('Total', Decimal('1'))])
+        finally:
+            ImageDraw.ImageDraw.text = real
+        page_width, margin = 595 * 2, 48 * 2
+        self.assertTrue(widths)
+        for x, width in widths:
+            self.assertLessEqual(x + width, page_width - margin)
+
+
 @override_settings(MEDIA_ROOT=MEDIA)
 class SeedSettingsCommandTests(TestCase):
     def test_fill_and_clear(self):
@@ -279,3 +350,49 @@ class SeedSettingsCommandTests(TestCase):
         self.assertFalse(row.logo)
         self.assertFalse(storage.exists(logo_name))
         self.assertEqual(current().company_name, 'HandyConnect')
+
+    def run_command(self, *args):
+        from django.core.management import call_command
+        call_command('seed_settings', *args, stdout=StringIO())
+
+    def test_does_not_replace_real_details_without_force(self):
+        from django.core.management.base import CommandError
+        admin = User.objects.create_user('adm', password='x', role='admin')
+        SiteSettings.objects.create(bank_name='MCB', account_number='123', brn='C123', updated_by=admin)
+        with self.assertRaisesMessage(CommandError, 'Nothing was changed'):
+            self.run_command()
+        row = SiteSettings.objects.get()
+        self.assertEqual((row.bank_name, row.brn, row.updated_by), ('MCB', 'C123', admin))
+        self.run_command('--force')
+        row.refresh_from_db()
+        self.assertEqual((row.bank_name, row.brn), ('Test Bank', 'C00000000 (test)'))
+        self.assertIsNone(row.updated_by)                                  # the page no longer names the admin
+
+    def test_does_not_replace_a_real_logo_without_force(self):
+        from django.core.management.base import CommandError
+        SiteSettings.objects.create(logo=picture(name='company.png'))
+        with self.assertRaises(CommandError):
+            self.run_command('--logo')
+        self.assertIn('company', SiteSettings.objects.get().logo.name)
+
+    def test_running_twice_is_fine(self):
+        self.run_command('--logo')
+        self.run_command('--logo')
+        self.assertEqual(SiteSettings.objects.get().brn, 'C00000000 (test)')
+
+    def test_clear_keeps_real_details_and_the_fee_values(self):
+        self.run_command()
+        row = SiteSettings.objects.get()
+        row.bank_name = 'MCB'                                              # changed on the page afterwards
+        row.processing_fee_percent, row.inspection_fee, row.quotation_hold_amount = Decimal('12'), Decimal('650'), Decimal('20000')
+        row.save()
+        self.run_command('--clear')
+        row.refresh_from_db()
+        self.assertEqual((row.brn, row.address, row.bank_name), ('', '', 'MCB'))
+        self.assertEqual((row.processing_fee_percent, row.inspection_fee, row.quotation_hold_amount),
+                         (Decimal('12.00'), Decimal('650.00'), Decimal('20000.00')))
+
+    def test_clear_keeps_a_real_logo(self):
+        SiteSettings.objects.create(logo=picture(name='company.png'))
+        self.run_command('--clear')
+        self.assertTrue(SiteSettings.objects.get().logo)
