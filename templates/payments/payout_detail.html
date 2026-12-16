@@ -12,6 +12,15 @@
   <span class="b {% if payout.is_confirmed %}gr{% else %}ye{% endif %}">{{ payout.get_status_display }}</span>
 </div>
 {% include "payments/_messages.html" %}
+{% if not is_admin %}<style>
+.pd-scope .g2{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;align-items:start}
+.pd-scope .row{display:flex;justify-content:space-between;align-items:baseline;gap:16px;padding:10px 0;border-bottom:1px solid rgba(128,128,128,.25)}
+.pd-scope .row>span:last-child,.pd-scope .row>a:last-child{text-align:right;word-break:break-word}
+.pd-scope .row.t{font-weight:700;border-bottom:0}
+.pd-scope .mut{color:#6b7280}
+.pd-scope h2{margin:0 0 8px}
+</style>{% endif %}
+<div class="pd-scope">
 <div class="g2">
   <div class="card">
     <h2>Payout</h2>
@@ -52,5 +61,6 @@
     {% endif %}
   </div>
   {% endif %}
+</div>
 </div>
 {% endblock %}
