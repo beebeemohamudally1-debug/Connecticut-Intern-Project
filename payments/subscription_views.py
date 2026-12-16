@@ -2,6 +2,7 @@
 from django.contrib import messages
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
@@ -55,6 +56,7 @@ def subscription_list(request):
 def subscription_issue_invoice(request, handyman_id):
     handyman = get_object_or_404(User, pk=handyman_id, role='handyman')
 
+    @transaction.atomic             # a refused invoice leaves no empty subscription behind
     def action():
         return HandymanSubscription.for_handyman(handyman).issue_invoice(by=request.user)
     invoice = _do(request, action)
