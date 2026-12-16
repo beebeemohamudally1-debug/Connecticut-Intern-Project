@@ -1,6 +1,7 @@
 {% extends base_template %}
 {% block title %}Payout {{ payout.number }} | HandyConnect{% endblock %}
-{% block page %}payouts{% endblock %}
+{% block page %}{% if is_admin %}payouts{% else %}earnings{% endif %}{% endblock %}
+{% block crumbs %}{% if not is_admin %} &rsaquo; <a href="{% url 'payments:my_earnings' %}">Earnings</a> &rsaquo; Payout{% endif %}{% endblock %}
 {% block content %}
 <div class="{% if is_admin %}bar{% else %}stmt-head{% endif %}"{% if not is_admin %} style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px"{% endif %}>
   <div>

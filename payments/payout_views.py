@@ -17,7 +17,8 @@ from .bank_details import bank_details_of
 from .payouts import (HandymanPayout, PayoutBatch, default_amounts, handyman_earnings, jobs_waiting_for_customer_payment,
                       amounts_warning, payable_limit, payout_queue)
 
-ADMIN_BASE, HANDYMAN_BASE = 'base_admin.html', 'jobs/base_user.html'
+ADMIN_BASE = 'base_admin.html'
+HANDYMAN_LAYOUT = 'dashboard/handyman_base.html'
 
 
 def _role(*roles):
@@ -113,7 +114,7 @@ def payout_detail(request, pk):
         raise Http404                                           # not yours
     return render(request, 'payments/payout_detail.html', {
         'payout': payout, 'is_admin': is_admin, 'role': request.user.role,
-        'base_template': ADMIN_BASE if is_admin else HANDYMAN_BASE,
+        'base_template': ADMIN_BASE if is_admin else HANDYMAN_LAYOUT,
         'notes': payout.cross_check if is_admin else [],
         'bank': bank_details_of(payout.handyman),
     })
