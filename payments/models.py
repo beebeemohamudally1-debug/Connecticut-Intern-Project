@@ -88,6 +88,19 @@ class LabourEstimate(models.Model):
 
 
 # ============================================================ quotations
+def quotation_number(service_request, quotations):
+    """The next free quotation number for a request, given its quotations (a queryset or a list of numbers)."""
+    digits = ''.join(ch for ch in (service_request.reference or '') if ch.isdigit()) or str(service_request.pk)
+    base = f'QT-{digits}'
+    taken = set(quotations.exclude(number='').values_list('number', flat=True)) if hasattr(quotations, 'exclude') else set(quotations)
+    if base not in taken:
+        return base
+    n = 2
+    while f'{base}-{n}' in taken:
+        n += 1
+    return f'{base}-{n}'
+
+
 class Quotation(models.Model):
     """A customer-facing quotation in MUR.
 
@@ -123,6 +136,9 @@ class Quotation(models.Model):
                     (FINAL, 'Final material quotation'), (EXTRA, 'Higher material cost')]
 
     request = models.ForeignKey('bookings.ServiceRequest', on_delete=models.PROTECT, related_name='quotations')
+    # QT-1029 for request SR-1029; a later quotation on the same request is QT-1029-2, QT-1029-3...
+    # A new version of a quotation keeps its number (and gets the next revision_number). Set on save.
+    number = models.CharField(max_length=30, blank=True, editable=False, db_index=True)
     quotation_type = models.CharField(max_length=10, choices=TYPE_CHOICES, default=LABOUR)
     labour_estimate = models.ForeignKey(LabourEstimate, null=True, blank=True, on_delete=models.SET_NULL, related_name='quotations')
     work_description = models.TextField()
@@ -168,7 +184,20 @@ class Quotation(models.Model):
         ]
 
     def __str__(self):
-        return f"{self.get_quotation_type_display()} quotation {self.pk} - MUR {self.total_amount}"
+        return f"{self.get_quotation_type_display()} quotation {self.number or self.pk} - MUR {self.total_amount}"
+
+    def save(self, *args, **kwargs):
+        if not self.number and self.request_id:
+            self.number = self._next_number()
+        super().save(*args, **kwargs)
+
+    def _next_number(self):
+        """The quotation number: tied to the request (SR-1029 gives QT-1029, then QT-1029-2...)."""
+        if self.previous_id:
+            previous = Quotation.objects.filter(pk=self.previous_id).values_list('number', flat=True).first()
+            if previous:
+                return previous                      # a new version keeps the number
+        return quotation_number(self.request, Quotation.objects.filter(request_id=self.request_id))
 
     # ---- admin side ----
     def send(self):

@@ -101,7 +101,7 @@ class NotifyHandymanTests(TestCase):
         self.client.logout()
         self.client.login(username='kevin', password=PASSWORD)
         feed = self.client.get(reverse('notifications:my_notification_list')).json()['notifications']
-        self.assertEqual(feed[0]['title'], f'Material quotation Q-{self.quotation.pk} approved')
+        self.assertEqual(feed[0]['title'], f'Material quotation {self.quotation.number} approved')
 
     def test_the_button_needs_a_post_and_an_admin(self):
         url = reverse('payments:quotation_notify_handyman', args=[self.quotation.pk])
@@ -134,7 +134,7 @@ class OtherNoticesTests(TestCase):
         quotation = self.labour_quotation(Quotation.ACCEPTED)
         notify_handyman_material_approved(quotation, self.admin)
         note = Notification.objects.get(recipient=self.handyman)
-        self.assertEqual(note.title, f'Labour quotation Q-{quotation.pk} accepted')
+        self.assertEqual(note.title, f'Labour quotation {quotation.number} accepted')
         self.assertIn('material request', note.message)
         self.assertEqual(note.url, reverse('payments:my_materials'))
 
