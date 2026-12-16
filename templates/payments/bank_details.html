@@ -1,0 +1,25 @@
+{% extends "dashboard/handyman_base.html" %}
+{% block title %}My bank details | HandyConnect{% endblock %}
+{% block page %}earnings{% endblock %}
+{% block crumbs %} &rsaquo; <a href="{% url 'payments:my_earnings' %}">Earnings</a> &rsaquo; Bank details{% endblock %}
+{% block content %}
+<div class="lab">Handyman · Earnings</div>
+<h1>My bank details</h1>
+<p class="sub">Where the administrator sends your payouts. Only the last four digits are shown after you save.</p>
+{% include "payments/_messages.html" %}
+<div class="card" style="max-width:520px">
+  <form method="post" novalidate>
+    {% csrf_token %}
+    {% for field in form %}
+    <div style="margin-bottom:14px">
+      <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+      {{ field }}
+      {% for error in field.errors %}<p class="mut" style="color:#b42318;margin:4px 0 0">{{ error }}</p>{% endfor %}
+    </div>
+    {% endfor %}
+    {% for error in form.non_field_errors %}<p class="mut" style="color:#b42318">{{ error }}</p>{% endfor %}
+    <button class="btn">Save</button>
+    <a class="btn o" href="{% url 'payments:my_earnings' %}">Cancel</a>
+  </form>
+</div>
+{% endblock %}

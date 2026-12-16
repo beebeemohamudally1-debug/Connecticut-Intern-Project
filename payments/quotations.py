@@ -50,7 +50,8 @@ from services.models import Service, ServiceCategory
 from site_settings.values import current as current_settings
 from .material_navigation import material_request_url
 from . import auto_invoice
-from .models import (Invoice, InvoicePayment, LabourEstimate, MaterialPurchaseRequest, MaterialReceipt, Quotation, QuotationLine,
+from .cancellation import cancel_unpaid_invoices
+from .models import (LabourEstimate, MaterialPurchaseRequest, MaterialReceipt, Quotation, QuotationLine,
                      processing_fee_percent)
 
 CENT = Decimal('0.01')
@@ -568,9 +569,8 @@ def _cancel_request(service):
     unpaid invoices are cancelled."""
     service.status = Quotation.CANCELLED
     service.save(update_fields=['status'])
-    (Invoice.objects.filter(request=service.request, status=Invoice.ISSUED)
-     .exclude(payments__status=InvoicePayment.CLEARED).update(status=Invoice.CANCELLED))
     service_request = service.request
+    cancel_unpaid_invoices(service_request)
     service_request.status = 'cancelled'
     service_request.save(update_fields=['status', 'updated_at'])
 

@@ -364,9 +364,8 @@ def request_fully_paid(service_request):
 class Payment(models.Model):
     """The full offline payment, recorded by an administrator. No online gateway."""
 
-    # 'Cash' stays here only so payments saved before bank transfers became the only method still show correctly.
-    # The forms offer bank transfer only.
-    METHOD_CHOICES = [('cash', 'Cash'), ('bank_transfer', 'Bank transfer')]
+    # Bank transfer is the only method (spec contract C4). Migration 0900 turned older 'cash' rows into bank transfers.
+    METHOD_CHOICES = [('bank_transfer', 'Bank transfer')]
 
     # OneToOne means a second full payment for the same quotation is rejected
     quotation = models.OneToOneField(Quotation, on_delete=models.PROTECT, related_name='payment')
@@ -1103,7 +1102,7 @@ class InvoicePayment(models.Model):
     invoice = models.ForeignKey(Invoice, on_delete=models.PROTECT, related_name='payments')
     amount = models.DecimalField(max_digits=10, decimal_places=2, validators=[MinValueValidator(Decimal('0.01'))])
     date_received = models.DateField()
-    # Old rows keep the method they were saved with (some are 'cash'); new payments are bank transfers
+    # Bank transfer is the only method
     method = models.CharField(max_length=15, choices=Payment.METHOD_CHOICES, default=BANK_TRANSFER)
     reference = models.CharField(max_length=60, blank=True)
     received = models.BooleanField(default=True)
@@ -1220,7 +1219,9 @@ class Refund(models.Model):
         self.save(update_fields=['status'])
 
 
-from .payouts import HandymanPayout  # noqa: E402,F401
+from .payouts import HandymanPayout, PayoutBatch  # noqa: E402,F401
+from .completion import JobCompletion  # noqa: E402,F401
+from .bank_details import HandymanBankDetails  # noqa: E402,F401
 from .subscriptions import HandymanSubscription, SubscriptionReminder  # noqa: E402,F401
 
 
