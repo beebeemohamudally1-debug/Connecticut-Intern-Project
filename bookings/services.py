@@ -23,6 +23,13 @@ def _require_admin(user):
     ):
         raise ValidationError('Only an administrator can perform this action.')
 
+MAX_DAYS_AHEAD = 90   # a date can be proposed up to about 3 months ahead
+
+
+def _check_date_window(day):
+    if day > timezone.localdate() + timedelta(days=MAX_DAYS_AHEAD):
+        raise ValidationError('Choose a date within the next 3 months.')
+
 def _is_admin(user):
     return bool(user and user.is_authenticated and user.is_staff and (user.is_superuser or user.role == 'admin'))
 
@@ -275,8 +282,14 @@ def create_appointment_proposal(*, service_request, handyman, appointment_type, 
         raise ValidationError('Choose a valid appointment type.')
     if day < timezone.localdate():
         raise ValidationError('The appointment date cannot be in the past.')
+    _check_date_window(day)
+    _check_date_window(day)
     if slot not in dict(ServiceRequest.SLOT_CHOICES):
         raise ValidationError('Choose a valid appointment time slot.')
+    if not _is_admin(actor) and Appointment.objects.filter(
+        handyman=handyman, appointment_date=day, time_slot=slot, status=Appointment.STATUS_CONFIRMED,
+    ).exists():
+        raise ValidationError('You already have a booking in this slot.')
     if not ServiceRequestAssignment.objects.filter(
         service_request=service_request, handyman=handyman,
         status=ServiceRequestAssignment.STATUS_ACCEPTED,
@@ -346,6 +359,7 @@ def propose_reschedule(appointment, *, day, slot, notes, actor):
             job.save(update_fields=['status', 'updated_at'])
     if day < timezone.localdate() or slot not in dict(ServiceRequest.SLOT_CHOICES):
         raise ValidationError('Choose a valid future date and time slot.')
+    _check_date_window(day)
     old = f'{appointment.appointment_date:%Y-%m-%d} {appointment.time_slot}'
     appointment.appointment_date = day
     appointment.time_slot = slot
@@ -367,7 +381,7 @@ def propose_reschedule(appointment, *, day, slot, notes, actor):
     for recipient in {sr.customer, appointment.handyman}:
         _notify(recipient, 'appointment', 'Appointment time changed',
                 f'A new time was proposed for {sr.reference}: {day:%d %b %Y} ({slot}).',
-                reverse('bookings:my_appointments'))
+                _appointments_link(recipient))
     return appointment
 
 
@@ -519,5 +533,5 @@ def cancel_appointment(appointment, admin_user, reason):
     for recipient in {sr.customer, appointment.handyman}:
         _notify(recipient, 'appointment', 'Appointment cancelled',
                 f'Appointment {appointment.reference} for {sr.reference} was cancelled: {reason[:200]}',
-                reverse('bookings:my_appointments'))
+                _appointments_link(recipient))
     return appointment

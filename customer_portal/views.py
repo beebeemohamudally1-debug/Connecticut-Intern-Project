@@ -117,7 +117,8 @@ def _appt_row(a):
     return {'pk': a.pk, 'can_respond': waiting, 'respond_url': reverse('customer_portal:appointment_respond', args=[a.pk]),
             'reference': a.reference, 'service': _title(req), 'title': _title(req), 'date': a.appointment_date.strftime('%a, %b %d'),
             'session': _SLOT.get(a.time_slot, a.get_time_slot_display()), 'address': req.service_address,
-            'provider_name': a.handyman.get_full_name() or a.handyman.username, 'provider_initials': _initials(a.handyman),
+            'provider_name': a.handyman.get_full_name() or a.handyman.username, 'provider_initials': _initials(a.handyman), 'note': (a.notes or '').strip(),
+
             'status_label': label, 'status_tone': tone, 'status': a.status,
             'upcoming': a.appointment_date >= date.today() and a.status in ('pending', 'confirmed') and not declined,
             'url': reverse('jobs:detail', args=[job.pk]) if job else ''}

@@ -198,6 +198,11 @@ class Work:
     @property
     def today_iso(self):
         return timezone.localdate().isoformat()
+
+    @property
+    def max_iso(self):
+        from bookings.services import MAX_DAYS_AHEAD
+        return (timezone.localdate() + timedelta(days=MAX_DAYS_AHEAD)).isoformat()
         
     @property
     def can_send_estimate(self):

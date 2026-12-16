@@ -474,10 +474,40 @@ class BookingWorkflowTests(TestCase):
         self.client.force_login(self.customer)
         page = self.client.get(reverse('customer_portal:appointments'))
         self.assertContains(page, 'Accept date')
+        self.assertContains(page, 'is-primary')
+        self.assertContains(page, 'Bring a ladder')
         self.assertContains(page, appointment.reference)
         self.client.post(reverse('customer_portal:appointment_respond', args=[appointment.pk]), {'action': 'accept'})
         appointment.refresh_from_db()
         self.assertEqual(appointment.status, Appointment.STATUS_CONFIRMED)
+        
+    def test_handyman_cannot_propose_a_slot_he_is_already_booked_in(self):
+        self.paid_request_for_handyman()
+        day = timezone.localdate() + timedelta(days=2)
+        other_request = self.make_request(customer=self.other_customer)
+        Appointment.objects.create(
+            service_request=other_request, handyman=self.handyman, appointment_type=Appointment.TYPE_SERVICE,
+            appointment_date=day, time_slot='morning',
+            status=Appointment.STATUS_CONFIRMED, customer_response=Appointment.CUSTOMER_ACCEPTED)
+        with self.assertRaisesMessage(ValidationError, 'You already have a booking in this slot.'):
+            self.propose_as_handyman(days=2, slot='morning')
+        self.assertTrue(self.propose_as_handyman(days=2, slot='afternoon').pk)
+
+    def test_date_must_be_within_three_months(self):
+        self.paid_request_for_handyman()
+        with self.assertRaisesMessage(ValidationError, 'within the next 3 months'):
+            self.propose_as_handyman(days=400)
+
+    def test_reschedule_notification_opens_the_right_page_for_each_role(self):
+        self.paid_request_for_handyman()
+        appointment = self.propose_as_handyman()
+        respond_to_appointment(appointment, self.customer, True)
+        propose_reschedule(appointment, day=timezone.localdate() + timedelta(days=5), slot='afternoon',
+                           notes='', actor=self.admin)
+        note = Notification.objects.get(recipient=self.handyman, title='Appointment time changed')
+        self.assertEqual(note.url, reverse('dashboard:assigned_jobs'))
+        note = Notification.objects.get(recipient=self.customer, title='Appointment time changed')
+        self.assertEqual(note.url, reverse('customer_portal:appointments'))
 
     def test_other_customer_cannot_answer_the_date(self):
         self.paid_request_for_handyman()
