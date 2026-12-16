@@ -36,9 +36,22 @@
       {% csrf_token %}
       <input type="hidden" name="status" value="resolved">
       <input type="hidden" name="next" value="{{ page.resolve_url }}">
+      <h3>Money in dispute</h3>
+      <p class="mut">Only the disputed amount is held from the handyman's payout. Enter 0 if no money is disputed.</p>
+      <label for="outcome_type">Outcome</label>
+      <select class="in" id="outcome_type" name="outcome_type">
+        <option value="">No money involved</option>
+        <option value="rework">Rework: the handyman fixes it (case stays open, amount stays held)</option>
+        <option value="refund">Refund: part or all of the disputed amount goes back to the customer</option>
+        <option value="rejected">Rejected: nothing to refund, the amount is released</option>
+      </select>
+      <label for="disputed_amount">Disputed amount (MUR)</label>
+      <input class="in" id="disputed_amount" name="disputed_amount" type="number" min="0" step="0.01">
+      <label for="refunded_amount">Amount to refund the customer (MUR, refund only)</label>
+      <input class="in" id="refunded_amount" name="refunded_amount" type="number" min="0" step="0.01">
       <label class="sr-only" for="outcome">Resolution outcome</label>
       <textarea class="in cc-outcome" id="outcome" name="outcome" rows="7" required placeholder="For example: We arranged a free follow-up visit and the problem is fixed..."></textarea>
-      <p class="cc-notice">After this, the case is closed and can't be changed.</p>
+      <p class="cc-notice">After this, the case is closed and can't be changed. With "Rework" the case stays open.</p>
       <div class="cc-actions">
         <button class="btn accent" type="submit">Resolve &amp; notify both people</button>
         <a class="btn o" href="{{ page.case_url|default:'#' }}">Not yet</a>

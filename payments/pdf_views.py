@@ -151,7 +151,8 @@ def receipt_pdf(request, pk):
         [('Amount received', receipt.amount or receipt.payment.amount),
          ('Balance remaining after this payment', receipt.balance_after),
          ('Total', receipt.amount or receipt.payment.amount)],
-        f'Invoice {invoice.number} (total MUR {invoice.total_amount:,.2f}); {receipt.payment.get_method_display()} payment'
+        (f'Service request {invoice.request.reference}; ' if invoice.request_id else '')
+        + f'Invoice {invoice.number} (total MUR {invoice.total_amount:,.2f}); {receipt.payment.get_method_display()} payment'
         + (f'; reference {receipt.payment.reference}' if receipt.payment.reference else ''),
         'Cleared',
     )
@@ -164,9 +165,10 @@ def payment_pdf(request, pk):
     customer = payment.quotation.request.customer
     _allow_admin_or_customer(request.user, customer)
     return payment_document_pdf(
-        'Payment Record', f'PAY-{payment.pk}', payment.date_received, _user_lines(customer),
+        'Payment Record', f'PMT-{payment.pk}', payment.date_received, _user_lines(customer),    # PAY- is for payouts
         [('Payment received', payment.amount), ('Total', payment.amount)],
-        f'Quotation Q-{payment.quotation_id}; {payment.get_method_display()} payment'
+        f'Service request {payment.quotation.request.reference}; Quotation Q-{payment.quotation_id}; '
+        f'{payment.get_method_display()} payment'
         + (f'; reference {payment.reference}' if payment.reference else ''),
         'Recorded',
     )
@@ -180,6 +182,7 @@ def payout_pdf(request, pk):
         'Handyman Payout Statement', payout.number, payout.date_paid, _user_lines(payout.handyman),
         [('Labour', payout.labour_amount), ('Materials', payout.materials_amount), ('Total', payout.amount)],
         f'Job {payout.job.reference} - {payout.job.service_name}; {payout.get_method_display()} payment'
+        + (f'; statement {payout.batch.number}' if payout.batch_id else '')
         + (f'; reference {payout.reference}' if payout.reference else ''),
         payout.get_status_display(),
     )
