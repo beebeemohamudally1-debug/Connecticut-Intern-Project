@@ -2,7 +2,7 @@
 {% block title %}Payout {{ payout.number }} | HandyConnect{% endblock %}
 {% block page %}payouts{% endblock %}
 {% block content %}
-<div class="bar">
+<div class="{% if is_admin %}bar{% else %}stmt-head{% endif %}"{% if not is_admin %} style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px"{% endif %}>
   <div>
     <div class="lab">{% if is_admin %}Admin · Payouts{% else %}Handyman · Earnings{% endif %}</div>
     <h1>Payout {{ payout.number }}</h1>
