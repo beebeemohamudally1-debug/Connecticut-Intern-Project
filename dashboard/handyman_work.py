@@ -57,7 +57,11 @@ class Purchase:
 
     @property
     def needs_receipt(self):
-        return self.can_upload_receipt and not self.receipts
+        return (
+            self.obj.estimated_cost > 0
+            and self.can_upload_receipt
+            and not self.receipts
+        )
 
     @property
     def spent(self):

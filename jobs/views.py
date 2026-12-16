@@ -302,7 +302,46 @@ def complete_job(request, pk):
                     'Enable location access and try again.'
                 )
                 return _back(request, pk)
+        from payments.models import MaterialPurchaseRequest
 
+        purchases = MaterialPurchaseRequest.objects.filter(
+            request_id=job.service_request_id,
+            handyman=job.handyman,
+        ).select_related('quotation')
+
+        for purchase in purchases:
+            quotation = purchase.quotation
+
+            if quotation is None:
+                continue
+
+            if not quotation.is_service:
+                continue
+
+            if purchase.estimated_cost <= 0:
+                continue
+
+            no_purchase = (
+                request.POST.get('no_materials_purchased') == '1'
+            )
+
+            has_receipts = purchase.receipts.exists()
+
+            if no_purchase and has_receipts:
+                messages.error(
+                    request,
+                    'You cannot declare that no materials were '
+                    'purchased when receipts have already been uploaded.'
+                )
+                return _back(request, pk)
+
+            if not has_receipts and not no_purchase:
+                messages.error(
+                    request,
+                    'Upload the material receipts or confirm '
+                    'that no material money was spent.'
+                )
+                return _back(request, pk)
         completed_at = timezone.now()
 
         job = form.save(commit=False)
@@ -343,7 +382,37 @@ def complete_job(request, pk):
                     event_type=AppointmentEvent.COMPLETED,
                     actor=request.user,
                 )
+        from payments.quotations import (
+            receipts_done,
+            send_final_if_ready,
+        )
 
+        for purchase in purchases:
+            if (
+                purchase.quotation is None
+                or not purchase.quotation.is_service
+                or purchase.quotation.status != 'accepted'
+                or purchase.estimated_cost <= 0
+                or purchase.receipts_done_at
+                or getattr(
+                    purchase.quotation, 'final_material', None
+                ) is not None
+            ):
+                continue
+
+            if purchase.receipts.exists():
+                receipts_done(request.user, purchase)
+
+            elif request.POST.get('no_materials_purchased') == '1':
+                purchase.no_materials_purchased = True
+                purchase.receipts_done_at = completed_at
+
+                purchase.save(update_fields=[
+                    'no_materials_purchased',
+                    'receipts_done_at',
+                ])
+
+                send_final_if_ready(purchase)
     job_completed.send(sender=Job, job=job)
     messages.success(request, 'Job submitted as completed. The administrator has been informed.')
     return _back(request, pk)

@@ -55,8 +55,8 @@ urlpatterns = [
     path('handyman/materials/<int:pk>/revise/', views.material_request_resubmit, name='material_request_resubmit'),
     path('handyman/materials/<int:pk>/receipt/', views.receipt_upload, name='receipt_upload'),
     path('handyman/materials/<int:pk>/receipts-done/', views.receipts_done, name='receipts_done'),
-    path('handyman/materials/<int:pk>/revise/', views.material_request_resubmit, name='material_request_resubmit'),
     path('handyman/materials/<int:pk>/higher-cost/', views.higher_cost_send, name='higher_cost_send'),
+    path('handyman/jobs/<int:job_id>/additional-materials/', views.on_site_material_request, name='on_site_material_request'),
     path('handyman/higher-cost/<int:pk>/revise/', views.higher_cost_revise, name='higher_cost_revise'),
     path('handyman/higher-cost/<int:pk>/withdraw/', views.higher_cost_withdraw, name='higher_cost_withdraw'),
     # customer
@@ -73,7 +73,8 @@ urlpatterns = [
     path('penalties/<int:pk>/paid/', views.penalty_mark_paid, name='penalty_mark_paid'),
     # customer
     path('my/penalties/', views.my_penalties, name='my_penalties'),
-
+    path('additional-material-evidence/<int:pk>/', views.additional_material_evidence, name='additional_material_evidence'),
+    path('additional-materials/<int:pk>/confirm/', views.confirm_customer_materials, name='confirm_customer_materials'),
 ]
 
 urlpatterns += payout_urlpatterns

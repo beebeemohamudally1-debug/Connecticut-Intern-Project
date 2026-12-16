@@ -20,15 +20,19 @@ def validate_file_size(f):
 class Job(models.Model):
     ASSIGNED = 'assigned'
     IN_PROGRESS = 'in_progress'
+    ON_HOLD = 'on_hold'
     COMPLETED = 'completed'
     CANCELLED = 'cancelled'
+
     STATUS_CHOICES = [
         (ASSIGNED, 'Assigned'),
         (IN_PROGRESS, 'In progress'),
+        (ON_HOLD, 'On hold'),
         (COMPLETED, 'Completed'),
         (CANCELLED, 'Cancelled'),
     ]
-    OPEN_STATUSES = (ASSIGNED, IN_PROGRESS)
+
+    OPEN_STATUSES = (ASSIGNED, IN_PROGRESS, ON_HOLD)
 
     PAYOUT_NONE = 'none'
     PAYOUT_WAITING = 'waiting_for_payout'
@@ -57,6 +61,8 @@ class Job(models.Model):
     description = models.TextField()
     address = models.CharField(max_length=255)
     status = models.CharField(max_length=12, choices=STATUS_CHOICES, default=ASSIGNED)
+    hold_reason = models.TextField(blank=True)
+    waiting_on = models.CharField(max_length=30, blank=True)
     scheduled_start = models.DateTimeField(null=True, blank=True)
     due_date = models.DateField(null=True, blank=True)
     completion_notes = models.TextField(blank=True)
@@ -103,8 +109,13 @@ class Job(models.Model):
 
     @property
     def badge(self):
-        return {self.ASSIGNED: 'bl', self.IN_PROGRESS: 'ye',
-                self.COMPLETED: 'gr', self.CANCELLED: 're'}[self.status]
+        return {
+            self.ASSIGNED: 'bl',
+            self.IN_PROGRESS: 'ye',
+            self.ON_HOLD: 'ye',
+            self.COMPLETED: 'gr',
+            self.CANCELLED: 're',
+        }[self.status]
 
 
 class TimeLog(models.Model):

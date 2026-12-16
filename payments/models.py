@@ -148,6 +148,39 @@ class Quotation(models.Model):
                                   related_name='extra_costs')       # EXTRA: the Service Quotation it raises
     # Quotation checks (Service Quotations): the service the handyman priced, why it was held, and the
     # administrator's decision
+    on_site = models.BooleanField(default=False)
+    on_site_report = models.TextField(blank=True)
+
+    SUPPLY_CHOICES = [
+        ('', 'Awaiting decision'),
+        ('pay', 'Approve and pay'),
+        ('self_supply', 'Supply materials myself'),
+        ('decline', 'Decline additional materials'),
+    ]
+
+    supply_decision = models.CharField(
+        max_length=20,
+        choices=SUPPLY_CHOICES,
+        blank=True,
+        default='',
+    )
+    materials_confirmed_at = models.DateTimeField(
+        null=True,
+        blank=True,
+    )
+
+    hold_resolved_at = models.DateTimeField(
+        null=True,
+        blank=True,
+    )
+
+    hold_resolved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name='resolved_material_holds',
+    )
     service = models.ForeignKey('services.Service', null=True, blank=True, on_delete=models.SET_NULL,
                                 related_name='quotations')
     hold_reasons = models.TextField(blank=True)        # one failed check per line
@@ -158,12 +191,26 @@ class Quotation(models.Model):
 
     class Meta:
         constraints = [
-            # One live quotation per request, per type (labour and material can both exist)
             models.UniqueConstraint(
                 fields=['request', 'quotation_type'],
-                condition=Q(status__in=['draft', 'sent', 'revision_requested', 'revised', 'accepted',
-                                        'held', 'returned']),
+                condition=Q(
+                    status__in=[
+                        'draft', 'sent', 'revision_requested',
+                        'revised', 'accepted', 'held', 'returned'
+                    ]
+                ) & ~Q(quotation_type='extra'),
                 name='one_live_quotation_per_request_and_type',
+            ),
+            models.UniqueConstraint(
+                fields=['request', 'quotation_type'],
+                condition=Q(
+                    quotation_type='extra',
+                    status__in=[
+                        'draft', 'sent', 'revision_requested',
+                        'revised', 'held', 'returned'
+                    ]
+                ),
+                name='one_pending_extra_quotation_per_request',
             ),
         ]
 
@@ -282,6 +329,8 @@ class Quotation(models.Model):
                        .exclude(status=Invoice.CANCELLED).first())
             if invoice is not None:
                 return invoice.status == Invoice.PAID
+            if self.on_site:
+                return False
             return self.extra_for_id is not None and self.extra_for.is_paid
         return hasattr(self, 'payment')
 
@@ -433,6 +482,7 @@ class MaterialPurchaseRequest(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     # Service Quotation: when the handyman said every receipt is uploaded (then only replacements)
     receipts_done_at = models.DateTimeField(null=True, blank=True)
+    no_materials_purchased = models.BooleanField(default=False)
 
     class Meta:
         ordering = ['-created_at']
@@ -455,6 +505,10 @@ class MaterialPurchaseRequest(models.Model):
     def upload_issue(self):
         """Why a receipt cannot be uploaded now. Empty text means it can."""
         quotation = self.quotation
+        if self.request.status == 'cancelled':
+            return "This request has been cancelled. Receipts cannot be uploaded."
+        if self.estimated_cost <= 0:
+            return "There are no approved material expenses to record."
         if quotation is None or quotation.status != Quotation.ACCEPTED:
             return "Receipts can be uploaded only after the customer accepts the quotation."
         if getattr(quotation, 'final_material', None) is not None:
@@ -468,8 +522,28 @@ class MaterialPurchaseRequest(models.Model):
             return "The customer has not paid the invoice yet. Buy the materials once the payment is confirmed."
         if self.receipts_done_at and not self.replacements_needed:
             return "You said every receipt is uploaded. You can only replace a rejected receipt."
-        if quotation.extra_costs.filter(status__in=[Quotation.SENT, Quotation.REVISION_REQUESTED]).exists():
-            return "The customer has not answered the higher material cost yet. Buy nothing until they do."
+        if quotation.extra_costs.filter(
+            status__in=[
+                Quotation.DRAFT,
+                Quotation.SENT,
+                Quotation.REVISION_REQUESTED,
+                Quotation.REVISED,
+                Quotation.HELD,
+                Quotation.RETURNED,
+            ]
+        ).exists():
+            return "The customer has not answered the additional material quotation."
+
+        if quotation.extra_costs.filter(
+            on_site=True,
+            status=Quotation.ACCEPTED,
+            supply_decision='pay',
+        ).exclude(
+            material_invoices__invoice_type=Invoice.ADDITIONAL,
+            material_invoices__status=Invoice.PAID,
+        ).exists():
+            return "Wait until the additional material payment is confirmed."
+
         return ""
 
     def _check(self, by):
@@ -722,16 +796,27 @@ class Invoice(models.Model):
     class Meta:
         ordering = ['-issued_at']
         constraints = [
-            # One live (issued or paid) invoice per request and type. A cancelled one can be replaced.
             models.UniqueConstraint(
                 fields=['request', 'invoice_type'],
-                condition=Q(status__in=['issued', 'paid']),
+                condition=Q(
+                    status__in=['issued', 'paid']
+                ) & ~Q(invoice_type='additional'),
                 name='one_live_invoice_per_request_and_type',
             ),
-            # A subscription has at most one unpaid invoice at a time.
+            models.UniqueConstraint(
+                fields=['material_quotation'],
+                condition=Q(
+                    invoice_type='additional',
+                    status__in=['issued', 'paid']
+                ),
+                name='one_live_invoice_per_extra_quotation',
+            ),
             models.UniqueConstraint(
                 fields=['subscription'],
-                condition=Q(invoice_type='subscription', status='issued'),
+                condition=Q(
+                    invoice_type='subscription',
+                    status='issued'
+                ),
                 name='one_open_invoice_per_subscription',
             ),
         ]
@@ -788,9 +873,24 @@ class Invoice(models.Model):
             raise ValidationError("The request is cancelled.")
         if due_date < timezone.localdate():
             raise ValidationError("The payment deadline cannot be in the past.")
-        if cls.objects.filter(request=service_request, invoice_type=invoice_type,
-                              status__in=[cls.ISSUED, cls.PAID]).exists():
-            raise ValidationError("An invoice of this type already exists for this request.")
+        existing = cls.objects.filter(
+            request=service_request,
+            invoice_type=invoice_type,
+            status__in=[cls.ISSUED, cls.PAID],
+        )
+
+        if invoice_type == cls.ADDITIONAL:
+            extra = fields.get('material_quotation')
+            if extra is None:
+                raise ValidationError(
+                    "An additional invoice requires a material quotation."
+                )
+            existing = existing.filter(material_quotation=extra)
+
+        if existing.exists():
+            raise ValidationError(
+                "An invoice of this type already exists for this quotation or request."
+            )
         with transaction.atomic():
             invoice = cls(request=service_request, invoice_type=invoice_type, due_date=due_date, issued_by=by, **fields)
             invoice.number = DocumentCounter.next_number(cls.PREFIXES[invoice_type])
@@ -1038,6 +1138,34 @@ class Invoice(models.Model):
         self.save(update_fields=['status'])
         # A transfer the customer reported but nobody confirmed is not needed once the invoice is paid in full
         self.payments.filter(status=InvoicePayment.PENDING).update(status=InvoicePayment.CLOSED)
+        if self.invoice_type == self.ADDITIONAL:
+            extra = self.material_quotation
+
+            if (
+                extra is not None
+                and extra.on_site
+                and extra.supply_decision == 'pay'
+                and extra.status == Quotation.ACCEPTED
+            ):
+                from jobs.models import Job
+
+                other_unpaid = Invoice.objects.filter(
+                    request_id=self.request_id,
+                    invoice_type=self.ADDITIONAL,
+                    status=self.ISSUED,
+                ).exists()
+
+                if not other_unpaid:
+                    Job.objects.filter(
+                        service_request_id=self.request_id,
+                        handyman=extra.handyman,
+                        status=Job.ON_HOLD,
+                        waiting_on='additional_payment',
+                    ).update(
+                        status=Job.IN_PROGRESS,
+                        hold_reason='',
+                        waiting_on='',
+                    )
 
     def record_refund(self, by, *, amount, kind, reason, note='', payment=None):
         """Record a refund (money sent back) or a credit (kept for the customer's next payment), against this
@@ -1252,3 +1380,24 @@ class Penalty(models.Model):
             raise ValidationError('This penalty is already paid.')
         self.status, self.paid_at = self.PAID, timezone.now()
         self.save(update_fields=['status', 'paid_at'])
+
+class AdditionalMaterialEvidence(models.Model):
+    quotation = models.ForeignKey(
+        Quotation,
+        on_delete=models.PROTECT,
+        related_name='on_site_evidence',
+    )
+
+    image = models.ImageField(
+        upload_to='additional_material_evidence/%Y/%m/',
+    )
+
+    uploaded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+    )
+
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f'Additional material evidence #{self.pk}'
