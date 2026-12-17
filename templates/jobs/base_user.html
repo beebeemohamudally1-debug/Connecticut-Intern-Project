@@ -12,7 +12,7 @@
 {% else %}
 <div class="app c">
 <header class="top">
-  <div class="logo"><i></i>HandyConnect</div>
+  <div class="logo"><i>{% if site.logo_url %}{% include "site_settings/_logo_img.html" %}{% endif %}</i>{{ site.company_name }}</div>
   <nav>
     <a href="{% url 'jobs:list' %}">My jobs</a>
     <a href="{% url 'complaints:list' %}">Complaints</a>

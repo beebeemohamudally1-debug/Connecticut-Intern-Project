@@ -1,0 +1,155 @@
+{% extends "base_admin.html" %}
+{% load static %}
+{% comment %}
+  Admin Settings: one page for the company details, logo and payment values.
+
+  Data from site_settings/views.py settings_page (admin only):
+    form   - SiteSettingsForm (site_settings.SiteSettings, one row)
+    tab    - the tab to open: company, documents or payments (the tab with an error opens first)
+    saved  - the values in use now (an empty field falls back to config/settings.py)
+    row    - the saved row (updated_by, updated_at)
+  Every field is optional. The grey text in an empty box is the value used while it stays empty.
+  One form for all three tabs: Save saves every tab.
+  Where the values are used: the logo and company name on every page (site_settings/_logo_img.html
+  and the `site` context), every PDF (payments/pdf_documents.py), the fee on new quotations, the
+  inspection fee on new inspection invoices, the bank details on new invoices, and the hold amount
+  in the quotation checks (payments/quotations.py).
+{% endcomment %}
+
+{% block title %}Settings | HandyConnect{% endblock %}
+{% block page %}settings{% endblock %}
+{% block crumb %}Settings{% endblock %}
+
+{% block content %}
+<link rel="stylesheet" href="{% static 'site_settings/css/admin_settings.css' %}?v=2">
+
+<div class="bar">
+  <div>
+    <h1>Settings</h1>
+    <p class="sub">Company details, logo and payment values used on every page and PDF.</p>
+  </div>
+</div>
+
+{% for message in messages %}
+<div class="st-msg{% if message.tags == 'error' %} is-error{% endif %}" role="status">
+  <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8.5 12.5 2.5 2.5 4.5-5"/></svg>
+  {{ message }}
+</div>
+{% endfor %}
+{% if form.errors %}<div class="st-msg is-error" role="alert">Nothing was saved. Please fix the field marked in red.{% if logo_lost %} Then choose the logo again: it was not kept.{% endif %}</div>{% endif %}
+
+<form class="card st-card" method="post" enctype="multipart/form-data" novalidate data-settings>
+  {% csrf_token %}
+  <input type="hidden" name="tab" value="{{ tab }}" data-tab-input>
+
+  <div class="st-tabs" role="tablist" aria-label="Settings sections">
+    <button class="st-tab" type="button" role="tab" id="tab-company" aria-controls="panel-company"
+            aria-selected="{% if tab == 'company' %}true{% else %}false{% endif %}"{% if tab != 'company' %} tabindex="-1"{% endif %} data-tab="company">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21h18M5 21V7l7-4 7 4v14M9 21v-6h6v6"/></svg>
+      Company</button>
+    <button class="st-tab" type="button" role="tab" id="tab-documents" aria-controls="panel-documents"
+            aria-selected="{% if tab == 'documents' %}true{% else %}false{% endif %}"{% if tab != 'documents' %} tabindex="-1"{% endif %} data-tab="documents">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
+      Logo and PDFs</button>
+    <button class="st-tab" type="button" role="tab" id="tab-payments" aria-controls="panel-payments"
+            aria-selected="{% if tab == 'payments' %}true{% else %}false{% endif %}"{% if tab != 'payments' %} tabindex="-1"{% endif %} data-tab="payments">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg>
+      Payments</button>
+  </div>
+
+  {# ---------- Company ---------- #}
+  <div class="st-panel" role="tabpanel" id="panel-company" aria-labelledby="tab-company"{% if tab != 'company' %} hidden{% endif %}>
+    <p class="st-intro">Shown next to the logo on every page, in the PDF footer, and on the Contact page.</p>
+    <div class="st-grid">
+      {% include "site_settings/_field.html" with f=form.company_name ph=saved.company_name preview="name" help="Name next to the logo and at the top of every PDF." %}
+      {% include "site_settings/_field.html" with f=form.email type="email" ph="support@example.mu" preview="email" %}
+      {% include "site_settings/_field.html" with f=form.address ph="Street, town" preview="address" %}
+      {% include "site_settings/_field.html" with f=form.phone type="tel" ph="+230 5xxx xxxx" preview="phone" %}
+      {% include "site_settings/_field.html" with f=form.support_hours ph="Mon to Fri, 8:00 to 16:30" %}
+    </div>
+  </div>
+
+  {# ---------- Logo and documents ---------- #}
+  <div class="st-panel" role="tabpanel" id="panel-documents" aria-labelledby="tab-documents"{% if tab != 'documents' %} hidden{% endif %}>
+    <div class="st-docs">
+      <div>
+        <div class="st-field">
+          <span class="st-label" id="logo-label">Logo</span>
+          <div class="st-logo-row">
+            <span class="st-logo-box" aria-hidden="true">
+              <img src="{% if saved.logo_url %}{{ saved.logo_url }}{% else %}{% static 'site_settings/img/default_logo.png' %}{% endif %}"
+                   alt="" data-logo-img data-default="{% static 'site_settings/img/default_logo.png' %}">
+            </span>
+            <div class="st-logo-actions">
+              <label class="btn o s orange st-upload" for="{{ form.logo.id_for_label }}">
+                <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg>
+                {% if saved.has_logo %}Replace logo{% else %}Upload logo{% endif %}</label>
+              <input class="st-file" type="file" name="{{ form.logo.html_name }}" id="{{ form.logo.id_for_label }}"
+                     accept="image/png,image/jpeg" aria-labelledby="logo-label" aria-describedby="logo-note" data-logo-input>
+              {% if saved.has_logo %}
+              <label class="st-check"><input type="checkbox" name="{{ form.remove_logo.html_name }}" data-logo-remove> Remove logo (use the temporary one)</label>
+              {% endif %}
+              <span class="st-file-name" data-logo-name></span>
+            </div>
+          </div>
+          {% if form.logo.errors %}
+          <p class="field-error" id="logo-note">{{ form.logo.errors|first }}</p>
+          {% elif logo_lost %}
+          <p class="field-error" id="logo-note">Nothing was saved, so the logo you chose was not kept. Please choose it again.</p>
+          {% else %}
+          <p class="st-help" id="logo-note">PNG or JPG, up to 2 MB. A square picture fits best. {% if not saved.has_logo %}<span data-temp-note>Now showing the temporary logo.</span>{% endif %}</p>
+          {% endif %}
+        </div>
+        {% include "site_settings/_field.html" with f=form.brn ph="Not configured" preview="brn" help="Printed on every PDF." %}
+        {% include "site_settings/_field.html" with f=form.vat_number ph="Not configured" preview="vat" help="Printed on every PDF." %}
+      </div>
+
+      {# Live preview of the top and bottom of a PDF, updated as you type #}
+      <figure class="st-preview" aria-label="PDF preview">
+        <figcaption>PDF preview</figcaption>
+        <div class="st-sheet">
+          <div class="st-sheet-head">
+            <img src="{% if saved.logo_url %}{{ saved.logo_url }}{% else %}{% static 'site_settings/img/default_logo.png' %}{% endif %}" alt="" data-logo-img>
+            <strong data-show="name" data-fallback="{{ saved.company_name }}">{{ saved.company_name }}</strong>
+          </div>
+          <div class="st-sheet-title"><span>Invoice</span><span>INV-2026-0001</span></div>
+          <div class="st-sheet-lines" aria-hidden="true"><i></i><i></i><i></i></div>
+          <div class="st-sheet-foot">
+            <span><span data-show="name" data-fallback="{{ saved.company_name }}">{{ saved.company_name }}</span><span data-show-sep="address"> · </span><span data-show="address">{{ saved.address }}</span><span data-show-sep="phone"> · </span><span data-show="phone">{{ saved.phone }}</span><span data-show-sep="email"> · </span><span data-show="email">{{ saved.email }}</span></span>
+            <span>BRN: <span data-show="brn" data-fallback="Not configured">{{ saved.brn }}</span> &nbsp; VAT: <span data-show="vat" data-fallback="Not configured">{{ saved.vat_number }}</span></span>
+          </div>
+        </div>
+      </figure>
+    </div>
+  </div>
+
+  {# ---------- Payments ---------- #}
+  <div class="st-panel" role="tabpanel" id="panel-payments" aria-labelledby="tab-payments"{% if tab != 'payments' %} hidden{% endif %}>
+    <p class="st-intro">Changes apply to new quotations and invoices only. Ones already sent keep their amounts and bank details.</p>
+    <div class="st-grid">
+      {% include "site_settings/_field.html" with f=form.bank_name ph="[BANK NAME]" help="Printed in the payment instructions on new invoices." %}
+      {% include "site_settings/_field.html" with f=form.account_number ph="[ACCOUNT NUMBER]" help="Customers pay by bank transfer to this account." %}
+      {% include "site_settings/_field.html" with f=form.processing_fee_percent type="number" step="0.01" min="0" max="50" ph=saved.processing_fee_percent help="Added to labour only, between 0 and 50." %}
+      {% include "site_settings/_field.html" with f=form.inspection_fee type="number" step="0.01" min="0.01" ph=saved.inspection_fee help="Charged when an inspection visit is booked." %}
+      {% include "site_settings/_field.html" with f=form.quotation_hold_amount type="number" step="0.01" min="0.01" ph="No limit" help="A quotation above this waits for admin approval. Empty: no limit." %}
+    </div>
+  </div>
+
+  <div class="st-foot">
+    <p class="st-updated">
+      {% if row.updated_at %}
+      {% if row.updated_by %}Last changed by {{ row.updated_by.get_full_name|default:row.updated_by.username }} on {{ row.updated_at|date:"j M Y, H:i" }}{% else %}Last changed on {{ row.updated_at|date:"j M Y, H:i" }}{% endif %}
+      {% else %}
+      Not changed yet. Empty boxes use the values in grey.
+      {% endif %}
+    </p>
+    <button class="btn o orange" type="submit">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8M7 3v5h8"/></svg>
+      Save settings</button>
+  </div>
+</form>
+{% endblock %}
+
+{% block page_js %}
+<script src="{% static 'site_settings/js/admin_settings.js' %}" defer></script>
+{% endblock %}
