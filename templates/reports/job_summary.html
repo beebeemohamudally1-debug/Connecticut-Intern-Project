@@ -18,12 +18,14 @@
 
 {% block content %}
 <link rel="stylesheet" href="{% static 'reports/css/job_summary.css' %}?v=3">
+<link rel="stylesheet" href="{% static 'reports/css/finance.css' %}?v=1">
 
 <div class="bar rp-bar">
   <div>
     <h1>{{ report_title }}</h1>
     <p class="sub">Service jobs with their customer, quotation amount, payment status and job status.</p>
   </div>
+  {% include "reports/_tabs.html" %}
 </div>
 
 {# ---------- Shown only in the preview and on paper ---------- #}

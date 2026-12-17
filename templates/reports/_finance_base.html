@@ -1,0 +1,95 @@
+{% extends "base_admin.html" %}
+{% load static %}
+{% comment %}
+  Reports - the finance reports (Payments Received, Payouts, Subscriptions). Views: reports/finance.py.
+  Same layout and behaviour as the Job Summary: filters (GET form), totals, a table of 5 rows per page
+  (accounts/paging.py) and Preview / Print with every row (rows of other pages have class is-off).
+  Context for every report: report_title, tab, start_date, end_date, date_label, errors, filters_valid,
+  rows, pager. Each report fills the blocks below.
+{% endcomment %}
+
+{% block title %}{{ report_title }} | HandyConnect{% endblock %}
+{% block page %}reports{% endblock %}
+{% block crumb %}Reports{% endblock %}
+
+{% block content %}
+<link rel="stylesheet" href="{% static 'reports/css/job_summary.css' %}?v=3">
+<link rel="stylesheet" href="{% static 'reports/css/finance.css' %}?v=1">
+
+<div class="bar rp-bar">
+  <div>
+    <h1>{{ report_title }}</h1>
+    <p class="sub">{% block subtitle %}{% endblock %}</p>
+  </div>
+  {% include "reports/_tabs.html" %}
+</div>
+
+{# ---------- Shown only in the preview and on paper ---------- #}
+<header class="rp-print-head">
+  <div>
+    <p class="rp-brand"><img src="{% if site.logo_url %}{{ site.logo_url }}{% else %}{% static 'site_settings/img/default_logo.png' %}{% endif %}" alt="" width="22" height="22" style="vertical-align:middle;margin-right:8px;border-radius:5px;object-fit:contain">{{ site.company_name }}</p>
+    <h1>{{ report_title }}</h1>
+  </div>
+  <dl>
+    {% block print_meta %}{% endblock %}
+    <div><dt>Generated</dt><dd>{% now "d M Y, H:i" %}</dd></div>
+  </dl>
+</header>
+
+<form class="card rp-filters{% block filter_class %}{% endblock %}" method="get" novalidate>
+  {% block filters %}{% endblock %}
+  <div class="rp-filter-btns">
+    <a class="btn o" href="{{ request.path }}">Clear</a>
+    <button class="btn soft-blue" type="submit">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Generate Report</button>
+  </div>
+</form>
+
+{% if errors %}
+<div class="rp-errors" role="alert">
+  <strong>The report could not be generated.</strong>
+  {% for error in errors %}<p>{{ error }}</p>{% endfor %}
+</div>
+{% endif %}
+
+{% if filters_valid %}
+<section class="rp-stats" aria-label="Totals">{% block stats %}{% endblock %}</section>
+
+<section class="card rp-card">
+  <div class="rp-card-head">
+    <div>
+      <h2>{% block table_title %}{% endblock %}</h2>
+      <p class="mut">{% block table_meta %}{% endblock %}</p>
+    </div>
+    {% if rows %}
+    <div class="rp-actions">
+      <button class="btn soft-blue" type="button" data-preview>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>Preview</button>
+      <button class="btn soft-green" type="button" data-print>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>Print</button>
+    </div>
+    {% endif %}
+  </div>
+
+  <table class="tb rp-table">
+    <thead><tr>{% block thead %}{% endblock %}</tr></thead>
+    <tbody>{% block rows %}{% endblock %}</tbody>
+  </table>
+
+  <div class="rp-foot">{% include "accounts/_pager.html" %}</div>
+</section>
+{% endif %}
+
+{# ---------- Preview bar (only while previewing) ---------- #}
+<div class="rp-preview-bar" role="region" aria-label="Report preview">
+  <p><strong>Print preview</strong> &middot; this is how the report will look on paper (A4 landscape).</p>
+  <div>
+    <button class="btn o" type="button" data-close-preview>Close Preview</button>
+    <button class="btn soft-green" type="button" data-print>Print</button>
+  </div>
+</div>
+{% endblock %}
+
+{% block page_js %}
+<script src="{% static 'reports/js/job_summary.js' %}?v=2"></script>
+{% endblock %}
