@@ -100,7 +100,7 @@ class FinalMaterialQuotationTests(ServiceFlowBase):
                          (Decimal('1150.00'), Decimal('820.00'), Decimal('1970.00')))
         self.assertEqual(invoice.material_quotation, final)
         invoice.record_payment(self.admin, amount=invoice.total_amount, date_received=date.today(),
-                               method='cash', clear=True)
+                               method='bank_transfer', clear=True)
         self.assertEqual(Payment.objects.get().amount, Decimal('1970.00'))
         final.refresh_from_db()
         self.assertTrue(final.is_paid and self.q.is_paid)

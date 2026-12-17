@@ -11,6 +11,7 @@ from accounts.models import User
 from jobs.models import Job
 from notifications.models import Notification
 from notifications.services import notify_admins
+from payments.cancellation import cancel_unpaid_invoices
 from payments.models import Invoice, Quotation
 
 from .handymen import forward_block
@@ -258,6 +259,7 @@ def decline_request(service_request, admin_user, reason=''):
     _withdraw_open_offers(sr, f'{sr.reference} was declined by the administrator.')
     sr.status = ServiceRequest.STATUS_CANCELLED
     sr.save(update_fields=['status', 'updated_at'])
+    cancel_unpaid_invoices(sr)         # e.g. an inspection fee already issued; money already paid is never touched
     reason = (reason or '').strip()[:300]
     _notify(
         sr.customer, 'service_request', 'Request declined',

@@ -133,6 +133,8 @@
 
   {% endif %}
 
+  {% include "payments/_completion_card.html" %}
+
   {% if role == 'handyman' and job.status == 'completed' %}
   <div class="card"><h2>Payout</h2>
     <form method="post">{% csrf_token %}
