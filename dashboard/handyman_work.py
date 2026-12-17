@@ -154,6 +154,8 @@ class Work:
             return 'Completed', 'completed'
         if job and job.status == Job.ASSIGNED:
             return 'Booked: ready to start', 'approved'
+        if self.date_declined:
+            return 'Customer declined the date: propose another', 'rejected'
         if self.appointment and self.appointment.status == Appointment.STATUS_PENDING:
             return 'Date proposed to the customer', 'pending'
         if q and q.status == Quotation.ACCEPTED:
@@ -170,6 +172,47 @@ class Work:
             return 'Estimate with the admin', 'pending'
         return 'Estimate approved', 'approved'
 
+    @property
+    def can_propose_date(self):
+        from bookings.services import service_payment_readiness
+        if not self.can_use_payments or self.job:
+            return False
+        if self.appointment and not self.date_declined:
+            return False
+        return service_payment_readiness(self.sr)['ready']
+
+    @property
+    def date_declined(self):
+        a = self.appointment
+        return bool(a and a.status == Appointment.STATUS_PENDING
+                    and a.customer_response == Appointment.CUSTOMER_REJECTED)
+
+    @property
+    def propose_url(self):
+        return reverse('dashboard:propose_date', args=[self.sr.pk]) if self.can_use_payments else ''
+
+    @property
+    def slot_choices(self):
+        return ServiceRequest.SLOT_CHOICES
+
+    @property
+    def today_iso(self):
+        return timezone.localdate().isoformat()
+
+    @property
+    def default_date_iso(self):
+        from bookings.services import MAX_DAYS_AHEAD
+        wanted = self.sr.preferred_date
+        today = timezone.localdate()
+        if wanted and today <= wanted <= today + timedelta(days=MAX_DAYS_AHEAD):
+            return wanted.isoformat()
+        return ''
+
+    @property
+    def max_iso(self):
+        from bookings.services import MAX_DAYS_AHEAD
+        return (timezone.localdate() + timedelta(days=MAX_DAYS_AHEAD)).isoformat()
+        
     @property
     def can_send_estimate(self):
         return self.can_use_payments and not self.job and (self.estimate is None or self.estimate.status == LabourEstimate.REJECTED)

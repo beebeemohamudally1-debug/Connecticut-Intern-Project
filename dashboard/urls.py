@@ -17,4 +17,5 @@ urlpatterns = [
     path('handyman/profile/skill-request/', views.skill_request, name='skill_request'),
     path('handyman/photo/<int:user_id>/', views.handyman_photo, name='handyman_photo'),
     path('handyman/notifications/', views.notifications, name='notifications'),
+    path('handyman/assigned-jobs/<int:request_id>/propose-date/', views.propose_date, name='propose_date'),
 ]

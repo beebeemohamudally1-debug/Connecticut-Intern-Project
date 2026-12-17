@@ -71,6 +71,27 @@
 
         {% include "dashboard/_handyman_materials.html" with back=request.get_full_path %}
 
+                {% if w.can_propose_date %}
+        <section class="sec" aria-labelledby="date-h">
+            <h3 id="date-h">Propose a date</h3>
+            {% if w.date_declined %}<div class="notice"><strong>The customer declined the last date</strong><p>Propose another day and time.</p></div>{% endif %}
+            <p class="muted small">The labour and materials are paid. Choose the day and time of the visit. When the customer accepts, the job is booked automatically.</p>
+             <form class="wk-form" method="post" action="{{ w.propose_url }}">
+                {% csrf_token %}
+                <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                <label for="pd-date">Date</label>
+                <input class="in" id="pd-date" type="date" name="date" required min="{{ w.today_iso }}" max="{{ w.max_iso }}" value="{{ w.default_date_iso }}">
+                <label for="pd-slot">Time</label>
+                <select id="pd-slot" name="slot" required>
+                    {% for value, label in w.slot_choices %}<option value="{{ value }}"{% if value == w.sr.preferred_slot %} selected{% endif %}>{{ label }}</option>{% endfor %}
+                </select>
+                <label for="pd-note">Note for the customer (optional)</label>
+                <input class="in" id="pd-note" type="text" name="notes" maxlength="500" placeholder="e.g. I will bring the parts">
+                <div class="btns"><button class="btn" type="submit">Send date to the customer</button></div>
+            </form>
+        </section>
+        {% endif %}
+
         {% if w.job %}
         <section class="sec" aria-labelledby="start-h">
             <h3 id="start-h">Start the job</h3>
