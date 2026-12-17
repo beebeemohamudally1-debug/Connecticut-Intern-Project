@@ -103,7 +103,7 @@ thead th{background:var(--bg);color:var(--muted)}
 .pill.scheduled,.pill.declined{background:var(--bg);color:var(--muted)}
 
 /* ---------- 7. Icons and images ---------- */
-.brand-icon{width:32px;height:32px;border-radius:8px;background:var(--orange)}   /* logo mark: 32px */
+.brand-icon{flex:none;width:32px;height:32px;border-radius:8px;background:var(--orange)}   /* logo mark: 32px */
 .brand-icon svg,.notice svg,.dropzone svg{width:20px;height:20px}
 .nav a svg{width:16px;height:16px}
 .avatar,.avatar.big{flex-shrink:0;width:40px;height:40px;font-size:14px;background:var(--info);color:var(--navy);background-size:cover;background-position:center}

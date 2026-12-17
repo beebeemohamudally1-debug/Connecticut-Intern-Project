@@ -63,7 +63,7 @@ html { scroll-padding-top: 104px; }
 
 /* ---------- Brand lock-up ---------- */
 .hm-logo { display: inline-flex; align-items: center; gap: 9px; }
-.hm-logo-mark { width: 32px; height: 34px; border-radius: 9px; background: var(--hm-orange); color: #fff; display: grid; place-items: center; }
+.hm-logo-mark { flex: none; width: 32px; height: 34px; border-radius: 9px; background: var(--hm-orange); color: #fff; display: grid; place-items: center; }
 .hm-logo-mark .hm-ic { width: 20px; height: 20px; }
 .hm-logo-name { font-size: 22px; font-weight: 700; line-height: 1; letter-spacing: -.03em; color: var(--hm-navy); }
 .hm-logo.is-light .hm-logo-name { color: #fff; }
