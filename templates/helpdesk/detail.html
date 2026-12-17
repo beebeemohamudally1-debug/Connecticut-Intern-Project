@@ -387,9 +387,9 @@
 
 <div class="hc-detail">
 
-    <a class="hc-back" href="{% url 'helpdesk:list' %}">
+    {% if is_admin %}<a class="hc-back" href="{% url 'helpdesk:list' %}">
         &larr; Back to Help Centre
-    </a>
+    </a>{% endif %}
 
     <header class="hc-heading">
 

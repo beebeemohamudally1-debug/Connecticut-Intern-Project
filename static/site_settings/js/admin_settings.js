@@ -82,6 +82,7 @@
   }
 
   if (removeBox) {
+    if (removeBox.checked) showLogo(defaultSrc);     // still ticked after a save that failed
     removeBox.addEventListener('change', function () {
       if (removeBox.checked && logoInput) { logoInput.value = ''; logoName.textContent = ''; }
       showLogo(removeBox.checked ? defaultSrc : savedSrc);

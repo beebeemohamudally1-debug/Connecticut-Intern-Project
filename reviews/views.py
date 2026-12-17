@@ -83,13 +83,15 @@ def my_reviews(request):
         customer=request.user
     ).select_related(
         'job'
-    ).order_by('-created_at')
+    ).order_by('-created_at', '-pk')
+    pager = paginate(request, reviews, noun=('feedback', 'feedback'), order='Newest first')
 
     return render(
         request,
         'reviews/my_reviews.html',
         {
-            'reviews': reviews
+            'reviews': pager.rows,
+            'pager': pager
         }
     )
 
