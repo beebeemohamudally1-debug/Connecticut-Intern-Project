@@ -88,22 +88,59 @@ class LabourEstimate(models.Model):
 
 
 # ============================================================ quotations
-def quotation_number(service_request, quotations):
-    """The next quotation number for a request, given its quotations (a queryset or a list of numbers).
-
-    The first is QT-<request digits>, then -2, -3... A number is never given out twice: the next one is
-    always one above the highest used, so a gap (a deleted quotation) is left as it is.
-    """
+def quotation_base(service_request):
+    """QT-<request digits>: SR-1029 gives QT-1029 (the request id when there is no reference)."""
     digits = ''.join(ch for ch in (service_request.reference or '') if ch.isdigit()) or str(service_request.pk)
-    base = f'QT-{digits}'
-    taken = set(quotations.exclude(number='').values_list('number', flat=True)) if hasattr(quotations, 'exclude') else set(quotations)
+    return f'QT-{digits}'
+
+
+def highest_quotation_suffix(base, numbers):
+    """The highest position used among these numbers: QT-1029 is 1, QT-1029-3 is 3, none is 0."""
     highest = 0
-    for number in taken:
+    for number in numbers:
         if number == base:
             highest = max(highest, 1)
         elif number.startswith(base + '-') and number[len(base) + 1:].isdigit():
             highest = max(highest, int(number[len(base) + 1:]))
-    return base if highest == 0 else f'{base}-{highest + 1}'
+    return highest
+
+
+def numbered(base, position):
+    return base if position == 1 else f'{base}-{position}'
+
+
+def quotation_number(service_request, quotations):
+    """The next quotation number worked out from the numbers given (a queryset or a list of numbers):
+    one above the highest, so a gap is never filled. Quotation._next_number also uses the request's
+    QuotationCounter, so a deleted highest number is not given out again either."""
+    base = quotation_base(service_request)
+    taken = quotations.exclude(number='').values_list('number', flat=True) if hasattr(quotations, 'exclude') else quotations
+    return numbered(base, highest_quotation_suffix(base, taken) + 1)
+
+
+class QuotationCounter(models.Model):
+    """The last quotation position given out for a request (QT-1029-3 is 3). It never goes down, so a number
+    is never given out twice, even after the quotation that had it is deleted."""
+
+    request = models.OneToOneField('bookings.ServiceRequest', on_delete=models.CASCADE, related_name='quotation_counter')
+    last = models.PositiveIntegerField(default=0)
+
+    def __str__(self):
+        return f"{self.request} - last quotation position {self.last}"
+
+    @classmethod
+    def take_next(cls, service_request):
+        """Move the counter on by one and return the new number. Call it inside the transaction that saves the
+        quotation, so a save that fails gives the position back."""
+        base = quotation_base(service_request)
+        used = Quotation.objects.filter(request=service_request).exclude(number='').values_list('number', flat=True)
+        highest = highest_quotation_suffix(base, used)
+        counter, _ = cls.objects.get_or_create(request=service_request)
+        # Never below a number that exists (a request from before the counter, or a number set by hand)
+        cls.objects.filter(pk=counter.pk, last__lt=highest).update(last=highest)
+        cls.objects.filter(pk=counter.pk).update(last=F('last') + 1)          # one step in the database
+        counter.refresh_from_db()
+        return numbered(base, counter.last)
 
 
 class Quotation(models.Model):
@@ -186,12 +223,13 @@ class Quotation(models.Model):
                                         'held', 'returned']),
                 name='one_live_quotation_per_request_and_type',
             ),
-            # Two quotations can never get the same number (a new version keeps its parent's number, so
-            # versions are left out). Stops a clash when two quotations are saved at the same moment.
+            # Two quotations can never get the same number. A new version keeps its parent's number but always
+            # has a higher revision number, so the pair (number, revision) is unique. Stops a clash when two
+            # quotations are saved at the same moment, and still works when `previous` is cleared (seed_demo --reset).
             models.UniqueConstraint(
-                fields=['number'],
-                condition=Q(previous__isnull=True) & ~Q(number=''),
-                name='unique_quotation_number',
+                fields=['number', 'revision_number'],
+                condition=~Q(number=''),
+                name='unique_quotation_number_and_revision',
             ),
         ]
 
@@ -203,16 +241,17 @@ class Quotation(models.Model):
     def save(self, *args, **kwargs):
         if self.number or not self.request_id:
             return super().save(*args, **kwargs)
-        # A new number: if another quotation took the same number at the same moment, the database
-        # refuses the save, so work the number out again and retry.
+        # A new number. The counter moves on in the same transaction as the save, so a refused save gives the
+        # number back. If another quotation took the same number at the same moment, the database refuses
+        # the save, so try again with the next number.
         for attempt in range(self.NUMBER_TRIES):
-            self.number = self._next_number()
             try:
                 with transaction.atomic():
+                    self.number = self._next_number()
                     return super().save(*args, **kwargs)
             except IntegrityError:
-                clash = self.previous_id is None and Quotation.objects.filter(
-                    number=self.number, previous__isnull=True).exclude(pk=self.pk).exists()
+                clash = Quotation.objects.filter(number=self.number, revision_number=self.revision_number
+                                                 ).exclude(pk=self.pk).exists()
                 self.number = ''
                 if not clash or attempt == self.NUMBER_TRIES - 1:
                     raise
@@ -223,7 +262,7 @@ class Quotation(models.Model):
             previous = Quotation.objects.filter(pk=self.previous_id).values_list('number', flat=True).first()
             if previous:
                 return previous                      # a new version keeps the number
-        return quotation_number(self.request, Quotation.objects.filter(request_id=self.request_id))
+        return QuotationCounter.take_next(self.request)
 
     # ---- admin side ----
     def send(self):
@@ -361,10 +400,9 @@ class Quotation(models.Model):
 
 
 def processing_fee_percent():
-    """The processing fee added to labour, in percent: from the admin Settings page
-    (else PROCESSING_FEE_PERCENT in settings.py, default 15)."""
-    from site_settings.values import current
-    return current().processing_fee_percent
+    """The processing fee added to labour, in percent. Override with PROCESSING_FEE_PERCENT in
+    settings.py until the Settings page exists."""
+    return Decimal(str(getattr(settings, 'PROCESSING_FEE_PERCENT', '15.00')))
 
 
 class QuotationLine(models.Model):
@@ -673,17 +711,14 @@ class MaterialReceipt(models.Model):
 # keep working exactly as before. Those rows are written once, so nothing is counted twice.
 
 def inspection_fee():
-    """The fixed inspection fee in MUR: from the admin Settings page (else INSPECTION_FEE, default 500)."""
-    from site_settings.values import current
-    return current().inspection_fee
+    """The fixed inspection fee in MUR. Override with INSPECTION_FEE in settings.py."""
+    return Decimal(str(getattr(settings, 'INSPECTION_FEE', '500.00')))
 
 
 def default_payment_instructions():
-    """Bank name and account number from the admin Settings page (else PAYMENT_BANK_NAME and
-    PAYMENT_ACCOUNT_NUMBER in settings.py, else placeholders)."""
-    from site_settings.values import current
-    site = current()
-    bank, account = site.bank_name, site.account_number
+    """Set PAYMENT_BANK_NAME and PAYMENT_ACCOUNT_NUMBER in settings.py to fill the placeholders."""
+    bank = getattr(settings, 'PAYMENT_BANK_NAME', '[BANK NAME]')
+    account = getattr(settings, 'PAYMENT_ACCOUNT_NUMBER', '[ACCOUNT NUMBER]')
     return (f"Pay by bank transfer to {bank}, account {account}, "
             "using the invoice number as the reference.")
 

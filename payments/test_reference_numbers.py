@@ -15,7 +15,7 @@ from PIL import ImageDraw
 
 from bookings.models import ServiceRequest
 
-from .models import Invoice, Quotation, quotation_number
+from .models import Invoice, Quotation, QuotationCounter, quotation_number
 from .test_invoicing import make_quotation, make_service_request, make_user
 from .test_payouts import PayoutBase
 
@@ -97,6 +97,115 @@ class QuotationNumberTests(RequestWithQuotes):
         extra = make_quotation(self.req, self.admin, Quotation.EXTRA, '100.00', status=Quotation.SENT)
         self.assertEqual(extra.number, f'QT-{digits}-3')
         self.material.delete()                                         # leaves a gap at -2
+        again = make_quotation(self.req, self.admin, Quotation.FINAL, '100.00', status=Quotation.SENT)
+        self.assertEqual(again.number, f'QT-{digits}-4')
+
+    def test_deleting_the_highest_number_does_not_give_it_out_again(self):
+        digits = self.req.reference.replace('SR-', '')
+        extra = make_quotation(self.req, self.admin, Quotation.EXTRA, '100.00', status=Quotation.SENT)
+        self.assertEqual(extra.number, f'QT-{digits}-3')
+        extra.delete()                                                  # the highest one goes
+        again = make_quotation(self.req, self.admin, Quotation.FINAL, '100.00', status=Quotation.SENT)
+        self.assertEqual(again.number, f'QT-{digits}-4')
+        again.delete()
+        third = make_quotation(self.req, self.admin, Quotation.EXTRA, '100.00', status=Quotation.SENT)
+        self.assertEqual(third.number, f'QT-{digits}-5')
+
+    def test_deleting_every_quotation_does_not_start_again(self):
+        digits = self.req.reference.replace('SR-', '')
+        Quotation.objects.filter(request=self.req).delete()
+        fresh = make_quotation(self.req, self.admin, Quotation.LABOUR, '100.00')
+        self.assertEqual(fresh.number, f'QT-{digits}-3')
+
+    def test_a_new_version_does_not_move_the_counter(self):
+        self.labour.status = Quotation.REPLACED
+        self.labour.save()
+        Quotation.objects.create(request=self.req, quotation_type=Quotation.LABOUR, work_description='v2',
+                                 total_amount=Decimal('1'), created_by=self.admin, previous=self.labour, revision_number=2)
+        self.assertEqual(QuotationCounter.objects.get(request=self.req).last, 2)
+        extra = make_quotation(self.req, self.admin, Quotation.EXTRA, '100.00', status=Quotation.SENT)
+        self.assertEqual(extra.number, 'QT-' + self.req.reference.replace('SR-', '') + '-3')
+
+    def test_each_request_has_its_own_counter(self):
+        other = ServiceRequest.objects.create(customer=self.customer)
+        first = make_quotation(other, self.admin, Quotation.LABOUR, '500.00')
+        self.assertEqual(first.number, 'QT-' + other.reference.replace('SR-', ''))
+        self.assertEqual(QuotationCounter.objects.get(request=other).last, 1)
+        self.assertEqual(QuotationCounter.objects.get(request=self.req).last, 2)
+
+    def test_a_request_without_a_counter_starts_after_its_highest_number(self):
+        digits = self.req.reference.replace('SR-', '')
+        QuotationCounter.objects.filter(request=self.req).delete()      # a request from before the counter
+        extra = make_quotation(self.req, self.admin, Quotation.EXTRA, '100.00', status=Quotation.SENT)
+        self.assertEqual(extra.number, f'QT-{digits}-3')
+
+    def test_a_counter_behind_the_numbers_jumps_past_them(self):
+        digits = self.req.reference.replace('SR-', '')
+        QuotationCounter.objects.filter(request=self.req).update(last=0)
+        Quotation.objects.filter(pk=self.material.pk).update(number=f'QT-{digits}-7')     # set by hand
+        extra = make_quotation(self.req, self.admin, Quotation.EXTRA, '100.00', status=Quotation.SENT)
+        self.assertEqual(extra.number, f'QT-{digits}-8')
+
+    def test_a_number_set_by_hand_is_kept(self):
+        manual = Quotation.objects.create(request=self.req, quotation_type=Quotation.EXTRA, work_description='x',
+                                          total_amount=Decimal('1'), created_by=self.admin, status=Quotation.SENT,
+                                          number='QT-OLD-1')
+        self.assertEqual(manual.number, 'QT-OLD-1')
+        self.assertEqual(QuotationCounter.objects.get(request=self.req).last, 2)
+
+    def test_a_refused_save_does_not_use_up_a_number(self):
+        digits = self.req.reference.replace('SR-', '')
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            make_quotation(self.req, self.admin, Quotation.LABOUR, '100.00', status=Quotation.SENT)   # second live labour
+        self.assertEqual(QuotationCounter.objects.get(request=self.req).last, 2)
+        extra = make_quotation(self.req, self.admin, Quotation.EXTRA, '100.00', status=Quotation.SENT)
+        self.assertEqual(extra.number, f'QT-{digits}-3')
+
+    def test_a_request_without_a_reference_uses_its_id(self):
+        other = ServiceRequest.objects.create(customer=self.customer)
+        ServiceRequest.objects.filter(pk=other.pk).update(reference='')
+        other.refresh_from_db()
+        quotation = make_quotation(other, self.admin, Quotation.LABOUR, '500.00')
+        self.assertEqual(quotation.number, f'QT-{other.pk}')
+
+    def test_deleting_a_request_removes_its_counter(self):
+        other = ServiceRequest.objects.create(customer=self.customer)
+        Quotation.objects.filter(request=other).delete()
+        QuotationCounter.objects.create(request=other, last=4)
+        other.delete()
+        self.assertFalse(QuotationCounter.objects.filter(last=4).exists())
+
+    def test_versions_share_a_number_but_not_a_revision(self):
+        self.labour.status = Quotation.REPLACED
+        self.labour.save()
+        version_2 = Quotation.objects.create(
+            request=self.req, quotation_type=Quotation.LABOUR, work_description='v2', total_amount=Decimal('1'),
+            created_by=self.admin, previous=self.labour, revision_number=2)
+        self.assertEqual(version_2.number, self.labour.number)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            Quotation.objects.filter(pk=version_2.pk).update(revision_number=1)
+
+    def test_demo_reset_can_clear_versions_and_delete(self):
+        # seed_demo --reset clears `previous` on every demo quotation, then deletes them
+        self.labour.status = Quotation.REPLACED
+        self.labour.save()
+        Quotation.objects.create(request=self.req, quotation_type=Quotation.LABOUR, work_description='v2',
+                                 total_amount=Decimal('1'), created_by=self.admin, previous=self.labour, revision_number=2)
+        Invoice.objects.filter(request=self.req).delete()
+        Quotation.objects.filter(request=self.req).update(previous=None, based_on=None, extra_for=None)
+        Quotation.objects.filter(request=self.req).delete()
+        self.assertFalse(Quotation.objects.filter(request=self.req).exists())
+
+    def test_migration_fills_the_counters_from_existing_numbers(self):
+        digits = self.req.reference.replace('SR-', '')
+        make_quotation(self.req, self.admin, Quotation.EXTRA, '100.00', status=Quotation.SENT)   # -3
+        Quotation.objects.filter(pk=self.material.pk).delete()
+        other = ServiceRequest.objects.create(customer=self.customer)                          # no quotations
+        QuotationCounter.objects.all().delete()
+        migration = importlib.import_module('payments.migrations.0020_quotation_counter')
+        migration.fill_counters(apps, None)
+        self.assertEqual(QuotationCounter.objects.get(request=self.req).last, 3)
+        self.assertFalse(QuotationCounter.objects.filter(request=other).exists())
         again = make_quotation(self.req, self.admin, Quotation.FINAL, '100.00', status=Quotation.SENT)
         self.assertEqual(again.number, f'QT-{digits}-4')
 
