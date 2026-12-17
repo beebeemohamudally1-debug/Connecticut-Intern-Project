@@ -283,7 +283,6 @@ def create_appointment_proposal(*, service_request, handyman, appointment_type, 
     if day < timezone.localdate():
         raise ValidationError('The appointment date cannot be in the past.')
     _check_date_window(day)
-    _check_date_window(day)
     if slot not in dict(ServiceRequest.SLOT_CHOICES):
         raise ValidationError('Choose a valid appointment time slot.')
     if not _is_admin(actor) and Appointment.objects.filter(
