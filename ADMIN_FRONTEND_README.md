@@ -54,7 +54,7 @@ The full list of names is in the comment at the top of each template. The connec
 
 **Pages connected to the backend**
 
-- **Registration Verification** – `applicant`: id, name, email, submitted, status (`Pending`, `Approved` or `Rejected`), decided, notes, documents (title, file, action). Approve and Reject show only for `Pending` and post to `handyman_decide`.
+- **Registration Verification** – `applicant`: id, name, email, submitted, status (`Pending`, `Approved` or `Rejected`), decided, notes, documents (title, file, action), required (label, ok), blocked. Approve and Reject show only for `Pending` and post to `handyman_decide`.
 
 - **Notifications** – `notifications` (list of `Notification`: id, title, message, notification_type, is_read, created_at, newest first) and `unread_count`. Mark as read already posts to `notifications:mark_as_read` and `notifications:mark_all_as_read`. A notification with a `url` has its title as a link, so the admin can open the page it is about (it is marked as read on the way).
 - **Logout** (profile menu in `base_admin.html`) posts to `accounts:logout`, which logs the admin out and opens the login page.
@@ -278,7 +278,7 @@ The admin pages stay in the admin portal (the jobs app's own `job_list.html` and
 
 **Account actions and registration verification (connected)**
 1. **Suspend, Reactivate and Delete** (`accounts/_user_modals.html`) post to `accounts/admin_actions.py`. Suspend and Delete log the person out; Delete is a soft delete (`is_active = False`), so their jobs, complaints and payments stay.
-2. **Registration Verification** (`accounts/admin_verification.py`): **Review registration** (pending) and **View documents** open `users/handyman/<id>/verify/` with the real application and its uploaded documents (opened through `handyman_document_file`, admins only). **Approve** / **Reject** post to `handyman_decide`; a note is required to reject.
+2. **Registration Verification** (`accounts/admin_verification.py`): **Review registration** (pending) and **View documents** open `users/handyman/<id>/verify/` with the real application and its uploaded documents (opened through `handyman_document_file`, admins only). **Approve** / **Reject** post to `handyman_decide`; a note is required to reject. **Approve is blocked until the ID card photo, the BRN document and the BRN number are there** (`HandymanProfile.missing_requirements()`, checked on the server too); a handyman who registered without them adds them on `provider/status`, and the administrators get a notification, as they do for every new registration.
 3. **Availability:** no field, so the profile shows "Not recorded".
 4. **Job history:** a pop-up on the Handyman Profile lists the 6 newest jobs, each opening its Job Progress page.
 5. **Service and skill requests:** approving a service request updates `HandymanProfile.services`. Approving or rejecting a skill request is still a demo (Manage Skills).

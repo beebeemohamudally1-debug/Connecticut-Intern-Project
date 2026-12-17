@@ -99,15 +99,28 @@ def validate_provider(values, regions, categories):
     return errors
 
 
-def validate_documents(id_file, certificates, terms, privacy):
-    """Errors for the documents form (S10b)."""
+def validate_single_documents(files):
+    """Errors for the documents with one file each (ID card photo, BRN document). files: {kind: file or None}."""
     errors = {}
-    if id_file is None:
-        errors['id_photo'] = M.DOC_ERRORS['id_photo']
-    else:
-        message, _ = check_image(id_file)
+    for kind, f in files.items():
+        message = M.DOC_ERRORS[kind] if f is None else check_image(f)[0]
         if message:
-            errors['id_photo'] = message
+            errors[kind] = message
+    return errors
+
+
+def clean_brn(text):
+    """The BRN number as it is saved: capitals, without spaces."""
+    return ''.join((text or '').split()).upper()
+
+
+def validate_brn(number):
+    return {} if re.fullmatch(r'[A-Z0-9]{5,20}', number) else {'brn_number': M.DOC_ERRORS['brn_number']}
+
+
+def validate_documents(id_file, brn_file, brn_number, certificates, terms, privacy):
+    """Errors for the documents form (S10b)."""
+    errors = {**validate_single_documents({'id_photo': id_file, 'brn': brn_file}), **validate_brn(brn_number)}
     if not certificates:
         errors['certificates'] = M.DOC_ERRORS['certificates']
     else:

@@ -699,6 +699,18 @@
 .vf-next { margin: 14px 0 0; padding: 10px 12px; border-radius: 10px; background: #FFF3DF; color: #7A4E0E; font-size: 13.5px; line-height: 1.45; }
 .vf-next a { color: inherit; font-weight: 600; }
 
+/* Registration Verification: the documents needed before approval */
+.vf-required { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; padding: 0; list-style: none; }
+.vf-required li { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: 12.5px; font-weight: 600; }
+.vf-required .ok { color: #13866C; background: #E7F6F0; }
+.vf-required .no { color: #B74555; background: #FEEDF0; }
+.vf-blocked { margin: 6px 0; font-size: 13px; line-height: 1.45; color: #B74555; }
+/* Keeps the pending page on one laptop screen with the checklist and the reason showing */
+.hp-grid.vf .vf-notes .in { min-height: 60px; height: 60px; }
+.hp-grid.vf .decision { gap: 8px; }
+.hp-grid.vf .decision .btn { padding: 11px 16px; }
+.vf-decision .btn.green:disabled { opacity: .5; cursor: not-allowed; box-shadow: none; transform: none; }
+
 
 /* Fit a laptop screen (about 1520 x 770) with the page numbers under Recent Service Requests */
 .back { margin-bottom: 8px; }

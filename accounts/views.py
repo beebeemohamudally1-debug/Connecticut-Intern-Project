@@ -9,9 +9,11 @@ from django.core.cache import cache
 from django.db import IntegrityError, transaction
 from django.http import JsonResponse
 from django.shortcuts import redirect, render
+from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 from django.core.mail import send_mail
+from notifications.services import notify_admins
 from services.models import ServiceArea, ServiceCategory
 
 from . import auth_messages as M
@@ -333,6 +335,21 @@ def _provider_ready(request):
                 and session.get('reg_pwhash') and not _stale(request))
 
 
+def _store_document(profile, kind, f):
+    original = f.name
+    f.name = f'{uuid.uuid4().hex}{validators.check_image(f)[1]}'   # never trust the file name
+    document = ProviderDocument(profile=profile, kind=kind, file=f, original_name=original[:255])
+    document.save()
+    return document
+
+
+def _tell_admins(profile, title, text):
+    """Notify the administrators, with a link to this handyman's Registration Verification page."""
+    name = profile.user.get_full_name() or profile.user.username
+    notify_admins('other', title, f'{name} {text}',
+                  url=reverse('accounts_admin:handyman_verify', args=[profile.user_id]))
+
+
 def _discard(documents):
     # Delete files written before a failure, so no orphan IDs stay on disk.
     for document in documents:
@@ -372,11 +389,12 @@ def register_provider_documents(request):
     name = details['first_name'] + ' ' + details['surname']
     ctx = _provider_flow(request, 4, part='Part 2 of 2', errors={}, name=name, file_rules=FILE_RULES)
     if request.method == 'POST':
-        id_file = request.FILES.get('id_photo')
+        id_file, brn_file = request.FILES.get('id_photo'), request.FILES.get('brn')
         certificates = request.FILES.getlist('certificates')
+        brn_number = validators.clean_brn(request.POST.get('brn_number'))
         terms, privacy = request.POST.get('terms'), request.POST.get('privacy')
-        errors = validators.validate_documents(id_file, certificates, terms, privacy)
-        ctx.update(errors=errors, terms_accepted=bool(terms), privacy_accepted=bool(privacy))
+        errors = validators.validate_documents(id_file, brn_file, brn_number, certificates, terms, privacy)
+        ctx.update(errors=errors, brn_number=brn_number, terms_accepted=bool(terms), privacy_accepted=bool(privacy))
         if not errors:
             now = timezone.now()
             stored = []
@@ -389,18 +407,15 @@ def register_provider_documents(request):
                         address=details['address'], role='handyman',
                         password=request.session['reg_pwhash'],
                         terms_accepted_at=now, privacy_accepted_at=now)
-                    profile = HandymanProfile.objects.create(user=user)   # status: PENDING_APPROVAL
+                    profile = HandymanProfile.objects.create(user=user, brn_number=brn_number)   # status: PENDING_APPROVAL
                     profile.service_areas.set(ServiceArea.objects.filter(name__in=details['regions']))
                     profile.categories.set(ServiceCategory.objects.filter(name__in=details['categories']))
-                    uploads = [(ProviderDocument.KIND_ID, id_file)]
+                    uploads = [(ProviderDocument.KIND_ID, id_file), (ProviderDocument.KIND_BRN, brn_file)]
                     uploads += [(ProviderDocument.KIND_CERTIFICATE, c) for c in certificates]
                     for kind, f in uploads:
-                        original = f.name
-                        f.name = f'{uuid.uuid4().hex}{validators.check_image(f)[1]}'   # never trust the file name
-                        document = ProviderDocument(profile=profile, kind=kind, file=f,
-                                                    original_name=original[:255])
-                        document.save()
-                        stored.append(document)
+                        stored.append(_store_document(profile, kind, f))
+                    _tell_admins(profile, 'New handyman registration',
+                                 'registered as a service provider. The registration is waiting for your review.')
             except IntegrityError:
                 _discard(stored)
                 if User.objects.filter(email__iexact=request.session['reg_email']).exists():
@@ -710,15 +725,57 @@ def admin_first_new(request):
     return render(request, 'accounts/reset_new.html', ctx)
 
 # ===================================================================== provider status
+def _save_missing(profile, files, brn_number):
+    """Save the missing documents and BRN number, all or none, and tell the administrators. False when a file could not be saved."""
+    stored = []
+    try:
+        with transaction.atomic():
+            for kind, f in files.items():
+                stored.append(_store_document(profile, kind, f))
+            labels = [document.get_kind_display() for document in stored]
+            if brn_number:
+                profile.brn_number = brn_number
+                profile.save(update_fields=['brn_number', 'updated_at'])
+                labels.append('BRN number')
+            _tell_admins(profile, 'Registration documents added',
+                         f'added: {", ".join(labels)}. The registration is ready to review.')
+    except OSError:
+        _discard(stored)
+        return False
+    return True
+
+
 @role_required('handyman')
 def provider_status(request):
-    """The logged-in handyman's own application status. Nobody else can see it."""
+    """The logged-in handyman's own application status. Nobody else can see it.
+    While pending, what is missing (a handyman who registered before the BRN was asked for) is added here, so an administrator can approve the application."""
     user = request.user
     profile = getattr(user, 'handyman_profile', None)
+    pending = profile is not None and profile.status == HandymanProfile.STATUS_PENDING
+    missing = profile.missing_requirements() if pending else []
+    errors, brn_number = {}, ''
+    if request.method == 'POST':
+        if not missing:                           # already sent (sent twice) or already decided
+            return redirect('accounts:provider_status')
+        names = [name for name, _ in missing]
+        files = {name: request.FILES.get(name) for name in names if name != 'brn_number'}
+        errors = validators.validate_single_documents(files)
+        if 'brn_number' in names:
+            brn_number = validators.clean_brn(request.POST.get('brn_number'))
+            errors.update(validators.validate_brn(brn_number))
+        if not errors and _save_missing(profile, files, brn_number):
+            request.session['documents_sent'] = True
+            return redirect('accounts:provider_status')
+        if not errors:
+            errors = {kind: M.FILE_UPLOAD_FAILED for kind in files}
     return render(request, 'accounts/provider_status.html', {
         'display_name': user.get_full_name() or user.username,
         'email': user.email,
         # a handyman created by an administrator has no application: treat as active
         'account_status': profile.status if profile else HandymanProfile.STATUS_ACTIVE,
         'rejection_reason': profile.rejection_reason if profile else '',
+        'missing': [{'name': name, 'label': label, 'error': errors.get(name, '')} for name, label in missing],
+        'brn_number': brn_number,
+        'file_rules': FILE_RULES,
+        'documents_sent': request.session.pop('documents_sent', False),
     })

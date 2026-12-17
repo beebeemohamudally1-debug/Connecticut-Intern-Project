@@ -211,16 +211,17 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     const fields = [...form.querySelectorAll('[data-pv-upload]')].map(initField);
-    const count = n => (fields.find(f => f.name === n) || { count: () => 0 }).count();
 
-    // The Submit button stays disabled until both documents are in and both consents are ticked
+    // The Submit button stays disabled until every upload field has a file, the BRN number is typed and the consents (if any) are ticked
     const gate = form.querySelector('[data-pv-gate]');
-    const terms = form.querySelector('input[name=terms]'), privacy = form.querySelector('input[name=privacy]');
-    const evaluate = () => { if (gate) gate.disabled = !(count('id_photo') > 0 && count('certificates') > 0 && terms.checked && privacy.checked); };
-    [terms, privacy].forEach(box => box.addEventListener('change', () => {
+    const consents = [...form.querySelectorAll('input[name=terms], input[name=privacy]')];
+    const brn = form.querySelector('input[name=brn_number]');
+    const evaluate = () => { if (gate) gate.disabled = !((!brn || brn.value.trim()) && fields.every(f => f.count() > 0) && consents.every(box => box.checked)); };
+    consents.forEach(box => box.addEventListener('change', () => {
       if (box.checked) { const e = document.getElementById(box.name + '-error'); if (e) showError(e, ''); box.removeAttribute('aria-invalid'); }
       evaluate();
     }));
+    if (brn) brn.addEventListener('input', evaluate);
     form.addEventListener('pv:change', evaluate);
     evaluate();
 
