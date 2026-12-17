@@ -180,7 +180,7 @@ def payment_status(request, request_id):
                 status, tone = QUOTE_LABEL.get(q.status, q.get_status_display()), ('ok' if q.status == Quotation.ACCEPTED else 'wait')
                 paid_on = 'Answered by the customer before buying'
             rows.append({
-                'title': title, 'ref': f'Q-{q.pk}', 'amount': _money(q.total_amount) + ' more',
+                'title': title, 'ref': q.number, 'amount': _money(q.total_amount) + ' more',
                 'status': status, 'tone': tone, 'paid_on': paid_on,
                 # A higher cost the customer declined (or that was withdrawn) leaves nothing to pay
                 'closed': q.status in (Quotation.DECLINED, Quotation.CANCELLED, Quotation.REPLACED),
@@ -194,7 +194,7 @@ def payment_status(request, request_id):
                 paid += q.payment.amount
         if q.is_final:
             rows.append({
-                'title': title, 'ref': f'Q-{q.pk}', 'amount': _money(q.total_amount),
+                'title': title, 'ref': q.number, 'amount': _money(q.total_amount),
                 'status': 'Paid' if q.is_paid else 'Sent to customer', 'tone': 'paid' if q.is_paid else 'ok',
                 'paid_on': ('Materials were paid on the job invoice' if q.is_paid
                             else 'Actual material cost, nothing to accept'),
@@ -202,7 +202,7 @@ def payment_status(request, request_id):
             })
             continue
         rows.append({
-            'title': title, 'ref': f'Q-{q.pk}', 'amount': _money(q.total_amount),
+            'title': title, 'ref': q.number, 'amount': _money(q.total_amount),
             'status': 'Paid' if q.is_paid else QUOTE_LABEL.get(q.status, q.get_status_display()),
             'tone': 'paid' if q.is_paid else ('ok' if accepted else 'wait'),
             'paid_on': (f'{q.payment.date_received:%d %b %Y} · {q.payment.get_method_display()}' if q.is_paid else ''),
