@@ -39,6 +39,8 @@ class Purchase:
             self.label, self.tone = 'Quotation being checked by the admin', 'pending'
         elif q.status == Quotation.RETURNED:
             self.label, self.tone = 'Quotation returned: edit and resend', 'revision_requested'
+        elif q.status == Quotation.ACCEPTED and self.bought:
+            self.label, self.tone = 'Bought: receipts sent to the admin', 'approved'
         elif q.status == Quotation.ACCEPTED and self.wait_reason:
             self.label, self.tone = 'Approved: do not buy yet', 'pending'
         elif q.status == Quotation.ACCEPTED:
@@ -53,12 +55,25 @@ class Purchase:
             self.label, self.tone = q.get_status_display(), 'declined'
 
     @property
+    def bought(self):
+        """A Service Quotation's materials have been bought: receipts uploaded, marked done, or the final quotation sent."""
+        q = self.quotation
+        return bool(q is not None and q.is_service and q.status == Quotation.ACCEPTED
+                    and (self.receipts or self.obj.receipts_done_at or getattr(q, 'final_material', None) is not None))
+
+    @property
+    def can_send_higher_cost(self):
+        """Same rule as My Materials: only before buying anything, and only when none is already waiting or approved."""
+        q = self.quotation
+        return bool(q is not None and q.is_service and not service_quotes.higher_cost_issue(self.obj.handyman, self.obj))
+
+    @property
     def wait_reason(self):
         """Why an approved Service Quotation's materials cannot be bought yet (payment or higher cost), or ''."""
         q = self.quotation
         if q is None or not q.is_service or q.status != Quotation.ACCEPTED:
             return ''
-        if self.receipts or self.obj.receipts_done_at or getattr(q, 'final_material', None) is not None:
+        if self.bought:
             return ''               # already bought
         return self.obj.upload_issue
 
@@ -114,13 +129,26 @@ class Work:
     @property
     def materials_hint(self):
         if self.quotes_materials:
-            return ('List the materials you will buy on your quotation. Buy only after the customer approves and pays. '
-                    'If they cost more, use "Materials cost more" on My Materials before buying.')
+            return ('List the materials you will buy on your quotation. Buy nothing until the customer has approved it and '
+                    'the payment is confirmed. If they will cost more than quoted, send a higher cost before buying.')
         if self.provider == ServiceRequest.MATERIALS_CUSTOMER:
             return ('Check the customer\'s materials on site. If they are wrong or not enough, take photos, add them to your '
                     'daily report and send a material request. Buy nothing until the customer approves the cost.')
         return ('Send a material request with what you will buy and its cost. Buy only after the customer approves it, '
                 'then upload each receipt.')
+
+    @property
+    def materials_step(self):
+        """How far the materials are: 1 request or quotation sent, 2 customer approved, 3 allowed to buy, 4 receipts in."""
+        step = 1
+        for p in self.purchases:
+            if p.receipts or p.bought:
+                return 4
+            if p.can_upload_receipt:
+                step = max(step, 3)
+            elif p.quotation is not None and p.quotation.status == Quotation.ACCEPTED:
+                step = max(step, 2)
+        return step
 
     @property
     def materials_waiting(self):

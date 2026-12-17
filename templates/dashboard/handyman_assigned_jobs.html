@@ -79,6 +79,7 @@
                 <div class="mat-top"><b>MUR {{ w.estimate.amount }}</b><span class="pill {{ w.estimate.status }}">{{ w.estimate.get_status_display }}</span></div>
                 {% if w.estimate.breakdown %}<p>{{ w.estimate.breakdown }}</p>{% endif %}
                 {% if w.estimate.admin_note %}<p><strong>Admin:</strong> {{ w.estimate.admin_note }}</p>{% endif %}
+                {% if w.estimate.status == 'rejected' %}<p class="muted small">A rejected estimate cannot be sent again from here. If you think it should be looked at again, contact the admin.</p>{% endif %}
                 {% if w.labour_quotation %}<p>Customer quotation: MUR {{ w.labour_quotation.total_amount }} &middot; {{ w.labour_quotation.get_status_display }}</p>{% endif %}
             </div>
             {% else %}
