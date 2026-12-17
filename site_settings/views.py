@@ -39,9 +39,11 @@ def settings_page(request):
         row = SiteSettings.objects.filter(pk=1).first() or SiteSettings(pk=1)
         # The browser does not keep a chosen file after an error, so the admin must choose the logo again
         logo_lost = bool(request.FILES.get('logo')) and 'logo' not in form.errors
+        # Keep "Remove logo" ticked (a new picture wins over it, as when saving)
+        remove_ticked = bool(form['remove_logo'].value()) and not request.FILES.get('logo')
     else:
         form = SiteSettingsForm(instance=row)
-        logo_lost = False
+        logo_lost = remove_ticked = False
 
     return render(request, 'site_settings/admin_settings.html', {
         'form': form,
@@ -49,4 +51,5 @@ def settings_page(request):
         'saved': Site(row),
         'row': row,
         'logo_lost': logo_lost,
+        'remove_ticked': remove_ticked,
     })

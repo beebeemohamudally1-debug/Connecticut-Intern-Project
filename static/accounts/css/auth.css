@@ -49,7 +49,7 @@
 .au-card { width: 100%; max-width: 480px; background: #fff; border: 1px solid var(--au-line); border-radius: 8px; padding: 32px; }
 
 .au-logo { display: inline-flex; align-items: center; gap: 10px; color: #fff !important; font-size: 18px; font-weight: 700; text-decoration: none !important; }
-.au-logo-mark { width: 32px; height: 32px; border-radius: 8px; background: var(--au-orange); display: grid; place-items: center; }
+.au-logo-mark { flex: none; width: 32px; height: 32px; border-radius: 8px; background: var(--au-orange); display: grid; place-items: center; }
 .au-logo-mark .au-ic { width: 18px; height: 18px; stroke: #fff; }
 
 .au-tagline { margin: auto 0; }

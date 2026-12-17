@@ -87,7 +87,7 @@
               <input class="st-file" type="file" name="{{ form.logo.html_name }}" id="{{ form.logo.id_for_label }}"
                      accept="image/png,image/jpeg" aria-labelledby="logo-label" aria-describedby="logo-note" data-logo-input>
               {% if saved.has_logo %}
-              <label class="st-check"><input type="checkbox" name="{{ form.remove_logo.html_name }}" data-logo-remove> Remove logo (use the temporary one)</label>
+              <label class="st-check"><input type="checkbox" name="{{ form.remove_logo.html_name }}" data-logo-remove{% if remove_ticked %} checked{% endif %}> Remove logo (use the temporary one)</label>
               {% endif %}
               <span class="st-file-name" data-logo-name></span>
             </div>
@@ -151,5 +151,5 @@
 {% endblock %}
 
 {% block page_js %}
-<script src="{% static 'site_settings/js/admin_settings.js' %}" defer></script>
+<script src="{% static 'site_settings/js/admin_settings.js' %}?v=2" defer></script>
 {% endblock %}

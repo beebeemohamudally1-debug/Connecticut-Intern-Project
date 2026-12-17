@@ -140,6 +140,39 @@ class SettingsPageTests(TestCase):
         self.assertFalse(storage.exists(second_name))
         self.assertEqual(current().logo_url, '')
 
+    def test_remove_logo_stays_ticked_after_a_failed_save(self):
+        self.client.force_login(self.admin)
+        self.client.post(self.url, form_data(logo=picture()))
+        saved = SiteSettings.objects.get().logo.name
+        response = self.client.post(self.url, form_data(remove_logo='on', processing_fee_percent='60'))
+        self.assertTrue(response.context['remove_ticked'])
+        self.assertContains(response, 'data-logo-remove checked>')
+        self.assertEqual(SiteSettings.objects.get().logo.name, saved)            # nothing removed yet
+        # Saving again with the tick and a good value removes it
+        self.client.post(self.url, form_data(remove_logo='on'))
+        self.assertFalse(SiteSettings.objects.get().logo)
+
+    def test_remove_logo_not_ticked_unless_it_was(self):
+        self.client.force_login(self.admin)
+        self.client.post(self.url, form_data(logo=picture()))
+        self.assertNotContains(self.client.get(self.url), 'data-logo-remove checked')                # first visit
+        response = self.client.post(self.url, form_data(processing_fee_percent='60'))            # error, not ticked
+        self.assertFalse(response.context['remove_ticked'])
+        self.assertNotContains(response, 'data-logo-remove checked')
+
+    def test_a_new_logo_wins_over_the_tick_after_a_failed_save(self):
+        self.client.force_login(self.admin)
+        self.client.post(self.url, form_data(logo=picture()))
+        response = self.client.post(self.url, form_data(remove_logo='on', logo=picture(name='new.png'),
+                                                         processing_fee_percent='60'))
+        self.assertFalse(response.context['remove_ticked'])
+        self.assertContains(response, 'Then choose the logo again')
+
+    def test_tick_without_a_saved_logo_shows_no_box(self):
+        self.client.force_login(self.admin)
+        response = self.client.post(self.url, form_data(remove_logo='on', processing_fee_percent='60'))
+        self.assertNotContains(response, 'data-logo-remove')
+
     def test_logo_and_name_on_every_portal(self):
         self.client.force_login(self.admin)
         self.client.post(self.url, form_data(company_name='HandyConnect Ltd', logo=picture()))
