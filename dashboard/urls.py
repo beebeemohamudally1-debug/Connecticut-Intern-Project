@@ -14,6 +14,8 @@ urlpatterns = [
     path('handyman/job-completed/', views.job_completed, name='job_completed'),
     path('handyman/report-customer/', views.report_customer, name='report_customer'),
     path('handyman/profile/', views.handyman_profile, name='handyman_profile'),
+    path('handyman/profile/skill-request/', views.skill_request, name='skill_request'),
+    path('handyman/photo/<int:user_id>/', views.handyman_photo, name='handyman_photo'),
     path('handyman/notifications/', views.notifications, name='notifications'),
     path('handyman/assigned-jobs/<int:request_id>/propose-date/', views.propose_date, name='propose_date'),
 ]

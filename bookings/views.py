@@ -25,7 +25,7 @@ from .models import (Appointment, HandymanProfileRequest, ServiceRequest, Servic
 from .services import (
     can_choose_another, cancel_appointment, change_handyman, confirm_appointment, create_appointment_proposal,
     decline_request, forward_request, notify_customer_rejection, propose_reschedule,
-    respond_to_appointment, respond_to_assignment, send_request,
+    respond_to_appointment, respond_to_assignment, send_request, request_inspection
 )
 
 # Page state -> label shown in the list and on the details page
@@ -198,6 +198,7 @@ def admin_request_detail(request, pk):
     job = Job.objects.filter(service_request=sr).first()
     page = {
         'photos': sr.attachments.all(),
+        'inspections': sr.inspection_requests.select_related('handyman'),
         'pk': sr.pk, 'ref': sr.reference, 'service': sr.service_category or 'Service request',
         'state': state, 'label': STATES[state],
         'customer': _name(sr.customer),
@@ -279,9 +280,9 @@ def admin_notify_rejection(request, pk):
 def my_requests(request):
     if request.user.role != 'customer':
         raise PermissionDenied
-    return render(request, 'bookings/my_requests.html', {
-        'requests': _requests().filter(customer=request.user),
-    })
+    pager = paginate(request, _requests().filter(customer=request.user).order_by('-created_at', '-pk'),
+                     noun='request', order='Newest first')
+    return render(request, 'bookings/my_requests.html', {'requests': pager.rows, 'pager': pager})
 
 
 @login_required
@@ -493,15 +494,31 @@ def handyman_respond(request, pk):
         return redirect(nxt)
     return redirect('dashboard:job_requests')
 
+@require_POST
+@role_required('handyman')
+def handyman_request_inspection(request, pk):
+    assignment = get_object_or_404(ServiceRequestAssignment, pk=pk, handyman=request.user)
+    try:
+        request_inspection(assignment.service_request, request.user, request.POST.get('reason', ''))
+        messages.success(request, 'Inspection requested. The administrator has been told.')
+    except ValidationError as error:
+        messages.error(request, ' '.join(error.messages))
+    nxt = request.POST.get('next', '')   # back to the page (and page number) the form came from
+    if nxt and url_has_allowed_host_and_scheme(nxt, allowed_hosts={request.get_host()}, require_https=request.is_secure()):
+        return redirect(nxt)
+    return redirect('dashboard:job_requests')
 
 @login_required
 def my_appointments(request):
+    if request.user.role == 'handyman':
+        return redirect('dashboard:assigned_jobs')   # appointment notifications link here for both sides
     if request.user.role != 'customer':
         raise PermissionDenied
     appointments = Appointment.objects.filter(
         service_request__customer=request.user,
-    ).select_related('service_request', 'handyman').order_by('-created_at')
-    return render(request, 'bookings/my_appointments.html', {'appointments': appointments})
+    ).select_related('service_request', 'handyman').order_by('-created_at', '-pk')
+    pager = paginate(request, appointments, noun='appointment', order='Newest first')
+    return render(request, 'bookings/my_appointments.html', {'appointments': pager.rows, 'pager': pager})
 
 
 @require_POST

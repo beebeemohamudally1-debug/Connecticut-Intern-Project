@@ -18,7 +18,7 @@
 {% url 'accounts_admin:notifications' as notifications_url %}
 {% url 'accounts_admin:work_progress' as work_progress_url %}
 {# Styles used only by the Admin layout #}
-<link rel="stylesheet" href="{% static 'css/admin.css' %}?v=5">
+<link rel="stylesheet" href="{% static 'css/admin.css' %}?v=7">
 
 <a class="skip" href="#main">Skip to main content</a>
 
@@ -32,9 +32,10 @@
     <button class="sb-close" type="button" data-nav-close aria-label="Close navigation">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
     </button>
-    <a class="logo" href="{{ dashboard_url }}" aria-label="HandyConnect, go to dashboard">
-      <i><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg></i>
-      HandyConnect
+    {# Logo and company name come from the Settings page (the house is the temporary logo) #}
+    <a class="logo" href="{{ dashboard_url }}" aria-label="{{ site.company_name }}, go to dashboard">
+      <i>{% if site.logo_url %}{% include "site_settings/_logo_img.html" %}{% else %}<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>{% endif %}</i>
+      {{ site.company_name }}
     </a>
 
     <a class="sb-ws" href="{{ dashboard_url }}">
@@ -71,6 +72,7 @@
       <a href="{% url 'accounts_admin:appointments' %}" data-nav="appointments">
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
         Appointments</a>
+      <p class="sb-group">Finance &amp; Accounting</p>
       <a href="{% url 'payments:invoice_list' %}" data-nav="payments">
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg>
         Payments</a>
@@ -80,6 +82,7 @@
       <a href="{% url 'payments:payout_list' %}" data-nav="payouts">
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 12h.01M18 12h.01"/></svg>
         Payouts</a>
+      <p class="sb-group">Support</p>
       <a href="{% url 'accounts_admin:complaints' %}" data-nav="complaints">
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
         Complaints</a>
@@ -98,16 +101,20 @@
       <a href="{% url 'reviews:admin_reviews' %}" data-nav="reviews">
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z"/></svg>
         Reviews</a>
+      <p class="sb-group">System</p>
       <a href="{% url 'reports:job_summary' %}" data-nav="reports">
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18"/><path d="M18 17V9M13 17V5M8 17v-3"/></svg>
         Reports</a>
       <a href="{{ notifications_url }}" data-nav="notifications">
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
         Notifications</a>
+      <a href="{% url 'site_settings:settings' %}" data-nav="settings">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        Settings</a>
     </nav>
 
     <div class="sb-foot">
-      <div class="sb-copy">HandyConnect &copy; {% now "Y" %}</div>
+      <div class="sb-copy">{{ site.company_name }} &copy; {% now "Y" %}</div>
     </div>
   </aside>
 
@@ -229,10 +236,10 @@
 
 {# Shared Admin scripts #}
 <script src="{% static 'js/admin.js' %}" defer></script>
-<script src="{% static 'js/notification_dropdown.js' %}" defer></script>
+<script src="{% static 'js/notification_dropdown.js' %}?v=2" defer></script>
 {# Page numbers, tabs and filters change the content without reloading the whole page #}
 <script src="{% static 'js/admin_swap.js' %}?v=3" defer></script>
-<script src="{% static 'js/admin_back.js' %}" defer></script>
+<script src="{% static 'js/admin_back.js' %}?v=2" defer></script>
 {# Page-specific script (a page fills this block when it needs its own JavaScript) #}
 {% block page_js %}{% endblock %}
 {% endblock %}

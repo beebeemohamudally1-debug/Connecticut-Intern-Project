@@ -2,6 +2,7 @@
 {% block title %}{{ title }} | HandyConnect{% endblock %}
 {% block page %}{{ nav_page }}{% endblock %}
 {% block content %}
+{% if base_template == 'base_admin.html' and back_url %}<a class="back" href="{% url back_url %}">&larr; Back</a>{% endif %}
 <h1>{{ title }}</h1>
 <p class="sub">{{ subtitle }}</p>
 {% include "payments/_messages.html" %}

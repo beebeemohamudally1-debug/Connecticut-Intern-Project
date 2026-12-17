@@ -46,10 +46,10 @@ class PagerTests(ListPagesBase):
         self.assertEqual(len(page1.context['quotations']), PAGE_SIZE)
         self.assertContains(page1, f'Showing 1–{PAGE_SIZE} of {PAGE_SIZE + 2} quotations')
         self.assertContains(page1, 'href="?page=2"')
-        self.assertNotContains(page1, f'>Q-{quotes[0].pk}<')            # oldest is on page 2
+        self.assertNotContains(page1, f'>{quotes[0].number}<')            # oldest is on page 2
         page2 = self.client.get(reverse('payments:quotation_list'), {'page': 2})
         self.assertEqual(len(page2.context['quotations']), 2)
-        self.assertContains(page2, f'>Q-{quotes[0].pk}<')
+        self.assertContains(page2, f'>{quotes[0].number}<')
 
     def test_a_page_past_the_end_shows_the_last_page(self):
         self.quote(self.ann)
@@ -75,7 +75,7 @@ class FilterTests(ListPagesBase):
         self.assertEqual(held.status, 'held')
         self.assertEqual([q.pk for q in self.client.get(url, {'status': 'held'}).context['quotations']], [held.pk])
         self.assertEqual([q.pk for q in self.client.get(url, {'customer': 'Bob Ray'}).context['quotations']], [sent.pk])
-        self.assertEqual([q.pk for q in self.client.get(url, {'q': f'q-{sent.pk}'}).context['quotations']], [sent.pk])
+        self.assertEqual([q.pk for q in self.client.get(url, {'q': sent.number}).context['quotations']], [sent.pk])
         self.assertEqual([q.pk for q in self.client.get(url, {'q': 'ann'}).context['quotations']], [held.pk])
 
     def test_number_cards_count_every_row_not_just_the_page(self):

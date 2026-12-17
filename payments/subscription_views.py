@@ -2,10 +2,12 @@
 from django.contrib import messages
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
 from accounts.paging import paginate
+from dashboard.pagination import paginate as handyman_paginate
 
 from .models import Invoice, Receipt
 from .subscriptions import (ACTIVE, AWAITING, CANCELLING, LAPSED, NEW, STATE_LABELS, STATE_TONES,
@@ -54,6 +56,7 @@ def subscription_list(request):
 def subscription_issue_invoice(request, handyman_id):
     handyman = get_object_or_404(User, pk=handyman_id, role='handyman')
 
+    @transaction.atomic             # a refused invoice leaves no empty subscription behind
     def action():
         return HandymanSubscription.for_handyman(handyman).issue_invoice(by=request.user)
     invoice = _do(request, action)
@@ -89,8 +92,10 @@ def my_subscription(request):
     invoice = sub.open_invoice if sub else None
     receipts = (Receipt.objects.filter(invoice__subscription=sub).select_related('invoice', 'payment')
                 if sub else Receipt.objects.none())
+    receipt_pages = handyman_paginate(request, receipts.order_by('-issued_at', '-pk'), parameter='receipts_page',
+                                      anchor='receipts')
     return render(request, 'payments/my_subscription.html', {
-        'sub': sub, 'invoice': invoice, 'receipts': receipts,
+        'sub': sub, 'invoice': invoice, 'receipts': receipt_pages['page'], 'receipt_pages': receipt_pages,
         'state': sub.state if sub else NEW, 'state_label': sub.state_label if sub else STATE_LABELS[NEW],
         'state_tone': sub.state_tone if sub else STATE_TONES[NEW],
         'plans': plan_options(), 'reminders': sub.reminders.all()[:5] if sub else [],

@@ -1,0 +1,24 @@
+/* 403, 404, 500 and expired-form pages. They stand alone: no portal layout, no script library, no database. */
+* { box-sizing: border-box; }
+body {
+  margin: 0; min-height: 100vh; display: flex; flex-direction: column;
+  font-family: Inter, Arial, sans-serif; font-size: 15px; line-height: 1.5; color: #203248; background: #F5F7FA;
+}
+.er-top { padding: 18px 24px; background: #142D48; }
+.er-brand { display: inline-flex; align-items: center; gap: 10px; font-size: 18px; font-weight: 700; color: #fff; text-decoration: none; }
+.er-mark { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; background: #F47939; }
+.er-main { flex: 1; display: grid; place-items: center; padding: 32px 16px; }
+.er-card { width: 100%; max-width: 480px; padding: 40px 32px; text-align: center; background: #fff; border: 1px solid #E4EAF0; border-radius: 12px; }
+.er-code { margin: 0 0 8px; font-size: 13px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #B4490F; }
+h1 { margin: 0 0 12px; font-size: 26px; line-height: 1.2; }
+.er-text { margin: 0 0 28px; color: #586A7E; }
+.er-btns { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
+.er-btn {
+  display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 10px 20px;
+  font: inherit; font-size: 14px; font-weight: 600; text-decoration: none; cursor: pointer;
+  color: #142D48; background: #fff; border: 1px solid #142D48; border-radius: 8px;
+}
+.er-btn.is-main { background: #F47939; border-color: #F47939; }
+.er-btn:hover { filter: brightness(.94); }
+.er-btn:focus-visible, .er-brand:focus-visible { outline: 2px solid #F47939; outline-offset: 3px; }
+@media (max-width: 480px) { .er-btn { width: 100%; } .er-card { padding: 32px 20px; } }

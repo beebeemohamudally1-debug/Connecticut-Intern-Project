@@ -1,9 +1,9 @@
-{% load static %}<!DOCTYPE html>
+{% load static site_brand %}<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>{% block title %}Handyman | HandyConnect{% endblock %}</title>
+    <title>{% filter brand:site %}{% block title %}Handyman | HandyConnect{% endblock %}{% endfilter %}</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap">
@@ -41,7 +41,8 @@
         .content .b.ye{background:#fdf0d8;color:#9a5b00}
         @media (max-width:767px){.content .g4{grid-template-columns:repeat(2,1fr)}}
     </style>
-    <link rel="stylesheet" href="{% static 'dashboard/css/handyman_theme.css' %}">
+    {% block page_css %}{# a page's own stylesheet, when the theme has to come after it #}{% endblock %}
+    <link rel="stylesheet" href="{% static 'dashboard/css/handyman_theme.css' %}?v=2">
     <link rel="stylesheet" href="{% static 'dashboard/css/handyman_pagination.css' %}">
     {% block extra_head %}{% endblock %}
     <link rel="stylesheet" href="{% static 'css/notification_dropdown.css' %}">
@@ -54,6 +55,7 @@
 
     <div class="main">
         <header class="topbar">
+            {% include "dashboard/_handyman_menu_button.html" %}
             <div class="crumbs"><a href="{% url 'dashboard:handyman_dashboard' %}">Handyman Dashboard</a>{% block crumbs %}{% endblock %}</div>
             <div class="topbar-right">
                 {% include "dashboard/_handyman_topbar_actions.html" %}
@@ -61,6 +63,7 @@
         </header>
 
         <main class="content">
+            {% include "_back_link.html" %}
             {% if hc_subscription.show_banner and url_name != 'my_subscription' %}
             <div class="notice"><strong>{{ hc_subscription.banner_title }}</strong><p>{{ hc_subscription.banner_text }} <a href="{% url 'payments:my_subscription' %}"><b>Open my subscription</b></a></p></div>
             {% endif %}
@@ -71,14 +74,9 @@
 {% endwith %}
 <script>
 (function () {
-    var uid = document.body.getAttribute('data-uid') || 'guest';
-    try {   /* show the saved profile name and photo in the header of every page */
-        var pf = JSON.parse(localStorage.getItem('hc:' + uid + ':profile') || 'null');
-        var av = document.querySelector('.user .avatar'), nm = document.querySelector('.user .uname');
-        if (pf && !Array.isArray(pf)) {
-            if (pf.photo && av) { av.textContent = ''; av.style.background = 'url(' + pf.photo + ') center/cover'; }
-            if (pf.first && nm) nm.textContent = (pf.first + ' ' + (pf.last || '')).trim();
-        }
+    try {   /* older versions kept a copy of the profile and sample jobs in the browser: the server has the real ones */
+        var uid = document.body.getAttribute('data-uid') || 'guest';
+        ['profile', 'jobs', 'requests', 'complaints', 'skillRequestsUi'].forEach(function (n) { localStorage.removeItem('hc:' + uid + ':' + n); });
     } catch (e) {}
     var um = document.querySelector('.user-menu');   /* name menu: My profile + Log out */
     if (um) {
@@ -93,6 +91,6 @@
     }
 })();
 </script>
-<script src="{% static 'js/notification_dropdown.js' %}" defer></script>
+<script src="{% static 'js/notification_dropdown.js' %}?v=2" defer></script>
 </body>
 </html>

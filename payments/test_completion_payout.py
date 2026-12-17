@@ -422,6 +422,15 @@ class HandymanLayoutTests(PayoutBase):
         self.assertTemplateUsed(self.client.get(reverse('payments:batch_detail', args=[payout.batch_id])),
                                 'base_admin.html')
 
+    def test_single_payout_page_uses_the_handyman_layout(self):
+        payout = self.pay(self.make_job())
+        self.client.force_login(self.handyman)
+        self.assertTemplateUsed(self.client.get(reverse('payments:payout_detail', args=[payout.pk])),
+                                'dashboard/handyman_base.html')
+        self.client.force_login(self.admin)
+        self.assertTemplateUsed(self.client.get(reverse('payments:payout_detail', args=[payout.pk])),
+                                'base_admin.html')
+
     def test_the_bank_details_form_saves_and_shows_errors(self):
         self.client.force_login(self.handyman)
         bad = self.client.post(reverse('payments:bank_details'), {'bank_name': 'MCB', 'account_holder': 'H',

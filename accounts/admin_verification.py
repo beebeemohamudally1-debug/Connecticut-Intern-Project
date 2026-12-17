@@ -36,7 +36,7 @@ def _documents(profile):
             certificates += 1
             title = f'Certificate {certificates}'
         documents.append({
-            'title': title, 'file': d.original_name, 'action': 'View image',
+            'title': title, 'file': d.original_name, 'action': 'View PDF' if d.file.name.endswith('.pdf') else 'View image',
             'url': reverse('accounts_admin:handyman_document_file', args=[d.pk]),
         })
     return documents
