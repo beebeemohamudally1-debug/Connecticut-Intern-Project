@@ -1,6 +1,7 @@
 {% extends "base_admin.html" %}
 {% block title %}{{ title }} report | HandyConnect{% endblock %}
 {% block page %}finance{% endblock %}
+{% block crumb %}Finance reports{% endblock %}
 {% block content %}
 <div class="lab">Admin · Finance &amp; Accounting</div>
 <h1>{{ title }}</h1>
@@ -8,7 +9,7 @@
 {% include "payments/_messages.html" %}
 
 <p style="display:flex;gap:8px;flex-wrap:wrap;margin:0 0 16px">
-  {% for code, label in reports %}<a class="btn {% if code == kind %}o{% else %}s{% endif %}" href="{% url 'payments:finance_report' code %}">{{ label }}</a>{% endfor %}
+  {% for code, label in reports %}<a class="btn s{% if code != kind %} o{% endif %}" href="{% url 'payments:finance_report' code %}">{{ label }}</a>{% endfor %}
 </p>
 
 <form method="get" class="card" style="margin-bottom:16px;display:flex;gap:12px;flex-wrap:wrap;align-items:end">
@@ -21,7 +22,7 @@
 {% for error in errors %}<p class="b re" role="alert">{{ error }}</p>{% endfor %}
 
 <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-bottom:16px">
-  {% for label, value in totals %}<div class="card"><div class="mut" style="font-size:13px">{{ label }}</div><div class="stat">{% if label == 'Payments' %}{{ value|floatformat:0 }}{% else %}MUR {{ value }}{% endif %}</div></div>{% endfor %}
+  {% for label, value in totals %}<div class="card"><div class="mut" style="font-size:13px">{{ label }}</div><div class="stat">{% if label == 'Payments' %}{{ value|floatformat:0 }}{% else %}MUR {{ value|floatformat:2 }}{% endif %}</div></div>{% endfor %}
 </div>
 
 <div class="card" id="report">
