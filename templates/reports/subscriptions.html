@@ -4,7 +4,7 @@
   Context: rows (HandymanSubscription, each with status, status_label, expiring, days_to_go, last_payment),
   status_choices, selected_status, selected_status_label, plan_choices, selected_plan, selected_plan_label,
   expiring_days, received, active_count, expiring_count, awaiting_count, ended_count.
-  One row per handyman, with the status today. The cards count every subscription of the chosen plan;
+  One row per handyman, with the status today. The cards follow the status and plan filters, like the table;
   the dates only filter the subscription money received (the last card).
 {% endcomment %}
 

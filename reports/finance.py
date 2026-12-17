@@ -182,7 +182,8 @@ SUBSCRIPTION_STATUS_CHOICES = [
 
 @role_required('admin')
 def subscriptions_report(request):
-    """One row per handyman subscription with its status today. The dates filter the money received."""
+    """One row per handyman subscription with its status today. Every card follows the status and plan
+    filters, like the table; the dates only filter the money received."""
     start_text, end_text, start, end, errors = read_dates(request)
     status = pick(request, 'status', SUBSCRIPTION_STATUS_CHOICES, errors, 'Invalid subscription status selected.')
     plan = pick(request, 'plan', PLAN_CHOICES, errors, 'Invalid plan selected.')
@@ -208,16 +209,18 @@ def subscriptions_report(request):
         sub.days_to_go = (sub.expires_on - today).days if active else None
         paid = [p for invoice in sub.invoices.all() for p in invoice.confirmed_payments]
         sub.last_payment = max(paid, key=lambda p: (p.date_received, p.pk)) if paid else None
-        counts['active'] += active
-        counts['expiring'] += sub.expiring
-        counts['awaiting'] += sub.status == AWAITING
-        counts['ended'] += sub.status in (LAPSED, CANCELLED)
         if not status or sub.status == status or (status == EXPIRING and sub.expiring):
             rows.append(sub)
+            counts['active'] += active
+            counts['expiring'] += sub.expiring
+            counts['awaiting'] += sub.status == AWAITING
+            counts['ended'] += sub.status in (LAPSED, CANCELLED)
 
     money = confirmed.filter(invoice__invoice_type=Invoice.SUBSCRIPTION)
     if plan:
         money = money.filter(invoice__subscription_plan=plan)
+    if status:                                   # only the money paid by the handymen in the list
+        money = money.filter(invoice__subscription__in=[sub.pk for sub in rows])
     if errors:
         money = money.none()
     money = in_dates(money, 'date_received', start, end)

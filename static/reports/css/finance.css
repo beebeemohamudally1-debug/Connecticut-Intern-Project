@@ -17,6 +17,11 @@
 .rp-stat-sub { margin-left: 8px; font-size: 13px; font-weight: 600; color: var(--muted); white-space: nowrap; }
 .rp-table .is-strong { font-weight: 600; color: var(--navy); }
 
+/* A little tighter, so the page still fits one screen with the Back to Dashboard link */
+.back { margin-bottom: 4px; }
+.rp-table th { height: 40px; }
+.rp-table td { height: 44px; }
+
 /* Pills */
 .type-job, .payout-confirmed, .sub-active { color: #11836D; background: #E6F6EF; }
 .type-inspection, .sub-awaiting { color: #2866B1; background: #ECF3FA; }

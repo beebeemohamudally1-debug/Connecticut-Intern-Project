@@ -14,7 +14,9 @@
 
 {% block content %}
 <link rel="stylesheet" href="{% static 'reports/css/job_summary.css' %}?v=3">
-<link rel="stylesheet" href="{% static 'reports/css/finance.css' %}?v=1">
+<link rel="stylesheet" href="{% static 'reports/css/finance.css' %}?v=2">
+
+<a class="back" href="{% url 'dashboard:admin_dashboard' %}">&larr; Back to Dashboard</a>
 
 <div class="bar rp-bar">
   <div>

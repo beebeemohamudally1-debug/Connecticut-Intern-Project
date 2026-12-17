@@ -5,12 +5,19 @@ from decimal import Decimal
 from django.urls import reverse
 from django.utils import timezone
 
+from accounts.models import HandymanProfile
 from payments.models import Invoice, InvoicePayment, Refund
 from payments.payouts import HandymanPayout
 from payments.subscriptions import HandymanSubscription
 from payments.test_payouts import PayoutBase
 
 TODAY = timezone.localdate()
+
+
+def approve(handyman):
+    """An approved handyman profile: subscription invoices are only issued to approved handymen."""
+    HandymanProfile.objects.update_or_create(user=handyman, defaults={'status': HandymanProfile.STATUS_ACTIVE})
+    return handyman
 
 
 class FinanceBase(PayoutBase):
@@ -20,6 +27,8 @@ class FinanceBase(PayoutBase):
         self.admin.save()
         self.handyman.first_name, self.handyman.last_name = 'Jean', 'Paul'
         self.handyman.save()
+        for handyman in (self.handyman, self.other_handyman):            # only approved handymen are invoiced
+            approve(handyman)
 
     def open(self, name, **filters):
         self.client.force_login(self.admin)
@@ -173,7 +182,7 @@ class SubscriptionsReportTests(FinanceBase):
     @staticmethod
     def user(name):
         from django.contrib.auth import get_user_model
-        return get_user_model().objects.create_user(name, password='x', role='handyman')
+        return approve(get_user_model().objects.create_user(name, password='x', role='handyman'))
 
     def test_counts_and_statuses(self):
         invoice = self.lapsed.issue_invoice()                            # lapsed with an open invoice = awaiting
@@ -207,6 +216,60 @@ class SubscriptionsReportTests(FinanceBase):
         later = self.open('subscriptions', start_date=(TODAY - timedelta(days=7)).isoformat())
         self.assertEqual(later.context['received'], Decimal('0.00'))
         self.assertEqual(len(later.context['rows']), 5)                  # the dates only filter the money
+
+    def cards(self, **filters):
+        ctx = self.open('subscriptions', **filters).context
+        return (ctx['active_count'], ctx['expiring_count'], ctx['awaiting_count'], ctx['ended_count'], len(ctx['rows']))
+
+    def test_cards_follow_the_status_filter(self):
+        self.lapsed.issue_invoice()                                      # lapsed + open invoice = awaiting
+        self.assertEqual(self.cards(), (2, 1, 1, 1, 5))                  # all statuses
+        self.assertEqual(self.cards(status='active'), (2, 1, 0, 0, 2))
+        self.assertEqual(self.cards(status='expiring'), (1, 1, 0, 0, 1))
+        self.assertEqual(self.cards(status='awaiting'), (0, 0, 1, 0, 1))
+        self.assertEqual(self.cards(status='cancelled'), (0, 0, 0, 1, 1))
+        self.assertEqual(self.cards(status='lapsed'), (0, 0, 0, 0, 0))   # the only lapsed one is now awaiting
+        self.assertEqual(self.cards(status='new'), (0, 0, 0, 0, 1))
+        self.assertEqual(self.cards(status='cancelling'), (0, 0, 0, 0, 0))
+
+    def test_cancelling_counts_as_active(self):
+        HandymanSubscription.objects.filter(pk=self.active.pk).update(auto_renew=False)
+        self.assertEqual(self.cards(status='cancelling'), (1, 0, 0, 0, 1))
+
+    def test_received_follows_the_status_filter(self):
+        paid = []
+        for sub in (self.expiring, self.lapsed):
+            invoice = sub.issue_invoice()
+            invoice.record_payment(self.admin, amount=invoice.total_amount, date_received=TODAY, clear=True)
+            paid.append(invoice.total_amount)
+        received = lambda **f: self.open('subscriptions', **f).context['received']
+        self.assertEqual(received(), sum(paid))
+        self.assertEqual(received(status='active'), sum(paid))          # paying renewed the lapsed one too
+        self.assertEqual(received(status='expiring'), Decimal('0.00'))  # both now run well past 7 days
+        # paying renewed the lapsed one, so nothing is left under Lapsed: no rows and no money
+        page = self.open('subscriptions', status='lapsed')
+        self.assertEqual((len(page.context['rows']), page.context['received']), (0, Decimal('0.00')))
+        self.assertEqual(received(status='cancelled'), Decimal('0.00'))
+        self.assertEqual(received(status='active', start_date=(TODAY + timedelta(days=1)).isoformat()), Decimal('0.00'))
+
+    def test_received_with_status_and_plan(self):
+        invoice = self.active.issue_invoice()                            # yearly plan
+        invoice.record_payment(self.admin, amount=invoice.total_amount, date_received=TODAY, clear=True)
+        received = lambda **f: self.open('subscriptions', **f).context['received']
+        self.assertEqual(received(status='active', plan='yearly'), invoice.total_amount)
+        self.assertEqual(received(status='active', plan='monthly'), Decimal('0.00'))
+        self.assertEqual(self.cards(status='active', plan='monthly'), (1, 1, 0, 0, 1))
+
+    def test_a_cancelled_handyman_with_old_payments(self):
+        HandymanSubscription.objects.filter(pk=self.cancelled.pk).update(auto_renew=True)   # paid while still on
+        self.cancelled.refresh_from_db()
+        invoice = self.cancelled.issue_invoice()
+        invoice.record_payment(self.admin, amount=invoice.total_amount, date_received=TODAY - timedelta(days=60), clear=True)
+        HandymanSubscription.objects.filter(pk=self.cancelled.pk).update(auto_renew=False, expires_on=TODAY - timedelta(days=2))
+        page = self.open('subscriptions', status='cancelled')
+        self.assertEqual(page.context['received'], invoice.total_amount)
+        self.assertEqual(self.open('subscriptions', status='active').context['received'], Decimal('0.00'))
+        self.assertContains(page, invoice.number)
 
     def test_bad_filters(self):
         page = self.open('subscriptions', status='gold', plan='weekly')
