@@ -314,14 +314,19 @@ class HistoryTests(Records):
 
     def test_search_by_words_and_by_every_kind_of_id(self):
         r, pay, visit, job, quote = self.ages[4]
-        for text in (r.reference, 'case 04', f'QT-{quote.pk}', f'qt {quote.pk}', f'AP-{visit.pk}', f'TRF-{pay.pk}', 'bank04',
-                     job.reference):
+        second = Quotation.objects.create(request=r, created_by=self.admin, total_amount=50, sent_at=self.now,
+                                          status=Quotation.SENT, quotation_type=Quotation.EXTRA)
+        self.assertEqual(second.number, f'{quote.number}-2')
+        for text in (r.reference, 'case 04', quote.number, quote.number.lower().replace('-', ' '), second.number,
+                     f'AP-{visit.pk}', f'TRF-{pay.pk}', 'bank04', job.reference):
             with self.subTest(text=text):
                 self.assertEqual(self.totals(q=text), (1, 1, 1))
                 self.assertEqual(self.client.get(self.url, {'q': text}).context['records'][0]['request_ref'], r.reference)
         self.assertEqual(self.totals(q='work 04')[2], 1)
         held = self.ages[3][4]                  # a quotation the customer has not been sent yet
-        for text in (f'QT-{held.pk}', 'QT-999999999', 'QT-' + '9' * 30, 'zzz', '%'):
+        theirs = Quotation.objects.create(request=ServiceRequest.objects.create(customer=self.other), created_by=self.admin,
+                                          total_amount=100, sent_at=self.now, status=Quotation.SENT)
+        for text in (held.number, theirs.number, f'QT-{quote.pk}', 'QT-999999999', 'QT-' + '9' * 30, 'zzz', '%'):
             self.assertEqual(self.totals(q=text), (0, 0, 0))
         self.assertEqual(self.totals(q='case', service='Plumbing'), (5, 5, 5))
 

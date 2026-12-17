@@ -10,6 +10,7 @@ from django.views.defaults import server_error
 from complaints.models import Complaint
 from jobs.models import Job
 from payments.models import HandymanPayout, Invoice
+from payments.payouts import PayoutBatch
 from bookings.models import ServiceRequest
 
 User = get_user_model()
@@ -74,6 +75,7 @@ class BackLinkTests(NavigationBase):
         return response.context['back_link']
 
     def test_each_page_goes_back_to_its_parent(self):
+        statement = PayoutBatch.objects.create(number='STM-T-1', handyman=self.handyman, cycle_date=datetime.date.today())
         for user, page, parent in (
                 (self.customer, ('customer_portal:new_request',), 'customer_portal:requests'),
                 (self.customer, ('customer_portal:request_submitted', self.request_.pk), 'customer_portal:requests'),
@@ -83,6 +85,8 @@ class BackLinkTests(NavigationBase):
                 (self.handyman, ('jobs:detail', self.job.pk), 'jobs:list'),
                 (self.handyman, ('complaints:detail', self.complaint.pk), 'complaints:list'),
                 (self.handyman, ('payments:payout_detail', self.payout.pk), 'payments:my_earnings'),
+                (self.handyman, ('payments:batch_detail', statement.pk), 'payments:my_earnings'),
+                (self.handyman, ('payments:bank_details',), 'payments:my_earnings'),
                 (self.handyman, ('dashboard:report_customer',), 'helpdesk:list')):
             with self.subTest(page=page, user=user.role):
                 self.assertEqual(self.back(user, *page)['url'], reverse(parent))

@@ -465,14 +465,20 @@ def profile(request):
 
 # ---------------------------------------------------------------- history
 def _id_in(text, *prefixes):
-    """The number in an ID typed by the customer: "QT-12" or "qt 12" gives 12 for the prefix QT. Else None."""
+    """The number in an ID typed by the customer: "AP-12" or "ap 12" gives 12 for the prefix AP. Else None."""
     found = re.fullmatch(r'(?:%s)[-\s]?(\d{1,9})' % '|'.join(prefixes), text, re.I)
     return int(found.group(1)) if found else None
 
 
+def _quotation_number(text):
+    """A quotation number as it is saved: "qt 1029-2" gives "QT-1029-2". Anything else gives None."""
+    found = re.fullmatch(r'QT[-\s]?(\d{1,20}(?:-\d{1,9})?)', text, re.I)
+    return f'QT-{found.group(1)}' if found else None
+
+
 def _requests_about(user, text):
-    """The customer's requests that a search is about: its words, or a quotation, appointment or job ID."""
-    quotations = (Quotation.objects.filter(pk=_id_in(text, 'QT') or 0, request__customer=user)
+    """The customer's requests that a search is about: its words, a quotation number, or an appointment or job ID."""
+    quotations = (Quotation.objects.filter(number=_quotation_number(text), request__customer=user)
                   .exclude(status__in=['draft', 'held', 'returned']))          # not sent to the customer yet
     return (Q(reference__icontains=text) | Q(service_category__icontains=text) | Q(problem_description__icontains=text)
             | Q(pk__in=quotations.values('request'))
