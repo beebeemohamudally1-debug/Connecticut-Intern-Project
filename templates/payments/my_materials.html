@@ -7,13 +7,13 @@
 <h1 class="page-title">My materials</h1>
 <p class="page-sub">The materials on your quotations. Once the customer approves the quotation, check the prices before buying. If they cost more, click Materials cost more and wait for the customer to approve and pay the difference. Then buy, upload each receipt here and click All receipts uploaded.</p>
 {% include "payments/_messages.html" %}
-<div class="card">
+<div class="card" id="materials-list">
   <div class="tw">
     <table>
       <thead><tr><th>Request</th><th>Materials</th><th>Approved (MUR)</th><th>Quotation</th><th>Receipts</th><th></th></tr></thead>
       <tbody>
       {% for p in purchases %}
-        <tr>
+        <tr id="material-{{ p.pk }}">
           <th scope="row" style="white-space:nowrap">{{ p.request.reference }}</th>
           <td>{{ p.items|linebreaksbr }}</td>
           <td>{% if p.cost %}{{ p.cost.approved|floatformat:"2g" }}{% if p.cost.approved != p.quotation.materials_amount %}<div class="muted small">Quoted {{ p.quotation.materials_amount|floatformat:"2g" }}</div>{% endif %}{% else %}{{ p.estimated_cost|floatformat:"2g" }}{% endif %}</td>
@@ -71,8 +71,9 @@
         <tr><td colspan="6" class="empty">No materials yet. Materials you add to a quotation show here.</td></tr>
       {% endfor %}
       </tbody>
-    </table>
+      </table>
   </div>
+  {% include "dashboard/_handyman_pagination.html" with pagination=pagination pagination_label="Materials pagination" %}
 </div>
 
 {# ---------- Confirm "All receipts uploaded" (static/payments/js/my_materials.js) ---------- #}

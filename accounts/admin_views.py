@@ -65,7 +65,7 @@ def profile(request):
         'saved': request.GET.get('saved') == '1'})
 # ---------- Manage Users (section 3): real accounts.User and accounts.HandymanProfile data ----------
 # Suspend / reactivate / delete are in admin_actions.py and registration verification in
-# admin_verification.py. Not in the backend yet: availability (shown as "Not recorded").
+# admin_verification.py. Availability, experience and photo are what the handyman saved on My Profile.
 
 def _profile(u):
     """The handyman's HandymanProfile, or None (customers, or a handyman without one)."""
@@ -252,7 +252,7 @@ def _approved_values(u, kind):
 def handyman_profile(request, pk):
     """Handyman Profile: account, jobs, and the skills, services and areas of the HandymanProfile."""
     u = get_object_or_404(User.objects.select_related('region'), pk=pk, role='handyman')
-    jobs = list(Job.objects.filter(handyman=u).select_related('customer'))
+    jobs = list(Job.objects.filter(handyman=u).select_related('customer').prefetch_related('time_logs'))
     latest = jobs[0] if jobs else None          # newest first
     profile = _profile(u)
     if profile:
@@ -272,7 +272,11 @@ def handyman_profile(request, pk):
         'id': f'USR-{u.pk:04d}', 'verified': verified,
         'status': _account_status(u), 'email': u.email or '-', 'phone': u.phone or '-',
         'areas': areas or (u.region.name if u.region else 'Not recorded'),
-        'availability': 'Not recorded',   # no availability field in the backend yet
+        'availability': profile.get_availability_display() if profile else 'Not recorded',
+        'experience': (f'{profile.years_experience} year{"" if profile.years_experience == 1 else "s"}'
+                       if profile and profile.years_experience is not None else 'Not given'),
+        'about': profile.bio if profile else '',
+        'photo': profile.photo_url if profile else '',
         'registered': _local_date(u.date_joined),
         'subscription': _subscription(u),
         'completed': sum(1 for j in jobs if j.status == Job.COMPLETED),
@@ -285,6 +289,7 @@ def handyman_profile(request, pk):
             'ref': j.reference, 'service': j.service_name, 'customer': _person_name(j.customer),
             'status': j.status, 'status_label': j.get_status_display(),
             'date': timezone.localtime(j.completed_at or j.scheduled_start or j.created_at).strftime('%d %b %Y'),
+            'time': j.time_taken_label if j.status == Job.COMPLETED or j.finished_visits else '-',
             'url': reverse('accounts_admin:work_progress_job', args=[j.pk]),
         } for j in jobs],
     }
@@ -313,7 +318,14 @@ def notifications(request):
     ).count()
 
     # The filter buttons (?show=): all, unread, read or one kind; counts for every button
-    kinds = ['service_request', 'quotation', 'job', 'complaint', 'feedback']
+    kinds = [
+        'service_request',
+        'quotation',
+        'job',
+        'complaint',
+        'ticket',
+        'feedback',
+    ]
     total = notifications_list.count()
     counts = {'all': total, 'unread': unread_count, 'read': total - unread_count}
     for kind in kinds:

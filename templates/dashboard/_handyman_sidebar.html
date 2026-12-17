@@ -12,8 +12,8 @@
 {% with url_name=request.resolver_match.url_name %}
 <aside class="sidebar">
     <a class="brand" href="{% url 'dashboard:handyman_dashboard' %}">
-        <span class="brand-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg></span>
-        HandyConnect
+        <span class="brand-icon">{% if site.logo_url %}{% include "site_settings/_logo_img.html" %}{% else %}<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg>{% endif %}</span>
+        {{ site.company_name }}
     </a>
     <div class="workspace"><span>Workspace</span><strong>Handyman Dashboard</strong></div>
 
@@ -32,11 +32,19 @@
         <a href="{% url 'payments:my_subscription' %}"{% if url_name == 'my_subscription' or url_name == 'subscription_receipt' %} class="active" aria-current="page"{% endif %}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg>My Subscription</a>
     </nav>
 
-    <a class="help-card{% if url_name == 'report_customer' %} active{% endif %}" href="{% url 'dashboard:report_customer' %}"{% if url_name == 'report_customer' %} aria-current="page"{% endif %}>
+    <a class="help-card{% if request.resolver_match.namespace == 'helpdesk' %} active{% endif %}"
+        href="{% url 'helpdesk:list' %}"
+        {% if request.resolver_match.namespace == 'helpdesk' %}aria-current="page"{% endif %}>
+
         <strong>Need a hand?</strong>
-        <span>File a complaint or contact the admin directly.</span>
-        <b>Go to complaints &rarr;</b>
+
+        <span>
+            Report a customer, raise an issue or contact the admin.
+        </span>
+
+        <b>Go to Help Centre &rarr;</b>
+
     </a>
-    <p class="copyright">HandyConnect &copy; 2026</p>
+    <p class="copyright">{{ site.company_name }} &copy; {% now "Y" %}</p>
 </aside>
 {% endwith %}

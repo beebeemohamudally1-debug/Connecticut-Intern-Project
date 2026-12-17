@@ -1,468 +1,229 @@
-{% load static %}<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>My Profile | HandyConnect</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap">
-    <link rel="stylesheet" href="{% static 'dashboard/css/handyman_base.css' %}">
-    <link rel="stylesheet" href="{% static 'dashboard/css/handyman_profile.css' %}">
-    <link rel="stylesheet" href="{% static 'dashboard/css/handyman_theme.css' %}">
-    <link rel="stylesheet" href="{% static 'css/notification_dropdown.css' %}">
-</head>
-<body data-page="profile" data-uid="{{ hc_uid|default:'guest' }}">
-<div class="layout">
-
-    {% include "dashboard/_handyman_sidebar.html" %}
-
-    <div class="main">
-        <header class="topbar">
-            <div class="crumbs"><a href="{% url 'dashboard:handyman_dashboard' %}">Handyman Dashboard</a> / My Profile</div>
-            <div class="topbar-right">
-                {% include "dashboard/_handyman_topbar_actions.html" %}
-            </div>
-        </header>
-
-        {{ profile_data|json_script:"hc-profile-data" }}
-        <main class="content" id="main" data-first="{{ request.user.first_name }}" data-last="{{ request.user.last_name }}" data-user="{{ request.user.get_username }}" data-email="{{ request.user.email }}" data-phone="{{ request.user.phone|default:'' }}" data-region="{{ request.user.region|default:'' }}">
-            <h1 class="page-title">My profile</h1>
-            <p class="page-sub">Manage your details, skills and work history. The administrator reviews every new skill.</p>
-            <div class="notice ok" id="toast" role="status" hidden><strong id="toast-t"></strong><p id="toast-p"></p></div>
-
-            <section class="card pf-head" aria-label="Profile overview">
-                <div class="pf-id">
-                    <span class="avatar xl" id="head-av" aria-hidden="true"></span>
-                    <div><h2 id="head-name"></h2><p class="muted" id="head-sub"></p><span class="b {% if profile_data.profile.status == 'ACTIVE' %}gr{% elif profile_data.profile.status == 'REJECTED' %}re{% else %}ye{% endif %}">{{ profile_data.profile.status_label }}</span></div>
-                </div>
-                <dl class="pf-stats">
-                    <div><dt>Approved skills</dt><dd id="st-skills">0</dd></div>
-                    <div><dt>Pending requests</dt><dd id="st-pend">0</dd></div>
-                    <div><dt>Completed jobs</dt><dd id="st-done">0</dd></div>
-                    <div><dt>Member since</dt><dd>{{ request.user.date_joined|date:"j M Y" }}</dd></div>
-                </dl>
-            </section>
-
-            <div class="tabs" role="tablist" aria-label="Profile sections">
-                <button type="button" role="tab" class="tab active" id="t-profile" aria-selected="true" aria-controls="tab-profile" data-tab="profile">Profile</button>
-                <button type="button" role="tab" class="tab" id="t-skills" aria-selected="false" aria-controls="tab-skills" data-tab="skills" tabindex="-1">Skills</button>
-                <button type="button" role="tab" class="tab" id="t-history" aria-selected="false" aria-controls="tab-history" data-tab="history" tabindex="-1">Work history</button>
-                <button type="button" role="tab" class="tab" id="t-plan" aria-selected="false" aria-controls="tab-plan" data-tab="plan" tabindex="-1">Subscription</button>
-            </div>
-
-            <!-- ================= Profile ================= -->
-            <section id="tab-profile" role="tabpanel" aria-labelledby="t-profile">
-                <form id="p-form" class="grid2" method="post" action="" novalidate>
-                    {% csrf_token %}
-                    <section class="card">
-                        <h2>Personal information</h2>
-                        <div class="photo-row">
-                            <span class="avatar xl" id="photo" aria-hidden="true"></span>
-                            <div>
-                                <button type="button" class="btn-o" id="photo-btn">Change photo</button>
-                                <button type="button" class="link-btn" id="photo-rm" hidden>Remove</button>
-                                <p class="muted small">JPG or PNG, up to 2 MB. It appears in the top bar of every page.</p>
-                                <input type="file" id="photo-in" accept="image/png,image/jpeg" hidden>
-                            </div>
-                        </div>
-                        <p class="err" id="photo-err" role="alert" hidden></p>
-
-                        <div class="row2">
-                            <div><label class="field" for="f-first">First name <i>*</i></label><input class="input" id="f-first" name="first_name" autocomplete="given-name" required><p class="err" id="e-first" hidden></p></div>
-                            <div><label class="field" for="f-last">Last name <i>*</i></label><input class="input" id="f-last" name="last_name" autocomplete="family-name" required><p class="err" id="e-last" hidden></p></div>
-                        </div>
-                        <div class="row2">
-                            <div><label class="field" for="f-user">Username</label><input class="input ro" id="f-user" name="username" readonly aria-describedby="h-reg"></div>
-                            <div><label class="field" for="f-email">Email</label><input class="input ro" id="f-email" name="email" type="email" readonly aria-describedby="h-reg"></div>
-                        </div>
-                        <p class="muted small hint" id="h-reg">Username and email come from your registration. Ask the administrator if they need to change.</p>
-                        <div class="row2">
-                            <div><label class="field" for="f-phone">Phone</label><input class="input" id="f-phone" name="phone" type="tel" autocomplete="tel" placeholder="+230 5xxx xxxx"><p class="err" id="e-phone" hidden></p></div>
-                            <div><label class="field" for="f-region">Region</label><input class="input" id="f-region" name="region" placeholder="e.g. Plaines Wilhems"></div>
-                        </div>
-                        <div class="row2">
-                            <div><label class="field" for="f-exp">Years of experience</label><input class="input" id="f-exp" name="experience" type="number" min="0" max="60" inputmode="numeric"><p class="err" id="e-exp" hidden></p></div>
-                            <div><label class="field" for="f-avail">Availability</label>
-                                <select class="input" id="f-avail" name="availability"><option>Weekdays</option><option>Weekends</option><option>Weekdays and weekends</option><option>On request</option></select></div>
-                        </div>
-                        <label class="field" for="f-about">About me</label>
-                        <textarea id="f-about" name="about" rows="4" maxlength="400" placeholder="Tell customers about your work, experience and the jobs you enjoy."></textarea>
-                        <p class="muted small count"><span id="about-n">0</span>/400</p>
-                        <button class="btn big" type="submit">Save changes</button>
-                        <button class="btn-o big" type="button" id="p-reset">Reset</button>
-                    </section>
-
-                    <div class="stack">
-                        <section class="card">
-                            <h2>Account summary</h2>
-                            <div class="row"><span>Account status</span><strong class="state{% if profile_data.profile.status == 'ACTIVE' %} ok{% endif %}">{{ profile_data.profile.status_label }}</strong></div>
-                            <div class="row"><span>Assigned jobs</span><strong id="sum-assigned">0</strong></div>
-                            <div class="row"><span>Completed jobs</span><strong id="sum-done">0</strong></div>
-                            <div class="row"><span>Registered</span><strong>{{ request.user.date_joined|date:"j M Y" }}</strong></div>
-                        </section>
-                        <section class="card">
-                            <h2>Registration details</h2>
-                            <p class="muted small">Your name, username and email were recorded when you registered. Changes you save here are kept on this device and update the top bar; they are not sent to the server yet.</p>
-                        </section>
-                    </div>
-                </form>
-            </section>
-
-            <!-- ================= Skills ================= -->
-            <section id="tab-skills" role="tabpanel" aria-labelledby="t-skills" hidden>
-                <section class="card sk-sum" aria-label="Skill summary">
-                    <dl class="pf-stats">
-                        <div><dt>Approved skills</dt><dd id="ss-ok">0</dd></div>
-                        <div><dt>Pending requests</dt><dd id="ss-pend">0</dd></div>
-                        <div><dt>Rejected requests</dt><dd id="ss-rej">0</dd></div>
-                        <div><dt>Withdrawn requests</dt><dd id="ss-wd">0</dd></div>
-                    </dl>
-                </section>
-                <div class="grid2">
-                    <div class="stack">
-                        <section class="card">
-                            <div class="card-head"><h2>My skills</h2><span class="b" id="sk-count"></span></div>
-                            <ul class="list" id="sk-list"></ul>
-                        </section>
-                        <section class="card">
-                            <div class="card-head"><h2>My skill requests</h2><span class="b ye" id="rq-count"></span></div>
-                            <ul class="list reqs" id="rq-list"></ul>
-                        </section>
-                    </div>
-                    <section class="card">
-                        <h2>Request a new skill</h2>
-                        <p class="muted small lead">Pick a skill approved by the administrator, or add your own. The administrator reviews every request before it joins your profile.</p>
-                        <p class="muted small">Sending requests from this page is not connected to the server yet: a request you send here is kept on this device only.</p>
-                        <form id="s-form" method="post" action="" enctype="multipart/form-data" novalidate>
-                            {% csrf_token %}
-                            <label class="field" for="s-pick">Skill <i>*</i></label>
-                            <select class="input" id="s-pick" name="skill"></select>
-                            <button type="button" class="link-btn add" id="s-custom-btn">+ Add a custom skill</button>
-                            <p class="err" id="e-pick" hidden></p>
-                            <div id="s-custom-wrap" hidden>
-                                <label class="field" for="s-custom">Custom skill name <i>*</i></label>
-                                <input class="input" id="s-custom" name="custom_skill" maxlength="60" placeholder="e.g. House wiring">
-                                <p class="err" id="e-custom" hidden></p>
-                            </div>
-                            <label class="field" for="s-cat">Category <i>*</i></label>
-                            <select class="input" id="s-cat" name="category"></select>
-                            <label class="field" for="s-why">Justification <i>*</i></label>
-                            <textarea id="s-why" name="justification" rows="4" maxlength="300" placeholder="Years of experience, licences or qualifications."></textarea>
-                            <p class="err" id="e-why" hidden></p>
-                            <label class="field" for="s-file">Licence or certificate (optional)</label>
-                            <input class="input" id="s-file" name="evidence" type="file" accept="image/*,application/pdf">
-                            <p class="err" id="e-file" hidden></p>
-                            <button class="btn big" type="submit">Save request</button>
-                            <button class="btn-o big" type="button" id="s-clear">Clear</button>
-                        </form>
-                    </section>
-                </div>
-            </section>
-
-            <!-- ================= Work history ================= -->
-            <section id="tab-history" role="tabpanel" aria-labelledby="t-history" hidden>
-                <section class="card">
-                    <div class="card-head"><h2>Reference work history</h2><span class="b" id="wh-count"></span></div>
-                    <p class="muted small lead">Your completed jobs, with the customer&rsquo;s rating and comment once the administrator has approved the review.</p>
-                    <ul class="refs" id="wh-list"></ul>
-                </section>
-            </section>
-
-            <!-- ================= Subscription ================= -->
-            <section id="tab-plan" role="tabpanel" aria-labelledby="t-plan" hidden>
-                {# Subscription comes from the payments app (teammate module): status from the hc_subscription context, #}
-                {# plans, invoices and payment on the existing My Subscription page. Nothing is changed here. #}
-                <section class="card">
-                    <div class="card-head"><h2>Subscription</h2><span class="b {% if hc_subscription.is_active %}gr{% else %}ye{% endif %}">{{ hc_subscription.state_label|default:"Not subscribed" }}</span></div>
-                    <div class="row"><span>Listing</span><strong>{% if hc_subscription.is_active %}Visible in search{% else %}Hidden, no new requests{% endif %}</strong></div>
-                    <div class="row"><span>Paid until</span><strong>{% if hc_subscription.expires_on %}{{ hc_subscription.expires_on|date:"j M Y" }}{% else %}&ndash;{% endif %}</strong></div>
-                    {% if hc_subscription.days_left is not None %}<div class="row"><span>Days left</span><strong>{{ hc_subscription.days_left }}</strong></div>{% endif %}
-                    {% if hc_subscription.show_banner %}<p class="muted small">{{ hc_subscription.banner_title }} {{ hc_subscription.banner_text }}</p>{% endif %}
-                    <a class="btn big" href="{% url 'payments:my_subscription' %}">Open my subscription</a>
-                </section>
-            </section>
-
-            <footer class="page-foot"><span>Secure workspace &middot; Your information stays private</span><span><a href="{% url 'accounts:help_center' %}">Help center</a> &middot; <a href="{% url 'accounts:privacy' %}">Privacy policy</a></span></footer>
-        </main>
+{% extends "dashboard/handyman_base.html" %}
+{% load static %}
+{% comment %}
+  My profile. View: dashboard.views.handyman_profile.
+  Profile tab: a normal form (dashboard/profile_form.py): name and phone on the account; regions, experience,
+  availability, About me and photo on the handyman profile. Customers see them when they choose a handyman.
+  Skills tab: approved skills, requests with the answer, and the request form (dashboard/skill_form.py).
+  Work history tab: completed jobs from the server, 5 per page (?history_page=), with the time from the clock-ins.
+  Context: form (None when the account has no handyman profile), profile, chosen_regions, tab, stats, skills, skill_requests,
+  skill_form, skill_options, categories, history.
+  The open tab is in the address (?tab=), so refresh and Back keep it. Behaviour: dashboard/js/handyman_profile.js
+{% endcomment %}
+{% block title %}My Profile | HandyConnect{% endblock %}
+{% block page %}profile{% endblock %}
+{% block crumbs %} / My Profile{% endblock %}
+{% block page_css %}<link rel="stylesheet" href="{% static 'dashboard/css/handyman_profile.css' %}?v=2">{% endblock %}
+{% block content %}
+<h1 class="page-title">My profile</h1>
+<p class="page-sub">Manage your details, skills and work history. The administrator reviews every new skill.</p>
+{% for message in messages %}<div class="notice {% if message.tags == 'error' %}bad{% else %}ok{% endif %}" role="{% if message.tags == 'error' %}alert{% else %}status{% endif %}">{{ message }}</div>
+{% endfor %}
+<section class="card pf-head" aria-label="Profile overview">
+    <div class="pf-id">
+        <span class="avatar xl" aria-hidden="true">{{ hc_initials }}{% if hc_photo %}<img src="{{ hc_photo }}" alt="" onerror="this.remove()">{% endif %}</span>
+        <div><h2>{{ request.user.get_full_name|default:request.user.username }}</h2><p class="muted">@{{ request.user.username }}{% if request.user.email %} &middot; {{ request.user.email }}{% endif %}</p>
+            <span class="b {% if profile.status == 'ACTIVE' %}gr{% elif profile.status == 'REJECTED' %}re{% else %}ye{% endif %}">{% if profile %}{{ profile.get_status_display }}{% else %}Not registered{% endif %}</span></div>
     </div>
+    <dl class="pf-stats">
+        <div><dt>Approved skills</dt><dd>{{ stats.skills }}</dd></div>
+        <div><dt>Pending requests</dt><dd>{{ stats.pending }}</dd></div>
+        <div><dt>Completed jobs</dt><dd>{{ stats.completed }}</dd></div>
+        <div><dt>Member since</dt><dd>{{ request.user.date_joined|date:"j M Y" }}</dd></div>
+    </dl>
+</section>
+
+<div class="tabs" role="tablist" aria-label="Profile sections" data-profile-tabs>
+    <a role="tab" class="tab{% if tab == 'profile' %} active{% endif %}" id="t-profile" href="?tab=profile" aria-selected="{% if tab == 'profile' %}true{% else %}false{% endif %}" aria-controls="tab-profile">Profile</a>
+    <a role="tab" class="tab{% if tab == 'skills' %} active{% endif %}" id="t-skills" href="?tab=skills" aria-selected="{% if tab == 'skills' %}true{% else %}false{% endif %}" aria-controls="tab-skills">Skills</a>
+    <a role="tab" class="tab{% if tab == 'history' %} active{% endif %}" id="t-history" href="?tab=history" aria-selected="{% if tab == 'history' %}true{% else %}false{% endif %}" aria-controls="tab-history">Work history</a>
+    <a role="tab" class="tab{% if tab == 'plan' %} active{% endif %}" id="t-plan" href="?tab=plan" aria-selected="{% if tab == 'plan' %}true{% else %}false{% endif %}" aria-controls="tab-plan">Subscription</a>
 </div>
 
-<dialog class="modal" id="dlg" aria-labelledby="dlg-t" aria-describedby="dlg-p">
-    <span class="modal-icon warn" id="dlg-i" aria-hidden="true">!</span>
-    <h2 id="dlg-t"></h2><p id="dlg-p"></p>
-    <div class="modal-actions"><button type="button" class="btn-o big" id="dlg-no"></button><button type="button" class="btn big" id="dlg-yes"></button></div>
-</dialog>
+<!-- ================= Profile ================= -->
+<section id="tab-profile" role="tabpanel" aria-labelledby="t-profile"{% if tab != 'profile' %} hidden{% endif %}>
+    {% if not form %}
+    <section class="card"><p class="empty">Your handyman profile is not set up yet. <a href="{% url 'helpdesk:new' %}"><b>Contact the administrator</b></a></p></section>
+    {% else %}
+    <form id="p-form" class="grid2" method="post" action="{% url 'dashboard:handyman_profile' %}" enctype="multipart/form-data" novalidate data-saved-photo="{{ hc_photo }}">
+        {% csrf_token %}
+        <section class="card">
+            <h2>Personal information</h2>
+            {% for e in form.non_field_errors %}<p class="err">{{ e }}</p>{% endfor %}
+            <div class="photo-row">
+                <span class="avatar xl" id="photo" aria-hidden="true">{{ hc_initials }}{% if hc_photo %}<img src="{{ hc_photo }}" alt="" onerror="this.remove()">{% endif %}</span>
+                <div>
+                    <label class="btn-o photo-pick" for="id_new_photo">{% if hc_photo %}Change photo{% else %}Add a photo{% endif %}</label>
+                    <input type="file" id="id_new_photo" name="new_photo" class="sr-only" accept="image/png,image/jpeg" aria-describedby="photo-help{% if form.new_photo.errors %} e-new_photo{% endif %}">
+                    <label class="check photo-rm" id="photo-rm"{% if not hc_photo %} hidden{% endif %}><input type="checkbox" name="remove_photo" id="id_remove_photo"> Remove my photo</label>
+                    <p class="muted small" id="photo-help">JPG or PNG, up to 2 MB. Customers see it when they choose a handyman.</p>
+                </div>
+            </div>
+            <p class="notice photo-note" id="photo-note" role="status" hidden></p>
+            {% for e in form.new_photo.errors %}<p class="err" id="e-new_photo">{{ e }}</p>{% endfor %}
+            {% if form.photo_lost and not form.new_photo.errors %}<p class="err">Your photo was not saved. Choose it again after correcting the fields below.</p>{% endif %}
 
-<script>
-/* Shared client-side state so every handyman page stays in sync (per logged-in user).
-   Replace HC.get/HC.set with real API calls when the backend is ready. */
-(function () {
-    var uid = document.body.getAttribute('data-uid') || 'guest';
-    var SEED = {
-        jobs: [
-            { id: 'MJO-1042', customer: 'Emma Wilson', service: 'Kitchen sink leak repair', slot: 'Oct 24 \u00b7 Morning', status: 'scheduled', amount: 1850 },
-            { id: 'MJO-1043', customer: 'Noah Martin', service: 'Drain cleaning', slot: 'Oct 24 \u00b7 Afternoon', status: 'scheduled', amount: 1200 },
-            { id: 'MJO-1045', customer: 'David Brown', service: 'Faucet replacement', slot: 'Oct 25 \u00b7 Morning', status: 'scheduled', amount: 950 },
-            { id: 'MJO-1037', customer: 'Alexander Lee', service: 'Water heater repair', slot: 'Oct 23 \u00b7 Morning', status: 'completed', amount: 2400 }
-        ],
-        requests: [
-            { id: 'MJO-1051', customer: 'Olivia Brown', service: 'Leaking bathroom tap', slot: 'Sun, Oct 25 \u00b7 09:00\u201312:00', amount: 1500, state: 'pending' },
-            { id: 'MJO-1052', customer: 'Ethan Williams', service: 'Ceiling fan installation', slot: 'Mon, Oct 26 \u00b7 13:00\u201317:00', amount: 2200, state: 'pending' }
-        ],
-        complaints: [
-            { id: 'C-0147', subject: 'Work follow-up', job: 'MJO-1042', submitted: 'Oct 25, 8:50 AM', status: 'In Progress', updated: 'Oct 25, 10:35 AM',
-              messages: [
-                { who: 'Olivia Chen \u00b7 Administrator', at: 'Oct 25 \u00b7 10:20 AM', text: 'Hi, please describe your leak test and whether any moisture remained at handover.', mine: false },
-                { who: 'You', at: 'Oct 25 \u00b7 10:35 AM', text: 'The connection stayed dry during a 10-minute test. I can return for a moisture check on Oct 27 at no charge.', mine: true }
-              ] },
-            { id: 'C-0152', subject: 'Access concern', job: 'MJO-1045', submitted: 'Oct 26, 1:45 PM', status: 'Pending', updated: 'Awaiting review', messages: [] },
-            { id: 'C-0124', subject: 'Access delay', job: 'MJO-1037', submitted: 'Oct 08, 9:30 AM', status: 'Resolved', updated: 'Oct 09, 3:00 PM', messages: [] }
-        ]
-    };
+            <div class="row2">
+                <div><label class="field" for="id_first_name">First name <i>*</i></label><input class="input" id="id_first_name" name="first_name" value="{{ form.first_name.value|default:'' }}" maxlength="150" autocomplete="given-name" required{% if form.first_name.errors %} aria-invalid="true" aria-describedby="e-first_name"{% endif %}>{% for e in form.first_name.errors %}<p class="err" id="e-first_name">{{ e }}</p>{% endfor %}</div>
+                <div><label class="field" for="id_last_name">Last name <i>*</i></label><input class="input" id="id_last_name" name="last_name" value="{{ form.last_name.value|default:'' }}" maxlength="150" autocomplete="family-name" required{% if form.last_name.errors %} aria-invalid="true" aria-describedby="e-last_name"{% endif %}>{% for e in form.last_name.errors %}<p class="err" id="e-last_name">{{ e }}</p>{% endfor %}</div>
+            </div>
+            <div class="row2">
+                <div><label class="field" for="f-user">Username</label><input class="input ro" id="f-user" value="{{ request.user.username }}" readonly aria-describedby="h-reg"></div>
+                <div><label class="field" for="f-email">Email</label><input class="input ro" id="f-email" type="email" value="{{ request.user.email }}" readonly aria-describedby="h-reg"></div>
+            </div>
+            <p class="muted small hint" id="h-reg">Username and email come from your registration. Ask the administrator if they need to change.</p>
+            <div class="row2">
+                <div><label class="field" for="id_phone">Phone <i>*</i></label><input class="input" id="id_phone" name="phone" type="tel" value="{{ form.phone.value|default:'' }}" maxlength="30" autocomplete="tel" placeholder="8 digits, for example 57311145" required{% if form.phone.errors %} aria-invalid="true" aria-describedby="e-phone"{% endif %}>{% for e in form.phone.errors %}<p class="err" id="e-phone">{{ e }}</p>{% endfor %}</div>
+                <div><label class="field" for="id_years_experience">Years of experience</label><input class="input" id="id_years_experience" name="years_experience" type="number" min="0" max="60" inputmode="numeric" value="{{ form.years_experience.value|default_if_none:'' }}"{% if form.years_experience.errors %} aria-invalid="true" aria-describedby="e-years_experience"{% endif %}>{% for e in form.years_experience.errors %}<p class="err" id="e-years_experience">{{ e }}</p>{% endfor %}</div>
+            </div>
+            <label class="field" for="id_availability">When you usually work</label>
+            <select class="input" id="id_availability" name="availability">{% for value, label in form.fields.availability.choices %}<option value="{{ value }}"{% if form.availability.value == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+            {% for e in form.availability.errors %}<p class="err" id="e-availability">{{ e }}</p>{% endfor %}
 
-    function key(n) { return 'hc:' + uid + ':' + n; }
-    var HC = window.HC = {
-        get: function (n) {
-            try { var v = localStorage.getItem(key(n)); if (v) return JSON.parse(v); } catch (e) {}
-            var s = JSON.parse(JSON.stringify(SEED[n] || []));
-            HC.set(n, s);
-            return s;
-        },
-        set: function (n, v) { try { localStorage.setItem(key(n), JSON.stringify(v)); } catch (e) {} },
-        now: function () {
-            return new Date().toLocaleString('en-GB', { timeZone: 'Indian/Mauritius', month: 'short', day: '2-digit', hour: 'numeric', minute: '2-digit' });
-        }
-    };
+            <fieldset class="regions"{% if form.service_areas.errors %} aria-describedby="e-service_areas"{% endif %}>
+                <legend class="field">Regions where you work <i>*</i></legend>
+                <p class="muted small">Customers only find you in the regions you tick.</p>
+                <div class="region-grid">
+                {% for area in form.fields.service_areas.queryset %}
+                    <label class="check"><input type="checkbox" name="service_areas" value="{{ area.pk }}"{% if area.pk|stringformat:"s" in chosen_regions %} checked{% endif %}> {{ area.name }}</label>
+                {% endfor %}
+                </div>
+                {% for e in form.service_areas.errors %}<p class="err" id="e-service_areas">{{ e }}</p>{% endfor %}
+            </fieldset>
 
-    HC.el = function (tag, cls, text) {
-        var e = document.createElement(tag);
-        if (cls) e.className = cls;
-        if (text !== undefined) e.textContent = text;
-        return e;
-    };
+            <label class="field" for="id_bio">About me</label>
+            <textarea id="id_bio" name="bio" rows="4" placeholder="Tell customers about your work, experience and the jobs you enjoy."{% if form.bio.errors %} aria-invalid="true" aria-describedby="e-bio"{% endif %}>{{ form.bio.value|default:'' }}</textarea>
+            <p class="muted small count"><span id="about-n">{{ form.bio.value|default:''|length }}</span>/400</p>
+            {% for e in form.bio.errors %}<p class="err" id="e-bio">{{ e }}</p>{% endfor %}
+            <button class="btn big" type="submit">Save changes</button>
+            <button class="btn-o big" type="reset">Undo changes</button>
+        </section>
 
-    try {   /* show the saved profile name and photo in the header of every page */
-        var pf = JSON.parse(localStorage.getItem('hc:' + uid + ':profile') || 'null');
-        var av = document.querySelector('.user .avatar'), nm = document.querySelector('.user .uname');
-        if (pf && !Array.isArray(pf)) {
-            if (pf.photo && av) { av.textContent = ''; av.style.background = 'url(' + pf.photo + ') center/cover'; }
-            if (pf.first && nm) nm.textContent = (pf.first + ' ' + (pf.last || '')).trim();
-        }
-    } catch (e) {}
-    var um = document.querySelector('.user-menu');   /* name menu: My profile + Log out */
-    if (um) {
-        var ub = um.querySelector('.user'), mn = um.querySelector('.menu');
-        var closeMenu = function () { mn.hidden = true; ub.setAttribute('aria-expanded', 'false'); };
-        ub.addEventListener('click', function (e) {
-            e.stopPropagation(); var open = mn.hidden; mn.hidden = !open; ub.setAttribute('aria-expanded', String(open));
-            if (open) { var f = mn.querySelector('a, button'); if (f) f.focus(); }
-        });
-        document.addEventListener('click', function (e) { if (!um.contains(e.target)) closeMenu(); });
-        document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !mn.hidden) { closeMenu(); ub.focus(); } });
-    }
-})();
+        <div class="stack">
+            <section class="card">
+                <h2>Account summary</h2>
+                <div class="row"><span>Account status</span><strong class="state{% if profile.status == 'ACTIVE' %} ok{% endif %}">{{ profile.get_status_display }}</strong></div>
+                <div class="row"><span>Assigned jobs</span><strong>{{ stats.assigned }}</strong></div>
+                <div class="row"><span>Completed jobs</span><strong>{{ stats.completed }}</strong></div>
+                <div class="row"><span>Registered</span><strong>{{ request.user.date_joined|date:"j M Y" }}</strong></div>
+            </section>
+            <section class="card">
+                <h2>What customers see</h2>
+                <p class="muted small">Your name, photo, rating, About me, experience, when you work, and the regions and services you cover. Your phone number is shown to a customer only once you have a job together.</p>
+                <div class="row"><span>Services</span><strong>{% for c in profile.categories.all %}{{ c.name }}{% if not forloop.last %}, {% endif %}{% empty %}None yet{% endfor %}</strong></div>
+                <p class="muted small">Services come from your registration. Ask the administrator to change them.</p>
+            </section>
+        </div>
+    </form>
+    {% endif %}
+</section>
 
-</script>
-<script>
-(function () {
-    function $(id) { return document.getElementById(id); }
-    var M = $('main'), SRV = { first: M.dataset.first, last: M.dataset.last, user: M.dataset.user, email: M.dataset.email, phone: M.dataset.phone, region: M.dataset.region };
-    /* Read-only data from the server (dashboard.views._handyman_profile_data): approved skills, skill requests,
-       completed jobs with approved reviews, job counts, and the active skill catalogue. */
-    var SD = {};
-    try { SD = JSON.parse(document.getElementById('hc-profile-data').textContent) || {}; } catch (e) {}
-    var SP = SD.profile || {};
-    ['first', 'last', 'phone', 'region', 'about'].forEach(function (k) { if (SP[k]) SRV[k] = SP[k]; });
-    var CATEGORIES = (SD.categories && SD.categories.length) ? SD.categories.slice() : ['Plumbing', 'Electrical', 'Masonry', 'Carpentry', 'Painting', 'Tiling', 'Roofing', 'HVAC'];
-    if (CATEGORIES.indexOf('Other') < 0) CATEGORIES.push('Other');
-    var CATALOG = (SD.catalog && SD.catalog.length) ? SD.catalog : [['Plumbing', 'Plumbing'], ['Masonry', 'Masonry'], ['Electrical wiring', 'Electrical'], ['Carpentry', 'Carpentry'], ['Painting', 'Painting'], ['Tiling', 'Tiling'], ['Roofing', 'Roofing'], ['Air conditioning', 'HVAC']];
-    var SKILLS = SD.skills || [];            /* approved skills (server) */
-    var SERVER_REQ = SD.requests || [];      /* skill requests recorded on the server */
-    /* Requests sent from this page are kept on this device until a backend view saves them (UI only). */
-    function localReqs() { return HC.get('skillRequestsUi'); }
-    function allReqs() { return localReqs().slice().reverse().concat(SERVER_REQ); }
-    function isPending(r) { return r.status === 'Pending review'; }
-    function prof() { var p = HC.get('profile'); return Array.isArray(p) ? {} : p; }
-    function val(k) { var p = prof(); return p[k] !== undefined ? p[k] : (SRV[k] || ''); }
+<!-- ================= Skills ================= -->
+<section id="tab-skills" role="tabpanel" aria-labelledby="t-skills"{% if tab != 'skills' %} hidden{% endif %}>
+    <div class="grid2">
+        <div class="stack">
+            <section class="card" id="my-skills">
+                <div class="card-head"><h2>My skills</h2><span class="b">{{ stats.skills }} skill{{ stats.skills|pluralize }}</span></div>
+                <ul class="list">
+                    {% for s in skills.page %}
+                    <li><span class="skill"><svg class="dia" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9 9-9 9-9-9z"/><path d="M12 8l4 4-4 4-4-4z"/></svg>{{ s.name }}<small class="muted">{{ s.category.name|default:"" }}</small></span><span class="b gr">Approved</span></li>
+                    {% empty %}<li class="mut">No approved skills yet. Request your first one with the form.</li>{% endfor %}
+                </ul>
+                {% include "dashboard/_handyman_pagination.html" with pagination=skills pagination_label="My skills pages" %}
+            </section>
+            <section class="card" id="my-requests">
+                <div class="card-head"><h2>My skill requests</h2><span class="b ye">{{ stats.pending }} pending</span></div>
+                <ul class="list reqs">
+                    {% for r in skill_requests.page %}
+                    <li>
+                        <div class="rq"><strong>{% if r.action == 'modify' %}Change {{ r.current }} to {{ r.skill }}{% elif r.action == 'remove' %}Remove {{ r.skill }}{% else %}{{ r.skill }}{% endif %}</strong>
+                            <small class="muted">{{ r.ref }} &middot; {{ r.submitted|date:"j M Y" }}</small>
+                            {% if r.note %}<small class="rq-note"><b>Administrator:</b> {{ r.note }}</small>{% endif %}</div>
+                        <span class="b {{ r.tone }}">{{ r.status }}</span>
+                    </li>
+                    {% empty %}<li class="mut">No skill requests yet.</li>{% endfor %}
+                </ul>
+                {% include "dashboard/_handyman_pagination.html" with pagination=skill_requests pagination_label="My skill requests pages" %}
+            </section>
+        </div>
+        <section class="card" id="new-skill">
+            <h2>Request a new skill</h2>
+            {% if not profile %}<p class="empty">Your handyman profile is not set up yet.</p>{% else %}
+            <p class="muted small lead">Pick a skill from the list, or add your own. The administrator reviews every request before it joins your profile.</p>
+            <form id="s-form" method="post" action="{% url 'dashboard:skill_request' %}" enctype="multipart/form-data" novalidate>
+                {% csrf_token %}
+                <label class="field" for="s-pick">Skill <i>*</i></label>
+                <select class="input" id="s-pick" name="skill" required{% if skill_form.skill.errors %} aria-invalid="true" aria-describedby="e-skill-skill"{% endif %}>
+                    <option value="">Choose a skill&hellip;</option>
+                    {% for s, used in skill_options %}<option value="{{ s.pk }}"{% if used %} disabled{% endif %}{% if skill_form.skill.value == s.pk|stringformat:"s" %} selected{% endif %}>{{ s.name }}{% if used %} (already yours or requested){% endif %}</option>{% endfor %}
+                    <option value="custom"{% if skill_form.skill.value == 'custom' %} selected{% endif %}>Another skill, not in this list&hellip;</option>
+                </select>
+                {% for e in skill_form.skill.errors %}<p class="err" id="e-skill-skill">{{ e }}</p>{% endfor %}
+                <div id="s-custom-wrap">
+                    <label class="field" for="s-custom">Name of the skill <i>*</i></label>
+                    <input class="input" id="s-custom" name="custom_skill" maxlength="60" placeholder="e.g. Solar panel cleaning" value="{{ skill_form.custom_skill.value|default:'' }}"{% if skill_form.custom_skill.errors %} aria-invalid="true" aria-describedby="e-skill-custom_skill"{% endif %}>
+                    {% for e in skill_form.custom_skill.errors %}<p class="err" id="e-skill-custom_skill">{{ e }}</p>{% endfor %}
+                    <label class="field" for="s-cat">Category <i>*</i></label>
+                    <select class="input" id="s-cat" name="category"{% if skill_form.category.errors %} aria-invalid="true" aria-describedby="e-skill-category"{% endif %}><option value="">Choose a category&hellip;</option>{% for c in categories %}<option value="{{ c.name }}"{% if skill_form.category.value == c.name %} selected{% endif %}>{{ c.name }}</option>{% endfor %}</select>
+                    {% for e in skill_form.category.errors %}<p class="err" id="e-skill-category">{{ e }}</p>{% endfor %}
+                </div>
+                <label class="field" for="s-why">Why do you have this skill? <i>*</i></label>
+                <textarea id="s-why" name="reason" rows="4" maxlength="300" required placeholder="Years of experience, licences or qualifications."{% if skill_form.reason.errors %} aria-invalid="true" aria-describedby="e-skill-reason"{% endif %}>{{ skill_form.reason.value|default:'' }}</textarea>
+                {% for e in skill_form.reason.errors %}<p class="err" id="e-skill-reason">{{ e }}</p>{% endfor %}
+                <label class="field" for="s-file">Licence or certificate (optional)</label>
+                <input class="input" id="s-file" name="certificate" type="file" accept="image/png,image/jpeg,application/pdf" aria-describedby="s-file-help">
+                <p class="muted small hint" id="s-file-help">JPG, PNG or PDF, up to 5 MB. Only the administrator can open it.</p>
+                {% for e in skill_form.certificate.errors %}<p class="err" id="e-skill-certificate">{{ e }}</p>{% endfor %}
+                {% if skill_form.file_lost and not skill_form.certificate.errors %}<p class="err">Your file was not sent. Choose it again.</p>{% endif %}
+                <button class="btn big" type="submit">Send request</button>
+            </form>
+            {% endif %}
+        </section>
+    </div>
+</section>
 
-    /* ---------- feedback: toast + confirmation pop-up ---------- */
-    var toastTimer;
-    function toast(t, p) { $('toast-t').textContent = t; $('toast-p').textContent = p || ''; $('toast').hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(function () { $('toast').hidden = true; }, 5000); }
-    function ask(o) {
-        return new Promise(function (res) {
-            var d = $('dlg'); $('dlg-i').className = 'modal-icon ' + (o.kind || 'warn'); $('dlg-i').textContent = o.kind === 'ok' ? '\u2713' : '!';
-            $('dlg-t').textContent = o.title; $('dlg-p').textContent = o.text; $('dlg-yes').textContent = o.yes || 'Confirm'; $('dlg-no').textContent = o.no || 'Cancel'; $('dlg-no').hidden = !!o.single;
-            function done(v) { d.close(); res(v); }
-            $('dlg-yes').onclick = function () { done(true); }; $('dlg-no').onclick = function () { done(false); }; d.oncancel = function () { res(false); };
-            d.showModal(); $('dlg-yes').focus();
-        });
-    }
-    function err(id, msg) { var e = $(id); e.textContent = msg || ''; e.hidden = !msg; return !msg; }
+<!-- ================= Work history ================= -->
+<section id="tab-history" role="tabpanel" aria-labelledby="t-history"{% if tab != 'history' %} hidden{% endif %}>
+    <section class="card" id="work-history">
+        <div class="card-head"><h2>Work history</h2><span class="b">{{ history.total }} job{{ history.total|pluralize }}</span></div>
+        <p class="muted small lead">Every job you completed, with the time you spent on site. The customer&rsquo;s rating and comment appear once the administrator has approved the review.</p>
+        {% if history.total %}
+        <ul class="refs">
+            {% for job in history.page %}
+            <li>
+                <div class="ref-top">
+                    <strong>{{ job.service_name }}</strong>
+                    {% if job.review.status == 'approved' %}<span class="stars" role="img" aria-label="{{ job.review.rating }} out of 5 stars">{% for n in '12345' %}{% if forloop.counter <= job.review.rating %}&#9733;{% else %}&#9734;{% endif %}{% endfor %}</span>
+                    {% elif job.review.status == 'pending' %}<span class="muted small">Review waiting for approval</span>
+                    {% elif not job.review %}<span class="muted small">No review yet</span>{% endif %}
+                </div>
+                <p class="muted small">{{ job.customer.get_full_name|default:job.customer.username }} &middot; {{ job.reference }} &middot; {{ job.completed_at|default:job.updated_at|date:"j M Y" }}</p>
+                <p class="ref-time{% if not job.finished_visits %} is-none{% endif %}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>{% if job.finished_visits %}Time taken: <strong>{{ job.time_taken_label }}</strong>{% else %}{{ job.time_taken_label }}{% endif %}</p>
+                {% if job.review.status == 'approved' and job.review.comment %}<p class="ref-text">&ldquo;{{ job.review.comment }}&rdquo;</p>{% endif %}
+            </li>
+            {% endfor %}
+        </ul>
+        {% include "dashboard/_handyman_pagination.html" with pagination=history pagination_label="Work history pages" %}
+        {% else %}
+        <p class="empty">No completed jobs yet. Finished jobs and customer reviews will appear here. <a href="{% url 'dashboard:assigned_jobs' %}"><b>See your assigned jobs</b></a></p>
+        {% endif %}
+</section>
 
-    /* ---------- header / avatar ---------- */
-    function initials() { var f = val('first'), l = val('last'); return ((f[0] || '') + (l[0] || '') || (SRV.user || 'U').slice(0, 2)).toUpperCase(); }
-    function paintAvatar(el, photo) { el.textContent = photo ? '' : initials(); el.style.background = photo ? 'url(' + photo + ') center/cover' : ''; }
-    function paintHead() {
-        var p = prof(), name = (val('first') + ' ' + val('last')).trim() || SRV.user;
-        $('head-name').textContent = name; $('head-sub').textContent = '@' + SRV.user + (SRV.email ? ' \u00b7 ' + SRV.email : '');
-        paintAvatar($('head-av'), p.photo); paintAvatar($('photo'), p.photo); $('photo-rm').hidden = !p.photo;
-        var hv = document.querySelector('.user .avatar'), hn = document.querySelector('.user .uname');
-        if (hv) paintAvatar(hv, p.photo); if (hn) hn.textContent = name;
-    }
-    function counts() {
-        var st = SD.stats || {}, rq = allReqs();
-        function n(status) { return rq.filter(function (r) { return r.status === status; }).length; }
-        $('st-skills').textContent = $('ss-ok').textContent = SKILLS.length;
-        $('st-pend').textContent = $('ss-pend').textContent = n('Pending review');
-        $('ss-rej').textContent = n('Rejected'); $('ss-wd').textContent = n('Withdrawn');
-        $('st-done').textContent = $('sum-done').textContent = st.completed || 0;
-        $('sum-assigned').textContent = st.assigned || 0;
-    }
+<!-- ================= Subscription ================= -->
+<section id="tab-plan" role="tabpanel" aria-labelledby="t-plan"{% if tab != 'plan' %} hidden{% endif %}>
+    {# Subscription comes from the payments app (teammate module): status from the hc_subscription context, #}
+    {# plans, invoices and payment on the existing My Subscription page. Nothing is changed here. #}
+    <section class="card">
+        <div class="card-head"><h2>Subscription</h2><span class="b {% if hc_subscription.is_active %}gr{% else %}ye{% endif %}">{{ hc_subscription.state_label|default:"Not subscribed" }}</span></div>
+        <div class="row"><span>Listing</span><strong>{% if hc_subscription.is_active %}Visible in search{% else %}Hidden, no new requests{% endif %}</strong></div>
+        <div class="row"><span>Paid until</span><strong>{% if hc_subscription.expires_on %}{{ hc_subscription.expires_on|date:"j M Y" }}{% else %}&ndash;{% endif %}</strong></div>
+        {% if hc_subscription.days_left is not None %}<div class="row"><span>Days left</span><strong>{{ hc_subscription.days_left }}</strong></div>{% endif %}
+        {% if hc_subscription.show_banner %}<p class="muted small">{{ hc_subscription.banner_title }} {{ hc_subscription.banner_text }}</p>{% endif %}
+        <a class="btn big" href="{% url 'payments:my_subscription' %}">Open my subscription</a>
+    </section>
+</section>
 
-    /* ---------- profile form ---------- */
-    function fillForm() {
-        $('f-first').value = val('first'); $('f-last').value = val('last'); $('f-user').value = SRV.user; $('f-email').value = SRV.email;
-        $('f-phone').value = val('phone'); $('f-region').value = val('region'); $('f-exp').value = val('exp'); $('f-avail').value = val('avail') || 'Weekdays'; $('f-about').value = val('about');
-        $('about-n').textContent = $('f-about').value.length; ['e-first', 'e-last', 'e-phone', 'e-exp'].forEach(function (i) { err(i); });
-    }
-    $('f-about').oninput = function () { $('about-n').textContent = this.value.length; };
-    $('p-reset').onclick = fillForm;
-    $('p-form').onsubmit = function (e) {
-        e.preventDefault();   /* remove when the backend view saves the profile */
-        var ok = true, ph = $('f-phone').value.trim(), ex = $('f-exp').value.trim();
-        ok = err('e-first', $('f-first').value.trim() ? '' : 'Enter your first name.') && ok;
-        ok = err('e-last', $('f-last').value.trim() ? '' : 'Enter your surname.') && ok;
-        ok = err('e-phone', !ph || /^[+\d][\d\s-]{6,17}$/.test(ph) ? '' : 'Enter a valid phone number.') && ok;
-        ok = err('e-exp', !ex || (+ex >= 0 && +ex <= 60) ? '' : 'Enter a number from 0 to 60.') && ok;
-        if (!ok) { var bad = document.querySelector('#p-form .err:not([hidden])'); if (bad) bad.previousElementSibling.focus(); return; }
-        var p = prof(); p.first = $('f-first').value.trim(); p.last = $('f-last').value.trim(); p.phone = ph; p.region = $('f-region').value.trim(); p.exp = ex; p.avail = $('f-avail').value; p.about = $('f-about').value.trim();
-        HC.set('profile', p); paintHead(); toast('Profile saved on this device', 'Your details were updated here and in the top bar.');
-    };
+<footer class="page-foot"><span>Secure workspace &middot; Your information stays private</span><span><a href="{% url 'accounts:help_center' %}">Help center</a> &middot; <a href="{% url 'accounts:privacy' %}">Privacy policy</a></span></footer>
 
-    /* ---------- profile picture ---------- */
-    $('photo-btn').onclick = function () { $('photo-in').click(); };
-    $('photo-in').onchange = function () {
-        var f = this.files[0]; this.value = ''; if (!f) return;
-        if (!/^image\/(png|jpeg)$/.test(f.type)) return err('photo-err', 'Choose a JPG or PNG image.');
-        if (f.size > 2 * 1048576) return err('photo-err', 'The image is over 2 MB.');
-        err('photo-err');
-        var r = new FileReader(); r.onload = function () {
-            var img = new Image(); img.onload = function () {
-                var s = Math.min(img.width, img.height), c = document.createElement('canvas'); c.width = c.height = 256;
-                c.getContext('2d').drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, 256, 256);
-                var p = prof(); p.photo = c.toDataURL('image/jpeg', 0.85); HC.set('profile', p); paintHead(); toast('Photo updated', 'It now shows in the top bar of every page.');
-            }; img.src = r.result;
-        }; r.readAsDataURL(f);
-    };
-    $('photo-rm').onclick = function () {
-        ask({ title: 'Remove your photo?', text: 'Your initials will be shown instead.', yes: 'Remove photo' }).then(function (ok) {
-            if (!ok) return; var p = prof(); delete p.photo; HC.set('profile', p); paintHead(); toast('Photo removed', '');
-        });
-    };
-
-    /* ---------- skills ---------- */
-    function badge(txt, cls) { return HC.el('span', 'b ' + (cls || ''), txt); }
-    function takenNames() {
-        return SKILLS.map(function (s) { return s.name.toLowerCase(); }).concat(allReqs().filter(isPending).map(function (r) { return (r.skill || '').toLowerCase(); }));
-    }
-    function buildPick() {
-        var sel = $('s-pick'), taken = takenNames(), keep = sel.value; sel.innerHTML = '';
-        sel.appendChild(Object.assign(HC.el('option', '', 'Choose a skill\u2026'), { value: '' }));
-        CATALOG.forEach(function (c) {
-            var o = HC.el('option', '', c[0] + (taken.indexOf(c[0].toLowerCase()) > -1 ? ' (already on your profile)' : '')); o.value = c[0]; o.disabled = taken.indexOf(c[0].toLowerCase()) > -1; sel.appendChild(o);
-        });
-        sel.appendChild(Object.assign(HC.el('option', '', 'Custom skill\u2026'), { value: '__custom' })); sel.value = keep || '';
-        var cat = $('s-cat'); cat.innerHTML = ''; CATEGORIES.forEach(function (c) { cat.appendChild(Object.assign(HC.el('option', '', c), { value: c })); });
-    }
-    function pickChanged() {
-        var v = $('s-pick').value, custom = v === '__custom'; $('s-custom-wrap').hidden = !custom; err('e-pick');
-        if (!custom && v) { var c = CATALOG.filter(function (x) { return x[0] === v; })[0]; if (c) $('s-cat').value = c[1]; }
-    }
-    $('s-pick').onchange = pickChanged;
-    $('s-custom-btn').onclick = function () { $('s-pick').value = '__custom'; pickChanged(); $('s-custom').focus(); };
-    function clearSkill() { $('s-form').reset(); $('s-custom-wrap').hidden = true; ['e-pick', 'e-custom', 'e-why', 'e-file'].forEach(function (i) { err(i); }); }
-    $('s-clear').onclick = clearSkill;
-
-    function renderSkills() {
-        var sk = SKILLS, rq = allReqs(), ul = $('sk-list'), rl = $('rq-list');
-        $('sk-count').textContent = sk.length + ' skill' + (sk.length === 1 ? '' : 's'); ul.innerHTML = '';
-        if (!sk.length) ul.appendChild(HC.el('li', 'mut', 'No approved skills yet. Request one on the right.'));
-        sk.forEach(function (s) {
-            var li = HC.el('li'), l = HC.el('span', 'skill'); l.innerHTML = '<svg class="dia" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9 9-9 9-9-9z"/><path d="M12 8l4 4-4 4-4-4z"/></svg>';
-            l.appendChild(document.createTextNode(s.name)); l.appendChild(HC.el('small', 'muted', s.category || '')); li.appendChild(l); li.appendChild(badge('Approved', 'gr')); ul.appendChild(li);
-        });
-        var pend = rq.filter(isPending).length; $('rq-count').textContent = pend + ' pending'; rl.innerHTML = '';
-        if (!rq.length) rl.appendChild(HC.el('li', 'mut', 'No skill requests yet.'));
-        rq.forEach(function (r) {
-            var li = HC.el('li'), t = HC.el('div', 'rq'); t.appendChild(HC.el('strong', '', r.skill));
-            var bits = [r.id]; if (r.action && r.action !== 'Add') bits.push(r.action); if (r.category) bits.push(r.category); bits.push(r.submitted); if (r.note) bits.push(r.note); if (!r.server) bits.push('on this device only');
-            t.appendChild(HC.el('small', 'muted', bits.join(' \u00b7 '))); li.appendChild(t);
-            var side = HC.el('div', 'rq-side'), cls = r.status === 'Approved' ? 'gr' : r.status === 'Rejected' ? 're' : r.status === 'Withdrawn' ? '' : 'ye'; side.appendChild(badge(r.status, cls));
-            if (isPending(r) && !r.server) {   /* no backend to withdraw a server request yet */
-                var w = HC.el('button', 'link-btn', 'Withdraw'); w.type = 'button'; w.setAttribute('aria-label', 'Withdraw request ' + r.id);
-                w.onclick = function () {
-                    ask({ title: 'Withdraw this request?', text: r.id + ' \u00b7 ' + r.skill + ' will no longer be reviewed.', yes: 'Withdraw request', no: 'Keep it' }).then(function (ok) {
-                        if (!ok) return; var all = localReqs(); all.forEach(function (x) { if (x.id === r.id) x.status = 'Withdrawn'; }); HC.set('skillRequestsUi', all);
-                        renderSkills(); buildPick(); counts(); toast('Request withdrawn', r.id + ' was withdrawn.');
-                    });
-                }; side.appendChild(w);
-            }
-            li.appendChild(side); rl.appendChild(li);
-        });
-        counts();
-    }
-
-    $('s-form').onsubmit = function (e) {
-        e.preventDefault();   /* remove when the backend view saves the request */
-        var v = $('s-pick').value, custom = v === '__custom', name = (custom ? $('s-custom').value : v).trim(), why = $('s-why').value.trim(), f = $('s-file').files[0], ok = true;
-        ok = err('e-pick', v ? '' : 'Choose a skill or add a custom one.') && ok;
-        if (custom) ok = err('e-custom', name.length < 3 ? 'Enter the skill name (at least 3 letters).' : takenNames().indexOf(name.toLowerCase()) > -1 ? 'This skill is already on your profile or pending.' : '') && ok; else err('e-custom');
-        ok = err('e-why', why.length < 20 ? 'Add a short justification (at least 20 characters).' : '') && ok;
-        ok = err('e-file', f && !(/^image\//.test(f.type) || f.type === 'application/pdf') ? 'Attach an image or PDF.' : f && f.size > 10 * 1048576 ? 'The file is over 10 MB.' : '') && ok;
-        if (!ok) { var bad = document.querySelector('#s-form .err:not([hidden])'); if (bad) bad.previousElementSibling.focus(); return; }
-        var cat = $('s-cat').value;
-        ask({ title: 'Save this skill request?', text: name + ' (' + cat + ') will be saved on this device for now. You can withdraw it while it is pending.', yes: 'Save request' }).then(function (go) {
-            if (!go) return;
-            var all = localReqs(), n = Math.max.apply(null, all.map(function (r) { return parseInt(String(r.id).replace(/\D/g, ''), 10) || 0; }).concat([0])) + 1, id = 'Draft ' + n;
-            all.push({ id: id, skill: name, category: cat, why: why, evidence: f ? f.name : '', submitted: new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Indian/Mauritius' }), status: 'Pending review', note: '' });
-            HC.set('skillRequestsUi', all);
-            clearSkill(); buildPick(); renderSkills();
-            ask({ kind: 'ok', title: 'Request saved', text: id + ' is saved on this device. It reaches the administrator once sending requests is connected to the server.', yes: 'Done', single: true });
-        });
-    };
-
-    /* ---------- work history ---------- */
-    function renderHistory() {
-        var jobs = SD.history || [], ul = $('wh-list'); ul.innerHTML = '';
-        jobs.forEach(function (j) {
-            var li = HC.el('li'), h = HC.el('div', 'ref-top'); h.appendChild(HC.el('strong', '', j.title));
-            h.appendChild(HC.el('span', 'stars', j.stars ? '\u2605'.repeat(j.stars) + '\u2606'.repeat(5 - j.stars) : (j.reviewed ? 'Review pending approval' : 'Awaiting feedback')));
-            li.appendChild(h); li.appendChild(HC.el('p', 'muted small', j.customer + ' \u00b7 ' + j.id + (j.date ? ' \u00b7 ' + j.date : '')));
-            if (j.text) li.appendChild(HC.el('p', 'ref-text', '\u201C' + j.text + '\u201D'));
-            ul.appendChild(li);
-        });
-        if (!jobs.length) ul.appendChild(HC.el('li', 'mut', 'No completed jobs yet. Finished jobs and customer reviews will appear here.'));
-        $('wh-count').textContent = jobs.length + ' job' + (jobs.length === 1 ? '' : 's');
-    }
-
-    /* ---------- tabs (arrow keys, #hash) ---------- */
-    var tabs = Array.prototype.slice.call(document.querySelectorAll('.tab'));
-    function show(name) {
-        tabs.forEach(function (t) { var on = t.dataset.tab === name; t.classList.toggle('active', on); t.setAttribute('aria-selected', on); t.tabIndex = on ? 0 : -1; $('tab-' + t.dataset.tab).hidden = !on; });
-        history.replaceState(null, '', '#' + name);
-    }
-    tabs.forEach(function (t, i) {
-        t.onclick = function () { show(t.dataset.tab); };
-        t.onkeydown = function (e) {
-            var n = e.key === 'ArrowRight' ? i + 1 : e.key === 'ArrowLeft' ? i - 1 : -1; if (n < 0) return; n = (n + tabs.length) % tabs.length; tabs[n].focus(); show(tabs[n].dataset.tab);
-        };
-    });
-
-    fillForm(); paintHead(); buildPick(); renderSkills(); renderHistory(); counts();
-    var h = location.hash.slice(1); if (tabs.some(function (t) { return t.dataset.tab === h; })) show(h);
-})();
-</script>
-<script src="{% static 'js/notification_dropdown.js' %}" defer></script>
-</body>
-</html>
+<script src="{% static 'dashboard/js/handyman_profile.js' %}"></script>
+{% endblock %}

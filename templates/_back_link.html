@@ -1,0 +1,4 @@
+{% load static %}
+{# Back link of every customer and handyman page, included by the portal layouts. See dashboard/navigation.py. #}
+{% if back_link %}<a class="back-link" href="{{ back_link.url }}" data-back-link{% if back_link.form %} data-back-form{% endif %}>&larr; Back to {{ back_link.label }}</a>{% endif %}
+<script src="{% static 'js/back_link.js' %}" data-user="{{ request.user.pk }}" defer></script>

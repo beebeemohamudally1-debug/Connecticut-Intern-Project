@@ -346,7 +346,7 @@ class ProviderRegistrationTests(TestCase):
         return self.client.post(reverse('accounts:register_provider'), self.DETAILS)
 
     def submit(self, **overrides):
-        data = {'id_photo': image_file('id.png'),
+        data = {'id_photo': image_file('id.png'), 'brn': image_file('brn.png'), 'brn_number': 'c07 012345',
                 'certificates': [image_file('c1.jpg', 'JPEG'), image_file('c2.png')],
                 'terms': 'on', 'privacy': 'on'}
         data.update(overrides)
@@ -361,6 +361,8 @@ class ProviderRegistrationTests(TestCase):
         profile = user.handyman_profile
         self.assertEqual(profile.status, HandymanProfile.STATUS_PENDING)
         self.assertEqual(profile.documents.filter(kind='id_photo').count(), 1)
+        self.assertEqual(profile.documents.filter(kind='brn').count(), 1)
+        self.assertEqual(profile.brn_number, 'C07012345')         # capitals, without spaces
         self.assertEqual(profile.documents.filter(kind='certificate').count(), 2)
         self.assertEqual(set(profile.service_areas.values_list('name', flat=True)), {'Flacq', 'Moka'})
         self.assertEqual(set(profile.categories.values_list('name', flat=True)), {'Plumbing', 'Electrical'})
@@ -371,6 +373,63 @@ class ProviderRegistrationTests(TestCase):
         fake = SimpleUploadedFile('id.png', b'this is not an image', content_type='image/png')
         r = self.submit(id_photo=fake)
         self.assertIn('id_photo', r.context['errors'])
+        self.assertFalse(User.objects.filter(email=self.EMAIL).exists())
+
+    def test_admins_are_told_once_about_a_new_registration(self):
+        from notifications.models import Notification
+        admins = [User.objects.create_user(f'adm{i}', f'adm{i}@example.com', 'x', role='admin', is_staff=True)
+                  for i in range(2)]
+        User.objects.create_user('cusx', 'cusx@example.com', 'x', role='customer')
+        self.reach_documents_page()
+        self.submit(brn='')                                        # refused: nothing to review yet
+        self.assertFalse(Notification.objects.exists())
+        self.submit()
+        self.submit()                                              # sent twice
+        user = User.objects.get(email=self.EMAIL)
+        notes = Notification.objects.order_by('recipient_id')
+        self.assertEqual([n.recipient for n in notes], admins)     # every admin, once, and nobody else
+        self.assertEqual(notes[0].title, 'New handyman registration')
+        self.assertIn(user.get_full_name(), notes[0].message)
+        self.client.force_login(admins[0])
+        self.assertContains(self.client.get(notes[0].url), user.email)
+
+    def test_no_notification_when_a_file_cannot_be_saved(self):
+        from notifications.models import Notification
+        User.objects.create_user('adm9', 'adm9@example.com', 'x', role='admin', is_staff=True)
+        self.reach_documents_page()
+        with patch('accounts.views._store_document', side_effect=OSError):
+            self.submit()
+        self.assertFalse(User.objects.filter(email=self.EMAIL).exists() or Notification.objects.exists())
+
+    def test_failed_registration_leaves_no_files(self):
+        files = lambda: [name for _, _, names in os.walk(TEMP_MEDIA) for name in names]
+        before = files()
+        self.reach_documents_page()
+        with patch('accounts.views.notify_admins', side_effect=RuntimeError), self.assertRaises(RuntimeError):
+            self.submit()
+        self.assertEqual(files(), before)
+        self.assertFalse(User.objects.filter(email=self.EMAIL).exists())
+        self.submit()                                              # and it can be sent again
+        self.assertTrue(User.objects.filter(email=self.EMAIL).exists())
+
+    def test_brn_is_required(self):
+        self.reach_documents_page()
+        response = self.submit(brn='')
+        self.assertEqual(response.context['errors'], {'brn': M.DOC_ERRORS['brn']})
+        self.assertFalse(User.objects.filter(email=self.EMAIL).exists())
+
+    def test_brn_number_is_required_and_kept_after_an_error(self):
+        self.reach_documents_page()
+        for wrong in ('', '   ', 'C1', 'C' * 21, 'C07-01234', '<b>C0701</b>'):
+            self.assertEqual(self.submit(brn_number=wrong).context['errors'], {'brn_number': M.DOC_ERRORS['brn_number']})
+        self.assertContains(self.submit(brn=''), 'value="C07012345"')
+        self.assertFalse(User.objects.filter(email=self.EMAIL).exists())
+
+    def test_brn_must_be_a_real_image(self):
+        self.reach_documents_page()
+        for fake in (SimpleUploadedFile('brn.png', b'not an image', content_type='image/png'),
+                     SimpleUploadedFile('brn.pdf', b'%PDF-1.4', content_type='application/pdf')):
+            self.assertIn(M.FILE_TYPE_ERROR, self.submit(brn=fake).context['errors']['brn'])
         self.assertFalse(User.objects.filter(email=self.EMAIL).exists())
 
     def test_certificate_is_required(self):
@@ -633,10 +692,13 @@ class HandymanVerificationTests(TestCase):
             username='adm3', email='adm3@example.com', password=PASSWORD, role='admin', is_staff=True)
         self.handyman = User.objects.create_user(
             username='han3', email='han3@example.com', password=PASSWORD, role='handyman')
-        self.profile = HandymanProfile.objects.create(user=self.handyman)
+        self.profile = HandymanProfile.objects.create(user=self.handyman, brn_number='C07012345')
         self.document = ProviderDocument.objects.create(
             profile=self.profile, kind=ProviderDocument.KIND_ID,
             file=image_file('id.png'), original_name='id.png')
+        ProviderDocument.objects.create(
+            profile=self.profile, kind=ProviderDocument.KIND_BRN,
+            file=image_file('brn.png'), original_name='brn.png')
         self.client.force_login(self.admin)
         self.verify_url = reverse('accounts_admin:handyman_verify', args=[self.handyman.pk])
         self.decide_url = reverse('accounts_admin:handyman_decide', args=[self.handyman.pk])

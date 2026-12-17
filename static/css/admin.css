@@ -169,6 +169,7 @@
   align-items: center;
   justify-content: center;
   color: var(--white);
+  vertical-align: middle;   /* same height with the house or an uploaded logo */
 }
 
 .sb.portal .logo .ico {
@@ -205,6 +206,16 @@
 .sb.portal nav {
   display: flex;
   flex-direction: column;
+}
+
+/* Small heading over a group of links, e.g. "Finance & Accounting" */
+.sb-group {
+  margin: 10px 12px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--border);
 }
 
 /* Bottom of the sidebar: three quiet lines of small text, lined up with the logo */
@@ -266,9 +277,11 @@ body[data-page="invoices"] .sb [data-nav="payments"],
 body[data-page="fees"] .sb [data-nav="fees"],
 body[data-page="payouts"] .sb [data-nav="payouts"],
 body[data-page="complaints"] .sb [data-nav="complaints"],
+body[data-page="helpdesk"] .sb [data-nav="helpdesk"],
 body[data-page="reports"] .sb [data-nav="reports"],
 body[data-page="notifications"] .sb [data-nav="notifications"],
 body[data-page="reviews"] .sb [data-nav="reviews"],
+body[data-page="settings"] .sb [data-nav="settings"],
 body[data-page="help"] .sb [data-nav="help"] {
   --ico: var(--orange);
   font-weight: 600;
@@ -1027,3 +1040,8 @@ form[data-filters] label { margin-bottom: 0; }   /* the filter boxes sit in one 
 @media print { .pg-fill { display: none !important; } }
 html.rp-preview .pg-fill { display: none !important; }
 .pg-fill, .pg-fill > td { border-color: transparent !important; box-shadow: none !important; }
+
+/* Back link at the top of a sub-page (js/admin_back.js makes it return to the page the admin came from) */
+.back { display: inline-block; margin-bottom: 12px; font-size: 14px; font-weight: 600; color: #2A69B5; text-decoration: none; }
+.back:hover { text-decoration: underline; }
+@media print { .back { display: none; } }

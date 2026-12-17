@@ -12,5 +12,6 @@
   <tbody>{% for p in penalties %}<tr><td data-label="Date">{{ p.date }}</td><td data-label="Job">{{ p.job_reference }}</td><td data-label="Reason">{{ p.reason }}</td><td class="is-num is-strong" data-label="Amount">{{ p.amount }}</td>
     <td data-label="Status">{% if p.paid %}{% include "customer/_badge.html" with tone="ok" label=p.status_label|default:"Paid" %}{% else %}{% include "customer/_badge.html" with tone="warn" label=p.status_label|default:"Unpaid" %}{% endif %}</td></tr>
   {% empty %}<tr class="cp-empty-row"><td colspan="5">You have no penalties. Thank you for keeping your appointments.</td></tr>{% endfor %}</tbody></table></div>
+  {% include "customer/_pager.html" %}
   <p class="cp-small">Penalty amounts are set in the terms and conditions.</p></section>
 {% endblock %}

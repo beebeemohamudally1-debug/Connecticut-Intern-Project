@@ -25,7 +25,7 @@ class ViewBase(TestCase):
         self.client.force_login(user)
 
     def pay_data(self, amount='12500.00'):
-        return {'amount': amount, 'date_received': date.today().isoformat(), 'method': 'cash', 'reference': ''}
+        return {'amount': amount, 'date_received': date.today().isoformat(), 'method': 'bank_transfer', 'reference': ''}
 
 
 class AccessTests(ViewBase):

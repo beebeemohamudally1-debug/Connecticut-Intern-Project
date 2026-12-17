@@ -25,8 +25,8 @@ except ImportError:
     pass
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
-# Optional branding for generated payment PDFs. Set the BRN/VAT values and logo path
-# for the operating company before issuing customer-facing documents.
+# Fallbacks only: the admin Settings page (site_settings app) holds the real company name, logo,
+# BRN and VAT. These are used while a field on that page is left empty.
 PAYMENT_DOCUMENT_COMPANY_NAME = 'HandyConnect'
 PAYMENT_DOCUMENT_LOGO = ''
 PAYMENT_DOCUMENT_FOOTER = 'HandyConnect'
@@ -65,9 +65,11 @@ INSTALLED_APPS = [
     'jobs',
     'complaints',
     'notifications',
+    'helpdesk',
     'reports',
     'reviews',
     'customer_portal',
+    'site_settings',
 ]
 
 AUTHENTICATION_BACKENDS = [
@@ -101,10 +103,11 @@ TEMPLATES = [
                 'django.contrib.auth.context_processors.auth',
                 'django.contrib.messages.context_processors.messages',
                 'customer_portal.context.unread',
-                'customer_portal.context.unread',
                 'accounts.context.public_nav',
                 'payments.context.handyman_subscription',
                 'dashboard.context_processors.handyman_user',
+                'dashboard.navigation.back_link',
+                'site_settings.context.site',
             ],
         },
     },

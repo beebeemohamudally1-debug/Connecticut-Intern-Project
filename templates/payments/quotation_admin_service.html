@@ -32,12 +32,13 @@
 <div class="bar">
   <div>
     <h1>Quotation Details</h1>
-    <p class="sub">Q-{{ q.pk }} &bull; {{ q.request.reference }} &bull; version {{ q.revision_number }} &bull;
+    <p class="sub">{{ q.number }} &bull; {{ q.request.reference }} &bull; version {{ q.revision_number }} &bull;
       <span class="qd-pill is-{{ q.status }}{% if q.is_paid %} is-paid{% endif %}">{% if q.status == 'held' %}Held for your check{% elif q.status == 'returned' %}Returned to handyman{% elif q.status == 'sent' %}Awaiting customer{% elif q.status == 'revision_requested' %}Changes requested{% elif q.status == 'replaced' %}Replaced{% elif q.is_paid %}Paid{% else %}{{ q.get_status_display }}{% endif %}</span>
     </p>
   </div>
   {% if messages %}<div class="qd-msg" role="status">{% include "payments/_messages.html" %}</div>{% endif %}
   <div class="qd-top-actions">
+    {% if q.status != 'draft' %}<a class="btn o" href="{% url 'payments:quotation_pdf' q.pk %}">View / save PDF</a>{% endif %}
     {% if q.status == 'accepted' %}<a class="btn o qs-main" href="{% url 'accounts_admin:payment_status' q.request.pk %}">View Payment Status</a>{% endif %}
     {% if q.status != 'cancelled' and q.status != 'declined' and q.status != 'replaced' and not q.is_paid %}<button class="btn o" type="button" data-open="modal-cancel">Cancel</button>{% endif %}
   </div>
@@ -189,7 +190,7 @@
   <form method="post" action="{% url 'payments:quotation_cancel' q.pk %}">
     {% csrf_token %}
     <h2 id="cn-title">Cancel this quotation?</h2>
-    <p class="mut">{% firstof customer.get_full_name customer.username %} will no longer be able to accept quotation Q-{{ q.pk }}. This cannot be undone.</p>
+    <p class="mut">{% firstof customer.get_full_name customer.username %} will no longer be able to accept quotation {{ q.number }}. This cannot be undone.</p>
     <div class="qd-btns">
       <button class="btn o" type="button" data-close>Keep Quotation</button>
       <button class="btn soft-red" type="submit">Cancel Quotation</button>

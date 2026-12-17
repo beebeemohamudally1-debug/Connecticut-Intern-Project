@@ -102,7 +102,7 @@
       {% for q in quotations %}
       {% with customer=q.request.customer handyman=q.list_handyman st=q.st %}
       <tr>
-        <td data-label="Quote"><span class="lq-id">Q-{{ q.pk }}</span><span class="lq-sub">{{ q.request.reference }}{% if q.revision_number > 1 %} &middot; v{{ q.revision_number }}{% endif %}</span></td>
+        <td data-label="Quote"><span class="lq-id">{{ q.number }}</span><span class="lq-sub">{{ q.request.reference }}{% if q.revision_number > 1 %} &middot; v{{ q.revision_number }}{% endif %}</span></td>
         <td data-label="Customer">{% firstof customer.get_full_name customer.username %}</td>
         <td data-label="Handyman">{% if handyman %}{% firstof handyman.get_full_name handyman.username %}{% else %}-{% endif %}</td>
         <td data-label="Service">{{ q.request.service_category|default:"-" }}</td>

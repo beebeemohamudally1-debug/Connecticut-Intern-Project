@@ -1,4 +1,4 @@
-{% comment %} Customer view of jobs/job_list.html. Same context: jobs, status_choices, f {% endcomment %}
+{% comment %} Customer view of jobs/job_list.html. Same context: jobs, pager, filtered, status_choices, f {% endcomment %}
 {% url 'customer_portal:new_request' as u_new %}
 <div class="cp-head"><div><h1>Your requests &amp; jobs</h1><p>Status and progress of your jobs, in one clear list.</p></div>
   <div class="cp-head-actions"><a class="cp-btn is-primary" href="{{ u_new }}"><svg class="cp-ic" aria-hidden="true"><use href="#i-plus"/></svg>New service request</a></div></div>
@@ -16,5 +16,6 @@
       <td data-label="Due">{{ j.due_date|date:"d/m/Y"|default:"-" }}</td>
       <td data-label="Status">{% include "customer/_badge.html" with code=j.badge label=j.get_status_display %}{% if j.is_delayed %} {% include "customer/_badge.html" with tone="bad" label="Delayed" %}{% endif %}</td>
       <td data-label=""><a class="cp-link" href="{% url 'jobs:detail' j.pk %}">Open</a></td></tr>
-    {% empty %}<tr class="cp-empty-row"><td colspan="6">No jobs yet. Start with a new service request.</td></tr>{% endfor %}</tbody></table></div>
+    {% empty %}<tr class="cp-empty-row"><td colspan="6">{% if filtered %}No jobs match your search. <a class="cp-link" href="?">Show all</a>{% else %}No jobs yet. Start with a new service request.{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+  {% include "customer/_pager.html" %}
 </section>

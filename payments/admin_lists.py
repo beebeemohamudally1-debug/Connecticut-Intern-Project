@@ -66,7 +66,7 @@ def purchase_stage(p):
 
 
 def quotation_text(q, handyman):
-    return ' '.join([f'q-{q.pk}', q.request.reference, _name(q.request.customer), _name(handyman),
+    return ' '.join([q.number, q.request.reference, _name(q.request.customer), _name(handyman),
                      q.request.service_category or '']).lower()
 
 
@@ -79,7 +79,7 @@ def purchase_text(p):
     words = [p.request.reference, f'mr-{p.pk}', _name(p.request.customer), _name(p.handyman),
              p.request.service_category or '']
     if p.quotation:
-        words.append(f'q-{p.quotation.pk}')
+        words.append(p.quotation.number)
     return ' '.join(words).lower()
 
 
