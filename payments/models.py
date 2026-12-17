@@ -89,16 +89,21 @@ class LabourEstimate(models.Model):
 
 # ============================================================ quotations
 def quotation_number(service_request, quotations):
-    """The next free quotation number for a request, given its quotations (a queryset or a list of numbers)."""
+    """The next quotation number for a request, given its quotations (a queryset or a list of numbers).
+
+    The first is QT-<request digits>, then -2, -3... A number is never given out twice: the next one is
+    always one above the highest used, so a gap (a deleted quotation) is left as it is.
+    """
     digits = ''.join(ch for ch in (service_request.reference or '') if ch.isdigit()) or str(service_request.pk)
     base = f'QT-{digits}'
     taken = set(quotations.exclude(number='').values_list('number', flat=True)) if hasattr(quotations, 'exclude') else set(quotations)
-    if base not in taken:
-        return base
-    n = 2
-    while f'{base}-{n}' in taken:
-        n += 1
-    return f'{base}-{n}'
+    highest = 0
+    for number in taken:
+        if number == base:
+            highest = max(highest, 1)
+        elif number.startswith(base + '-') and number[len(base) + 1:].isdigit():
+            highest = max(highest, int(number[len(base) + 1:]))
+    return base if highest == 0 else f'{base}-{highest + 1}'
 
 
 class Quotation(models.Model):
@@ -181,15 +186,36 @@ class Quotation(models.Model):
                                         'held', 'returned']),
                 name='one_live_quotation_per_request_and_type',
             ),
+            # Two quotations can never get the same number (a new version keeps its parent's number, so
+            # versions are left out). Stops a clash when two quotations are saved at the same moment.
+            models.UniqueConstraint(
+                fields=['number'],
+                condition=Q(previous__isnull=True) & ~Q(number=''),
+                name='unique_quotation_number',
+            ),
         ]
 
     def __str__(self):
         return f"{self.get_quotation_type_display()} quotation {self.number or self.pk} - MUR {self.total_amount}"
 
+    NUMBER_TRIES = 5
+
     def save(self, *args, **kwargs):
-        if not self.number and self.request_id:
+        if self.number or not self.request_id:
+            return super().save(*args, **kwargs)
+        # A new number: if another quotation took the same number at the same moment, the database
+        # refuses the save, so work the number out again and retry.
+        for attempt in range(self.NUMBER_TRIES):
             self.number = self._next_number()
-        super().save(*args, **kwargs)
+            try:
+                with transaction.atomic():
+                    return super().save(*args, **kwargs)
+            except IntegrityError:
+                clash = self.previous_id is None and Quotation.objects.filter(
+                    number=self.number, previous__isnull=True).exclude(pk=self.pk).exists()
+                self.number = ''
+                if not clash or attempt == self.NUMBER_TRIES - 1:
+                    raise
 
     def _next_number(self):
         """The quotation number: tied to the request (SR-1029 gives QT-1029, then QT-1029-2...)."""

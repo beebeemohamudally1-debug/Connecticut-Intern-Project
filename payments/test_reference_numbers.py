@@ -2,10 +2,12 @@
 and the request reference on the payout PDF."""
 import importlib
 from contextlib import contextmanager
+from unittest.mock import patch
 from datetime import timedelta
 from decimal import Decimal
 
 from django.apps import apps
+from django.db import IntegrityError, transaction
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -82,8 +84,48 @@ class QuotationNumberTests(RequestWithQuotes):
         self.assertEqual(self.labour.number, number)
 
     def test_a_gap_is_not_reused(self):
-        self.assertEqual(quotation_number(self.req, ['QT-1001', 'QT-1001-3']), 'QT-1001-2')
-        self.assertEqual(quotation_number(self.req, ['QT-1001', 'QT-1001-2']), 'QT-1001-3')
+        base = 'QT-' + self.req.reference.replace('SR-', '')
+        self.assertEqual(quotation_number(self.req, []), base)
+        self.assertEqual(quotation_number(self.req, [base, f'{base}-2']), f'{base}-3')
+        self.assertEqual(quotation_number(self.req, [base, f'{base}-3']), f'{base}-4')     # -2 stays unused
+        self.assertEqual(quotation_number(self.req, [f'{base}-2']), f'{base}-3')          # first one deleted
+        self.assertEqual(quotation_number(self.req, [base, f'{base}-9', f'{base}-10']), f'{base}-11')
+        self.assertEqual(quotation_number(self.req, [base, 'QT-99999', f'{base}9-2']), f'{base}-2')  # other requests
+
+    def test_a_deleted_quotation_number_is_not_given_again(self):
+        digits = self.req.reference.replace('SR-', '')
+        extra = make_quotation(self.req, self.admin, Quotation.EXTRA, '100.00', status=Quotation.SENT)
+        self.assertEqual(extra.number, f'QT-{digits}-3')
+        self.material.delete()                                         # leaves a gap at -2
+        again = make_quotation(self.req, self.admin, Quotation.FINAL, '100.00', status=Quotation.SENT)
+        self.assertEqual(again.number, f'QT-{digits}-4')
+
+    def test_two_quotations_saved_at_the_same_moment_get_different_numbers(self):
+        # Both work out their number before either is saved, so both pick the same next number.
+        digits = self.req.reference.replace('SR-', '')
+        stale = quotation_number(self.req, Quotation.objects.filter(request=self.req))
+        first = make_quotation(self.req, self.admin, Quotation.EXTRA, '100.00', status=Quotation.SENT)
+        self.assertEqual(first.number, stale)
+        real = Quotation._next_number
+        calls = []
+
+        def clashing(quotation):
+            calls.append(1)
+            return stale if len(calls) == 1 else real(quotation)
+        with patch.object(Quotation, '_next_number', clashing):
+            second = make_quotation(self.req, self.admin, Quotation.FINAL, '100.00', status=Quotation.SENT)
+        self.assertEqual(len(calls), 2)                                # refused once, then retried
+        self.assertEqual(second.number, f'QT-{digits}-4')
+        self.assertEqual(Quotation.objects.filter(number=stale).count(), 1)
+
+    def test_the_database_refuses_a_duplicate_number(self):
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            Quotation.objects.filter(pk=self.material.pk).update(number=self.labour.number)
+
+    def test_other_save_errors_are_not_hidden(self):
+        # A second live labour quotation breaks a different rule: it is refused, not retried as a number clash.
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            make_quotation(self.req, self.admin, Quotation.LABOUR, '100.00', status=Quotation.SENT)
 
     def test_migration_numbers_existing_quotations_the_same_way(self):
         before = dict(Quotation.objects.values_list('pk', 'number'))
@@ -97,6 +139,12 @@ class QuotationNumberTests(RequestWithQuotes):
         page = self.client.get(reverse('payments:quotation_list'), {'q': self.labour.number})
         self.assertContains(page, self.labour.number)
         self.assertNotContains(page, f'Q-{self.labour.pk}<')
+
+    def test_customer_quotations_page_shows_both_references(self):
+        self.client.force_login(self.customer)
+        page = self.client.get(reverse('payments:my_quotations'))
+        self.assertContains(page, f'{self.req.reference} · {self.labour.number}')
+        self.assertContains(page, f'{self.req.reference} · {self.material.number}')
 
     def test_quotation_pdf_uses_the_number(self):
         self.client.force_login(self.customer)
