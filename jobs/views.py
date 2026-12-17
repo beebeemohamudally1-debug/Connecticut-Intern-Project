@@ -347,6 +347,8 @@ def complete_job(request, pk):
                     actor=request.user,
                 )
 
+    from payments.completion import JobCompletion          # the customer now has a few days to confirm
+    JobCompletion.start(job)
     job_completed.send(sender=Job, job=job)
     messages.success(request, 'Job submitted as completed. The administrator has been informed.')
     return _back(request, pk)

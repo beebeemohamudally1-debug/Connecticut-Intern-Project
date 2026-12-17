@@ -336,7 +336,7 @@ def get_admin_payment_details(limit=10):
         customer = quotation.request.customer
 
         payment_actions.append({
-            'ref': f'Q-{quotation.pk}',
+            'ref': quotation.number,
             'customer': customer.get_full_name() or customer.username,
             'amount': quotation.total_amount,
             'issue': 'Payment not recorded',

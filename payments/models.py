@@ -88,6 +88,61 @@ class LabourEstimate(models.Model):
 
 
 # ============================================================ quotations
+def quotation_base(service_request):
+    """QT-<request digits>: SR-1029 gives QT-1029 (the request id when there is no reference)."""
+    digits = ''.join(ch for ch in (service_request.reference or '') if ch.isdigit()) or str(service_request.pk)
+    return f'QT-{digits}'
+
+
+def highest_quotation_suffix(base, numbers):
+    """The highest position used among these numbers: QT-1029 is 1, QT-1029-3 is 3, none is 0."""
+    highest = 0
+    for number in numbers:
+        if number == base:
+            highest = max(highest, 1)
+        elif number.startswith(base + '-') and number[len(base) + 1:].isdigit():
+            highest = max(highest, int(number[len(base) + 1:]))
+    return highest
+
+
+def numbered(base, position):
+    return base if position == 1 else f'{base}-{position}'
+
+
+def quotation_number(service_request, quotations):
+    """The next quotation number worked out from the numbers given (a queryset or a list of numbers):
+    one above the highest, so a gap is never filled. Quotation._next_number also uses the request's
+    QuotationCounter, so a deleted highest number is not given out again either."""
+    base = quotation_base(service_request)
+    taken = quotations.exclude(number='').values_list('number', flat=True) if hasattr(quotations, 'exclude') else quotations
+    return numbered(base, highest_quotation_suffix(base, taken) + 1)
+
+
+class QuotationCounter(models.Model):
+    """The last quotation position given out for a request (QT-1029-3 is 3). It never goes down, so a number
+    is never given out twice, even after the quotation that had it is deleted."""
+
+    request = models.OneToOneField('bookings.ServiceRequest', on_delete=models.CASCADE, related_name='quotation_counter')
+    last = models.PositiveIntegerField(default=0)
+
+    def __str__(self):
+        return f"{self.request} - last quotation position {self.last}"
+
+    @classmethod
+    def take_next(cls, service_request):
+        """Move the counter on by one and return the new number. Call it inside the transaction that saves the
+        quotation, so a save that fails gives the position back."""
+        base = quotation_base(service_request)
+        used = Quotation.objects.filter(request=service_request).exclude(number='').values_list('number', flat=True)
+        highest = highest_quotation_suffix(base, used)
+        counter, _ = cls.objects.get_or_create(request=service_request)
+        # Never below a number that exists (a request from before the counter, or a number set by hand)
+        cls.objects.filter(pk=counter.pk, last__lt=highest).update(last=highest)
+        cls.objects.filter(pk=counter.pk).update(last=F('last') + 1)          # one step in the database
+        counter.refresh_from_db()
+        return numbered(base, counter.last)
+
+
 class Quotation(models.Model):
     """A customer-facing quotation in MUR.
 
@@ -123,6 +178,9 @@ class Quotation(models.Model):
                     (FINAL, 'Final material quotation'), (EXTRA, 'Higher material cost')]
 
     request = models.ForeignKey('bookings.ServiceRequest', on_delete=models.PROTECT, related_name='quotations')
+    # QT-1029 for request SR-1029; a later quotation on the same request is QT-1029-2, QT-1029-3...
+    # A new version of a quotation keeps its number (and gets the next revision_number). Set on save.
+    number = models.CharField(max_length=30, blank=True, editable=False, db_index=True)
     quotation_type = models.CharField(max_length=10, choices=TYPE_CHOICES, default=LABOUR)
     labour_estimate = models.ForeignKey(LabourEstimate, null=True, blank=True, on_delete=models.SET_NULL, related_name='quotations')
     work_description = models.TextField()
@@ -165,10 +223,46 @@ class Quotation(models.Model):
                                         'held', 'returned']),
                 name='one_live_quotation_per_request_and_type',
             ),
+            # Two quotations can never get the same number. A new version keeps its parent's number but always
+            # has a higher revision number, so the pair (number, revision) is unique. Stops a clash when two
+            # quotations are saved at the same moment, and still works when `previous` is cleared (seed_demo --reset).
+            models.UniqueConstraint(
+                fields=['number', 'revision_number'],
+                condition=~Q(number=''),
+                name='unique_quotation_number_and_revision',
+            ),
         ]
 
     def __str__(self):
-        return f"{self.get_quotation_type_display()} quotation {self.pk} - MUR {self.total_amount}"
+        return f"{self.get_quotation_type_display()} quotation {self.number or self.pk} - MUR {self.total_amount}"
+
+    NUMBER_TRIES = 5
+
+    def save(self, *args, **kwargs):
+        if self.number or not self.request_id:
+            return super().save(*args, **kwargs)
+        # A new number. The counter moves on in the same transaction as the save, so a refused save gives the
+        # number back. If another quotation took the same number at the same moment, the database refuses
+        # the save, so try again with the next number.
+        for attempt in range(self.NUMBER_TRIES):
+            try:
+                with transaction.atomic():
+                    self.number = self._next_number()
+                    return super().save(*args, **kwargs)
+            except IntegrityError:
+                clash = Quotation.objects.filter(number=self.number, revision_number=self.revision_number
+                                                 ).exclude(pk=self.pk).exists()
+                self.number = ''
+                if not clash or attempt == self.NUMBER_TRIES - 1:
+                    raise
+
+    def _next_number(self):
+        """The quotation number: tied to the request (SR-1029 gives QT-1029, then QT-1029-2...)."""
+        if self.previous_id:
+            previous = Quotation.objects.filter(pk=self.previous_id).values_list('number', flat=True).first()
+            if previous:
+                return previous                      # a new version keeps the number
+        return QuotationCounter.take_next(self.request)
 
     # ---- admin side ----
     def send(self):
@@ -363,9 +457,8 @@ def request_fully_paid(service_request):
 class Payment(models.Model):
     """The full offline payment, recorded by an administrator. No online gateway."""
 
-    # 'Cash' stays here only so payments saved before bank transfers became the only method still show correctly.
-    # The forms offer bank transfer only.
-    METHOD_CHOICES = [('cash', 'Cash'), ('bank_transfer', 'Bank transfer')]
+    # Bank transfer is the only method (spec contract C4). Migration 0900 turned older 'cash' rows into bank transfers.
+    METHOD_CHOICES = [('bank_transfer', 'Bank transfer')]
 
     # OneToOne means a second full payment for the same quotation is rejected
     quotation = models.OneToOneField(Quotation, on_delete=models.PROTECT, related_name='payment')
@@ -1099,7 +1192,7 @@ class InvoicePayment(models.Model):
     invoice = models.ForeignKey(Invoice, on_delete=models.PROTECT, related_name='payments')
     amount = models.DecimalField(max_digits=10, decimal_places=2, validators=[MinValueValidator(Decimal('0.01'))])
     date_received = models.DateField()
-    # Old rows keep the method they were saved with (some are 'cash'); new payments are bank transfers
+    # Bank transfer is the only method
     method = models.CharField(max_length=15, choices=Payment.METHOD_CHOICES, default=BANK_TRANSFER)
     reference = models.CharField(max_length=60, blank=True)
     received = models.BooleanField(default=True)
@@ -1216,7 +1309,9 @@ class Refund(models.Model):
         self.save(update_fields=['status'])
 
 
-from .payouts import HandymanPayout  # noqa: E402,F401
+from .payouts import HandymanPayout, PayoutBatch  # noqa: E402,F401
+from .completion import JobCompletion  # noqa: E402,F401
+from .bank_details import HandymanBankDetails  # noqa: E402,F401
 from .subscriptions import HandymanSubscription, SubscriptionReminder  # noqa: E402,F401
 
 

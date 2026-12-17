@@ -102,7 +102,7 @@ def _row(req):
         next_label, next_url = 'View request', reverse('customer_portal:request_submitted', args=[req.pk])
     return {'reference': req.reference, 'service': _title(req), 'title': _title(req), 'requested_at': _fmt(req.created_at),
             'status_label': label, 'status_tone': tone, 'next_label': next_label, 'next_url': next_url, 'url': next_url,
-            'quote_label': f'QT-{q.pk} · {q.get_status_display()}' if q else ('Being prepared' if preparing else 'Not issued'),
+            'quote_label': f'{q.number} · {q.get_status_display()}' if q else ('Being prepared' if preparing else 'Not issued'),
             'amount': f'MUR {q.total_amount:,.0f}' if q and q.status == 'accepted' else ''}
 
 

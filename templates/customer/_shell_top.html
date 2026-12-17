@@ -24,7 +24,7 @@
   <a class="cp-skip" href="#cp-main">Skip to main content</a>
   {% include "customer/_icons.html" %}
   <aside class="cp-side" id="cp-side" aria-label="Customer navigation">
-    <a class="cp-brand" href="{{ u_home }}"><span class="cp-brand-mark"><svg class="cp-ic" aria-hidden="true"><use href="#i-house"/></svg></span>HandyConnect</a>
+    <a class="cp-brand" href="{{ u_home }}"><span class="cp-brand-mark">{% if site.logo_url %}{% include "site_settings/_logo_img.html" %}{% else %}<svg class="cp-ic" aria-hidden="true"><use href="#i-house"/></svg>{% endif %}</span>{{ site.company_name }}</a>
     <div class="cp-role"><small>WORKSPACE</small><strong>Customer portal</strong></div>
     <nav class="cp-nav" aria-label="Main">
       <a href="{{ u_home }}" data-nav="services"{% if request.resolver_match.namespace == 'dashboard' %} class="is-active" aria-current="page"{% endif %}><svg class="cp-ic" aria-hidden="true"><use href="#i-grid"/></svg>Services</a>
@@ -46,7 +46,7 @@
       <a href="{{ u_profile }}" data-nav="profile"{% if request.resolver_match.namespace == 'customer_portal' and request.resolver_match.url_name == 'profile' %} class="is-active" aria-current="page"{% endif %}><svg class="cp-ic" aria-hidden="true"><use href="#i-user"/></svg>Profile</a>
       <a href="{{ u_history }}" data-nav="history"{% if request.resolver_match.namespace == 'customer_portal' and request.resolver_match.url_name == 'history' %} class="is-active" aria-current="page"{% endif %}><svg class="cp-ic" aria-hidden="true"><use href="#i-history"/></svg>History</a>
     </nav>
-    <div class="cp-support">Need a hand?<br><a href="{{ u_helpdesk }}" data-hook="help-link">Help &amp; support ↗</a><small>HandyConnect © 2026</small></div>
+    <div class="cp-support">Need a hand?<br><a href="{{ u_helpdesk }}" data-hook="help-link">Help &amp; support ↗</a><small>{{ site.company_name }} © {% now "Y" %}</small></div>
   </aside>
   <div class="cp-scrim" data-cp-close-nav></div>
   <div class="cp-work">

@@ -1,8 +1,9 @@
 {% extends base_template %}
 {% block title %}Payout {{ payout.number }} | HandyConnect{% endblock %}
-{% block page %}payouts{% endblock %}
+{% block page %}{% if is_admin %}payouts{% else %}earnings{% endif %}{% endblock %}
+{% block crumbs %}{% if not is_admin %} &rsaquo; <a href="{% url 'payments:my_earnings' %}">Earnings</a> &rsaquo; Payout{% endif %}{% endblock %}
 {% block content %}
-<div class="bar">
+<div class="{% if is_admin %}bar{% else %}stmt-head{% endif %}"{% if not is_admin %} style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px"{% endif %}>
   <div>
     <div class="lab">{% if is_admin %}Admin · Payouts{% else %}Handyman · Earnings{% endif %}</div>
     <h1>Payout {{ payout.number }}</h1>
@@ -11,6 +12,15 @@
   <span class="b {% if payout.is_confirmed %}gr{% else %}ye{% endif %}">{{ payout.get_status_display }}</span>
 </div>
 {% include "payments/_messages.html" %}
+{% if not is_admin %}<style>
+.pd-scope .g2{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;align-items:start}
+.pd-scope .row{display:flex;justify-content:space-between;align-items:baseline;gap:16px;padding:10px 0;border-bottom:1px solid rgba(128,128,128,.25)}
+.pd-scope .row>span:last-child,.pd-scope .row>a:last-child{text-align:right;word-break:break-word}
+.pd-scope .row.t{font-weight:700;border-bottom:0}
+.pd-scope .mut{color:#6b7280}
+.pd-scope h2{margin:0 0 8px}
+</style>{% endif %}
+<div class="pd-scope">
 <div class="g2">
   <div class="card">
     <h2>Payout</h2>
@@ -21,6 +31,8 @@
     <div class="row t"><span>Total paid</span><span>MUR {{ payout.amount }}</span></div>
     <div class="row"><span class="mut">Date paid</span><span>{{ payout.date_paid }}</span></div>
     <div class="row"><span class="mut">Method</span><span>{{ payout.get_method_display }}</span></div>
+    {% if payout.batch %}<div class="row"><span class="mut">Statement</span><a href="{% url 'payments:batch_detail' payout.batch.pk %}">{{ payout.batch.number }}</a></div>{% endif %}
+    <div class="row"><span class="mut">Bank account</span><span>{% if bank %}{{ bank.bank_name }} · {{ bank.account_holder }} · {{ bank.masked_number }}{% else %}Not provided{% endif %}</span></div>
     <div class="row"><span class="mut">Reference</span><span>{{ payout.reference|default:"-" }}</span></div>
     {% if payout.is_confirmed %}
     <div class="row"><span class="mut">Confirmed</span><span>{{ payout.confirmed_at|date:"d/m/Y H:i" }}</span></div>
@@ -39,7 +51,7 @@
     <h2>Cross-check</h2>
     <div class="row"><span class="mut">Customer paid</span><span>MUR {{ payout.customer_paid }}</span></div>
     <div class="row"><span class="mut">Handyman payout</span><span>MUR {{ payout.amount }}</span></div>
-    <div class="row t"><span>Platform margin</span><span>MUR {{ payout.platform_margin }}</span></div>
+    <div class="row t"><span>Platform keeps (fee and difference)</span><span>MUR {{ payout.platform_margin }}</span></div>
     <div class="row"><span class="mut">Invoice</span><span>{{ payout.invoice.number }}</span></div>
     {% if notes %}
     <p style="margin:16px 0 8px"><span class="b re">Review</span></p>
@@ -49,5 +61,6 @@
     {% endif %}
   </div>
   {% endif %}
+</div>
 </div>
 {% endblock %}

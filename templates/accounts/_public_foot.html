@@ -2,7 +2,7 @@
   <footer class="hm-foot"><div class="hm-wrap">
     <div class="hm-foot-cols">
       <div class="hm-foot-brand">
-        <a class="hm-logo is-light" href="{% url 'accounts:home' %}" aria-label="HandyConnect home"><span class="hm-logo-mark"><svg class="hm-ic" aria-hidden="true"><use href="#hm-i-house"/></svg></span><span class="hm-logo-name">HandyConnect</span></a>
+        <a class="hm-logo is-light" href="{% url 'accounts:home' %}" aria-label="{{ site.company_name }} home"><span class="hm-logo-mark">{% if site.logo_url %}{% include "site_settings/_logo_img.html" %}{% else %}<svg class="hm-ic" aria-hidden="true"><use href="#hm-i-house"/></svg>{% endif %}</span><span class="hm-logo-name">{{ site.company_name }}</span></a>
         <p>Trusted local help, thoughtfully connected. A better way to care for your home.</p>
       </div>
       <nav class="hm-foot-col" aria-labelledby="hm-f1"><h2 id="hm-f1">Discover</h2><ul>
@@ -22,7 +22,7 @@
       </ul></nav>
     </div>
     <div class="hm-foot-legal">
-      <p>© {% now "Y" %} HandyConnect. All rights reserved.</p>
+      <p>© {% now "Y" %} {{ site.company_name }}. All rights reserved.</p>
       <ul>
         <li><a href="{% url 'accounts:privacy' %}">Privacy policy</a></li>
         <li><a href="{% url 'accounts:terms' %}">Terms of service</a></li>
