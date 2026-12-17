@@ -4,7 +4,8 @@
   Handyman Registration Verification (section 3, screen 04).
   Data comes from the view as `applicant`: id, name, email, submitted, status
   ("Pending", "Approved" or "Rejected"), decided (date), notes and
-  documents (list of title, file, action).
+  documents (list of title, file, action), required (list of label, ok) and
+  blocked (why Approve is disabled, empty when the required documents are there).
   Only a Pending applicant can be approved or rejected. For anyone already
   decided, the page shows the documents and the decision, with no buttons.
   Approve and Reject post to accounts_admin:handyman_decide (a note is needed to reject).
@@ -15,7 +16,7 @@
 {% block crumb %}Users{% endblock %}
 
 {% block content %}
-<link rel="stylesheet" href="{% static 'accounts/css/admin_user_detail.css' %}?v=6">
+<link rel="stylesheet" href="{% static 'accounts/css/admin_user_detail.css' %}?v=7">
 {% url 'accounts_admin:users' as users_url %}
 
 <a class="back" href="{{ users_url|default:'#' }}">&larr; Back to Manage Users</a>
@@ -74,17 +75,23 @@
   <section class="card cd-card vf-decision">
     <div>
       <h2>Verification Decision</h2>
-      <p class="mut vf-hint">Confirm the documents are valid and match the applicant's profile. Once approved, the handyman pays a subscription before they are listed.</p>
+      <p class="mut vf-hint">Check the documents match the applicant. Once approved, the handyman pays a subscription before they are listed.</p>
     </div>
     <form method="post" action="{{ applicant.decide_url }}">
       {% csrf_token %}
+      <ul class="vf-required" aria-label="Needed before approval">
+        {% for r in applicant.required %}
+        <li class="{% if r.ok %}ok{% else %}no{% endif %}"><span aria-hidden="true">{% if r.ok %}&#10003;{% else %}&#10007;{% endif %}</span>{{ r.label }}<span class="sr-only">{% if r.ok %}: uploaded{% else %}: missing{% endif %}</span></li>
+        {% endfor %}
+      </ul>
       <label class="vf-notes">
         <span class="sr-only">Review notes (required when rejecting)</span>
         <textarea class="in" name="notes" rows="3" placeholder="Review notes (required when rejecting)"></textarea>
       </label>
       {% if applicant.error %}<p class="field-error" role="alert">{{ applicant.error }}</p>{% endif %}
+      {% if applicant.blocked %}<p class="vf-blocked" id="approve-blocked">{% if applicant.error != applicant.blocked %}{{ applicant.blocked }} {% endif %}The handyman adds it on their status page.</p>{% endif %}
       <div class="decision">
-        <button class="btn green" type="submit" name="decision" value="approve">Approve Registration</button>
+        <button class="btn green" type="submit" name="decision" value="approve"{% if applicant.blocked %} disabled aria-describedby="approve-blocked"{% endif %}>Approve Registration</button>
         <button class="btn soft-red" type="submit" name="decision" value="reject">Reject Registration</button>
       </div>
     </form>
