@@ -14,6 +14,10 @@ from django.utils import timezone
 from bookings.models import Appointment, ServiceRequest, ServiceRequestAssignment
 from jobs.models import Job
 from payments.models import LabourEstimate, MaterialPurchaseRequest, Quotation
+from bookings.stages import stage_of
+
+# Request stage tone -> .pill class (handyman_theme.css)
+_PILL = {'ok': 'completed', 'bad': 'rejected', 'wait': 'pending', 'info': 'in_progress'}
 
 
 # ------------------------------------------------------------------ materials
@@ -147,6 +151,31 @@ class Work:
     # ---- where it stands, for the Assigned Jobs list
     @property
     def stage(self):
+        """(label, pill class): the request stage (bookings/stages.py), the same one the admin and customer see.
+        A job without a service request keeps the step below."""
+        if self.sr is None:
+            return self.step
+        stage = self.request_stage
+        return stage.short, _PILL[stage.tone]
+
+    @property
+    def request_stage(self):
+        if not hasattr(self, '_request_stage'):
+            self._request_stage = stage_of(self.sr) if self.sr is not None else None
+        return self._request_stage
+
+    @property
+    def step_hint(self):
+        """The next-step text under the stage, only while the request waits on the handyman."""
+        stage = self.request_stage
+        if stage is None or 'Handyman' not in stage.waiting_on:
+            return ''
+        label = self.step[0]
+        return '' if label == stage.short else label
+
+    @property
+    def step(self):
+        """(label, pill class): what this handyman does next, shown under the stage."""
         e, q, job = self.estimate, self.labour_quotation, self.job
         if job and job.status == Job.IN_PROGRESS:
             return 'In progress', 'in_progress'

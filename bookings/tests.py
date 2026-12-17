@@ -188,17 +188,17 @@ class BookingWorkflowTests(TestCase):
         url = reverse('customer_portal:request_submitted', args=[self.request.pk])
         self.client.force_login(self.customer)
         page = self.client.get(url)
-        self.assertEqual(page.context['req']['status_label'], 'Waiting for handyman')
+        self.assertEqual(page.context['req']['status_label'], 'Submitted')              # request stage
         self.assertNotContains(page, 'Request submitted successfully')
         self.assertContains(self.client.get(url + '?sent=1'), 'Request submitted successfully')
         respond_to_assignment(offer, self.handyman, True)
         note = Notification.objects.get(recipient=self.customer, title='Handyman accepted your request')
         self.assertEqual(note.url, url)
         page = self.client.get(url)
-        self.assertEqual(page.context['req']['status_label'], 'Handyman accepted')
+        self.assertEqual(page.context['req']['status_label'], 'Assigned')
         self.assertEqual(page.context['banner']['title'], 'handyman accepted your request')
         self.assertEqual(page.context['steps'][1]['state'], 'done')
-        self.assertContains(self.client.get(reverse('customer_portal:requests')), 'Handyman accepted')
+        self.assertContains(self.client.get(reverse('customer_portal:requests')), 'Assigned')
 
     def test_customer_request_page_follows_the_quotation(self):
         self.make_eligible(self.handyman)
@@ -240,11 +240,11 @@ class BookingWorkflowTests(TestCase):
         self.assertEqual(self.client.get(url).context['works'], [])
         respond_to_assignment(offer, self.handyman, True)
         work = self.client.get(url).context['works'][0]
-        self.assertEqual((work.sr, work.stage[0]), (self.request, 'Send your labour estimate'))
+        self.assertEqual((work.sr, work.stage[0], work.step[0]), (self.request, 'Assigned', 'Send your labour estimate'))
         LabourEstimate.objects.create(request=self.request, handyman=self.handyman, amount=1000,
                                       breakdown='Fix leak')
         work = self.client.get(url).context['works'][0]
-        self.assertEqual(work.stage[0], 'Estimate with the admin')
+        self.assertEqual((work.stage[0], work.step[0]), ('Quoting', 'Estimate with the admin'))
 
     def test_send_refuses_an_ineligible_handyman(self):
         with self.assertRaises(ValidationError):
