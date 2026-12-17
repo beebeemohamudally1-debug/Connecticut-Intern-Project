@@ -15,7 +15,7 @@
     <div class="cp-panel-row"><div><h2>{{ a.service }}</h2><p class="cp-small">{{ a.reference }}</p></div>{% include "customer/_badge.html" with tone=a.status_tone label=a.status_label %}</div>
     <div class="cp-person"><span class="cp-avatar is-lg" data-keep="1">{{ a.provider_initials }}</span><div><strong>{{ a.provider_name }}</strong><span>Verified professional · Skills checked</span></div></div>
     <dl class="cp-details"><div class="cp-detail"><dt>Date</dt><dd>{{ a.date }}</dd></div><div class="cp-detail"><dt>Session</dt><dd>{{ a.session }}</dd></div><div class="cp-detail"><dt>Address</dt><dd>{{ a.address }}</dd></div></dl>
-    {% if a.note %}<p class="cp-small"><strong>Note:</strong> {{ a.note }}</p>{% endif %}   
+    {% if a.note %}<p class="cp-small" style="overflow-wrap:anywhere"><strong>Note:</strong> {{ a.note }}</p>{% endif %}   
     {% if a.can_respond %}
     <form method="post" action="{{ a.respond_url }}" class="cp-actions">
       {% csrf_token %}

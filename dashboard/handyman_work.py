@@ -200,6 +200,15 @@ class Work:
         return timezone.localdate().isoformat()
 
     @property
+    def default_date_iso(self):
+        from bookings.services import MAX_DAYS_AHEAD
+        wanted = self.sr.preferred_date
+        today = timezone.localdate()
+        if wanted and today <= wanted <= today + timedelta(days=MAX_DAYS_AHEAD):
+            return wanted.isoformat()
+        return ''
+
+    @property
     def max_iso(self):
         from bookings.services import MAX_DAYS_AHEAD
         return (timezone.localdate() + timedelta(days=MAX_DAYS_AHEAD)).isoformat()

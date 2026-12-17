@@ -288,8 +288,9 @@ def create_appointment_proposal(*, service_request, handyman, appointment_type, 
     if slot not in dict(ServiceRequest.SLOT_CHOICES):
         raise ValidationError('Choose a valid appointment time slot.')
     if not _is_admin(actor) and Appointment.objects.filter(
-        handyman=handyman, appointment_date=day, time_slot=slot, status=Appointment.STATUS_CONFIRMED,
-    ).exists():
+        handyman=handyman, appointment_date=day, time_slot=slot,
+        status__in=[Appointment.STATUS_CONFIRMED, Appointment.STATUS_PENDING],
+    ).exclude(customer_response=Appointment.CUSTOMER_REJECTED).exists():
         raise ValidationError('You already have a booking in this slot.')
     if not ServiceRequestAssignment.objects.filter(
         service_request=service_request, handyman=handyman,

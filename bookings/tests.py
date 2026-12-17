@@ -493,6 +493,20 @@ class BookingWorkflowTests(TestCase):
             self.propose_as_handyman(days=2, slot='morning')
         self.assertTrue(self.propose_as_handyman(days=2, slot='afternoon').pk)
 
+    def test_pending_proposal_for_another_request_also_blocks_the_slot(self):
+        self.paid_request_for_handyman()
+        day = timezone.localdate() + timedelta(days=2)
+        other_request = self.make_request(customer=self.other_customer)
+        Appointment.objects.create(
+            service_request=other_request, handyman=self.handyman, appointment_type=Appointment.TYPE_SERVICE,
+            appointment_date=day, time_slot='morning',
+            status=Appointment.STATUS_PENDING, customer_response=Appointment.CUSTOMER_PENDING)
+        with self.assertRaisesMessage(ValidationError, 'You already have a booking in this slot.'):
+            self.propose_as_handyman(days=2, slot='morning')
+        Appointment.objects.filter(service_request=other_request).update(
+            customer_response=Appointment.CUSTOMER_REJECTED)
+        self.assertTrue(self.propose_as_handyman(days=2, slot='morning').pk)
+
     def test_date_must_be_within_three_months(self):
         self.paid_request_for_handyman()
         with self.assertRaisesMessage(ValidationError, 'within the next 3 months'):

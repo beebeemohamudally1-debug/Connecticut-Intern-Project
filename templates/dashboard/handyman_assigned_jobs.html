@@ -80,7 +80,7 @@
                 {% csrf_token %}
                 <input type="hidden" name="next" value="{{ request.get_full_path }}">
                 <label for="pd-date">Date</label>
-                <input class="in" id="pd-date" type="date" name="date" required min="{{ w.today_iso }}" max="{{ w.max_iso }}" value="{% if w.sr.preferred_date %}{{ w.sr.preferred_date|date:'Y-m-d' }}{% endif %}">
+                <input class="in" id="pd-date" type="date" name="date" required min="{{ w.today_iso }}" max="{{ w.max_iso }}" value="{{ w.default_date_iso }}">
                 <label for="pd-slot">Time</label>
                 <select id="pd-slot" name="slot" required>
                     {% for value, label in w.slot_choices %}<option value="{{ value }}"{% if value == w.sr.preferred_slot %} selected{% endif %}>{{ label }}</option>{% endfor %}
