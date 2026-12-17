@@ -184,7 +184,8 @@ class DjangoAdminEditTests(Base):
     def edit(self, **changes):
         self.profile.refresh_from_db()
         data = {'user': self.handyman.pk, 'status': self.profile.status, 'brn_number': self.profile.brn_number,
-                'rejection_reason': '', 'decided_at_0': '', 'decided_at_1': '', 'decision_notes': '', 'bio': ''}
+                'rejection_reason': '', 'decided_at_0': '', 'decided_at_1': '', 'decision_notes': '', 'bio': '',
+                'availability': self.profile.availability}
         data.update(changes)
         return self.client.post(reverse('admin:accounts_handymanprofile_change', args=[self.profile.pk]), data)
 
