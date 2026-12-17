@@ -35,6 +35,7 @@
     <input class="in" id="proof_image" name="proof_image" type="file" accept=".jpg,.jpeg,.png">
     <button class="btn" style="margin-top:12px">I received this whole statement</button>
   </form>
+  <p class="mut" style="margin-top:12px">Money not in your account? <a href="{% url 'helpdesk:new' %}?category=payout">Raise a payout ticket</a> and the administrator will check the proof.</p>
   {% endif %}
 </div>
 {% endblock %}

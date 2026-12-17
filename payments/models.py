@@ -400,9 +400,10 @@ class Quotation(models.Model):
 
 
 def processing_fee_percent():
-    """The processing fee added to labour, in percent. Override with PROCESSING_FEE_PERCENT in
-    settings.py until the Settings page exists."""
-    return Decimal(str(getattr(settings, 'PROCESSING_FEE_PERCENT', '15.00')))
+    """The processing fee added to labour, in percent. It comes from the admin Settings page; an empty field
+    falls back to PROCESSING_FEE_PERCENT in settings.py (15 if that is not set either)."""
+    from site_settings.values import current
+    return current().processing_fee_percent
 
 
 class QuotationLine(models.Model):
@@ -711,14 +712,18 @@ class MaterialReceipt(models.Model):
 # keep working exactly as before. Those rows are written once, so nothing is counted twice.
 
 def inspection_fee():
-    """The fixed inspection fee in MUR. Override with INSPECTION_FEE in settings.py."""
-    return Decimal(str(getattr(settings, 'INSPECTION_FEE', '500.00')))
+    """The fixed inspection fee in MUR. It comes from the admin Settings page; an empty field falls back to
+    INSPECTION_FEE in settings.py (500 if that is not set either)."""
+    from site_settings.values import current
+    return current().inspection_fee
 
 
 def default_payment_instructions():
-    """Set PAYMENT_BANK_NAME and PAYMENT_ACCOUNT_NUMBER in settings.py to fill the placeholders."""
-    bank = getattr(settings, 'PAYMENT_BANK_NAME', '[BANK NAME]')
-    account = getattr(settings, 'PAYMENT_ACCOUNT_NUMBER', '[ACCOUNT NUMBER]')
+    """The bank details come from the admin Settings page; an empty field falls back to PAYMENT_BANK_NAME and
+    PAYMENT_ACCOUNT_NUMBER in settings.py, then to a placeholder."""
+    from site_settings.values import current
+    site = current()
+    bank, account = site.bank_name, site.account_number
     return (f"Pay by bank transfer to {bank}, account {account}, "
             "using the invoice number as the reference.")
 
@@ -947,6 +952,20 @@ class Invoice(models.Model):
         """issue_additional by the system, right after the customer approves. None when nothing was issued."""
         try:
             return cls.issue_additional(None, extra, default_due_date())
+        except (ValidationError, IntegrityError):
+            return None
+
+    @classmethod
+    def issue_inspection_if_ready(cls, service_request):
+        """Issue the inspection fee by itself when an inspection visit is scheduled (spec 4, T4). The reason is the
+        handyman's inspection request. Returns the new invoice, or None when one already exists or the request
+        is cancelled. Safe to call more than once."""
+        if service_request.status == 'cancelled':
+            return None
+        inspection = service_request.inspection_requests.order_by('-created_at').first()
+        reason = (inspection.reason if inspection else '') or 'Inspection visit to price the job on site.'
+        try:
+            return cls.issue_inspection(None, service_request, default_due_date(), reason)
         except (ValidationError, IntegrityError):
             return None
 

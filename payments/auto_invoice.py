@@ -47,6 +47,26 @@ def issue_additional_if_ready(extra):
     return invoice
 
 
+def issue_inspection_if_ready(service_request):
+    """Issue the inspection fee invoice when a visit is scheduled, tell the customer and the administrators, and
+    return it (None when nothing was issued). Call it from the code that schedules an inspection visit."""
+    invoice = Invoice.issue_inspection_if_ready(service_request)
+    if invoice is None:
+        return None
+    reference = service_request.reference
+    notify_user(
+        service_request.customer, 'other', 'Invoice for the inspection visit',
+        f'{reference} \u00b7 Invoice {invoice.number} for MUR {invoice.total_amount:,.2f} covers the inspection '
+        f'visit. Pay it by bank transfer by {invoice.due_date:%d/%m/%Y}.',
+        url=reverse('payments:invoice_detail', args=[invoice.pk]))
+    notify_admins(
+        'other', 'Inspection invoice issued',
+        f'{reference} \u00b7 Invoice {invoice.number} (MUR {invoice.total_amount:,.2f}) was issued automatically '
+        'for the inspection visit.',
+        url=reverse('payments:invoice_list'))
+    return invoice
+
+
 def issue_if_ready(service_request):
     """Issue the job invoice when the customer has approved the Service Quotation, tell the customer and the
     administrators, and return it (None when nothing was issued). Safe to call more than once."""

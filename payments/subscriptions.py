@@ -4,7 +4,8 @@ How it fits together
   * A subscription is paid through the normal Invoice -> InvoicePayment -> Receipt flow (invoice type
     'subscription', numbers SUB-2026-0001). Clearing the payment extends `expires_on`.
   * `expires_on` is the LAST day that is paid for. A handyman is listed and may take new requests only
-    while expires_on >= today. There is no grace period.
+    while expires_on + grace days >= today. SUBSCRIPTION_GRACE_DAYS in settings.py is the grace period (default 0,
+    the team has not decided it yet); after it, the handyman is not listed and gets no new requests.
   * Cancelling is allowed at any time. There is no refund; access continues until expires_on.
   * `run_daily()` (management command `run_subscriptions`) issues the next invoice before expiry and
     sends the reminders. Run it once a day.
@@ -65,6 +66,14 @@ def plan_options():
     return options
 
 
+def grace_days():
+    """Days a handyman is still listed after the paid period ends (spec: grace period, then no new jobs)."""
+    try:
+        return max(0, int(getattr(settings, 'SUBSCRIPTION_GRACE_DAYS', 0)))
+    except (TypeError, ValueError):
+        return 0
+
+
 def invoice_days_before():
     """The renewal invoice is issued this many days before the paid period ends."""
     return int(getattr(settings, 'SUBSCRIPTION_INVOICE_DAYS_BEFORE', 7))
@@ -116,7 +125,7 @@ class HandymanSubscription(models.Model):
         return LAPSED if expires_on else NEW
 
     def is_active_on(self, day):
-        return self.expires_on is not None and self.expires_on >= day
+        return self.expires_on is not None and self.expires_on + timedelta(days=grace_days()) >= day
 
     @property
     def is_active(self):
@@ -125,7 +134,7 @@ class HandymanSubscription(models.Model):
     @property
     def days_left(self):
         """Days until the last paid day (0 = last day is today). None when not active."""
-        return (self.expires_on - timezone.localdate()).days if self.is_active else None
+        return max(0, (self.expires_on - timezone.localdate()).days) if self.is_active else None
 
     @property
     def open_invoice(self):
@@ -328,13 +337,14 @@ def has_active_subscription(user):
     """True for a handyman whose subscription is paid up today."""
     if getattr(user, 'role', None) != 'handyman' or not user.is_authenticated:
         return False
-    return HandymanSubscription.objects.filter(handyman=user, expires_on__gte=timezone.localdate()).exists()
+    return HandymanSubscription.objects.filter(
+        handyman=user, expires_on__gte=timezone.localdate() - timedelta(days=grace_days())).exists()
 
 
 def subscribed_handymen():
     """Handymen who may be listed in search and offered new requests."""
     return get_user_model().objects.filter(role='handyman', is_active=True,
-                                           subscription__expires_on__gte=timezone.localdate())
+                                           subscription__expires_on__gte=timezone.localdate() - timedelta(days=grace_days()))
 
 
 def subscription_required(view):

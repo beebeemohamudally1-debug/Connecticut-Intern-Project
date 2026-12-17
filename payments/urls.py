@@ -3,7 +3,7 @@ from django.contrib.auth.decorators import login_required
 from .payout_urls import urlpatterns as payout_urlpatterns
 from .subscription_urls import urlpatterns as subscription_urlpatterns
 from .completion_urls import urlpatterns as completion_urlpatterns
-from . import alert_views, pdf_views, refund_pdfs, views
+from . import alert_views, finance_reports, pdf_views, refund_pdfs, views
 
 app_name = 'payments'
 
@@ -15,6 +15,9 @@ urlpatterns = [
     path('documents/refunds/<int:pk>.pdf', login_required(refund_pdfs.refund_pdf), name='refund_pdf'),
     path('documents/payments/<int:pk>.pdf', login_required(pdf_views.payment_pdf), name='payment_pdf'),
     path('documents/payouts/<int:pk>.pdf', login_required(pdf_views.payout_pdf), name='payout_pdf'),
+    # administrator: Finance & Accounting reports
+    path('finance/', finance_reports.finance_report, name='finance_report'),
+    path('finance/<str:kind>/', finance_reports.finance_report, name='finance_report'),
     # administrator: labour estimates
     path('estimates/', views.estimate_list, name='estimate_list'),
     path('estimates/<int:pk>/action/', views.estimate_action, name='estimate_action'),
