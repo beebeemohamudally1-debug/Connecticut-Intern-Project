@@ -32,6 +32,16 @@ def _name_ok(value):
     return bool(re.fullmatch(r"[^\W\d_][\w' .-]*", value, re.UNICODE)) and not re.search(r'[\d_]', value)
 
 
+def normalise_phone(value):
+    """'+230 5 731-1145' -> '57311145'. The result still has to be checked with phone_valid."""
+    digits = re.sub(r'[\s().-]', '', value or '')
+    return re.sub(r'^(\+|00)230', '', digits)
+
+
+def phone_valid(phone):
+    return bool(re.fullmatch(r'\d{8}', phone, re.ASCII))
+
+
 def username_valid(username):
     return bool(re.fullmatch(r'\w{3,30}', username, re.ASCII))
 
@@ -54,7 +64,7 @@ def validate_customer(values, terms, privacy):
         errors['username'] = e['username']
     elif username_taken(values['username']):
         errors['username'] = M.USERNAME_TAKEN
-    if not re.fullmatch(r'\d{8}', values['phone'], re.ASCII):
+    if not phone_valid(values['phone']):
         errors['phone'] = e['phone']
     if not ServiceArea.objects.filter(name=values['region'], is_active=True).exists():
         errors['region'] = e['region']

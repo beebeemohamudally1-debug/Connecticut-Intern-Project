@@ -9,7 +9,6 @@
    data-cp-stars ............ star rating radios, shows the chosen label
    data-cp-confirm="text" ... on a form/button: asks before submitting (uses #cp-confirm dialog)
    data-cp-search ........... live service search (fetches the existing services:search JSON endpoint)
-   data-cp-tabs ............. client-side tab filter for [data-cp-tab] rows
    data-cp-print ............ button that calls window.print()
    data-cp-copy="text" ...... copies text to the clipboard
 */
@@ -177,22 +176,6 @@
       if (!$('[aria-invalid]', form)) picker.scrollIntoView({ block: 'center' });
     });
   }
-
-  /* ---------- Tabs (client-side filter) ---------- */
-  $$('[data-cp-tabs]').forEach(function (tabs) {
-    var scope = document.getElementById(tabs.getAttribute('data-cp-tabs')) || document;
-    var btns = $$('[data-filter]', tabs);
-    var apply = function (key) {
-      btns.forEach(function (b) { var on = b.getAttribute('data-filter') === key; b.setAttribute('aria-selected', on ? 'true' : 'false'); });
-      var any = false;
-      $$('[data-cp-tab]', scope).forEach(function (row) {
-        var ok = key === 'all' || (row.getAttribute('data-cp-tab') || '').split(' ').indexOf(key) > -1;
-        row.hidden = !ok; if (ok) any = true;
-      });
-      var empty = $('[data-cp-tab-empty]', scope); if (empty) empty.hidden = any;
-    };
-    btns.forEach(function (b) { b.addEventListener('click', function () { apply(b.getAttribute('data-filter')); }); });
-  });
 
   /* ---------- Print / copy ---------- */
   $$('[data-cp-print]').forEach(function (b) { b.addEventListener('click', function () { window.print(); }); });

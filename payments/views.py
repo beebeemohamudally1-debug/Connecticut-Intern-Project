@@ -933,8 +933,9 @@ def receipts_done(request, pk):
 def my_quotations(request):
     quotations = (Quotation.objects.filter(request__customer=request.user)
                   .exclude(status__in=[Quotation.DRAFT, Quotation.REPLACED] + HIDDEN_FROM_CUSTOMER)
-                  .select_related('request').order_by('-created_at'))
-    return render(request, 'payments/my_quotations.html', {'quotations': quotations})
+                  .select_related('request').order_by('-created_at', '-pk'))
+    pager = paginate(request, quotations, noun='quotation', order='Newest first')
+    return render(request, 'payments/my_quotations.html', {'quotations': pager.rows, 'pager': pager})
 
 
 @role_required('customer')
@@ -1062,8 +1063,9 @@ def _customer_quotation_context(quotation):
 def payment_history(request):
     """Every confirmed (and reported) bank transfer, each with its own receipt. Read from the same
     invoice payments as the invoice page, so the two always agree."""
-    rows = customer_payment_rows(request.user, include_refunds=True)
-    return render(request, 'payments/payment_history.html', {'rows': rows, 'payments': rows})
+    pager = paginate(request, customer_payment_rows(request.user, include_refunds=True), noun='payment',
+                     order='Newest first')
+    return render(request, 'payments/payment_history.html', {'rows': pager.rows, 'payments': pager.rows, 'pager': pager})
 
 # ======================================================= admin: invoices
 @role_required('admin')
@@ -1274,8 +1276,9 @@ def invoice_cancel(request, pk):
 @role_required('customer')
 def my_invoices(request):
     invoices = (Invoice.objects.filter(request__customer=request.user).exclude(status=Invoice.CANCELLED)
-                .select_related('request').prefetch_related('payments', 'receipts'))
-    return render(request, 'payments/customer_invoice_list.html', {'invoices': invoices})
+                .select_related('request').prefetch_related('payments', 'receipts').order_by('-issued_at', '-pk'))
+    pager = paginate(request, invoices, noun='invoice', order='Newest first')
+    return render(request, 'payments/customer_invoice_list.html', {'invoices': pager.rows, 'pager': pager})
 
 @role_required('customer')
 def invoice_detail(request, pk):
@@ -1369,13 +1372,14 @@ def penalty_mark_paid(request, pk):
 
 @role_required('customer')
 def my_penalties(request):
-    penalties = Penalty.objects.filter(user=request.user).select_related('request')
+    penalties = Penalty.objects.filter(user=request.user).select_related('request').order_by('-issued_at', '-pk')
+    pager = paginate(request, penalties, noun='penalty', order='Newest first')
     # The keys match what customer_penalties.html already expects, so that template needs no change.
-    return render(request, 'payments/customer_penalties.html', {'penalties': [{
+    return render(request, 'payments/customer_penalties.html', {'pager': pager, 'penalties': [{
         'date': timezone.localtime(p.issued_at).date(),
         'job_reference': p.request.reference if p.request else '-',
         'reason': p.get_reason_display(),
         'amount': p.amount,
         'status_label': p.get_status_display(),
         'paid': p.is_paid,
-    } for p in penalties]})
+    } for p in pager.rows]})

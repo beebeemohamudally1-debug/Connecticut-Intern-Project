@@ -3,7 +3,8 @@
 
 {% block body %}
 
-<link rel="stylesheet" href="{% static 'customer/css/customer.css' %}">
+{# Raise ?v= after every change to the file, or browsers keep showing their old copy #}
+<link rel="stylesheet" href="{% static 'customer/css/customer.css' %}?v=2">
 <link rel="stylesheet" href="{% static 'css/notification_dropdown.css' %}">
 
 {% include "customer/_shell_top.html" %}
@@ -12,6 +13,6 @@
 
 {% include "customer/_shell_bottom.html" %}
 
-<script src="{% static 'js/notification_dropdown.js' %}" defer></script>
+<script src="{% static 'js/notification_dropdown.js' %}?v=2" defer></script>
 
 {% endblock %}

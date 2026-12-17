@@ -1,0 +1,17 @@
+{% comment %}
+  Customer lists: "Showing 1–5 of 12 requests" and the page links (accounts.paging.paginate, 5 per page).
+  Use: {% include "customer/_pager.html" %} with `pager` in the context, or `with pager=...`.
+  The links keep the search, filters and tab in the address. Styles: .cp-pager in customer.css.
+{% endcomment %}
+{% if pager.total %}
+<div class="cp-pager">
+  <p class="cp-small">{{ pager.summary }}</p>
+  {% if pager.has_pages %}
+  <nav class="cp-pages" aria-label="{{ pager_label|default:'Pages' }}">
+    {% if pager.previous_url %}<a href="{{ pager.previous_url }}" aria-label="Previous page">&lsaquo;</a>{% else %}<span class="is-off" aria-hidden="true">&lsaquo;</span>{% endif %}
+    {% for link in pager.links %}{% if link %}<a href="{{ link.url }}" aria-label="Page {{ link.number }}"{% if link.current %} aria-current="page"{% endif %}>{{ link.number }}</a>{% else %}<span class="is-gap" aria-hidden="true">&hellip;</span>{% endif %}{% endfor %}
+    {% if pager.next_url %}<a href="{{ pager.next_url }}" aria-label="Next page">&rsaquo;</a>{% else %}<span class="is-off" aria-hidden="true">&rsaquo;</span>{% endif %}
+  </nav>
+  {% endif %}
+</div>
+{% endif %}

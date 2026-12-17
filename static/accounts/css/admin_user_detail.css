@@ -714,3 +714,9 @@
 .hp-grid { gap: 12px; }
 .hp-grid > .card { padding-top: 12px; padding-bottom: 12px; }
 .hp-verify { padding-top: 10px; padding-bottom: 10px; }
+
+/* Handyman Profile: the photo covers the initials; About me takes the full width */
+.avatar.big { position: relative; overflow: hidden; }
+.avatar.big img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.hp-facts .hp-about { grid-column: 1 / -1; }
+.hp-facts .hp-about dd { font-size: 14px; font-weight: 400; }

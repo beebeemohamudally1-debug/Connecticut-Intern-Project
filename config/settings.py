@@ -106,6 +106,7 @@ TEMPLATES = [
                 'accounts.context.public_nav',
                 'payments.context.handyman_subscription',
                 'dashboard.context_processors.handyman_user',
+                'dashboard.navigation.back_link',
                 'site_settings.context.site',
             ],
         },
