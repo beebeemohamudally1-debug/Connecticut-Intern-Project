@@ -5,7 +5,8 @@ import tempfile
 
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import TestCase, override_settings
+from django.http import Http404
+from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
 from PIL import Image
 from unittest.mock import patch
@@ -13,6 +14,7 @@ from unittest.mock import patch
 from accounts.models import HandymanProfile, ProviderDocument
 from accounts.skill_requests import details
 from bookings.models import HandymanProfileRequest as Request
+from config.urls import public_media
 from notifications.models import Notification
 from services.models import ServiceCategory, Skill
 
@@ -145,6 +147,34 @@ class SkillRequestTests(TestCase):
         self.assertNotContains(page, '[document')
         answer = self.client.get(file)
         self.assertEqual(answer['Content-Type'], 'application/pdf')
+        answer.close()
+
+    def test_only_administrators_can_open_a_certificate(self):
+        self.ask(certificate=self.image())
+        document = details(Request.objects.get())['document']
+        file = reverse('accounts_admin:handyman_document_file', args=[document.pk])
+        make = User.objects.create_user
+        refused = {
+            'the handyman who sent it': self.handyman,
+            'another handyman': make('hand2', password='x', role='handyman'),
+            'a customer': self.customer,
+            'staff who are not administrators': make('staff1', password='x', role='customer', is_staff=True),
+            'the administrator role without staff access': make('admin2', password='x', role='admin'),
+        }
+        for who, user in refused.items():
+            with self.subTest(who=who):
+                self.client.force_login(user)
+                self.assertEqual(self.client.get(file).status_code, 403)
+        self.client.logout()
+        self.assertRedirects(self.client.get(file), f"{reverse('accounts:login')}?next={file}", fetch_redirect_response=False)
+
+        with self.assertRaises(Http404):                     # nor with the address of the file itself
+            public_media(RequestFactory().get('/'), document.file.name)
+
+        self.client.force_login(self.admin)
+        answer = self.client.get(file)
+        self.assertEqual(answer.status_code, 200)
+        self.assertEqual(answer['Cache-Control'], 'private, no-store')           # no copy stays on a shared computer
         answer.close()
 
     def test_wrong_files_are_refused(self):
