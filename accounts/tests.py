@@ -401,6 +401,17 @@ class ProviderRegistrationTests(TestCase):
             self.submit()
         self.assertFalse(User.objects.filter(email=self.EMAIL).exists() or Notification.objects.exists())
 
+    def test_failed_registration_leaves_no_files(self):
+        files = lambda: [name for _, _, names in os.walk(TEMP_MEDIA) for name in names]
+        before = files()
+        self.reach_documents_page()
+        with patch('accounts.views.notify_admins', side_effect=RuntimeError), self.assertRaises(RuntimeError):
+            self.submit()
+        self.assertEqual(files(), before)
+        self.assertFalse(User.objects.filter(email=self.EMAIL).exists())
+        self.submit()                                              # and it can be sent again
+        self.assertTrue(User.objects.filter(email=self.EMAIL).exists())
+
     def test_brn_is_required(self):
         self.reach_documents_page()
         response = self.submit(brn='')

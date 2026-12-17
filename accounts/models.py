@@ -83,11 +83,19 @@ class HandymanProfile(models.Model):
     def clean(self):
         if self.user_id and self.user.role != User.ROLE_HANDYMAN:
             raise ValidationError({'user': 'The selected user is not a handyman.'})
+        # Editing one profile in Django admin follows the same rule as Registration Verification. A handyman who is
+        # already active (approved before the BRN was asked for) can still be edited.
+        if self.status == self.STATUS_ACTIVE:
+            was_active = self.pk and HandymanProfile.objects.filter(pk=self.pk, status=self.STATUS_ACTIVE).exists()
+            missing = [] if was_active else self.missing_requirements()
+            if missing:
+                labels = ', '.join(label for _, label in missing)
+                raise ValidationError({'status': f'Cannot approve yet. Missing: {labels}.'})
 
     def requirements(self):
         """What is needed before approval: [(name, label, is it there?), ...]: the ID card photo, the BRN document
         and the BRN number. The names are also the field names of the forms."""
-        uploaded = set(self.documents.values_list('kind', flat=True))
+        uploaded = set(self.documents.values_list('kind', flat=True)) if self.pk else set()
         labels = dict(ProviderDocument.KIND_CHOICES)
         rows = [(kind, labels[kind], kind in uploaded) for kind in ProviderDocument.REQUIRED_KINDS]
         return rows + [('brn_number', 'BRN number', bool(self.brn_number))]
@@ -123,6 +131,13 @@ class ProviderDocument(models.Model):
     file = models.FileField(upload_to='handyman_documents/%Y/%m/')
     original_name = models.CharField(max_length=255)
     uploaded_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            # One ID card photo and one BRN document each, also when two are sent at the same moment
+            models.UniqueConstraint(fields=['profile', 'kind'], condition=models.Q(kind__in=['id_photo', 'brn']),
+                                    name='one_required_document_per_kind'),
+        ]
 
     def __str__(self):
         return f'{self.profile} - {self.get_kind_display()}'

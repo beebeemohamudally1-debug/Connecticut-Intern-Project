@@ -1,12 +1,15 @@
 """The BRN document: asked for at registration, needed before approval, and uploaded later by a handyman
 who registered before it was asked for."""
 import io
+import os
 import shutil
 import tempfile
 from unittest.mock import patch
 
 from django.contrib.admin.sites import site
+from django.core.files.storage import FileSystemStorage
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import DatabaseError, IntegrityError, transaction
 from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
 from PIL import Image
@@ -14,6 +17,7 @@ from PIL import Image
 from accounts import auth_messages as M
 from accounts.admin import HandymanProfileAdmin
 from accounts.models import HandymanProfile, ProviderDocument, User
+from accounts.views import _save_missing
 from notifications.models import Notification
 
 MEDIA = tempfile.mkdtemp()
@@ -164,6 +168,143 @@ class LaterUploadTests(Base):
         self.assertFalse(self.profile.documents.filter(kind=BRN).exists())
 
     def test_failed_save_keeps_nothing(self):
-        with patch('accounts.views._store_document', side_effect=OSError):
+        with patch('accounts.views._store_document', side_effect=OSError), self.assertLogs('accounts.views', 'ERROR'):
             self.assertContains(self.client.post(self.status_url, {'brn': picture(), 'brn_number': 'C07012345'}), M.FILE_UPLOAD_FAILED)
         self.assertFalse(Notification.objects.exists())
+
+
+class DjangoAdminEditTests(Base):
+    """Changing the status of one profile by hand in Django admin."""
+
+    def setUp(self):
+        super().setUp()
+        self.root = User.objects.create_superuser('root', 'root@example.com', 'x')
+        self.client.force_login(self.root)
+
+    def edit(self, **changes):
+        self.profile.refresh_from_db()
+        data = {'user': self.handyman.pk, 'status': self.profile.status, 'brn_number': self.profile.brn_number,
+                'rejection_reason': '', 'decided_at_0': '', 'decided_at_1': '', 'decision_notes': '', 'bio': ''}
+        data.update(changes)
+        return self.client.post(reverse('admin:accounts_handymanprofile_change', args=[self.profile.pk]), data)
+
+    def test_active_is_refused_while_something_is_missing(self):
+        for before in (HandymanProfile.STATUS_PENDING, HandymanProfile.STATUS_REJECTED):
+            HandymanProfile.objects.update(status=before)
+            response = self.edit(status='ACTIVE')
+            self.assertContains(response, 'Cannot approve yet. Missing: ID card photo, BRN document, BRN number.')
+            self.assertEqual(self.status(), before)
+
+    def test_typing_only_the_number_is_not_enough(self):
+        self.add(ID)
+        self.assertContains(self.edit(status='ACTIVE', brn_number='C07012345'), 'Missing: BRN document.')
+        self.assertEqual(self.status(), HandymanProfile.STATUS_PENDING)
+
+    def test_active_is_accepted_when_everything_is_there(self):
+        self.add(ID, BRN)
+        self.assertEqual(self.edit(status='ACTIVE').status_code, 302)
+        self.assertEqual(self.status(), HandymanProfile.STATUS_ACTIVE)
+
+    def test_removing_the_number_while_approving_is_refused(self):
+        self.add(ID, BRN)
+        self.assertContains(self.edit(status='ACTIVE', brn_number=''), 'Missing: BRN number.')
+
+    def test_handyman_approved_before_the_brn_can_still_be_edited(self):
+        HandymanProfile.objects.update(status='ACTIVE')
+        self.assertEqual(self.edit(bio='Plumber').status_code, 302)
+        self.profile.refresh_from_db()
+        self.assertEqual((self.profile.bio, self.profile.status), ('Plumber', 'ACTIVE'))
+
+    def test_other_changes_are_still_possible(self):
+        self.assertEqual(self.edit(bio='New').status_code, 302)
+        self.assertEqual(self.edit(status='REJECTED').status_code, 302)
+
+    def test_new_profile_cannot_start_active(self):
+        other = User.objects.create_user('o', 'o@example.com', 'x', role='handyman')
+        data = {'user': other.pk, 'status': 'ACTIVE', 'brn_number': 'C07012345'}
+        self.assertContains(self.client.post(reverse('admin:accounts_handymanprofile_add'), data), 'Cannot approve yet')
+        self.assertFalse(HandymanProfile.objects.filter(user=other).exists())
+
+
+class SameMomentTests(Base):
+    """Two uploads that both saw the BRN as missing before either was saved."""
+
+    def send(self):
+        return _save_missing(self.profile, {BRN: picture()}, 'C07012345')
+
+    def test_second_one_saves_and_sends_nothing(self):
+        self.add(ID)
+        stale = HandymanProfile.objects.get(pk=self.profile.pk)
+        self.assertTrue(self.send())
+        self.profile = stale
+        self.assertTrue(self.send())
+        self.assertEqual((self.profile.documents.filter(kind=BRN).count(), Notification.objects.count()), (1, 1))
+
+    def test_upload_after_a_decision_is_ignored(self):
+        HandymanProfile.objects.filter(pk=self.profile.pk).update(status=HandymanProfile.STATUS_REJECTED)
+        self.assertTrue(self.send())
+        self.assertFalse(self.profile.documents.exists() or Notification.objects.exists())
+
+    def test_database_refuses_a_second_id_or_brn_but_not_certificates(self):
+        self.add(ID, BRN, CERTIFICATE, CERTIFICATE)
+        for kind in (ID, BRN):
+            with self.assertRaises(IntegrityError), transaction.atomic():
+                self.add(kind)
+
+
+class FileCleanUpTests(Base):
+    """After a failed save, no document stays on disk and nothing stays in the database."""
+
+    def setUp(self):
+        super().setUp()
+        self.client.force_login(self.handyman)
+        self.data = {'id_photo': picture(), 'brn': picture(), 'brn_number': 'C07012345'}
+
+    def files(self):
+        return sorted(os.path.join(folder, name) for folder, _, names in os.walk(MEDIA) for name in names)
+
+    def assert_nothing_kept(self, before):
+        self.assertEqual(self.files(), before)
+        self.profile.refresh_from_db()
+        self.assertFalse(self.profile.documents.exists() or Notification.objects.exists() or self.profile.brn_number)
+
+    def test_file_written_but_record_refused(self):
+        before, real, calls = self.files(), ProviderDocument._do_insert, []
+
+        def second_fails(document, *args, **kwargs):
+            calls.append(document)
+            if len(calls) == 2:
+                raise DatabaseError('refused')
+            return real(document, *args, **kwargs)
+
+        with patch.object(ProviderDocument, '_do_insert', second_fails), self.assertLogs('accounts.views', 'ERROR'):
+            self.assertContains(self.client.post(self.status_url, self.data), M.FILE_UPLOAD_FAILED)
+        self.assertEqual(len(calls), 2)
+        self.assert_nothing_kept(before)
+
+    def test_disk_full_halfway_through_a_file(self):
+        before = self.files()
+
+        def half(storage, name, content):
+            path = storage.path(name)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, 'wb') as f:
+                f.write(b'half')
+            raise OSError('No space left on device')
+
+        with patch.object(FileSystemStorage, '_save', half), self.assertLogs('accounts.views', 'ERROR'):
+            self.assertContains(self.client.post(self.status_url, self.data), M.FILE_UPLOAD_FAILED)
+        self.assert_nothing_kept(before)
+
+    def test_failure_after_the_files_are_saved(self):
+        before = self.files()
+        with patch('accounts.views.notify_admins', side_effect=RuntimeError), self.assertRaises(RuntimeError):
+            self.client.post(self.status_url, self.data)
+        self.assert_nothing_kept(before)
+
+    def test_can_be_sent_again_after_a_failure(self):
+        with patch('accounts.views.notify_admins', side_effect=DatabaseError), self.assertLogs('accounts.views', 'ERROR'):
+            self.client.post(self.status_url, self.data)
+        self.client.post(self.status_url, {'id_photo': picture(), 'brn': picture(), 'brn_number': 'C07012345'})
+        self.profile.refresh_from_db()
+        self.assertEqual(self.profile.missing_requirements(), [])

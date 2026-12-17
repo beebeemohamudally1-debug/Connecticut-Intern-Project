@@ -1,12 +1,14 @@
+import logging
 import re
 import time
 import uuid
+from contextlib import contextmanager
 
 from django.conf import settings
 from django.contrib.auth import authenticate, get_user_model, login, logout
 from django.contrib.auth.hashers import make_password
 from django.core.cache import cache
-from django.db import IntegrityError, transaction
+from django.db import DatabaseError, IntegrityError, OperationalError, transaction
 from django.http import JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
@@ -22,6 +24,7 @@ from .models import HandymanProfile, ProviderDocument
 from .permissions import get_role, role_required
 
 User = get_user_model()
+logger = logging.getLogger(__name__)
 
 MAX_ATTEMPTS = 5
 LOCK_SECONDS = 15 * 60
@@ -335,12 +338,14 @@ def _provider_ready(request):
                 and session.get('reg_pwhash') and not _stale(request))
 
 
-def _store_document(profile, kind, f):
+def _store_document(profile, kind, f, stored):
+    """Save one document. It is added to `stored` before the file is written, so a file that fails halfway is
+    cleaned up too."""
     original = f.name
     f.name = f'{uuid.uuid4().hex}{validators.check_image(f)[1]}'   # never trust the file name
     document = ProviderDocument(profile=profile, kind=kind, file=f, original_name=original[:255])
+    stored.append(document)
     document.save()
-    return document
 
 
 def _tell_admins(profile, title, text):
@@ -353,10 +358,25 @@ def _tell_admins(profile, title, text):
 def _discard(documents):
     # Delete files written before a failure, so no orphan IDs stay on disk.
     for document in documents:
+        name = document.file.name
+        if '/' not in name:                # the write itself failed: the part already written is in the upload folder
+            name = document.file.field.generate_filename(document, name)
         try:
-            document.file.delete(save=False)
+            document.file.storage.delete(name)
         except OSError:
-            pass
+            logger.exception('Could not delete the file of a failed upload: %s', name)
+
+
+@contextmanager
+def _all_or_nothing():
+    """One transaction for records and their files: after any error, nothing stays in the database or on disk."""
+    stored = []
+    try:
+        with transaction.atomic():
+            yield stored
+    except Exception:
+        _discard(stored)
+        raise
 
 
 # S10: provider details. Nothing is created here; the answers wait in the session.
@@ -397,9 +417,8 @@ def register_provider_documents(request):
         ctx.update(errors=errors, brn_number=brn_number, terms_accepted=bool(terms), privacy_accepted=bool(privacy))
         if not errors:
             now = timezone.now()
-            stored = []
             try:
-                with transaction.atomic():
+                with _all_or_nothing() as stored:
                     user = User.objects.create(
                         username=details['username'], email=request.session['reg_email'],
                         first_name=details['first_name'], last_name=details['surname'],
@@ -413,18 +432,16 @@ def register_provider_documents(request):
                     uploads = [(ProviderDocument.KIND_ID, id_file), (ProviderDocument.KIND_BRN, brn_file)]
                     uploads += [(ProviderDocument.KIND_CERTIFICATE, c) for c in certificates]
                     for kind, f in uploads:
-                        stored.append(_store_document(profile, kind, f))
+                        _store_document(profile, kind, f, stored)
                     _tell_admins(profile, 'New handyman registration',
                                  'registered as a service provider. The registration is waiting for your review.')
             except IntegrityError:
-                _discard(stored)
                 if User.objects.filter(email__iexact=request.session['reg_email']).exists():
                     return redirect('accounts:register_email')
                 details['username'] = ''        # the username was taken in the meantime
                 request.session['reg_provider'] = details
                 return redirect('accounts:register_provider')
-            except OSError:
-                _discard(stored)
+            except (OSError, OperationalError):
                 ctx['errors'] = {'id_photo': M.FILE_UPLOAD_FAILED}
             else:
                 request.session['reg_name'] = name
@@ -726,12 +743,23 @@ def admin_first_new(request):
 
 # ===================================================================== provider status
 def _save_missing(profile, files, brn_number):
-    """Save the missing documents and BRN number, all or none, and tell the administrators. False when a file could not be saved."""
-    stored = []
+    """Save the missing documents and BRN number, all or none, and tell the administrators.
+    False when they could not be saved."""
     try:
-        with transaction.atomic():
+        with _all_or_nothing() as stored:
+            # Writing to the profile first makes a second upload sent at the same moment wait here. It then finds
+            # nothing missing any more (or a decision already made), so it saves and sends nothing.
+            waiting = HandymanProfile.objects.filter(pk=profile.pk, status=HandymanProfile.STATUS_PENDING)
+            if not waiting.update(updated_at=timezone.now()):
+                return True
+            profile = waiting.get()
+            missing = {name for name, _ in profile.missing_requirements()}
+            files = {kind: f for kind, f in files.items() if kind in missing}
+            brn_number = brn_number if 'brn_number' in missing else ''
+            if not files and not brn_number:
+                return True
             for kind, f in files.items():
-                stored.append(_store_document(profile, kind, f))
+                _store_document(profile, kind, f, stored)
             labels = [document.get_kind_display() for document in stored]
             if brn_number:
                 profile.brn_number = brn_number
@@ -739,8 +767,8 @@ def _save_missing(profile, files, brn_number):
                 labels.append('BRN number')
             _tell_admins(profile, 'Registration documents added',
                          f'added: {", ".join(labels)}. The registration is ready to review.')
-    except OSError:
-        _discard(stored)
+    except (OSError, DatabaseError):
+        logger.exception('Registration documents could not be saved')
         return False
     return True
 
@@ -767,7 +795,7 @@ def provider_status(request):
             request.session['documents_sent'] = True
             return redirect('accounts:provider_status')
         if not errors:
-            errors = {kind: M.FILE_UPLOAD_FAILED for kind in files}
+            errors = {names[0]: M.FILE_UPLOAD_FAILED}
     return render(request, 'accounts/provider_status.html', {
         'display_name': user.get_full_name() or user.username,
         'email': user.email,
