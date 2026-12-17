@@ -141,7 +141,7 @@
         <td data-label="Stage">
           <span class="b lq-{% if st == 'admin' %}review{% elif st == 'customer' %}pending{% elif st == 'receipts' or st == 'revision' or st == 'handyman' %}revision{% elif st == 'declined' %}cancelled{% elif st == 'none' %}accepted{% else %}{{ st }}{% endif %}">{% if st == 'none' %}No materials{% elif st == 'admin' %}Admin review{% elif st == 'revision' %}Handyman update received{% elif st == 'handyman' %}Sent back to handyman{% elif st == 'customer' %}{% if q.status == 'revision_requested' %}Changes requested{% else %}With customer{% endif %}{% elif st == 'receipts' %}Receipts uploaded{% elif st == 'accepted' %}{% if q.is_paid %}Paid{% else %}Approved{% endif %}{% elif st == 'declined' %}{% if q.status == 'cancelled' %}Cancelled{% else %}Declined{% endif %}{% else %}Rejected{% endif %}</span>
         </td>
-        <td data-label="Amount"><span class="lq-amt">MUR {% if q %}{{ p.material_total|floatformat:"2g" }}{% else %}{{ p.estimated_cost|floatformat:"2g" }}{% endif %}</span><span class="lq-sub">{% if q %}Quotation Q-{{ q.pk }}{% else %}Handyman estimate{% endif %}</span></td>
+        <td data-label="Amount"><span class="lq-amt">MUR {% if q %}{{ p.material_total|floatformat:"2g" }}{% else %}{{ p.estimated_cost|floatformat:"2g" }}{% endif %}</span><span class="lq-sub">{% if q %}Quotation {{ q.number }}{% else %}Handyman estimate{% endif %}</span></td>
         <td data-label="Updated">{% firstof q.responded_at|date:"d M Y" p.reviewed_at|date:"d M Y" p.created_at|date:"d M Y" %}</td>
         <td data-label="">
           {% if st == 'admin' %}<button class="btn o s" type="button" data-open="mr-{{ p.pk }}">Review</button>
@@ -223,7 +223,7 @@
     <dl class="ql-ctx">
       <div><dt>Request</dt><dd>{{ p.request.reference }} &middot; MR-{{ p.pk }}</dd></div>
       <div><dt>Handyman</dt><dd>{% firstof p.handyman.get_full_name p.handyman.username %}</dd></div>
-      <div><dt>Material quotation</dt><dd>Q-{{ p.quotation.pk }}{% if p.quotation.is_paid %} &middot; Paid{% endif %}</dd></div>
+      <div><dt>Material quotation</dt><dd>{{ p.quotation.number }}{% if p.quotation.is_paid %} &middot; Paid{% endif %}</dd></div>
     </dl>
 
     <ul class="mq-receipts">
