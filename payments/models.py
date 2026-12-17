@@ -306,9 +306,10 @@ class Quotation(models.Model):
 
 
 def processing_fee_percent():
-    """The processing fee added to labour, in percent. Override with PROCESSING_FEE_PERCENT in
-    settings.py until the Settings page exists."""
-    return Decimal(str(getattr(settings, 'PROCESSING_FEE_PERCENT', '15.00')))
+    """The processing fee added to labour, in percent: from the admin Settings page
+    (else PROCESSING_FEE_PERCENT in settings.py, default 15)."""
+    from site_settings.values import current
+    return current().processing_fee_percent
 
 
 class QuotationLine(models.Model):
@@ -617,14 +618,17 @@ class MaterialReceipt(models.Model):
 # keep working exactly as before. Those rows are written once, so nothing is counted twice.
 
 def inspection_fee():
-    """The fixed inspection fee in MUR. Override with INSPECTION_FEE in settings.py."""
-    return Decimal(str(getattr(settings, 'INSPECTION_FEE', '500.00')))
+    """The fixed inspection fee in MUR: from the admin Settings page (else INSPECTION_FEE, default 500)."""
+    from site_settings.values import current
+    return current().inspection_fee
 
 
 def default_payment_instructions():
-    """Set PAYMENT_BANK_NAME and PAYMENT_ACCOUNT_NUMBER in settings.py to fill the placeholders."""
-    bank = getattr(settings, 'PAYMENT_BANK_NAME', '[BANK NAME]')
-    account = getattr(settings, 'PAYMENT_ACCOUNT_NUMBER', '[ACCOUNT NUMBER]')
+    """Bank name and account number from the admin Settings page (else PAYMENT_BANK_NAME and
+    PAYMENT_ACCOUNT_NUMBER in settings.py, else placeholders)."""
+    from site_settings.values import current
+    site = current()
+    bank, account = site.bank_name, site.account_number
     return (f"Pay by bank transfer to {bank}, account {account}, "
             "using the invoice number as the reference.")
 

@@ -169,6 +169,7 @@
   align-items: center;
   justify-content: center;
   color: var(--white);
+  vertical-align: middle;   /* same height with the house or an uploaded logo */
 }
 
 .sb.portal .logo .ico {
@@ -205,6 +206,16 @@
 .sb.portal nav {
   display: flex;
   flex-direction: column;
+}
+
+/* Small heading over a group of links, e.g. "Finance & Accounting" */
+.sb-group {
+  margin: 10px 12px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--border);
 }
 
 /* Bottom of the sidebar: three quiet lines of small text, lined up with the logo */
@@ -270,6 +281,7 @@ body[data-page="helpdesk"] .sb [data-nav="helpdesk"],
 body[data-page="reports"] .sb [data-nav="reports"],
 body[data-page="notifications"] .sb [data-nav="notifications"],
 body[data-page="reviews"] .sb [data-nav="reviews"],
+body[data-page="settings"] .sb [data-nav="settings"],
 body[data-page="help"] .sb [data-nav="help"] {
   --ico: var(--orange);
   font-weight: 600;

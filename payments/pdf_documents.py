@@ -30,6 +30,17 @@ def _font(ImageFont, size, bold=False):
     return ImageFont.load_default(size=size)
 
 
+def fit_text(draw, text, font, width):
+    """text, cut short with "…" so it fits in width. '' when not even "…" fits (it always ends)."""
+    if draw.textlength(text, font=font) <= width:
+        return text
+    while text:
+        text = text[:-1].rstrip()
+        if draw.textlength(text + '…', font=font) <= width:
+            return text + '…'
+    return ''
+
+
 def payment_document_pdf(title, number, date, customer, rows, description='', status=''):
     """Return a viewable/downloadable A4 PDF with a page footer and optional logo."""
     from PIL import Image, ImageDraw, ImageFont
@@ -46,7 +57,10 @@ def payment_document_pdf(title, number, date, customer, rows, description='', st
     draw = ImageDraw.Draw(page)
     y = 42 * scale
 
-    logo_path = getattr(settings, 'PAYMENT_DOCUMENT_LOGO', '')
+    from site_settings.values import current
+    site = current()                                  # logo, company details, BRN, VAT (admin Settings page)
+
+    logo_path = site.logo_path
     if logo_path:
         try:
             with Image.open(logo_path) as logo:
@@ -56,8 +70,14 @@ def payment_document_pdf(title, number, date, customer, rows, description='', st
         except (OSError, ValueError):
             pass
 
-    company = _clean(getattr(settings, 'PAYMENT_DOCUMENT_COMPANY_NAME', 'HandyConnect'))
-    draw.text((margin, y + 44 * scale), company, fill='#163a63', font=heading)
+    # A long company name gets a smaller font (down to 11 pt), then is cut short, so it stays on the page
+    company = _clean(site.company_name)
+    name_font, size = heading, 18
+    while size > 11 and draw.textlength(company, font=name_font) > page_width - 2 * margin:
+        size -= 1
+        name_font = _font(ImageFont, size * scale, bold=True)
+    company = fit_text(draw, company, name_font, page_width - 2 * margin)
+    draw.text((margin, y + 44 * scale), company, fill='#163a63', font=name_font)
     y += 90 * scale
     draw.text((margin, y), _clean(title), fill='#111827', font=heading)
     draw.text((page_width - margin, y + 5 * scale), _clean(number), fill='#111827', font=subheading, anchor='ra')
@@ -78,11 +98,13 @@ def payment_document_pdf(title, number, date, customer, rows, description='', st
         footer_draw = ImageDraw.Draw(image)
         footer_y = page_height - 55 * scale
         footer_draw.line((margin, footer_y - 18 * scale, page_width - margin, footer_y - 18 * scale), fill='#cbd5e1')
-        footer_text = _clean(getattr(settings, 'PAYMENT_DOCUMENT_FOOTER', 'HandyConnect'))[:100]
-        brn = _clean(getattr(settings, 'COMPANY_BRN', 'Not configured'))
-        vat = _clean(getattr(settings, 'COMPANY_VAT_NUMBER', 'Not configured'))
-        footer_draw.text((margin, footer_y), footer_text, fill='#475569', font=small)
-        footer_draw.text((page_width - margin, footer_y), f'BRN: {brn}   VAT: {vat}',
+        width = page_width - 2 * margin
+        brn_vat = fit_text(footer_draw, f'BRN: {_clean(site.brn)}   VAT: {_clean(site.vat_number)}', small, width)
+        room = width - footer_draw.textlength(brn_vat, font=small) - 24 * scale
+        for line_number, footer_text in enumerate(site.footer_lines):
+            footer_text = fit_text(footer_draw, _clean(footer_text), small, room)   # fits beside BRN and VAT
+            footer_draw.text((margin, footer_y + line_number * 16 * scale), footer_text, fill='#475569', font=small)
+        footer_draw.text((page_width - margin, footer_y), brn_vat,
                          fill='#475569', font=small, anchor='ra')
         footer_draw.text((page_width - margin, footer_y + 16 * scale), f'Page {page_number}',
                          fill='#64748b', font=small, anchor='ra')

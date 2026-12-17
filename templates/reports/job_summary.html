@@ -29,7 +29,7 @@
 {# ---------- Shown only in the preview and on paper ---------- #}
 <header class="rp-print-head">
   <div>
-    <p class="rp-brand">HandyConnect</p>
+    <p class="rp-brand"><img src="{% if site.logo_url %}{{ site.logo_url }}{% else %}{% static 'site_settings/img/default_logo.png' %}{% endif %}" alt="" width="22" height="22" style="vertical-align:middle;margin-right:8px;border-radius:5px;object-fit:contain">{{ site.company_name }}</p>
     <h1>{{ report_title }}</h1>
   </div>
   <dl>
