@@ -14,7 +14,6 @@
 {% block extra_head %}<link rel="stylesheet" href="{% static 'payments/css/handyman_quotations.css' %}">{% endblock %}
 {% block content %}
 {% with q=quotation %}
-<a class="hq-back" href="{% url 'payments:my_estimates' %}">&larr; My quotations</a>
 <div class="hq-title">
   <div>
     <h1 class="page-title">Quotation {{ q.request.reference }}</h1>

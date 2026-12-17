@@ -1,13 +1,15 @@
 """Admin portal - Manage Skills: real data from services.Skill, accounts.HandymanProfile and
 bookings.HandymanProfileRequest (request_type = skill).
 
-These views only READ the database to show the pages (admin only).
-BACKEND (services): there are no views yet that add, edit, deactivate or reactivate a skill, or
-approve / reject a handyman's skill request, so those buttons save nothing and show a demo
-message. The places to connect are marked "BACKEND" below and in the templates.
+Approving and rejecting a handyman's skill request is saved (rules: accounts/skill_requests.py).
+BACKEND (services): there are no views yet that add, edit, deactivate or reactivate a skill, so those
+buttons save nothing and show a demo message. The places to connect are marked "BACKEND" below and in
+the templates.
 """
+from django.contrib import messages
+from django.core.exceptions import ValidationError
 from django.db.models import Count
-from django.shortcuts import get_object_or_404, render
+from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 
 from accounts.models import HandymanProfile
@@ -15,6 +17,7 @@ from bookings.models import HandymanProfileRequest
 from dashboard.permissions import role_required
 from services.models import ServiceCategory, Skill
 
+from . import skill_requests as skill_rules
 from .admin_views import _initials, _person_name
 from .paging import filter_rows, paginate
 
@@ -155,8 +158,18 @@ def skill_requests(request):
 
 @role_required('admin')
 def skill_request_detail(request, pk):
-    """One skill request: summary, the handyman's profile and the decision (Approve / Reject are a demo)."""
+    """One skill request: summary, the handyman's profile and the decision. A decision is final."""
     r = get_object_or_404(_skill_requests().select_related('reviewed_by', 'handyman__region'), pk=pk)
+    if request.method == 'POST':
+        try:
+            r = skill_rules.decide(r.pk, request.user, request.POST.get('decision'), request.POST.get('admin_note', ''),
+                                 request.POST.get('category', ''))
+        except ValidationError as error:
+            messages.error(request, ' '.join(error.messages))
+        else:
+            messages.success(request, f'{_request_ref(r)} {r.get_status_display().lower()}. {_person_name(r.handyman)} was told.')
+            return redirect('accounts_admin:skill_request_detail', pk=pk)
+    more = skill_rules.details(r)
     name = _request_skill(r)
     skill = Skill.objects.select_related('category').filter(name__iexact=name).first()
     profile = HandymanProfile.objects.filter(user=r.handyman).first()
@@ -178,7 +191,15 @@ def skill_request_detail(request, pk):
         'skill_url': reverse('accounts_admin:skill_detail', args=[skill.pk]) if skill else '',
         'category': skill.category.name if skill and skill.category else '',
         'submitted': f'{r.submitted_at:%d %b %Y}',
-        'reason': r.reason,
+        'reason': more['reason'],
+        'document': more['document'],
+        'document_url': (reverse('accounts_admin:handyman_document_file', args=[more['document'].pk])
+                         if more['document'] else ''),
+        # A skill that is not in the catalogue yet is added when the request is approved, in this category
+        'needs_category': skill is None and r.action != REQ.ACTION_REMOVE,
+        'suggested_category': request.POST.get('category') or more['category'],
+        'categories': ServiceCategory.objects.filter(is_active=True).order_by('name'),
+        'note': request.POST.get('admin_note', ''),
         'status_label': r.get_status_display(),
         'tone': STATUS_TONE.get(r.status, 'wait'),
         'pending': r.status == REQ.STATUS_PENDING,

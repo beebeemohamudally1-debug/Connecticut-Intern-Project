@@ -1,4 +1,4 @@
-{% comment %} Customer view of complaints/complaint_list.html. Same context as the shared view: complaints, status_choices, f, user_id {% endcomment %}
+{% comment %} Customer view of complaints/complaint_list.html. Same context as the shared view: complaints, pager, filtered, status_choices, f, user_id {% endcomment %}
 {% url 'complaints:create' as u_new %}
 <div class="cp-head"><div><h1>Your concerns, carefully handled.</h1><p>Track your cases and speak privately with the administrator.</p></div>
   <div class="cp-head-actions"><a class="cp-btn is-primary" href="{{ u_new }}"><svg class="cp-ic" aria-hidden="true"><use href="#i-plus"/></svg>New complaint</a></div></div>
@@ -15,5 +15,6 @@
       <td data-label="Submitted">{{ c.created_at|date:"M d, g:i A" }}</td>
       <td data-label="Status">{% include "customer/_badge.html" with code=c.badge label=c.get_status_display %}</td>
       <td data-label=""><a class="cp-link" href="{% url 'complaints:detail' c.pk %}">Open</a></td></tr>
-    {% empty %}<tr class="cp-empty-row"><td colspan="5">No complaints. If something isn’t right, we’re here to help.</td></tr>{% endfor %}</tbody></table></div>
+    {% empty %}<tr class="cp-empty-row"><td colspan="5">{% if filtered %}No complaints match your search. <a class="cp-link" href="?">Show all</a>{% else %}No complaints. If something isn’t right, we’re here to help.{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+  {% include "customer/_pager.html" %}
 </section>

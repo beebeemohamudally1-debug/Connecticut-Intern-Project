@@ -1,6 +1,8 @@
 from functools import wraps
 from django.contrib.auth.decorators import login_required
+from django.core.exceptions import PermissionDenied
 from django.http import JsonResponse
+from django.views.defaults import permission_denied
 
 
 def role_required(*allowed_roles):
@@ -22,10 +24,13 @@ def role_required(*allowed_roles):
                 allowed = user.role in allowed_roles
 
             if not allowed:
-                return JsonResponse(
-                    {'error': 'Access denied'},
-                    status=403
-                )
+                # A script gets data it can read; a person gets the 403 page, with a way back
+                if 'application/json' in request.headers.get('Accept', ''):
+                    return JsonResponse(
+                        {'error': 'Access denied'},
+                        status=403
+                    )
+                return permission_denied(request, PermissionDenied())
 
             return view_func(request, *args, **kwargs)
 
