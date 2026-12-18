@@ -240,7 +240,7 @@ class BookingWorkflowTests(TestCase):
         self.assertEqual(self.client.get(url).context['works'], [])
         respond_to_assignment(offer, self.handyman, True)
         work = self.client.get(url).context['works'][0]
-        self.assertEqual((work.sr, work.stage[0]), (self.request, 'Send your labour estimate'))
+        self.assertEqual((work.sr, work.stage[0]), (self.request, 'Send your quotation'))
         LabourEstimate.objects.create(request=self.request, handyman=self.handyman, amount=1000,
                                       breakdown='Fix leak')
         work = self.client.get(url).context['works'][0]

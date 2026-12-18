@@ -4,7 +4,8 @@
 
   Rules shown here come from the backend:
   - who provides the materials: ServiceRequest.materials_provider, chosen by the customer on the request form
-  - a material request goes straight to the customer (no fee); above MATERIAL_REVIEW_LIMIT, or when the request
+  - with a Service Quotation the materials are lines on the quotation, so no separate request is offered
+  - otherwise a material request goes straight to the customer (no fee); above MATERIAL_REVIEW_LIMIT, or when the request
     already has a material quotation, it waits for the admin (MaterialPurchaseRequest.send_to_customer / hold_reason)
   - receipts can be uploaded only after the customer approved the cost (MaterialReceipt.clean)
 {% endcomment %}
@@ -18,10 +19,10 @@
     </div>
     {% if not readonly and w.job.status != 'completed' %}
     <ol class="steps" aria-label="Before you buy">
-        <li class="on">1. Send the material request</li>
-        <li{% if w.purchases %} class="on"{% endif %}>2. Customer approves the cost</li>
-        <li>3. Buy, then upload the receipt</li>
-        <li>4. Admin checks the receipt</li>
+        <li class="on">1. {% if w.quotes_materials %}List materials on your quotation{% else %}Send the material request{% endif %}</li>
+        <li{% if w.materials_step >= 2 %} class="on"{% endif %}>2. Customer approves{% if w.quotes_materials %} and pays{% else %} the cost{% endif %}</li>
+        <li{% if w.materials_step >= 3 %} class="on"{% endif %}>3. Buy, then upload the receipt</li>
+        <li{% if w.materials_step >= 4 %} class="on"{% endif %}>4. Admin checks the receipt</li>
     </ol>
     {% endif %}
 
@@ -40,6 +41,7 @@
         </div>
         {% endif %}
         {% if not readonly %}
+        {% if p.wait_reason %}<p>{{ p.wait_reason }}</p>{% endif %}
         <div class="btns">
             {% if p.can_upload_receipt %}<a class="btn" href="{% url 'payments:receipt_upload' p.obj.pk %}?next={{ back|urlencode }}">Upload receipt</a>{% endif %}
             {% if p.can_revise %}<a class="btn" href="{% url 'payments:material_request_resubmit' p.obj.pk %}?next={{ back|urlencode }}">Revise request</a>{% endif %}
@@ -47,10 +49,13 @@
         {% endif %}
     </div>
     {% empty %}
-    <p class="muted small">No material requests for this job{% if w.provider == 'customer' %}: the customer brings the materials{% endif %}.</p>
+    <p class="muted small">No materials {% if w.quotes_materials %}listed yet{% else %}requested{% endif %} for this job{% if w.provider == 'customer' %}: the customer brings the materials{% endif %}.</p>
     {% endfor %}
 
-    {% if not readonly and w.material_url and w.job.status != 'completed' %}
+    {% if not readonly %}{% for p in w.purchases %}{% if p.can_send_higher_cost %}
+    <div class="btns"><a class="btn-o" href="{% url 'payments:higher_cost_send' p.obj.pk %}">Materials cost more</a></div>
+    {% endif %}{% endfor %}{% endif %}
+    {% if not readonly and w.material_url and not w.quotes_materials and w.job.status != 'completed' %}
     <div class="btns">
         <a class="btn-o" href="{{ w.material_url }}?next={{ back|urlencode }}">{% if w.provider == 'customer' %}Customer's materials not enough? Request materials{% else %}Request materials{% endif %}</a>
     </div>
