@@ -1045,3 +1045,18 @@ html.rp-preview .pg-fill { display: none !important; }
 .back { display: inline-block; margin-bottom: 12px; font-size: 14px; font-weight: 600; color: #2A69B5; text-decoration: none; }
 .back:hover { text-decoration: underline; }
 @media print { .back { display: none; } }
+
+/* Messages after an action (payments/_messages.html): green when it worked, red when it did not */
+.hc-msg { position: relative; padding: 14px 16px 14px 44px; font-size: 14px; font-weight: 600; color: #244F7D; background: #EFF5FB; border-color: #D3E2F1; }
+.hc-msg::before { position: absolute; top: 14px; left: 16px; width: 18px; height: 18px; font-size: 12px; font-weight: 700; line-height: 18px; text-align: center; color: #fff; content: "i"; background: #2A69B5; border-radius: 50%; }
+.hc-msg.is-success { color: #0F6F59; background: #E7F6F0; border-color: #C5E6DB; }
+.hc-msg.is-success::before { content: "✓"; background: #13866C; }
+.hc-msg.is-error, .hc-msg.is-warning { color: #9B2F2F; background: #FDEBEC; }
+.hc-msg.is-error::before, .hc-msg.is-warning::before { content: "!"; background: #C95050; }
+
+/* Tablet: the top bar was wider than the screen. Only the icons stay (the words are still read aloud). */
+@media (min-width: 768px) and (max-width: 1023px) {
+  .crumb-home { gap: 0; font-size: 0; }
+  .crumb strong { white-space: nowrap; }
+  .user-btn .user-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}

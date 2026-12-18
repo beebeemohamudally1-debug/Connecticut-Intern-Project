@@ -1,0 +1,72 @@
+{% extends "base_admin.html" %}
+{% load static %}
+{% comment %}
+  Add or edit a plan. Views: payments.plan_views.plan_add / plan_edit
+  Context: form (PlanForm), plan (the saved plan, when editing), impact {subscribers, waiting} (when editing),
+  shortest (the shortest other plan on offer, to work out the saving in the preview).
+  The preview on the right is the card a handyman will see. payments/js/admin_plans.js keeps it up to date.
+{% endcomment %}
+{% block title %}Admin · {% if plan %}Edit {{ plan.name }}{% else %}Add a plan{% endif %} | HandyConnect{% endblock %}
+{% block page %}fees{% endblock %}
+{% block crumb %}{% if plan %}Edit plan{% else %}Add a plan{% endif %}{% endblock %}
+
+{% block content %}
+<link rel="stylesheet" href="{% static 'payments/css/admin_plans.css' %}?v=1">
+<a class="back" href="{% url 'payments:plan_list' %}">&larr; Back to Manage plans</a>
+{% include "payments/_messages.html" %}
+<div class="bar">
+  <div>
+    <div class="lab">Admin · Subscriptions</div>
+    <h1>{% if plan %}Edit {{ plan.name }}{% else %}Add a plan{% endif %}</h1>
+    <p class="sub">{% if plan %}Changes to the price and the length count from the next invoice.{% else %}Handymen can choose the plan as soon as you save it.{% endif %}</p>
+  </div>
+</div>
+
+<div class="pl-edit">
+  <form class="card" method="post" novalidate data-plan-form>
+    {% csrf_token %}
+    {% if form.non_field_errors %}<div class="pl-alert" role="alert">{{ form.non_field_errors.0 }}</div>
+    {% elif form.errors %}<div class="pl-alert" role="alert">Please correct the fields marked in red.</div>{% endif %}
+    <h2>Plan details</h2>
+    <div class="pl-fields">
+      {% for field in form %}
+      <div class="pl-field is-{{ field.name }}{% if field.errors %} has-error{% endif %}">
+        <label for="{{ field.id_for_label }}">{{ field.label }}{% if field.field.required %} <span class="pl-req" aria-hidden="true">*</span>{% endif %}</label>
+        {{ field }}
+        {% if field.errors %}<p class="pl-err" id="{{ field.name }}-error">{{ field.errors.0 }}</p>{% endif %}
+        <p class="pl-hint" id="{{ field.name }}-help">{{ field.help_text }}</p>
+      </div>
+      {% endfor %}
+    </div>
+    <div class="pl-form-acts">
+      <a class="btn o" href="{% url 'payments:plan_list' %}">Cancel</a>
+      <button class="btn" type="submit" data-once>{% if plan %}Save changes{% else %}Add plan{% endif %}</button>
+    </div>
+  </form>
+
+  <aside class="pl-side">
+    <section class="card" aria-labelledby="preview-title">
+      <h2 id="preview-title">What handymen will see</h2>
+      <div class="pl-preview" data-preview
+           {% if shortest %}data-base-price="{{ shortest.price|stringformat:'.2f' }}" data-base-months="{{ shortest.months }}"{% endif %}>
+        <p class="pl-preview-name" data-p-name>{{ form.name.value|default:"Plan name" }}</p>
+        <p class="pl-price"><small>MUR</small> <span data-p-price>{{ plan.price|default:0|floatformat:"2g" }}</span></p>
+        <p class="pl-preview-per"><span data-p-length>{{ plan.length|default:"Length" }}</span> · MUR <span data-p-month>{{ plan.per_month|default:0|floatformat:"2g" }}</span> per month</p>
+        <p class="pl-saving" data-p-saving hidden></p>
+        <p class="pl-preview-desc" data-p-desc>{{ form.description.value|default:"" }}</p>
+      </div>
+    </section>
+    {% if impact %}
+    <section class="card pl-impact" aria-labelledby="impact-title">
+      <h2 id="impact-title">Who this affects</h2>
+      <dl class="pl-facts">
+        <div><dt>Active subscribers</dt><dd>{{ impact.subscribers }}</dd></div>
+        <div><dt>Unpaid invoices</dt><dd>{{ impact.waiting }}</dd></div>
+      </dl>
+      <p>{% if impact.subscribers %}A new price starts from their next invoice. {% else %}Nobody is on this plan today. {% endif %}{% if impact.waiting %}The unpaid invoice{{ impact.waiting|pluralize }} keep{{ impact.waiting|pluralize:"s," }} the old price.{% endif %}</p>
+    </section>
+    {% endif %}
+  </aside>
+</div>
+{% endblock %}
+{% block page_js %}<script src="{% static 'payments/js/admin_plans.js' %}?v=1" defer></script>{% endblock %}

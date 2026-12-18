@@ -155,3 +155,118 @@ class MigrationTests(PlanBase):
         for invoice, label, months in zip(invoices, ('Monthly', 'Yearly'), (1, 12)):
             invoice.refresh_from_db()
             self.assertEqual((invoice.plan_label, invoice.plan_months), (label, months))
+
+
+class ManagePlansPageTests(PlanBase):
+    def setUp(self):
+        super().setUp()
+        self.monthly, self.yearly = get_plan('monthly'), get_plan('yearly')
+        self.client.force_login(self.admin)
+        self.list = reverse('payments:plan_list')
+
+    def add(self, **data):
+        return self.client.post(reverse('payments:plan_add'), {'name': 'Quarterly', 'price': '4200.00', 'months': '3',
+                                                               'description': '', 'sort_order': '', **data})
+
+    def edit(self, plan, **data):
+        return self.client.post(reverse('payments:plan_edit', args=[plan.pk]), {
+            'name': plan.name, 'price': plan.price, 'months': plan.months, 'description': plan.description,
+            'sort_order': plan.sort_order, **data}, follow=True)
+
+    def switch(self, plan, on):
+        return self.client.post(reverse('payments:plan_switch', args=[plan.pk]), {'on': on}, follow=True)
+
+    def test_only_administrators(self):
+        pages = [self.list, reverse('payments:plan_add'), reverse('payments:plan_edit', args=[self.monthly.pk]),
+                 reverse('payments:plan_switch', args=[self.monthly.pk])]
+        for user in (self.handyman, make_user('cust', 'customer')):
+            self.client.force_login(user)
+            for url in pages:
+                self.assertEqual(self.client.get(url).status_code, 403, url)
+                self.assertEqual(self.client.post(url, {'on': '0'}).status_code, 403, url)
+        self.client.logout()
+        for url in pages:
+            self.assertEqual(self.client.get(url).status_code, 302, url)
+        self.assertTrue(get_plan('monthly').is_active)
+
+    def test_list_shows_the_plans_with_the_way_back(self):
+        self.pay(self.sub.subscribe('monthly', by=self.handyman))
+        page = self.client.get(self.list)
+        self.assertContains(page, f'href="{reverse("payments:subscription_list")}">&larr; Back to Subscriptions')
+        self.assertEqual({plan.code: plan.subscribers for plan in page.context['plans']}, {'monthly': 1, 'yearly': 0})
+        for text in ('15,300.00', '1,275.00', '1 year', '1 active subscriber.'):
+            self.assertContains(page, text)
+        self.assertContains(self.client.get(reverse('payments:subscription_list')), self.list)
+
+    def test_add_a_plan_and_a_handyman_can_choose_it(self):
+        self.assertRedirects(self.add(description='Every three months.'), self.list)
+        plan = get_plan('quarterly')
+        self.assertEqual((plan.price, plan.months, plan.is_active, plan.updated_by), (Decimal('4200.00'), 3, True, self.admin))
+        self.client.force_login(self.handyman)
+        self.assertContains(self.client.get(reverse('payments:my_subscription')), 'Quarterly')
+        self.client.post(reverse('payments:subscription_subscribe'), {'plan': 'quarterly'})
+        self.assertEqual(self.sub.invoices.get().total_amount, Decimal('4200.00'))
+
+    def test_sending_the_form_twice_makes_one_plan(self):
+        self.add(), self.add()
+        self.assertEqual(SubscriptionPlan.objects.count(), 3)
+
+    def test_mistakes_are_shown_beside_the_field_and_nothing_typed_is_lost(self):
+        for field, value, message in (('name', '', 'Enter a name for the plan.'), ('name', 'MONTHLY', 'Another plan already has this name.'),
+                                      ('price', '0', 'The price must be more than 0.'), ('price', 'abc', 'Enter the price as a number'),
+                                      ('price', '10.555', '2 decimal places'), ('months', '25', 'at most 24 months'),
+                                      ('months', '1.5', 'whole number'), ('price', '99999999999', '10 digits')):
+            with self.subTest(field=field, value=value):
+                page = self.add(**{'description': 'Kept text', field: value})
+                self.assertEqual(page.status_code, 200)
+                self.assertContains(page, f'id="{field}-error"')
+                self.assertContains(page, message)
+                self.assertContains(page, 'Kept text')
+        self.assertEqual(SubscriptionPlan.objects.count(), 2)
+
+    def test_edit_shows_who_is_affected_and_keeps_issued_invoices(self):
+        self.pay(self.sub.subscribe('monthly', by=self.handyman))
+        waiting = HandymanSubscription.for_handyman(make_handyman('marc')).subscribe('monthly')
+        page = self.client.get(reverse('payments:plan_edit', args=[self.monthly.pk]))
+        self.assertEqual(page.context['impact'], {'subscribers': 1, 'waiting': 1})
+        page = self.edit(self.monthly, price='1800.00')
+        self.assertContains(page, 'Monthly was saved. 1 handyman on this plan will see the change from their next invoice.')
+        waiting.refresh_from_db()
+        self.assertEqual(waiting.total_amount, Decimal('1500.00'))
+        self.assertEqual(get_plan('monthly').price, Decimal('1800.00'))
+
+    def test_a_wrong_edit_keeps_the_saved_name_in_the_title(self):
+        page = self.edit(self.monthly, name='Yearly')
+        self.assertContains(page, 'Edit Monthly')
+        self.assertContains(page, 'Another plan already has this name.')
+        self.assertEqual(get_plan('monthly').name, 'Monthly')
+
+    def test_saving_without_a_change_says_so(self):
+        self.assertContains(self.edit(self.monthly), 'Nothing was changed on Monthly.')
+        self.assertIsNone(get_plan('monthly').updated_by)
+
+    def test_switch_off_and_on(self):
+        self.pay(self.sub.subscribe('monthly', by=self.handyman))
+        self.assertContains(self.switch(self.monthly, '0'), 'Monthly is no longer offered. 1 handyman already on it can keep it.')
+        self.assertContains(self.switch(self.yearly, '0'), 'Yearly is the only plan on offer')
+        self.assertEqual([plan.code for plan in SubscriptionPlan.objects.filter(is_active=True)], ['yearly'])
+        self.assertContains(self.switch(self.monthly, '1'), 'Monthly is on offer again.')
+        self.assertNotContains(self.switch(self.monthly, '1'), 'on offer again.')                 # sent twice
+
+    def test_unknown_plan_is_not_found_and_get_never_switches(self):
+        self.assertEqual(self.client.get(reverse('payments:plan_edit', args=[999])).status_code, 404)
+        self.assertEqual(self.client.post(reverse('payments:plan_switch', args=[999])).status_code, 404)
+        self.assertEqual(self.client.get(reverse('payments:plan_switch', args=[self.monthly.pk])).status_code, 405)
+
+    def test_the_number_of_queries_does_not_grow(self):
+        with self.assertNumQueries(self._queries()):
+            self.client.get(self.list)
+
+    def _queries(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        with CaptureQueriesContext(connection, ) as few:
+            self.client.get(self.list)
+        for n in range(4):
+            self.plan(f'Extra {n}')
+        return len(few)

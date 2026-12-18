@@ -480,6 +480,12 @@ def subscribed_handymen():
                                            subscription__expires_on__gte=timezone.localdate())
 
 
+def subscribers_per_plan():
+    """{plan code: number of handymen who can work with it today}."""
+    return dict(HandymanSubscription.objects.filter(handyman__in=subscribed_handymen()).order_by()
+                .values_list('plan').annotate(models.Count('pk')))
+
+
 def subscription_required(view):
     """For views where a handyman takes on NEW work (accepting a request). Work already accepted is not affected."""
     @wraps(view)

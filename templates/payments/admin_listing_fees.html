@@ -11,6 +11,7 @@
     <p class="sub">Handymen are listed in search and can take new requests only while their subscription is paid.
       {{ counts.active }} active · {{ counts.awaiting }} awaiting payment · {{ counts.lapsed }} lapsed.</p>
   </div>
+  <a class="btn" href="{% url 'payments:plan_list' %}">Manage plans</a>
 </div>
 <div class="card">
   <table class="tb">
