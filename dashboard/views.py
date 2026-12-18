@@ -134,8 +134,11 @@ def handyman_dashboard(request):
         if w.can_revise_estimate:
             todo.append(('Revise your labour estimate', f'{w.ref} · {w.estimate.admin_note}',
                          reverse('payments:estimate_resubmit', args=[w.estimate.pk])))
-        elif w.can_send_estimate and not w.job:
-            todo.append(('Send your labour estimate', f'{w.ref} · {w.title}', reverse('dashboard:assigned_jobs') + f'?job={w.key}'))
+        elif w.can_revise_quotation:
+            todo.append(('Edit and resend your quotation', f'{w.ref} · {w.title}',
+                         reverse('payments:handyman_quotation_revise', args=[w.service_quotation.pk])))
+        elif w.can_create_quotation:
+            todo.append(('Send your quotation', f'{w.ref} · {w.title}', reverse('payments:estimate_submit', args=[w.sr.pk])))
         for p in w.purchases:
             if p.can_revise:
                 todo.append(('Revise a material request', f'{w.ref} · {p.obj.admin_note}',
