@@ -1,7 +1,7 @@
 {% comment %} Customer view of complaints/complaint_detail.html. Same context: c, evidence, thread, log, reply_form, role {% endcomment %}
 {% url 'complaints:list' as u_list %}
 <div class="cp-head"><div><h1>{{ c.reference }} · {{ c.subject }}</h1><p>Submitted {{ c.created_at|date:"M d, Y · g:i A" }}</p></div>
-  <div class="cp-head-actions">{% include "customer/_badge.html" with code=c.badge label=c.get_status_display %}<a class="cp-btn is-light" href="{{ u_list }}"><svg class="cp-ic" aria-hidden="true"><use href="#i-arrow-left"/></svg>All complaints</a></div></div>
+  <div class="cp-head-actions">{% include "customer/_badge.html" with code=c.badge label=c.get_status_display %}{% load archive_tags %}{% archive_button 'complaints' c %}<a class="cp-btn is-light" href="{{ u_list }}"><svg class="cp-ic" aria-hidden="true"><use href="#i-arrow-left"/></svg>All complaints</a></div></div>
 <div class="cp-cols is-main-side">
   <div class="cp-stack">
     <section class="cp-panel" aria-labelledby="cp-cd-h"><h2 id="cp-cd-h">{{ c.reference }} · {{ c.subject }}</h2>

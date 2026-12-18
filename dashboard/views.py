@@ -2,6 +2,7 @@ import logging
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.db.models import Q
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -9,6 +10,7 @@ from django.views.decorators.http import require_POST
 from zoneinfo import ZoneInfo
 from django.utils import timezone
 from notifications.models import Notification
+from archive.services import in_archive, in_lists
 from accounts.paging import paginate as admin_paginate   # the handyman pages use .pagination.paginate
 from .permissions import role_required
 from .pagination import paginate, paginate_work, paginate_complaints
@@ -65,9 +67,13 @@ def report_customer(request):
             pk=int(complaint_id),
         )
     else:
-        selected = complaints.filter(
+        selected = in_lists(complaints.filter(
             submitted_by=request.user
-        ).first()
+        ), 'complaints', request.user).first()
+
+    # Archived complaints are on the Archive page; one opened from a link is still shown here
+    shown = in_lists(complaints, 'complaints', request.user).values('pk')
+    complaints = complaints.filter(Q(pk__in=shown) | Q(pk=selected.pk if selected else None))
 
     context = {
         'jobs': jobs,
@@ -174,8 +180,12 @@ def job_requests(request):
         status=ServiceRequestAssignment.STATUS_SENT
     )
 
+    # An accepted request that was archived is on the Archive page
     answered_requests = assignments.exclude(
         status=ServiceRequestAssignment.STATUS_SENT
+    ).exclude(
+        status=ServiceRequestAssignment.STATUS_ACCEPTED,
+        service_request__in=in_archive('requests', request.user, 'handyman').values('pk'),
     )
 
     new_pagination = paginate(
@@ -274,6 +284,9 @@ def job_completed(request):
         request.user,
         statuses={'completed'}
     )
+    # Archived jobs are on the Archive page. One opened from a link (?job=) is still shown here.
+    archived = set(in_archive('jobs', request.user, 'handyman').values_list('pk', flat=True))
+    works = [w for w in works if w.job.pk not in archived or w.key == request.GET.get('job')]
 
     works.sort(
         key=lambda w: (

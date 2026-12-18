@@ -13,6 +13,7 @@ from django.utils import timezone
 
 from accounts.models import HandymanProfile
 from accounts.paging import filter_rows, paginate
+from archive.services import in_lists
 from bookings.models import HandymanProfileRequest, ServiceRequest
 from complaints.models import Complaint, ComplaintMessage
 from dashboard.permissions import role_required
@@ -390,14 +391,14 @@ def _get_job(pk):
 @role_required('admin')
 def work_progress(request):
     """Monitor Work Progress - Overview (every job except cancelled ones)."""
-    jobs = (Job.objects.exclude(status=Job.CANCELLED)
-            .select_related('customer', 'handyman').prefetch_related('reports'))
+    jobs = (in_lists(Job.objects.exclude(status=Job.CANCELLED), 'jobs', request.user)
+            .select_related('customer', 'handyman', 'service_request').prefetch_related('reports'))
     rows = []
     for j in jobs:
         status, label = _job_state(j)
         latest = next(iter(j.reports.all()), None)
         rows.append({
-            'reference': j.reference, 'service': j.service_name,
+            'record': j, 'reference': j.reference, 'service': j.service_name,
             'customer': _person_name(j.customer), 'handyman': _person_name(j.handyman),
             'percent': _job_percent(j, latest), 'due': j.due_date,
             'status': status, 'status_label': label, 'is_flagged': j.is_flagged,
@@ -516,7 +517,7 @@ def job_progress(request, pk):
             visit['is_active'] for visit in visits
         ),
     }
-    return render(request, 'jobs/admin_job_progress.html', {'job': job})
+    return render(request, 'jobs/admin_job_progress.html', {'job': job, 'record': j})
 
 
 def _payout_step(j):
@@ -706,12 +707,12 @@ def _get_complaint(pk):
 def complaint_queue(request):
     """Complaints - Complaint Queue (all complaints, newest first)."""
     rows = [{
-        'reference': c.reference, 'subject': c.subject, 'filed_by': _person_name(c.submitted_by),
+        'record': c, 'reference': c.reference, 'subject': c.subject, 'filed_by': _person_name(c.submitted_by),
         'role': c.submitted_by.role, 'role_label': c.submitted_by.get_role_display(),
         'job': c.job.reference, 'created_at': c.created_at,
         'status': c.status, 'status_label': c.get_status_display(),
         'url': reverse('accounts_admin:complaint_case', args=[c.pk]),
-    } for c in Complaint.objects.select_related('submitted_by', 'job')]
+    } for c in in_lists(Complaint.objects.select_related('submitted_by', 'job'), 'complaints', request.user)]
     stats = {'total': len(rows)}
     for key in (Complaint.PENDING, Complaint.IN_PROGRESS, Complaint.RESOLVED):
         stats[key] = sum(1 for r in rows if r['status'] == key)
@@ -728,7 +729,8 @@ def complaint_queue(request):
 @role_required('admin')
 def complaint_case(request, pk):
     """Complaints - Case Overview (also shows a resolved case)."""
-    return render(request, 'complaints/admin_complaint_case.html', {'page': _case_page(_get_complaint(pk))})
+    c = _get_complaint(pk)
+    return render(request, 'complaints/admin_complaint_case.html', {'page': _case_page(c), 'record': c})
 
 
 @role_required('admin')

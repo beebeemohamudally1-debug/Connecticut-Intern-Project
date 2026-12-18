@@ -30,6 +30,7 @@
   </div>
   {% if messages %}<div class="ql-msg" role="status">{% include "payments/_messages.html" %}</div>{% endif %}
   <div class="ap-actions">
+    {% load archive_tags %}{% archive_button 'appointments' page.record %}
     {% if page.job_url %}<a class="btn o" href="{{ page.job_url }}">View Job Progress</a>{% endif %}
     {% if page.can_change %}
     <button class="btn soft-red" type="button" data-open="modal-cancel">Cancel</button>

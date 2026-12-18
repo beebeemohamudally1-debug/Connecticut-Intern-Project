@@ -16,6 +16,7 @@
     <div class="cp-person"><span class="cp-avatar is-lg" data-keep="1">{{ a.provider_initials }}</span><div><strong>{{ a.provider_name }}</strong><span>Verified professional · Skills checked</span></div></div>
     <dl class="cp-details"><div class="cp-detail"><dt>Date</dt><dd>{{ a.date }}</dd></div><div class="cp-detail"><dt>Session</dt><dd>{{ a.session }}</dd></div><div class="cp-detail"><dt>Address</dt><dd>{{ a.address }}</dd></div></dl>
     {% if a.url %}<a class="cp-btn is-light" href="{{ a.url }}">View appointment</a>{% endif %}
+    {% load archive_tags %}{% archive_button 'appointments' a.record stay=True %}
   </article>
   {% empty %}
   <section class="cp-panel"><div class="cp-empty"><svg class="cp-ic" aria-hidden="true"><use href="#i-calendar"/></svg>{% if show == "upcoming" %}<strong>No visit coming up</strong><p>Your next visit appears here once it is booked.</p>{% elif show == "past" %}<strong>No past appointments</strong><p>Finished and cancelled visits appear here.</p>{% else %}<strong>No appointments yet</strong><p>Once you accept a quotation and your offline payment is verified, your visit appears here.</p>{% endif %}</div></section>
