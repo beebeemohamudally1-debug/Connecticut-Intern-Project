@@ -110,6 +110,11 @@ class Command(BaseCommand):
         QuerySet.delete(demo_messages)
         QuerySet.delete(demo_tickets)
         
+        # Registration documents: the files go too, but only once the whole reset is saved
+        from accounts.models import ProviderDocument
+        for document in ProviderDocument.objects.filter(profile__user__username__startswith='demo_'):
+            transaction.on_commit(lambda file=document.file: file.storage.delete(file.name))
+            document.delete()
         # Handyman subscriptions (payments team): their invoices have no service request
         from payments.subscriptions import HandymanSubscription, SubscriptionReminder
         subs = HandymanSubscription.objects.filter(handyman__username__startswith='demo_')
@@ -162,6 +167,7 @@ class Command(BaseCommand):
         self.user('demo_jean', 'handyman', 'Jean', 'Laval', '5 220 4810', active=False)
         self.profile_requests(admin, handymen)
         self.skills(handymen)
+        self.registration_documents()
         self.subscriptions(admin, handymen)
 
         # Service Quotations: the handyman prices each job in one quotation (labour, materials at cost, and the
@@ -633,6 +639,22 @@ class Command(BaseCommand):
         # Assigned, not started yet
         for key, days in [('accepted', 4), ('accepted_waiting', 6)]:
             Job.objects.filter(pk=report_jobs[key].pk).update(due_date=today + timedelta(days=days))
+
+    def registration_documents(self):
+        """Registration Verification: Jean has his ID, BRN document and BRN number, so he can be approved. Amir
+        has no BRN, so Approve is blocked until he adds it on his status page."""
+        from accounts.models import HandymanProfile, ProviderDocument as D
+        for username, kinds in [('demo_jean', [D.KIND_ID, D.KIND_BRN, D.KIND_CERTIFICATE]),
+                                ('demo_amir', [D.KIND_ID, D.KIND_CERTIFICATE])]:
+            profile = HandymanProfile.objects.filter(user__username=username).first()
+            if profile is None:
+                continue
+            if D.KIND_BRN in kinds:
+                profile.brn_number = 'C07012345'
+                profile.save()
+            for n, kind in enumerate(kinds, 1):
+                name = f'{username}_{kind}.png'
+                D.objects.create(profile=profile, kind=kind, file=self.photo(name, n), original_name=name)
 
     def receipt_image(self, name, amount):
         """A small image that looks like a shop receipt."""

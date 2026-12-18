@@ -1,4 +1,4 @@
-from django.contrib import admin
+from django.contrib import admin, messages
 from django.contrib.auth.admin import UserAdmin as DjangoUserAdmin
 
 from .models import HandymanProfile, User
@@ -26,7 +26,13 @@ class HandymanProfileAdmin(admin.ModelAdmin):
 
     @admin.action(description='Approve selected handymen')
     def approve_selected(self, request, queryset):
-        queryset.update(status=HandymanProfile.STATUS_ACTIVE, rejection_reason='')
+        # The same rule as Registration Verification: no approval without the ID card photo, BRN document and BRN number
+        ready = [profile.pk for profile in queryset if not profile.missing_requirements()]
+        skipped = queryset.count() - len(ready)
+        HandymanProfile.objects.filter(pk__in=ready).update(status=HandymanProfile.STATUS_ACTIVE, rejection_reason='')
+        if skipped:
+            self.message_user(request, f'{skipped} not approved: the ID card photo, BRN document or BRN number is missing.',
+                              messages.WARNING)
 
     @admin.action(description='Reject selected handymen')
     def reject_selected(self, request, queryset):
