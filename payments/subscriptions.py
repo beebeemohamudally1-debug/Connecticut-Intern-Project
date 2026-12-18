@@ -3,8 +3,12 @@
 How it fits together
   * A subscription is paid through the normal Invoice -> InvoicePayment -> Receipt flow (invoice type
     'subscription', numbers SUB-2026-0001). Clearing the payment extends `expires_on`.
-  * `expires_on` is the LAST day that is paid for. A handyman is listed and may take new requests only
-    while expires_on >= today. There is no grace period.
+  * `expires_on` is the LAST day that is paid for. Two different questions follow from it:
+      - is today paid for?            is_paid_on(day)     Decides where the next paid period starts.
+      - may they be listed and work?  has_access_on(day)  Paid, or in the grace period after it.
+  * Grace period: SUBSCRIPTION_GRACE_DAYS (7) days after expires_on, read only through grace_days(). Paying during it
+    continues from the old end date, so it is not free time. Nobody who cancelled or never paid gets it.
+  * After it only NEW requests are blocked. Jobs already accepted, Earnings and Billing stay open.
   * Cancelling is allowed at any time. There is no refund; access continues until expires_on.
   * Only an approved handyman whose account is active and not suspended gets an invoice: see why_not_invoiced().
   * `run_daily()` (management command `run_subscriptions`) issues the next invoice before expiry and
@@ -24,6 +28,7 @@ from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.core.mail import send_mail
 from django.db import IntegrityError, OperationalError, models, transaction
+from django.db.models import Q
 from django.shortcuts import redirect
 from django.urls import reverse
 from django.utils import timezone
@@ -33,18 +38,25 @@ from .plans import MONTHLY, default_plan, get_plan, plan_options, plan_price  # 
 logger = logging.getLogger(__name__)
 
 ACTIVE, CANCELLING, AWAITING, LAPSED, CANCELLED, NEW = 'active', 'cancelling', 'awaiting', 'lapsed', 'cancelled', 'new'
+GRACE = 'grace'
+CAN_WORK = (ACTIVE, CANCELLING, GRACE)        # the states in which a handyman is listed and may take new requests
 STATE_LABELS = {
     ACTIVE: 'Active', CANCELLING: 'Active, ends at expiry', AWAITING: 'Awaiting payment',
-    LAPSED: 'Lapsed', CANCELLED: 'Cancelled', NEW: 'Not subscribed',
+    LAPSED: 'Lapsed', CANCELLED: 'Cancelled', NEW: 'Not subscribed', GRACE: 'In grace period',
 }
 # CSS class for the status pill (dashboard: approved = green, pending = amber, rejected = red, declined = grey)
 STATE_TONES = {ACTIVE: 'approved', CANCELLING: 'pending', AWAITING: 'pending', LAPSED: 'rejected',
-               CANCELLED: 'declined', NEW: 'declined'}
+               CANCELLED: 'declined', NEW: 'declined', GRACE: 'pending'}
 
 REMINDER_DAYS = (7, 3, 1, 0)          # days before expiry when a reminder is sent
 
 
 # ------------------------------------------------------------------ settings
+def grace_days():
+    """Days a handyman can go on working after the paid period ends. The only place that reads the setting."""
+    return max(0, int(getattr(settings, 'SUBSCRIPTION_GRACE_DAYS', 7)))
+
+
 def invoice_days_before():
     """The renewal invoice is issued this many days before the paid period ends."""
     return int(getattr(settings, 'SUBSCRIPTION_INVOICE_DAYS_BEFORE', 7))
@@ -90,7 +102,8 @@ class HandymanSubscription(models.Model):
     plan = models.CharField(max_length=30, default=MONTHLY, help_text='The code of a SubscriptionPlan.')
     expires_on = models.DateField(null=True, blank=True, help_text='Last day that is paid for. Empty = never paid.')
     auto_renew = models.BooleanField(default=True, help_text='Off once the handyman cancels.')
-    cancelled_at = models.DateTimeField(null=True, blank=True)
+    cancelled_at = models.DateTimeField(null=True, blank=True)      # kept when they subscribe again after the end,
+                                                                    # until they pay: no grace period before that
     admin_note = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -132,28 +145,63 @@ class HandymanSubscription(models.Model):
         return plan.is_active or (plan.code == self.plan and self.expires_on is not None and self.auto_renew)
 
     # ---- state
-    @staticmethod
-    def compute_state(expires_on, auto_renew, has_open_invoice, today=None):
+    def state_with(self, has_open_invoice, today=None):
+        """The state, for a list page that already knows whether there is an unpaid invoice."""
         today = today or timezone.localdate()
-        if expires_on is not None and expires_on >= today:
-            return ACTIVE if auto_renew else CANCELLING
-        if not auto_renew:
+        if self.is_paid_on(today):
+            return ACTIVE if self.auto_renew else CANCELLING
+        if self.has_access_on(today):
+            return GRACE
+        if not self.auto_renew:
             return CANCELLED
         if has_open_invoice:
             return AWAITING
-        return LAPSED if expires_on else NEW
+        return LAPSED if self.expires_on else NEW
 
-    def is_active_on(self, day):
+    def is_paid_on(self, day):
         return self.expires_on is not None and self.expires_on >= day
 
     @property
+    def access_ends_on(self):
+        """The last day they are listed and may take new requests. None when they never paid."""
+        if self.expires_on is None:
+            return None
+        has_grace = self.auto_renew and self.cancelled_at is None
+        return self.expires_on + timedelta(days=grace_days()) if has_grace else self.expires_on
+
+    def has_access_on(self, day):
+        return self.expires_on is not None and self.access_ends_on >= day
+
+    @staticmethod
+    def access_filter(day, prefix=''):
+        """has_access_on() as a database filter. Keep the two the same."""
+        paid = Q(**{f'{prefix}expires_on__gte': day})
+        in_grace = Q(**{f'{prefix}expires_on__gte': day - timedelta(days=grace_days()),
+                        f'{prefix}auto_renew': True, f'{prefix}cancelled_at__isnull': True})
+        return paid | in_grace
+
+    @property
     def is_active(self):
-        return self.is_active_on(timezone.localdate())
+        """Listed and may take new requests today: paid, or in the grace period."""
+        return self.has_access_on(timezone.localdate())
+
+    @property
+    def is_paid(self):
+        return self.is_paid_on(timezone.localdate())
+
+    @property
+    def in_grace(self):
+        return self.is_active and not self.is_paid
 
     @property
     def days_left(self):
-        """Days until the last paid day (0 = last day is today). None when not active."""
-        return (self.expires_on - timezone.localdate()).days if self.is_active else None
+        """Days until the last paid day (0 = last day is today). None when today is not paid for."""
+        return (self.expires_on - timezone.localdate()).days if self.is_paid else None
+
+    @property
+    def grace_days_left(self):
+        """Days until the last day of the grace period (0 = today). None outside it."""
+        return (self.access_ends_on - timezone.localdate()).days if self.in_grace else None
 
     @property
     def open_invoice(self):
@@ -161,7 +209,7 @@ class HandymanSubscription(models.Model):
 
     @property
     def state(self):
-        return self.compute_state(self.expires_on, self.auto_renew, self.open_invoice is not None)
+        return self.state_with(self.open_invoice is not None)
 
     @property
     def state_label(self):
@@ -200,7 +248,7 @@ class HandymanSubscription(models.Model):
         if self.open_invoice is not None:
             raise ValidationError("An invoice for this subscription is already awaiting payment.")
         if due_date is None:
-            due_date = self.expires_on if self.is_active else timezone.localdate() + timedelta(days=first_due_days())
+            due_date = self.due_date_on(timezone.localdate())
         with transaction.atomic():
             plan = self.next_plan()
             if plan.code != self.plan:
@@ -221,6 +269,12 @@ class HandymanSubscription(models.Model):
                 f"{invoice.payment_instructions}")
         return invoice
 
+    def due_date_on(self, today):
+        """The deadline of an invoice issued on that day: the last day before they would lose access."""
+        if self.is_paid_on(today):
+            return self.expires_on
+        return self.access_ends_on if self.has_access_on(today) else today + timedelta(days=first_due_days())
+
     def subscribe(self, plan, by=None):
         """Choose a plan. Returns the invoice to pay, or None if the new plan simply starts at the next renewal."""
         self._check_actor(by)
@@ -229,7 +283,9 @@ class HandymanSubscription(models.Model):
             raise ValidationError(f"The {chosen.name} plan is no longer offered. Choose another plan.")
         with transaction.atomic():
             if not self.auto_renew:                         # subscribing again after a cancellation
-                self.auto_renew, self.cancelled_at = True, None
+                self.auto_renew = True
+                if self.is_paid:                            # after the end it stays: no grace period until they pay
+                    self.cancelled_at = None
             invoice = self.open_invoice
             if invoice is not None and invoice.subscription_plan != plan:
                 if invoice.payments.exists():
@@ -242,12 +298,12 @@ class HandymanSubscription(models.Model):
             self.save()
             if invoice is not None:
                 return invoice
-            if self.is_active and self.days_left > invoice_days_before():
+            if self.is_paid and self.days_left > invoice_days_before():
                 return None                                 # already covered; the plan applies from the next renewal
             return self.issue_invoice(by=by)
 
     def cancel(self, by=None):
-        """Stop renewing. No refund; access continues until expires_on."""
+        """Stop renewing. No refund; access continues until expires_on. Cancelling in the grace period ends it."""
         self._check_actor(by)
         if not self.auto_renew:
             raise ValidationError("This subscription is already cancelled.")
@@ -265,9 +321,12 @@ class HandymanSubscription(models.Model):
         today = timezone.localdate()
         plan = plan or self.plan
         months = months or get_plan(plan).months
-        start = self.expires_on + timedelta(days=1) if self.is_active_on(today) else today
+        # In the grace period too the new period starts right after the old one, so the extra days are not free
+        start = self.expires_on + timedelta(days=1) if self.has_access_on(today) else today
         end = add_months(start, months) - timedelta(days=1)
         self.expires_on, self.plan = end, plan
+        if self.auto_renew:
+            self.cancelled_at = None
         self.save()
         _notify(self, f"paid:{end}", "Your subscription is active",
                 f"Your payment was cleared. You are listed in search and can take new requests until {end:%d/%m/%Y}.")
@@ -280,7 +339,7 @@ class HandymanSubscription(models.Model):
         if not 1 <= days <= 366:
             raise ValidationError("Extend by between 1 and 366 days.")
         today = timezone.localdate()
-        base = self.expires_on if self.is_active_on(today) else today - timedelta(days=1)
+        base = self.expires_on if self.is_paid_on(today) else today - timedelta(days=1)
         self.expires_on = base + timedelta(days=days)
         stamp = f"{today:%d/%m/%Y}: extended by {days} days by {by.get_username()} (now valid until {self.expires_on:%d/%m/%Y})."
         self.admin_note = f"{self.admin_note}\n{stamp}".strip()
@@ -439,9 +498,9 @@ def _invoice_due(subscription, today, open_invoice):
         return None                                         # cancelled: no more invoices
     if open_invoice is not None:
         return None                                         # one is already waiting to be paid
-    if not subscription.is_active_on(today):
-        return today + timedelta(days=first_due_days())
-    return subscription.expires_on if (subscription.expires_on - today).days <= invoice_days_before() else None
+    if subscription.is_paid_on(today) and (subscription.expires_on - today).days > invoice_days_before():
+        return None                                         # too early
+    return subscription.due_date_on(today)
 
 
 def _reminder_due(subscription, today):
@@ -452,32 +511,43 @@ def _reminder_due(subscription, today):
     if not subscription.auto_renew or subscription.expires_on is None:
         return None
     ends = subscription.expires_on
-    if not subscription.is_active_on(today):
+    if not subscription.has_access_on(today):
         return (f'lapsed:{ends}', 'Your HandyConnect subscription has lapsed',
                 f'Your subscription ended on {ends:%d/%m/%Y}. You are hidden from search and cannot take new requests '
-                'until you pay.')
+                'until you pay. You can still finish the jobs you already have.')
+    last = subscription.access_ends_on
+    if not subscription.is_paid_on(today):
+        if last == today:
+            return (f'grace-last:{ends}', 'Last day to renew your HandyConnect subscription',
+                    'Today is the last day of your grace period. From tomorrow you are hidden from search and cannot '
+                    'take new requests until you pay.')
+        return (f'grace:{ends}', 'Your HandyConnect subscription needs a payment',
+                f'Your subscription ended on {ends:%d/%m/%Y}. You can go on working as usual until {last:%d/%m/%Y}. '
+                'Pay before then to stay listed. The new period starts right after the old one.')
     days_left = (ends - today).days
     stages = [days for days in REMINDER_DAYS if days >= days_left]
     if not stages:
         return None
     when = 'today' if days_left == 0 else f"in {days_left} day{'s' if days_left != 1 else ''}"
+    after = (f'If it is not paid by then, you have until {last:%d/%m/%Y} before you are hidden from search and cannot '
+             'take new requests.' if last > ends else
+             'After that you are hidden from search and cannot take new requests.')
     return (f'expiring:{min(stages)}:{ends}', f'Your HandyConnect subscription ends {when}',
-            f'Your subscription ends {when}. After that you are hidden from search and cannot take new requests, '
-            'so please renew.')
+            f'Your subscription ends {when}. Please renew. {after}')
 
 
 # ------------------------------------------------------------------ helpers for the rest of the site
 def has_active_subscription(user):
-    """True for a handyman whose subscription is paid up today."""
+    """True for a handyman who may take new requests today: paid, or in the grace period."""
     if getattr(user, 'role', None) != 'handyman' or not user.is_authenticated:
         return False
-    return HandymanSubscription.objects.filter(handyman=user, expires_on__gte=timezone.localdate()).exists()
+    return HandymanSubscription.objects.filter(HandymanSubscription.access_filter(timezone.localdate()), handyman=user).exists()
 
 
 def subscribed_handymen():
     """Handymen who may be listed in search and offered new requests."""
-    return get_user_model().objects.filter(role='handyman', is_active=True,
-                                           subscription__expires_on__gte=timezone.localdate())
+    return get_user_model().objects.filter(
+        HandymanSubscription.access_filter(timezone.localdate(), prefix='subscription__'), role='handyman', is_active=True)
 
 
 def subscribers_per_plan():

@@ -43,8 +43,7 @@ def subscription_list(request):
         if sub:
             sub.plan_now = plans[sub.plan]
         invoice = open_invoices.get(sub.pk) if sub else None
-        state = (HandymanSubscription.compute_state(sub.expires_on, sub.auto_renew, invoice is not None)
-                 if sub else NEW)
+        state = sub.state_with(invoice is not None) if sub else NEW
         key = ACTIVE if state in (ACTIVE, CANCELLING) else state
         if key in counts:
             counts[key] += 1
@@ -133,7 +132,8 @@ def subscription_cancel(request):
     if sub is None:
         messages.error(request, 'You have no subscription to cancel.')
     else:
-        ends = f' You stay listed until {sub.expires_on:%d/%m/%Y}.' if sub.is_active else ''
+        ends = (f' You stay listed until {sub.expires_on:%d/%m/%Y}.' if sub.is_paid else
+                ' You are no longer listed, because the paid period had already ended.' if sub.is_active else '')
         _do(request, lambda: sub.cancel(by=request.user), 'Subscription cancelled. It will not renew.' + ends)
     return redirect('payments:my_subscription')
 

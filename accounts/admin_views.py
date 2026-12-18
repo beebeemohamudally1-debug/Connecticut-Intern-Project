@@ -20,7 +20,8 @@ from jobs.models import Job
 from notifications.models import Notification
 from payments.models import Invoice
 from payments.payouts import HandymanPayout
-from payments.subscriptions import ACTIVE, CANCELLING, LAPSED, NEW, STATE_LABELS, HandymanSubscription
+from payments.subscriptions import (ACTIVE, CAN_WORK, CANCELLING, GRACE, LAPSED, NEW, STATE_LABELS,
+                                    HandymanSubscription)
 
 User = get_user_model()
 
@@ -160,7 +161,7 @@ def _subscription_states():
     """Each handyman's subscription state (payments team): active, awaiting, lapsed, ... Handymen without one are 'new'."""
     waiting = set(Invoice.objects.filter(invoice_type=Invoice.SUBSCRIPTION, status=Invoice.ISSUED)
                   .values_list('subscription_id', flat=True))
-    return {s.handyman_id: HandymanSubscription.compute_state(s.expires_on, s.auto_renew, s.pk in waiting)
+    return {s.handyman_id: s.state_with(s.pk in waiting)
             for s in HandymanSubscription.objects.all()}
 
 
@@ -170,6 +171,7 @@ def _subscription(u):
     state = sub.state if sub else NEW
     until = f'{sub.expires_on:%d %b %Y}' if sub and sub.expires_on else ''
     text = {ACTIVE: f'{sub.plan_name} · until {until}' if sub else '',
+            GRACE: f'In grace period until {sub.access_ends_on:%d %b %Y}' if state == GRACE else '',
             CANCELLING: f'Ends {until}', LAPSED: f'Lapsed since {until}'}.get(state, STATE_LABELS[state])
     return {'state': state, 'text': text, 'tone': 'ok' if state in (ACTIVE, CANCELLING) else 'bad' if state == LAPSED else '',
             'url': reverse('payments:subscription_list')}
@@ -185,7 +187,7 @@ def users(request):
         'name': _person_name(u), 'initials': _initials(u), 'role': u.get_role_display(),
         'email': u.email, 'status': _account_status(u), 'url': _user_url(u),
         # an approved handyman who cannot take new requests: no paid subscription
-        'sub_note': STATE_LABELS[subs.get(u.pk, NEW)] if u.role == 'handyman' and subs.get(u.pk, NEW) not in (ACTIVE, CANCELLING) else '',
+        'sub_note': STATE_LABELS[subs.get(u.pk, NEW)] if u.role == 'handyman' and subs.get(u.pk, NEW) not in CAN_WORK else '',
         'role_key': u.role,
     } for u in accounts]
     for r in rows:

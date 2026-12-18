@@ -17,7 +17,7 @@ from dashboard.permissions import role_required
 from payments.models import Invoice, InvoicePayment, Refund
 from payments.payouts import HandymanPayout
 from payments.plans import plan_choices, plans_by_code
-from payments.subscriptions import (ACTIVE, AWAITING, CANCELLED, CANCELLING, LAPSED, NEW, STATE_LABELS,
+from payments.subscriptions import (ACTIVE, AWAITING, CANCELLED, CANCELLING, GRACE, LAPSED, NEW, STATE_LABELS,
                                     HandymanSubscription)
 
 User = get_user_model()
@@ -174,6 +174,7 @@ SUBSCRIPTION_STATUS_CHOICES = [
     (ACTIVE, STATE_LABELS[ACTIVE]),
     (EXPIRING, f'Expiring within {EXPIRING_DAYS} days'),
     (CANCELLING, STATE_LABELS[CANCELLING]),
+    (GRACE, STATE_LABELS[GRACE]),
     (AWAITING, STATE_LABELS[AWAITING]),
     (LAPSED, STATE_LABELS[LAPSED]),
     (CANCELLED, STATE_LABELS[CANCELLED]),
@@ -202,11 +203,11 @@ def subscriptions_report(request):
     if errors:
         subscriptions = subscriptions.none()
 
-    rows, counts = [], {'active': 0, 'expiring': 0, 'awaiting': 0, 'ended': 0}
+    rows, counts = [], {'active': 0, 'expiring': 0, 'grace': 0, 'awaiting': 0, 'ended': 0}
     all_plans = plans_by_code()
     for sub in subscriptions:
         sub.plan_now = all_plans[sub.plan]
-        sub.status = HandymanSubscription.compute_state(sub.expires_on, sub.auto_renew, bool(sub.open_invoices), today)
+        sub.status = sub.state_with(bool(sub.open_invoices), today)
         sub.status_label = STATE_LABELS[sub.status]
         active = sub.status in (ACTIVE, CANCELLING)
         sub.expiring = active and sub.expires_on <= soon
@@ -217,6 +218,7 @@ def subscriptions_report(request):
             rows.append(sub)
             counts['active'] += active
             counts['expiring'] += sub.expiring
+            counts['grace'] += sub.status == GRACE
             counts['awaiting'] += sub.status == AWAITING
             counts['ended'] += sub.status in (LAPSED, CANCELLED)
 

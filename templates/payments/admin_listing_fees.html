@@ -23,7 +23,7 @@
         <td>{% if r.sub %}{{ r.sub.plan_name }}{% else %}-{% endif %}</td>
         <td>{{ r.price|floatformat:"2g" }}</td>
         <td>{{ r.sub.expires_on|date:"d/m/Y"|default:"-" }}</td>
-        <td><span class="b {% if r.state == 'active' %}gr{% elif r.state == 'lapsed' %}re{% elif r.state == 'awaiting' or r.state == 'cancelling' %}ye{% endif %}">{{ r.label }}</span></td>
+        <td><span class="b {% if r.state == 'active' %}gr{% elif r.state == 'lapsed' %}re{% elif r.state == 'awaiting' or r.state == 'grace' or r.state == 'cancelling' %}ye{% endif %}">{{ r.label }}</span></td>
         <td>
           {% if r.invoice %}
             <a class="btn s" href="{% url 'payments:invoice_record_payment' r.invoice.pk %}">Record payment</a>

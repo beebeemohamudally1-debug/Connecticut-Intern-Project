@@ -3,7 +3,7 @@
   Subscriptions Report. View: reports.finance.subscriptions_report
   Context: rows (HandymanSubscription, each with status, status_label, expiring, days_to_go, last_payment),
   status_choices, selected_status, selected_status_label, plan_choices, selected_plan, selected_plan_label,
-  expiring_days, received, active_count, expiring_count, awaiting_count, ended_count.
+  expiring_days, received, active_count, expiring_count, grace_count, awaiting_count, ended_count.
   One row per handyman, with the status today. The cards follow the status and plan filters, like the table;
   the dates only filter the subscription money received (the last card).
 {% endcomment %}
@@ -37,6 +37,7 @@
 {% block stats %}
 <div class="card rp-stat is-completed"><p>Active</p><strong>{{ active_count }}</strong></div>
 <div class="card rp-stat is-in_progress"><p>Expiring within {{ expiring_days }} days</p><strong>{{ expiring_count }}</strong></div>
+<div class="card rp-stat is-in_progress"><p>In grace period</p><strong>{{ grace_count }}</strong></div>
 <div class="card rp-stat is-assigned"><p>Awaiting payment</p><strong>{{ awaiting_count }}</strong></div>
 <div class="card rp-stat is-cancelled"><p>Lapsed or cancelled</p><strong>{{ ended_count }}</strong></div>
 <div class="card rp-stat is-net"><p>Received (MUR)</p><strong>{{ received|floatformat:"2g" }}</strong></div>
@@ -59,7 +60,7 @@
 <tr{% if sub.off_page %} class="is-off"{% endif %}>
   <td data-label="Handyman"><span class="rp-id">{% firstof sub.handyman.get_full_name sub.handyman.username %}</span><span class="rp-sub">{{ sub.handyman.email }}</span></td>
   <td data-label="Plan">{{ sub.plan_name }}{% if not sub.auto_renew %}<span class="rp-sub">Renewal off</span>{% endif %}</td>
-  <td data-label="Paid until">{% if sub.expires_on %}{{ sub.expires_on|date:"d M Y" }}{% if sub.days_to_go is not None %}<span class="rp-sub">{% if sub.days_to_go == 0 %}Last day today{% else %}{{ sub.days_to_go }} day{{ sub.days_to_go|pluralize }} left{% endif %}</span>{% endif %}{% else %}-{% endif %}</td>
+  <td data-label="Paid until">{% if sub.expires_on %}{{ sub.expires_on|date:"d M Y" }}{% if sub.days_to_go is not None %}<span class="rp-sub">{% if sub.days_to_go == 0 %}Last day today{% else %}{{ sub.days_to_go }} day{{ sub.days_to_go|pluralize }} left{% endif %}</span>{% elif sub.status == 'grace' %}<span class="rp-sub">Can work until {{ sub.access_ends_on|date:"d M Y" }}</span>{% endif %}{% else %}-{% endif %}</td>
   <td data-label="Status"><span class="rp-pill sub-{{ sub.status }}{% if sub.expiring %} sub-expiring{% endif %}">{% if sub.expiring %}Expiring soon{% else %}{{ sub.status_label }}{% endif %}</span></td>
   <td data-label="Last payment">{% if sub.last_payment %}{{ sub.last_payment.date_received|date:"d M Y" }}<span class="rp-sub">{{ sub.last_payment.invoice.number }}</span>{% else %}-{% endif %}</td>
   <td data-label="Last amount (MUR)" class="n">{% if sub.last_payment %}{{ sub.last_payment.amount|floatformat:"2g" }}{% else %}-{% endif %}</td>
