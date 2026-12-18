@@ -248,7 +248,7 @@ def job_in_progress(request):
 
     works = work_for(
         request.user,
-        statuses={'in_progress'}
+        statuses={'in_progress', 'on_hold'}
     )
 
     ctx = paginate_work(request, works, anchor='in-progress-jobs')
