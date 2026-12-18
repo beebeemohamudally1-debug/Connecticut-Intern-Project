@@ -37,7 +37,7 @@ class PayoutForm(forms.Form):
     labour_amount = forms.DecimalField(label='Labour (MUR)', min_value=0, decimal_places=2, max_digits=10)
     materials_amount = forms.DecimalField(label='Materials (MUR)', min_value=0, decimal_places=2, max_digits=10, initial=0)
     date_paid = forms.DateField(label='Date paid', widget=forms.DateInput(attrs={'type': 'date'}, format='%Y-%m-%d'))
-    method = forms.ChoiceField(label='Payment method', choices=HandymanPayout.METHOD_CHOICES)
+    method = forms.ChoiceField(label='Payment method', choices=[('bank_transfer', 'Bank transfer')])
     reference = forms.CharField(label='Reference number (optional)', required=False, max_length=60)
 
     def __init__(self, *args, **kwargs):

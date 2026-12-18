@@ -1,0 +1,48 @@
+{% extends "base_admin.html" %}
+
+{% block title %}Weekly payouts{% endblock %}
+{% block page %}payouts{% endblock %}
+{% block crumb %}Weekly payouts{% endblock %}
+
+{% block content %}
+<h1>Weekly payouts</h1>
+<p>Jobs the customer had fully paid by {{ cutoff|date:"d/m/Y" }}.
+   <a href="{% url 'payments:payout_list' %}">All payouts</a></p>
+
+{% for message in messages %}<p role="alert">{{ message }}</p>{% endfor %}
+
+{% for batch in batches %}
+  <h2>{{ batch.handyman }}: MUR {{ batch.total }}</h2>
+  <table>
+    <thead><tr><th>Job</th><th>Labour</th><th>Materials</th><th>Total</th></tr></thead>
+    <tbody>
+      {% for item in batch.items %}
+        <tr>
+          <td>{{ item.job.reference }}</td>
+          <td>{{ item.labour }}</td>
+          <td>{{ item.materials }}</td>
+          <td>{{ item.total }}</td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <form method="post">
+    {% csrf_token %}
+    <input type="hidden" name="handyman_id" value="{{ batch.handyman.pk }}">
+    <input type="hidden" name="expected_total" value="{{ batch.total|stringformat:'s' }}">
+    <label>Bank reference <input name="reference" maxlength="60" required></label>
+    <button type="submit">I have transferred this: record it</button>
+  </form>
+{% empty %}
+  <p>No payouts are due this week.</p>
+{% endfor %}
+
+{% if manual %}
+  <h2>Record these one by one</h2>
+  <ul>
+    {% for item in manual %}
+      <li><a href="{% url 'payments:payout_record' item.job.pk %}">{{ item.job.reference }}</a>: {{ item.why }}</li>
+    {% endfor %}
+  </ul>
+{% endif %}
+{% endblock %}
