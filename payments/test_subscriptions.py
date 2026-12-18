@@ -12,13 +12,23 @@ from accounts.models import HandymanProfile
 from notifications.models import Notification
 
 from .models import Invoice
+from .plans import SubscriptionPlan
 from .subscriptions import (HandymanSubscription, SubscriptionReminder, add_months, has_active_subscription,
                             plan_options, plan_price, run_daily, subscribed_handymen)
 from .test_invoicing import PASSWORD, make_user
 
 
+def first_plans():
+    """The two plans migration 0022 creates. A TransactionTestCase empties every table, so it needs them again."""
+    for order, (code, name, months, price) in enumerate([('monthly', 'Monthly', 1, '1500.00'),
+                                                         ('yearly', 'Yearly', 12, '15300.00')], start=1):
+        SubscriptionPlan.objects.get_or_create(code=code, defaults={'name': name, 'months': months,
+                                                                    'price': Decimal(price), 'sort_order': order})
+
+
 def make_handyman(username, email='', status=HandymanProfile.STATUS_ACTIVE):
     """A handyman who may be invoiced: approved, unless another status is given."""
+    first_plans()
     user = make_user(username, 'handyman')
     HandymanProfile.objects.create(user=user, status=status)
     if email:

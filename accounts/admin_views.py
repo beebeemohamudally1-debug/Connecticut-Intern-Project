@@ -169,7 +169,7 @@ def _subscription(u):
     sub = HandymanSubscription.objects.filter(handyman=u).first()
     state = sub.state if sub else NEW
     until = f'{sub.expires_on:%d %b %Y}' if sub and sub.expires_on else ''
-    text = {ACTIVE: f'{sub.get_plan_display()} · until {until}' if sub else '',
+    text = {ACTIVE: f'{sub.plan_name} · until {until}' if sub else '',
             CANCELLING: f'Ends {until}', LAPSED: f'Lapsed since {until}'}.get(state, STATE_LABELS[state])
     return {'state': state, 'text': text, 'tone': 'ok' if state in (ACTIVE, CANCELLING) else 'bad' if state == LAPSED else '',
             'url': reverse('payments:subscription_list')}

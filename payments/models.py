@@ -791,7 +791,6 @@ class Invoice(models.Model):
     TYPE_CHOICES = [(JOB, 'Job invoice'), (INSPECTION, 'Inspection fee'), (SUBSCRIPTION, 'Handyman subscription'),
                     (ADDITIONAL, 'Extra materials')]
     PREFIXES = {JOB: 'INV', INSPECTION: 'INS', SUBSCRIPTION: 'SUB', ADDITIONAL: 'ADD'}
-    PLAN_CHOICES = [('monthly', 'Monthly'), ('yearly', 'Yearly')]
     ISSUED, PAID, CANCELLED = 'issued', 'paid', 'cancelled'
     STATUS_CHOICES = [(ISSUED, 'Awaiting payment'), (PAID, 'Paid'), (CANCELLED, 'Cancelled')]
 
@@ -800,7 +799,9 @@ class Invoice(models.Model):
     # Job and inspection invoices belong to a service request. Subscription invoices belong to a subscription.
     request = models.ForeignKey('bookings.ServiceRequest', null=True, blank=True, on_delete=models.PROTECT, related_name='invoices')
     subscription = models.ForeignKey('payments.HandymanSubscription', null=True, blank=True, on_delete=models.PROTECT, related_name='invoices')
-    subscription_plan = models.CharField(max_length=10, blank=True, choices=PLAN_CHOICES)
+    subscription_plan = models.CharField(max_length=30, blank=True)    # the plan's code (payments/plans.py)
+    plan_name = models.CharField(max_length=40, blank=True)            # the plan's name and length when this was issued:
+    plan_months = models.PositiveSmallIntegerField(null=True, blank=True)    # a later edit of the plan changes nothing here
     period_start = models.DateField(null=True, blank=True)     # subscription: first and last day this payment covers
     period_end = models.DateField(null=True, blank=True)
     labour_quotation = models.ForeignKey(Quotation, null=True, blank=True, on_delete=models.PROTECT, related_name='labour_invoices')
@@ -843,6 +844,11 @@ class Invoice(models.Model):
     @property
     def is_subscription(self):
         return self.invoice_type == self.SUBSCRIPTION
+
+    @property
+    def plan_label(self):
+        """The plan's name as it was when this subscription invoice was issued."""
+        return self.plan_name or self.subscription_plan.replace('-', ' ').capitalize() or 'Handyman'
 
     @property
     def is_additional(self):
@@ -1129,7 +1135,8 @@ class Invoice(models.Model):
                         method=payment.method, reference=payment.reference, recorded_by=by).save()
         if self.invoice_type == self.SUBSCRIPTION:
             # Paying extends the handyman's listing: the receipt shows the period that is now covered
-            self.period_start, self.period_end = self.subscription.activate_after_payment(self.subscription_plan or None)
+            self.period_start, self.period_end = self.subscription.activate_after_payment(
+                self.subscription_plan or None, self.plan_months)
             self.save(update_fields=['period_start', 'period_end'])
         self.status = self.PAID
         self.save(update_fields=['status'])
@@ -1316,6 +1323,7 @@ class Refund(models.Model):
 from .payouts import HandymanPayout, PayoutBatch  # noqa: E402,F401
 from .completion import JobCompletion  # noqa: E402,F401
 from .bank_details import HandymanBankDetails  # noqa: E402,F401
+from .plans import SubscriptionPlan  # noqa: E402,F401
 from .subscriptions import HandymanSubscription, SubscriptionReminder  # noqa: E402,F401
 
 

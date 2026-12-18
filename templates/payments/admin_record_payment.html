@@ -13,7 +13,7 @@
       {{ form.token }}{{ form.submission }}
       <div class="f2">
         {% if invoice.is_subscription %}
-        <div><label>Invoice for</label><input class="in" value="{{ invoice.get_subscription_plan_display }} subscription" readonly></div>
+        <div><label>Invoice for</label><input class="in" value="{{ invoice.plan_label }} subscription" readonly></div>
         <div><label>Handyman</label><input class="in" value="{{ invoice.subscription.handyman.get_full_name|default:invoice.subscription.handyman.username }}" readonly></div>
         {% else %}
         <div><label>Job reference</label><input class="in" value="{{ invoice.request.reference }}" readonly></div>
@@ -33,7 +33,7 @@
   <div class="card">
     <h2>Invoice {{ invoice.number }}</h2>
     {% if invoice.is_subscription %}
-    <div class="row"><span class="mut">{{ invoice.get_subscription_plan_display }} subscription</span><span>MUR {{ invoice.total_amount|floatformat:"2g" }}</span></div>
+    <div class="row"><span class="mut">{{ invoice.plan_label }} subscription</span><span>MUR {{ invoice.total_amount|floatformat:"2g" }}</span></div>
     {% elif invoice.is_inspection %}
     <div class="row"><span class="mut">Inspection fee</span><span>MUR {{ invoice.total_amount|floatformat:"2g" }}</span></div>
     {% else %}

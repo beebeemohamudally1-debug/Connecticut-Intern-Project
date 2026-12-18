@@ -16,8 +16,9 @@ from accounts.paging import paginate
 from dashboard.permissions import role_required
 from payments.models import Invoice, InvoicePayment, Refund
 from payments.payouts import HandymanPayout
-from payments.subscriptions import (ACTIVE, AWAITING, CANCELLED, CANCELLING, LAPSED, NEW, PLAN_CHOICES,
-                                    STATE_LABELS, HandymanSubscription)
+from payments.plans import plan_choices, plans_by_code
+from payments.subscriptions import (ACTIVE, AWAITING, CANCELLED, CANCELLING, LAPSED, NEW, STATE_LABELS,
+                                    HandymanSubscription)
 
 User = get_user_model()
 ZERO = Decimal('0.00')
@@ -186,7 +187,8 @@ def subscriptions_report(request):
     filters, like the table; the dates only filter the money received."""
     start_text, end_text, start, end, errors = read_dates(request)
     status = pick(request, 'status', SUBSCRIPTION_STATUS_CHOICES, errors, 'Invalid subscription status selected.')
-    plan = pick(request, 'plan', PLAN_CHOICES, errors, 'Invalid plan selected.')
+    plans = plan_choices()
+    plan = pick(request, 'plan', plans, errors, 'Invalid plan selected.')
     today = timezone.localdate()
     soon = today + timedelta(days=EXPIRING_DAYS)
 
@@ -201,7 +203,9 @@ def subscriptions_report(request):
         subscriptions = subscriptions.none()
 
     rows, counts = [], {'active': 0, 'expiring': 0, 'awaiting': 0, 'ended': 0}
+    all_plans = plans_by_code()
     for sub in subscriptions:
+        sub.plan_now = all_plans[sub.plan]
         sub.status = HandymanSubscription.compute_state(sub.expires_on, sub.auto_renew, bool(sub.open_invoices), today)
         sub.status_label = STATE_LABELS[sub.status]
         active = sub.status in (ACTIVE, CANCELLING)
@@ -230,7 +234,7 @@ def subscriptions_report(request):
         request, 'reports/subscriptions.html', 'Subscriptions Report', 'subscriptions', start_text, end_text, errors,
         rows=rows, pager=pager, status_choices=SUBSCRIPTION_STATUS_CHOICES, selected_status=status,
         selected_status_label=dict(SUBSCRIPTION_STATUS_CHOICES).get(status, 'All statuses'),
-        plan_choices=PLAN_CHOICES, selected_plan=plan, selected_plan_label=dict(PLAN_CHOICES).get(plan, 'All plans'),
+        plan_choices=plans, selected_plan=plan, selected_plan_label=dict(plans).get(plan, 'All plans'),
         expiring_days=EXPIRING_DAYS, received=money.aggregate(total=Sum('amount'))['total'] or ZERO,
         **{f'{key}_count': value for key, value in counts.items()},
     )

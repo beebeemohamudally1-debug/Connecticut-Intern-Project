@@ -1,4 +1,4 @@
-"""Handyman subscriptions: a monthly or yearly fee, paid offline, invoiced automatically.
+"""Handyman subscriptions: a fee for a plan of one or more months, paid offline, invoiced automatically.
 
 How it fits together
   * A subscription is paid through the normal Invoice -> InvoicePayment -> Receipt flow (invoice type
@@ -10,13 +10,12 @@ How it fits together
   * `run_daily()` (management command `run_subscriptions`) issues the next invoice before expiry and
     sends the reminders. Run it once a day. Running it again, or twice at the same time, repeats nothing.
   * Other code asks: has_active_subscription(user), subscribed_handymen(), @subscription_required.
-Prices are in settings.py: SUBSCRIPTION_MONTHLY_FEE and SUBSCRIPTION_YEARLY_FEE (MUR).
+The plans (name, price, length) are in the database: see plans.py. An administrator edits them.
 """
 import calendar
 import logging
 import time
 from datetime import date, timedelta
-from decimal import Decimal
 from functools import wraps
 
 from django.conf import settings
@@ -29,11 +28,9 @@ from django.shortcuts import redirect
 from django.urls import reverse
 from django.utils import timezone
 
-logger = logging.getLogger(__name__)
+from .plans import MONTHLY, default_plan, get_plan, plan_options, plan_price  # noqa: F401  (others import them from here)
 
-MONTHLY, YEARLY = 'monthly', 'yearly'
-PLAN_CHOICES = [(MONTHLY, 'Monthly'), (YEARLY, 'Yearly')]
-PLAN_MONTHS = {MONTHLY: 1, YEARLY: 12}
+logger = logging.getLogger(__name__)
 
 ACTIVE, CANCELLING, AWAITING, LAPSED, CANCELLED, NEW = 'active', 'cancelling', 'awaiting', 'lapsed', 'cancelled', 'new'
 STATE_LABELS = {
@@ -47,29 +44,7 @@ STATE_TONES = {ACTIVE: 'approved', CANCELLING: 'pending', AWAITING: 'pending', L
 REMINDER_DAYS = (7, 3, 1, 0)          # days before expiry when a reminder is sent
 
 
-# ------------------------------------------------------------------ prices and settings
-def plan_price(plan):
-    """Fee in MUR for a plan. Override with SUBSCRIPTION_MONTHLY_FEE / SUBSCRIPTION_YEARLY_FEE."""
-    if plan not in PLAN_MONTHS:
-        raise ValidationError("Choose the monthly or the yearly plan.")
-    defaults = {MONTHLY: '1500.00', YEARLY: '15300.00'}              # yearly = 15% off 12 months
-    names = {MONTHLY: 'SUBSCRIPTION_MONTHLY_FEE', YEARLY: 'SUBSCRIPTION_YEARLY_FEE'}
-    return Decimal(str(getattr(settings, names[plan], defaults[plan])))
-
-
-def plan_options():
-    """The plans as the 'choose a plan' cards need them."""
-    monthly_total = plan_price(MONTHLY) * PLAN_MONTHS[YEARLY]
-    options = []
-    for code, label in PLAN_CHOICES:
-        price = plan_price(code)
-        full = plan_price(MONTHLY) * PLAN_MONTHS[code]
-        options.append({'code': code, 'label': label, 'price': price, 'months': PLAN_MONTHS[code],
-                        'per_month': (price / PLAN_MONTHS[code]).quantize(Decimal('0.01')),
-                        'saving': max(full - price, Decimal('0'))})
-    return options
-
-
+# ------------------------------------------------------------------ settings
 def invoice_days_before():
     """The renewal invoice is issued this many days before the paid period ends."""
     return int(getattr(settings, 'SUBSCRIPTION_INVOICE_DAYS_BEFORE', 7))
@@ -112,7 +87,7 @@ class HandymanSubscription(models.Model):
 
     handyman = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='subscription',
                                     limit_choices_to={'role': 'handyman'})
-    plan = models.CharField(max_length=10, choices=PLAN_CHOICES, default=MONTHLY)
+    plan = models.CharField(max_length=30, default=MONTHLY, help_text='The code of a SubscriptionPlan.')
     expires_on = models.DateField(null=True, blank=True, help_text='Last day that is paid for. Empty = never paid.')
     auto_renew = models.BooleanField(default=True, help_text='Off once the handyman cancels.')
     cancelled_at = models.DateTimeField(null=True, blank=True)
@@ -123,7 +98,38 @@ class HandymanSubscription(models.Model):
     emails_failed = 0           # not saved: lets the daily job report emails that could not be sent
 
     def __str__(self):
-        return f"{self.handyman} - {self.get_plan_display()} - {self.state_label}"
+        return f"{self.handyman} - {self.plan_name} - {self.state_label}"
+
+    # ---- plan
+    @property
+    def plan_now(self):
+        """The plan as it is today, read once per object. A list page sets it itself: sub.plan_now = plans[sub.plan]."""
+        if getattr(self, '_plan_now', None) is None or self._plan_now.code != self.plan:
+            self._plan_now = get_plan(self.plan)
+        return self._plan_now
+
+    @plan_now.setter
+    def plan_now(self, plan):
+        self._plan_now = plan
+
+    @property
+    def plan_name(self):
+        return self.plan_now.name
+
+    @property
+    def price(self):
+        """What the next invoice will be."""
+        return self.plan_now.price
+
+    def next_plan(self):
+        """The plan of the next invoice: their own, or the first one on offer when theirs was switched off before
+        they ever paid for it. Read now, because the price may have changed since the page was opened."""
+        plan = get_plan(self.plan)
+        return plan if self._keeps_plan(plan) else default_plan()
+
+    def _keeps_plan(self, plan):
+        """A plan that is switched off stays with the handymen who already pay for it."""
+        return plan.is_active or (plan.code == self.plan and self.expires_on is not None and self.auto_renew)
 
     # ---- state
     @staticmethod
@@ -165,10 +171,6 @@ class HandymanSubscription(models.Model):
     def state_tone(self):
         return STATE_TONES[self.state]
 
-    @property
-    def price(self):
-        return plan_price(self.plan)
-
     # ---- who may act
     def _check_actor(self, by):
         """by=None is the system (the daily job). Otherwise an administrator or the handyman themselves."""
@@ -180,7 +182,9 @@ class HandymanSubscription(models.Model):
     def for_handyman(cls, user):
         if getattr(user, 'role', None) != 'handyman':
             raise ValidationError("Only handymen can subscribe.")
-        subscription, _ = cls.objects.get_or_create(handyman=user)
+        subscription = cls.objects.filter(handyman=user).first()
+        if subscription is None:
+            subscription, _ = cls.objects.get_or_create(handyman=user, defaults={'plan': default_plan().code})
         return subscription
 
     # ---- invoices
@@ -198,16 +202,21 @@ class HandymanSubscription(models.Model):
         if due_date is None:
             due_date = self.expires_on if self.is_active else timezone.localdate() + timedelta(days=first_due_days())
         with transaction.atomic():
+            plan = self.next_plan()
+            if plan.code != self.plan:
+                self.plan = plan.code
+                self.save(update_fields=['plan', 'updated_at'])
             invoice = Invoice(
-                invoice_type=Invoice.SUBSCRIPTION, subscription=self, subscription_plan=self.plan,
-                total_amount=plan_price(self.plan), reason=f"{self.get_plan_display()} subscription",
+                invoice_type=Invoice.SUBSCRIPTION, subscription=self, subscription_plan=plan.code,
+                plan_name=plan.name, plan_months=plan.months,
+                total_amount=plan.price, reason=f"{plan.name} subscription",
                 payment_instructions=default_payment_instructions(), due_date=due_date, issued_by=by,
             )
             invoice.number = DocumentCounter.next_number(Invoice.PREFIXES[Invoice.SUBSCRIPTION])
             invoice.save()
         _notify(self, f"invoice:{invoice.number}",
                 f"Subscription invoice {invoice.number}",
-                f"Your {self.get_plan_display().lower()} HandyConnect subscription invoice {invoice.number} for "
+                f"Your HandyConnect subscription invoice {invoice.number} ({plan.name} plan) for "
                 f"{money(invoice.total_amount)} is ready. Pay by {invoice.due_date:%d/%m/%Y}.\n\n"
                 f"{invoice.payment_instructions}")
         return invoice
@@ -215,7 +224,9 @@ class HandymanSubscription(models.Model):
     def subscribe(self, plan, by=None):
         """Choose a plan. Returns the invoice to pay, or None if the new plan simply starts at the next renewal."""
         self._check_actor(by)
-        plan_price(plan)                                    # rejects an unknown plan
+        chosen = get_plan(plan)                             # rejects an unknown plan
+        if not self._keeps_plan(chosen):
+            raise ValidationError(f"The {chosen.name} plan is no longer offered. Choose another plan.")
         with transaction.atomic():
             if not self.auto_renew:                         # subscribing again after a cancellation
                 self.auto_renew, self.cancelled_at = True, None
@@ -248,12 +259,14 @@ class HandymanSubscription(models.Model):
                 invoice.status = invoice.CANCELLED
                 invoice.save(update_fields=['status'])
 
-    def activate_after_payment(self, plan=None):
-        """Called when a subscription invoice is cleared. Returns (first day, last day) now covered."""
+    def activate_after_payment(self, plan=None, months=None):
+        """Called when a subscription invoice is cleared. Returns (first day, last day) now covered.
+        months: the length the handyman paid for, copied on the invoice. The plan itself may be different by now."""
         today = timezone.localdate()
         plan = plan or self.plan
+        months = months or get_plan(plan).months
         start = self.expires_on + timedelta(days=1) if self.is_active_on(today) else today
-        end = add_months(start, PLAN_MONTHS[plan]) - timedelta(days=1)
+        end = add_months(start, months) - timedelta(days=1)
         self.expires_on, self.plan = end, plan
         self.save()
         _notify(self, f"paid:{end}", "Your subscription is active",
@@ -367,7 +380,8 @@ def _run_one(pk, today):
         user = get_user_model().objects.select_related('handyman_profile').get(pk=pk)
         if why_not_invoiced(user):
             return _result(not_eligible=1)
-        created = HandymanSubscription.objects.get_or_create(handyman=user)[1]
+        created = not HandymanSubscription.objects.filter(handyman=user).exists()
+        HandymanSubscription.for_handyman(user)
         subscription = HandymanSubscription.objects.select_for_update().get(handyman=user)
         subscription.handyman = user
         done = _result(subscriptions_created=int(created))
@@ -407,11 +421,11 @@ def _preview(pk, today):
                          'as it is: an administrator can decide what to do with it')
         return _result(not_eligible=1, lines=lines)
     would = _result(subscriptions_created=int(subscription is None))
-    subscription = subscription or HandymanSubscription(handyman=user)
+    subscription = subscription or HandymanSubscription(handyman=user, plan=default_plan().code)
     due_date = _invoice_due(subscription, today, invoice)
     if due_date:
         would.update(invoices_issued=1, messages_sent=1)
-        would['lines'].append(f'would get an invoice of {money(subscription.price)}, due {due_date:%d/%m/%Y}')
+        would['lines'].append(f'would get an invoice of {money(subscription.next_plan().price)}, due {due_date:%d/%m/%Y}')
     reminder = _reminder_due(subscription, today)
     if reminder and (invoice is not None or due_date) and not subscription.reminders.filter(kind=reminder[0]).exists():
         would['messages_sent'] += 1

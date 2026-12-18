@@ -48,7 +48,7 @@
 {% block rows %}
 {% for payment in rows %}
 <tr{% if payment.off_page %} class="is-off"{% endif %}>
-  <td data-label="Invoice"><span class="rp-id">{{ payment.invoice.number }}</span><span class="rp-sub">{% if payment.invoice.request_id %}Service request {{ payment.invoice.request.reference }}{% elif payment.invoice.subscription_id %}{{ payment.invoice.get_subscription_plan_display|default:"Subscription" }} plan{% endif %}</span></td>
+  <td data-label="Invoice"><span class="rp-id">{{ payment.invoice.number }}</span><span class="rp-sub">{% if payment.invoice.request_id %}Service request {{ payment.invoice.request.reference }}{% elif payment.invoice.subscription_id %}{{ payment.invoice.plan_label }} plan{% endif %}</span></td>
   <td data-label="Received">{{ payment.date_received|date:"d M Y" }}</td>
   <td data-label="Paid by">{{ payment.payer }}</td>
   <td data-label="Type"><span class="rp-pill type-{{ payment.invoice.invoice_type }}">{{ payment.invoice.get_invoice_type_display }}</span></td>

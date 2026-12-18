@@ -9,7 +9,7 @@
 <div class="card">
   <div class="job-top"><h2 style="margin:0">Status</h2><span class="pill {{ state_tone }}">{{ state_label }}</span></div>
   <dl class="facts">
-    <div><dt>Plan</dt><dd>{% if sub %}{{ sub.get_plan_display }} · MUR {{ sub.price|floatformat:"2g" }}{% else %}Not chosen yet{% endif %}</dd></div>
+    <div><dt>Plan</dt><dd>{% if sub %}{{ sub.plan_name }} · MUR {{ sub.price|floatformat:"2g" }}{% else %}Not chosen yet{% endif %}</dd></div>
     <div><dt>Paid until</dt><dd>{% if sub.expires_on %}{{ sub.expires_on|date:"d/m/Y" }}{% else %}-{% endif %}</dd></div>
     <div><dt>Listing</dt><dd>{% if sub.is_active %}Visible in search{% else %}Hidden, no new requests{% endif %}</dd></div>
   </dl>
@@ -71,7 +71,7 @@
       {% for r in receipts %}
         <tr>
           <th scope="row"><a href="{% url 'payments:subscription_receipt' r.pk %}">{{ r.number }}</a></th>
-          <td>{{ r.invoice.get_subscription_plan_display }}</td>
+          <td>{{ r.invoice.plan_label }}</td>
           <td>{{ r.invoice.period_start|date:"d/m/Y" }} to {{ r.invoice.period_end|date:"d/m/Y" }}</td>
           <td>MUR {{ r.payment.amount|floatformat:"2g" }}</td>
           <td>{{ r.payment.cleared_at|date:"d/m/Y" }} · <a href="{% url 'payments:receipt_pdf' r.pk %}">PDF</a></td>

@@ -19,7 +19,7 @@
     {% for r in rows %}
       <tr>
         <td>{{ r.handyman.get_full_name|default:r.handyman.username }}</td>
-        <td>{% if r.sub %}{{ r.sub.get_plan_display }}{% else %}-{% endif %}</td>
+        <td>{% if r.sub %}{{ r.sub.plan_name }}{% else %}-{% endif %}</td>
         <td>{{ r.price|floatformat:"2g" }}</td>
         <td>{{ r.sub.expires_on|date:"d/m/Y"|default:"-" }}</td>
         <td><span class="b {% if r.state == 'active' %}gr{% elif r.state == 'lapsed' %}re{% elif r.state == 'awaiting' or r.state == 'cancelling' %}ye{% endif %}">{{ r.label }}</span></td>

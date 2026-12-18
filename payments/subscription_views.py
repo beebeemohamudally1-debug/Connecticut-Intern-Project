@@ -10,8 +10,9 @@ from accounts.paging import paginate
 from dashboard.pagination import paginate as handyman_paginate
 
 from .models import Invoice, Receipt
+from .plans import default_plan, plan_options, plans_by_code
 from .subscriptions import (ACTIVE, AWAITING, CANCELLING, LAPSED, NEW, STATE_LABELS, STATE_TONES,
-                            HandymanSubscription, plan_options, plan_price)
+                            HandymanSubscription)
 from .views import role_required
 
 User = get_user_model()
@@ -35,9 +36,12 @@ def subscription_list(request):
     handymen = User.objects.filter(role='handyman', is_active=True).order_by('first_name', 'last_name', 'username')
     subscriptions = {s.handyman_id: s for s in HandymanSubscription.objects.all()}
     open_invoices = {i.subscription_id: i for i in Invoice.objects.filter(invoice_type=Invoice.SUBSCRIPTION, status=Invoice.ISSUED)}
+    plans, first_plan = plans_by_code(), default_plan()
     rows, counts = [], {ACTIVE: 0, AWAITING: 0, LAPSED: 0}
     for handyman in handymen:
         sub = subscriptions.get(handyman.pk)
+        if sub:
+            sub.plan_now = plans[sub.plan]
         invoice = open_invoices.get(sub.pk) if sub else None
         state = (HandymanSubscription.compute_state(sub.expires_on, sub.auto_renew, invoice is not None)
                  if sub else NEW)
@@ -46,7 +50,7 @@ def subscription_list(request):
             counts[key] += 1
         rows.append({'handyman': handyman, 'sub': sub, 'invoice': invoice, 'state': state,
                      'label': STATE_LABELS[state], 'tone': STATE_TONES[state],
-                     'price': sub.price if sub else plan_price('monthly')})
+                     'price': sub.price if sub else first_plan.price})
     pager = paginate(request, rows, noun=('handyman', 'handymen'))                     # 5 per page (accounts/paging.py)
     return render(request, 'payments/admin_listing_fees.html', {'rows': pager.rows, 'counts': counts, 'pager': pager})
 
@@ -98,7 +102,7 @@ def my_subscription(request):
         'sub': sub, 'invoice': invoice, 'receipts': receipt_pages['page'], 'receipt_pages': receipt_pages,
         'state': sub.state if sub else NEW, 'state_label': sub.state_label if sub else STATE_LABELS[NEW],
         'state_tone': sub.state_tone if sub else STATE_TONES[NEW],
-        'plans': plan_options(), 'reminders': sub.reminders.all()[:5] if sub else [],
+        'plans': plan_options(keep=sub.plan if sub and sub.expires_on and sub.auto_renew else ''), 'reminders': sub.reminders.all()[:5] if sub else [],
     })
 
 

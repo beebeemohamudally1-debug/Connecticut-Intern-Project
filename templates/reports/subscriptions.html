@@ -58,7 +58,7 @@
 {% for sub in rows %}
 <tr{% if sub.off_page %} class="is-off"{% endif %}>
   <td data-label="Handyman"><span class="rp-id">{% firstof sub.handyman.get_full_name sub.handyman.username %}</span><span class="rp-sub">{{ sub.handyman.email }}</span></td>
-  <td data-label="Plan">{{ sub.get_plan_display }}{% if not sub.auto_renew %}<span class="rp-sub">Renewal off</span>{% endif %}</td>
+  <td data-label="Plan">{{ sub.plan_name }}{% if not sub.auto_renew %}<span class="rp-sub">Renewal off</span>{% endif %}</td>
   <td data-label="Paid until">{% if sub.expires_on %}{{ sub.expires_on|date:"d M Y" }}{% if sub.days_to_go is not None %}<span class="rp-sub">{% if sub.days_to_go == 0 %}Last day today{% else %}{{ sub.days_to_go }} day{{ sub.days_to_go|pluralize }} left{% endif %}</span>{% endif %}{% else %}-{% endif %}</td>
   <td data-label="Status"><span class="rp-pill sub-{{ sub.status }}{% if sub.expiring %} sub-expiring{% endif %}">{% if sub.expiring %}Expiring soon{% else %}{{ sub.status_label }}{% endif %}</span></td>
   <td data-label="Last payment">{% if sub.last_payment %}{{ sub.last_payment.date_received|date:"d M Y" }}<span class="rp-sub">{{ sub.last_payment.invoice.number }}</span>{% else %}-{% endif %}</td>

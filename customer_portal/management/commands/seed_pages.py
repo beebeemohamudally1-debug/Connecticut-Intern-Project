@@ -97,7 +97,7 @@ class Command(BaseCommand):
         start = today - timedelta(days=30 * (i + 2))
         invoice = Invoice.objects.create(
             number=f'PAGE-S{i + 1}-{handyman.pk}', invoice_type=Invoice.SUBSCRIPTION, subscription=sub, status=Invoice.PAID,
-            subscription_plan='monthly', period_start=start, period_end=start + timedelta(days=30),
+            subscription_plan='monthly', plan_name='Monthly', plan_months=1, period_start=start, period_end=start + timedelta(days=30),
             total_amount=Decimal(1500), issued_by=admin, due_date=start)
         payment = InvoicePayment.objects.create(invoice=invoice, amount=Decimal(1500), date_received=start,
                                                 status=InvoicePayment.CLEARED, cleared_at=timezone.now(), reference=MARK)
