@@ -107,6 +107,9 @@ def _quotation_step(sr):
         if quote.status == Quotation.HELD:
             return ('A quotation check failed, so the customer has not seen it. Approve it or return it to the handyman.',
                     'Review Quotation', quote_url, 'Quote held')
+        if quote.status == Quotation.EXPIRED or (quote.status == Quotation.SENT and quote.is_expired):
+            return ('The quotation expired without an answer from the customer. Waiting for the handyman to send a new one.',
+                    'View Quotation', quote_url, 'Quote expired')
         text = {
             Quotation.RETURNED: "The quotation was returned to the handyman. Waiting for the new version.",
             Quotation.DRAFT: 'The service quotation is saved as a draft. Send it to the customer.',

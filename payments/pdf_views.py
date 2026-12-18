@@ -78,7 +78,8 @@ def quotation_pdf(request, pk):
         detail_parts.append(f'Valid until {quotation.valid_until:%d/%m/%Y}')
     if quotation.subject_to_change:
         detail_parts.append('The price may change on site: it was set from the description and photos, '
-                            'without a visit.')
+                            'without a visit. The labour price is fixed once accepted; extra materials need '
+                            'the customer\'s approval before they are bought.')
     if quotation.based_on_id:
         detail_parts.append(f'Completes quotation {quotation.based_on.number}')
     if quotation.extra_for_id:

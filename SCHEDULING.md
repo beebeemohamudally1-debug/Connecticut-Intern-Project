@@ -25,14 +25,16 @@ still run and the command ends with an error naming the failed ones.
 Use the host's scheduled job (Render cron job, Railway cron, Heroku Scheduler, a GitHub Actions `schedule`, ...)
 with the same command.
 
-## Settings that decide the daily jobs (config/settings.py)
+## Settings that decide the daily jobs
 
-These are open decisions in the specification, so each is a plain setting and nothing is guessed:
+These are open decisions in the specification, so nothing is on until the team decides.
 
-| Setting | What it does | Default |
-| --- | --- | --- |
-| `QUOTATION_VALID_DAYS` | days a sent quotation stays valid | not set: no automatic expiry |
-| `QUOTATION_REQUIRE_HOURS` | hold a quotation that has no estimated hours | `False` (the form always asks) |
-| `QUOTATION_MIN_HOURLY_RATE`, `QUOTATION_MAX_HOURLY_RATE` | labour per hour must be in this range, else held | not set: no check |
+| Where | Setting | What it does | Default |
+| --- | --- | --- | --- |
+| `config/settings.py` | `QUOTATION_VALID_DAYS` | days a sent quotation stays valid | `None`: no automatic expiry |
+| `config/settings.py` | `QUOTATION_REQUIRE_HOURS` | hold a quotation that has no estimated hours | `False` (the form always asks) |
+| Admin Settings page, Payments tab | Lowest and highest labour rate per hour | a quotation outside this range is held for the admin | empty: no check |
+
+(`QUOTATION_MIN_HOURLY_RATE` and `QUOTATION_MAX_HOURLY_RATE` in `config/settings.py` are only a fallback while the Settings page is empty.)
 
 To try it by hand: `python manage.py run_daily_tasks`.

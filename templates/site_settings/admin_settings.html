@@ -132,6 +132,8 @@
       {% include "site_settings/_field.html" with f=form.processing_fee_percent type="number" step="0.01" min="0" max="50" ph=saved.processing_fee_percent help="Added to labour only, between 0 and 50." %}
       {% include "site_settings/_field.html" with f=form.inspection_fee type="number" step="0.01" min="0.01" ph=saved.inspection_fee help="Charged when an inspection visit is booked." %}
       {% include "site_settings/_field.html" with f=form.quotation_hold_amount type="number" step="0.01" min="0.01" ph="No limit" help="A quotation above this waits for admin approval. Empty: no limit." %}
+      {% include "site_settings/_field.html" with f=form.min_hourly_rate type="number" step="0.01" min="0.01" ph="No limit" help="A quotation whose labour per estimated hour is below this waits for admin approval. Empty: no check." %}
+      {% include "site_settings/_field.html" with f=form.max_hourly_rate type="number" step="0.01" min="0.01" ph="No limit" help="A quotation whose labour per estimated hour is above this waits for admin approval. Empty: no check." %}
     </div>
   </div>
 

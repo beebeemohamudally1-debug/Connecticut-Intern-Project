@@ -1,4 +1,5 @@
 import uuid
+from datetime import timedelta
 from decimal import Decimal
 from functools import wraps
 from dashboard.pagination import paginate as handyman_paginate
@@ -22,7 +23,7 @@ from .forms import (InspectionInvoiceForm, InvoiceIssueForm, InvoicePaymentForm,
                     MaterialReceiptForm, MaterialRequestForm, NoteForm, PaymentForm, PenaltyForm, QuotationForm,
                     RefundForm, ServiceQuotationForm, TransferReportForm)
 from .history import customer_payment_rows
-from .models import (BANK_TRANSFER, Invoice, InvoicePayment, LabourEstimate, MaterialPurchaseRequest, MaterialReceipt,
+from .models import (quotation_valid_days, BANK_TRANSFER, Invoice, InvoicePayment, LabourEstimate, MaterialPurchaseRequest, MaterialReceipt,
                      Payment, Penalty, Quotation, QuotationLine, Receipt, Refund, inspection_fee, invoice_amounts,
                      invoice_quotations, processing_fee_percent, request_payment_state)
 from .alerts import handyman_for, handyman_notified_on
@@ -591,6 +592,19 @@ def _sent_or_held_message(request, quotation):
         messages.success(request, f'{version} sent to the customer: MUR {quotation.total_amount:,.2f}.')
 
 
+def _date_to_offer_again(quotation):
+    """The validity date to put back in the revise form: only a date the handyman chose that has not passed.
+    A date that came from QUOTATION_VALID_DAYS, or one in the past, is left empty so the new version gets a full
+    new period instead of the few days that remain."""
+    day = quotation.valid_until
+    if day is None or day < timezone.localdate():
+        return None
+    days = quotation_valid_days()
+    if days and quotation.sent_at and day == timezone.localtime(quotation.sent_at).date() + timedelta(days=days):
+        return None
+    return day
+
+
 def _quotation_form_page(request, service_request, *, form, rows, quotation=None):
     return render(request, 'payments/handyman_quotation_form.html', {
         'form': form, 'rows': rows or [{}], 'service_request': service_request, 'quotation': quotation,
@@ -647,7 +661,7 @@ def handyman_quotation_revise(request, pk):
     form = ServiceQuotationForm(request.POST or None, services=service_quotes.services_for(quotation.request), initial={
         'service': quotation.service_id or '', 'work_to_do': est.work_to_do, 'parts_or_areas': est.parts_or_areas,
         'labour_amount': quotation.labour_amount, 'note': quotation.handyman_note,
-        'estimated_hours': quotation.estimated_hours, 'valid_until': quotation.valid_until,
+        'estimated_hours': quotation.estimated_hours, 'valid_until': _date_to_offer_again(quotation),
         'subject_to_change': quotation.subject_to_change})
     rows = _material_rows(request.POST) if request.method == 'POST' else service_quotes.material_lines_for_form(quotation)
     if request.method == 'POST' and form.is_valid():

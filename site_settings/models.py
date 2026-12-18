@@ -36,6 +36,12 @@ class SiteSettings(models.Model):
     quotation_hold_amount = models.DecimalField(
         'Quotation hold amount (MUR)', max_digits=12, decimal_places=2, null=True, blank=True,
         validators=[MinValueValidator(Decimal('0.01'))])
+    min_hourly_rate = models.DecimalField(
+        'Lowest labour rate per hour (MUR)', max_digits=10, decimal_places=2, null=True, blank=True,
+        validators=[MinValueValidator(Decimal('0.01'))])
+    max_hourly_rate = models.DecimalField(
+        'Highest labour rate per hour (MUR)', max_digits=10, decimal_places=2, null=True, blank=True,
+        validators=[MinValueValidator(Decimal('0.01'))])
 
     # Record
     updated_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,

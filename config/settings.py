@@ -219,3 +219,13 @@ HANDYMAN_RESPONSE_HOURS = 24
 # Material purchase requests up to this amount (MUR) go straight to the customer for approval;
 # larger ones are held for the administrator first (payments.models.material_review_limit).
 MATERIAL_REVIEW_LIMIT = '10000.00'
+
+# Quotation rules that are still open decisions (spec section 13): nothing is on until the team decides.
+# How many days a sent quotation stays valid. None: it never expires by itself (the handyman can still set a date).
+QUOTATION_VALID_DAYS = None
+# True: a quotation with no estimated hours waits for the administrator. (The handyman form always asks for hours.)
+QUOTATION_REQUIRE_HOURS = False
+# The lowest and highest labour rate per hour (MUR) are set on the admin Settings page. These two are only the
+# fallback while that page is empty; None means no check.
+QUOTATION_MIN_HOURLY_RATE = None
+QUOTATION_MAX_HOURLY_RATE = None

@@ -288,6 +288,8 @@ class Quotation(models.Model):
             self.revision_number += 1
         self.status = self.SENT
         self.sent_at = timezone.now()
+        if self.valid_until is not None and self.valid_until < timezone.localdate():
+            self.valid_until = None            # a date that passed while it was held or being revised is not reused
         if self.valid_until is None and self.is_service:
             days = quotation_valid_days()
             if days:
@@ -1377,4 +1379,4 @@ class Penalty(models.Model):
         if self.is_paid:
             raise ValidationError('This penalty is already paid.')
         self.status, self.paid_at = self.PAID, timezone.now()
-        self.save(update_fields=['status', 'paid_at'])
+        self.save(update_fields=['status', 'paid_at'])

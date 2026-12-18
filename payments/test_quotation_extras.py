@@ -10,6 +10,7 @@ from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
 
+from bookings.models import ServiceRequest, ServiceRequestAssignment
 from notifications.models import Notification
 
 from .expiry import expire_quotations
@@ -239,3 +240,273 @@ class PagesShowTheNewDetailsTests(ServiceFlowBase):
         page = self.client.get(reverse('payments:quotation_detail_admin', args=[q.pk]))
         for text in ('Estimated hours', 'Valid until', 'May change on site'):
             self.assertContains(page, text)
+
+
+# ----------------------------------------------------------------- the review of PR 155
+from decimal import Decimal as D                                    # noqa: E402
+
+from dashboard.handyman_work import Purchase                         # noqa: E402
+from payments.models import Invoice                                  # noqa: E402
+from payments.quotations import approve_held, higher_cost_issue, send_higher_cost, submit_service_quotation  # noqa: E402
+from payments.test_higher_material_cost import HigherCostBase, NEW_PRICES  # noqa: E402
+from payments.test_payouts import PayoutBase                          # noqa: E402
+
+
+def make_late(quotation, days=1):
+    Quotation.objects.filter(pk=quotation.pk).update(valid_until=timezone.localdate() - timedelta(days=days))
+    quotation.refresh_from_db()
+    return quotation
+
+
+class RequoteAfterTheDateTests(ServiceFlowBase):
+    def test_an_out_of_date_quotation_does_not_block_a_new_one(self):
+        old = make_late(self.submit(valid_until=timezone.localdate() + timedelta(days=1)))
+        self.assertEqual(old.status, Quotation.SENT)                         # the daily job has not run
+        from .quotations import can_quote
+        self.assertEqual(can_quote(self.handyman, self.req), '')
+        new = self.submit()
+        old.refresh_from_db()
+        self.assertEqual((old.status, new.status), (Quotation.EXPIRED, Quotation.SENT))
+        self.assertTrue(Notification.objects.filter(recipient=self.customer, title__startswith='Quotation expired').exists())
+
+    def test_a_current_quotation_still_blocks(self):
+        self.submit()
+        with self.assertRaisesMessage(ValidationError, 'already sent'):
+            self.submit()
+
+    def test_the_customer_cannot_answer_the_old_one_meanwhile(self):
+        old = make_late(self.submit(valid_until=timezone.localdate() + timedelta(days=1)))
+        with self.assertRaisesMessage(ValidationError, 'was valid until'):
+            old.accept(self.customer)
+
+
+class ApproveHeldAfterTheDateTests(ServiceFlowBase):
+    @override_settings(QUOTATION_HOLD_AMOUNT='500')
+    def test_an_approved_held_quotation_does_not_go_out_already_expired(self):
+        held = self.submit(valid_until=timezone.localdate() + timedelta(days=1))
+        self.assertEqual(held.status, Quotation.HELD)
+        make_late(held)
+        sent = approve_held(self.admin, held)
+        self.assertEqual(sent.status, Quotation.SENT)
+        self.assertFalse(sent.is_expired)
+        self.assertIsNone(sent.valid_until)                                 # no setting: an open date, not a past one
+        sent.accept(self.customer)                                           # the customer can answer it
+
+    @override_settings(QUOTATION_HOLD_AMOUNT='500', QUOTATION_VALID_DAYS=10)
+    def test_with_a_setting_it_gets_a_fresh_period(self):
+        held = self.submit(valid_until=timezone.localdate() + timedelta(days=1))
+        make_late(held)
+        sent = approve_held(self.admin, held)
+        self.assertEqual(sent.valid_until, timezone.localdate() + timedelta(days=10))
+
+
+class OverspendTests(HigherCostBase):
+    def test_receipts_over_the_approved_amount_block_a_later_request(self):
+        self.upload('1200')                                                  # MUR 900 approved, 1,200 spent
+        issue = higher_cost_issue(self.handyman, self.purchase)
+        self.assertIn('already spent MUR 1,200.00', issue)
+        with self.assertRaises(ValidationError):
+            self.send(materials=[{'description': 'Mixer tap', 'quantity': '1', 'unit_price': '1200'}])
+
+    def test_spending_inside_the_approved_amount_is_fine(self):
+        self.upload('900')
+        self.assertEqual(higher_cost_issue(self.handyman, self.purchase), '')
+
+    def test_a_rejected_receipt_does_not_count(self):
+        receipt = self.upload('1200')
+        receipt.reject(self.admin, 'Wrong shop')
+        self.assertEqual(higher_cost_issue(self.handyman, self.purchase), '')
+
+
+class ClosedRequestTests(HigherCostBase):
+    def test_no_extra_cost_on_a_completed_or_cancelled_request(self):
+        for status in ('completed', 'cancelled'):
+            self.req.status = status
+            self.req.save()
+            self.assertIn('closed', higher_cost_issue(self.handyman, self.purchase), status)
+            with self.assertRaises(ValidationError):
+                self.send()
+        self.assertFalse(Invoice.objects.filter(invoice_type=Invoice.ADDITIONAL).exists())
+
+
+class JobPageWhileWaitingTests(HigherCostBase):
+    def card(self):
+        self.purchase.refresh_from_db()
+        return Purchase(self.purchase)
+
+    def test_after_a_receipt_with_no_extra_cost_it_says_bought(self):
+        self.upload('300')
+        card = self.card()
+        self.assertEqual((card.label, card.wait_reason), ('Bought: receipts sent to the admin', ''))
+
+    def test_while_the_extra_cost_is_unanswered_it_says_do_not_buy(self):
+        self.upload('300')
+        self.send()
+        card = self.card()
+        self.assertEqual(card.label, 'Higher cost: do not buy more yet')
+        self.assertIn('not answered the higher material cost', card.wait_reason)
+
+    def test_while_the_extra_invoice_is_unpaid_it_says_wait_for_payment(self):
+        from .quotations import answer_higher_cost
+        self.upload('300')
+        answer_higher_cost(self.customer, self.send(), 'accept')
+        card = self.card()
+        self.assertEqual(card.label, 'Higher cost: do not buy more yet')
+        self.assertIn('not paid the invoice for the extra materials', card.wait_reason)
+        for invoice in Invoice.objects.filter(invoice_type=Invoice.ADDITIONAL):
+            self.pay(invoice)
+        card = self.card()
+        self.assertEqual(card.wait_reason, '')
+
+    def test_the_materials_card_shows_the_reason(self):
+        from django.template.loader import render_to_string
+        self.upload('300')
+        self.send()
+        class Stub:                                    # the page only needs the cards and a few labels from the work
+            key, provider, provider_label, materials_hint = 'x', 'handyman', 'You buy the materials', ''
+            quotes_materials, materials_step, job = True, 4, None
+            purchases = [self.card()]
+        html = render_to_string('dashboard/_handyman_materials.html', {'w': Stub(), 'back': '/'})
+        self.assertIn('Buy nothing more until they do', html)
+
+
+class ReviseDateTests(ServiceFlowBase):
+    def revise_page(self, q):
+        q.status = Quotation.REVISION_REQUESTED
+        q.save()
+        self.client.force_login(self.handyman)
+        return self.client.get(reverse('payments:handyman_quotation_revise', args=[q.pk]))
+
+    def test_a_date_the_handyman_chose_is_kept_while_it_is_still_ahead(self):
+        day = timezone.localdate() + timedelta(days=6)
+        page = self.revise_page(self.submit(valid_until=day))
+        self.assertContains(page, f'value="{day.isoformat()}"')
+
+    def test_a_past_date_is_left_empty_so_the_form_can_be_sent(self):
+        q = make_late(self.submit(valid_until=timezone.localdate() + timedelta(days=1)))
+        page = self.revise_page(q)
+        self.assertNotContains(page, f'value="{q.valid_until.isoformat()}"')
+        q.refresh_from_db()
+        q.status = Quotation.REVISION_REQUESTED
+        q.save()
+        response = self.client.post(reverse('payments:handyman_quotation_revise', args=[q.pk]), {
+            'service': self.any_service(), 'work_to_do': 'Replace the leaking kitchen tap and washer',
+            'parts_or_areas': 'Kitchen sink', 'labour_amount': '1000', 'estimated_hours': '2', 'valid_until': '',
+            'note': ''})
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(Quotation.objects.filter(revision_number=2).exists())
+
+    @override_settings(QUOTATION_VALID_DAYS=7)
+    def test_a_date_that_came_from_the_setting_is_left_empty(self):
+        q = self.submit()
+        self.assertIsNotNone(q.valid_until)
+        page = self.revise_page(q)
+        self.assertNotContains(page, f'value="{q.valid_until.isoformat()}"')
+
+    @override_settings(QUOTATION_VALID_DAYS=7)
+    def test_the_new_version_gets_a_full_period(self):
+        q = self.submit()
+        q.status = Quotation.REVISION_REQUESTED
+        q.save()
+        new = revise_service_quotation(self.handyman, q, work_to_do='Replace the leaking kitchen tap and washer',
+                                       parts_or_areas='Kitchen sink', labour_amount='1000', estimated_hours='2')
+        self.assertEqual(new.valid_until, timezone.localdate() + timedelta(days=7))
+
+
+class AdminAndSettingsTests(ServiceFlowBase):
+    def test_the_admin_request_page_says_expired(self):
+        from bookings.views import _quotation_step
+        q = make_late(self.submit(valid_until=timezone.localdate() + timedelta(days=1)))
+        self.assertEqual(_quotation_step(self.req)[3], 'Quote expired')      # before the daily job
+        from .expiry import expire_quotations
+        expire_quotations()
+        text, _, _, stage = _quotation_step(self.req)
+        self.assertEqual(stage, 'Quote expired')
+        self.assertNotIn('Waiting for their answer', text)
+
+    def test_the_hourly_rate_range_comes_from_the_settings_page(self):
+        from site_settings.models import SiteSettings
+        SiteSettings.objects.create(min_hourly_rate=D('200'), max_hourly_rate=D('900'))
+        slow = self.submit(estimated_hours='10')
+        self.assertEqual(slow.status, Quotation.HELD)
+        self.assertIn('below the usual MUR 200.00', slow.hold_reasons)
+
+    def test_the_settings_page_saves_the_rates_and_checks_them(self):
+        from site_settings.forms import SiteSettingsForm
+        good = SiteSettingsForm({'min_hourly_rate': '200', 'max_hourly_rate': '900', 'processing_fee_percent': '15'})
+        self.assertTrue(good.is_valid(), good.errors)
+        backwards = SiteSettingsForm({'min_hourly_rate': '900', 'max_hourly_rate': '200'})
+        self.assertFalse(backwards.is_valid())
+        self.assertIn('max_hourly_rate', backwards.errors)
+        self.assertFalse(SiteSettingsForm({'min_hourly_rate': '0'}).is_valid())
+
+    def test_the_settings_page_has_the_fields(self):
+        self.client.force_login(self.admin)
+        page = self.client.get(reverse('site_settings:settings'))
+        self.assertContains(page, 'id_min_hourly_rate')
+        self.assertContains(page, 'id_max_hourly_rate')
+
+    def test_the_new_settings_exist_in_the_config(self):
+        from django.conf import settings
+        for name in ('QUOTATION_VALID_DAYS', 'QUOTATION_REQUIRE_HOURS', 'QUOTATION_MIN_HOURLY_RATE',
+                     'QUOTATION_MAX_HOURLY_RATE'):
+            self.assertTrue(hasattr(settings, name), name)
+
+
+class WordingTests(HigherCostBase):
+    def test_the_expiry_notice_does_not_send_the_customer_to_a_dead_end(self):
+        from .expiry import expire_quotations
+        # a fresh request so the first quotation of this one stays untouched
+        other = ServiceRequest.objects.create(customer=self.customer)
+        ServiceRequestAssignment.objects.create(service_request=other, handyman=self.handyman, status='accepted')
+        q = submit_service_quotation(self.handyman, other, work_to_do='Replace the leaking kitchen tap and washer',
+                                     parts_or_areas='Kitchen sink', labour_amount='1000', estimated_hours='2',
+                                     valid_until=timezone.localdate() + timedelta(days=1))
+        make_late(q)
+        expire_quotations()
+        note = Notification.objects.get(recipient=self.customer, title__startswith='Quotation expired')
+        self.assertNotIn('another handyman', note.message)
+        self.client.force_login(self.customer)
+        self.assertNotContains(self.client.get(reverse('payments:quotation_detail', args=[q.pk])), 'another handyman')
+
+    def test_the_higher_cost_notice_is_right_for_a_paid_job_and_an_unpaid_one(self):
+        note = Notification.objects.filter(recipient=self.customer, title__startswith='Higher material cost')
+        self.send()
+        text = note.get().message
+        self.assertNotIn('before buying:', text)
+        self.assertIn('Declining cancels your request', text)                # nothing paid yet
+        # a paid job stays open
+        self.pay(Invoice.issue_job_if_ready(self.req))
+        extra = Quotation.objects.get(quotation_type=Quotation.EXTRA)
+        extra.status = Quotation.CANCELLED
+        extra.save()
+        self.send()
+        newest = note.order_by('-pk').first().message
+        self.assertIn('keeps your job as quoted', newest)
+        self.assertNotIn('Declining cancels your request', newest)
+
+
+
+class SubjectNoticeTests(ServiceFlowBase):
+    def test_the_price_may_change_notice_does_not_promise_a_revision(self):
+        q = self.submit(subject_to_change=True, estimated_hours='2')
+        self.client.force_login(self.customer)
+        page = self.client.get(reverse('payments:quotation_detail', args=[q.pk]))
+        self.assertContains(page, 'labour price is fixed')
+        self.assertNotContains(page, 'revised quotation')
+
+
+class DailyRunnerConfirmsJobsTests(PayoutBase):
+    def test_a_completed_job_past_its_deadline_is_confirmed_by_run_daily_tasks(self):
+        from datetime import timedelta as td
+        from .completion import JobCompletion
+        job = self.make_job(reviewed=False)
+        JobCompletion.objects.create(job=job, deadline=timezone.now() + td(days=3))
+        call_command('run_daily_tasks', stdout=StringIO())
+        self.assertEqual(JobCompletion.objects.get(job=job).status, JobCompletion.WAITING)     # not due yet
+        JobCompletion.objects.filter(job=job).update(deadline=timezone.now() - td(minutes=1))
+        call_command('run_daily_tasks', stdout=StringIO())
+        completion = JobCompletion.objects.get(job=job)
+        self.assertEqual((completion.status, completion.auto_confirmed), (JobCompletion.CONFIRMED, True))
+        call_command('run_daily_tasks', stdout=StringIO())                                       # again: no change
+        self.assertEqual(JobCompletion.objects.filter(status=JobCompletion.CONFIRMED).count(), 1)

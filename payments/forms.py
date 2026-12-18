@@ -56,7 +56,7 @@ class ServiceQuotationForm(StyledMixin, forms.Form):
                                   help_text='The last day the customer can answer. Leave empty to use the usual period.')
     subject_to_change = forms.BooleanField(
         label='Priced from photos: the price may change on site', required=False,
-        help_text='Tick this when the customer declined an inspection. The customer sees that the price may be revised.')
+        help_text='Tick this when the customer declined an inspection. The customer is told the work may differ on site; the labour price is fixed once they accept.')
     note = forms.CharField(label='Note to the customer (optional)', required=False, max_length=1000,
                            widget=forms.Textarea(attrs={'rows': 2}))
 
@@ -254,4 +254,4 @@ class PenaltyForm(StyledModelForm):
         self.fields['user'].queryset = User.objects.filter(role__in=('customer', 'handyman')).order_by('username')
         self.fields['user'].label_from_instance = lambda u: f'{u.get_full_name() or u.username} ({u.role})'
         self.fields['request'].required = False
-        self.fields['request'].label_from_instance = lambda r: r.reference
+        self.fields['request'].label_from_instance = lambda r: r.reference

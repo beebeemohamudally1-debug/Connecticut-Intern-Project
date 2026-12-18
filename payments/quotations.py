@@ -34,7 +34,7 @@ reason; the handyman fixes it and sends it again, and the checks run again.
     high amount      total above the quotation hold amount on the admin Settings page (none when it is empty)
     missing details  work to be done, or parts or areas, is empty
     missing hours    no estimated hours (while QUOTATION_REQUIRE_HOURS is True in settings.py)
-    hours and price  labour per hour outside QUOTATION_MIN_HOURLY_RATE / QUOTATION_MAX_HOURLY_RATE (settings.py)
+    hours and price  labour per hour outside the hourly rate range on the admin Settings page
     too short        the work to be done has fewer than QUOTATION_MIN_WORDS words (settings.py, default 5)
     does not match   the description shares no word with the service, its category or their keywords
 This module must not import payments.views."""
@@ -55,6 +55,7 @@ from site_settings.values import current as current_settings
 from .material_navigation import material_request_url
 from . import auto_invoice
 from .cancellation import cancel_unpaid_invoices
+from .expiry import expire_for_request
 from .models import (LabourEstimate, MaterialPurchaseRequest, MaterialReceipt, Quotation, QuotationLine,
                      processing_fee_percent)
 
@@ -110,7 +111,11 @@ def can_quote(handyman, service_request):
         return "You have not accepted this request."
     if service_request.status in ('cancelled', 'completed'):
         return "This request is closed."
-    if service_request.quotations.filter(quotation_type=Quotation.SERVICE, status__in=LIVE).exists():
+    live = service_request.quotations.filter(quotation_type=Quotation.SERVICE, status__in=LIVE)
+    # A sent quotation past its validity date is as good as expired: it must not block a new one while the
+    # daily job has not run yet (submit_service_quotation expires it before the new one is saved)
+    live = live.exclude(status=Quotation.SENT, valid_until__lt=timezone.localdate())
+    if live.exists():
         return "A quotation was already sent for this request."
     # Requests started the earlier way (estimate reviewed by the administrator) finish that way
     if (service_request.quotations.filter(quotation_type=Quotation.LABOUR).exists()
@@ -242,6 +247,7 @@ def submit_service_quotation(handyman, service_request, *, work_to_do, parts_or_
     service = _clean_service(service, service_request)
     hours, valid_until = _clean_hours(estimated_hours), _clean_valid_until(valid_until)
     with transaction.atomic():
+        expire_for_request(service_request)
         quotation = _build(service_request, handyman, work_to_do=work_to_do, parts_or_areas=parts_or_areas,
                            labour=labour, materials=materials, note=note, service=service, hours=hours,
                            valid_until=valid_until, subject_to_change=bool(subject_to_change))
@@ -337,25 +343,17 @@ def _match_words(quotation):
     return _words(' '.join(text))
 
 
-def _rate_limit(name):
-    """An hourly-rate limit from settings.py (an open decision, so empty means no check)."""
-    value = getattr(settings, name, None)
-    try:
-        return None if value in (None, '') else Decimal(str(value))
-    except InvalidOperation:
-        return None
-
-
 def _hours_reasons(quotation):
     """Missing hours, and hours against price: the labour divided by the hours is the hourly rate, which must
-    be within QUOTATION_MIN_HOURLY_RATE and QUOTATION_MAX_HOURLY_RATE (settings.py; no check while empty).
+    be within the minimum and maximum hourly rate on the admin Settings page (no check while empty).
     Missing hours is checked while QUOTATION_REQUIRE_HOURS is True (the handyman form always asks for them)."""
     hours = quotation.estimated_hours
     if hours is None:
         if getattr(settings, 'QUOTATION_REQUIRE_HOURS', False):
             return ["Missing hours: the quotation has no estimated hours."]
         return []
-    low, high = _rate_limit('QUOTATION_MIN_HOURLY_RATE'), _rate_limit('QUOTATION_MAX_HOURLY_RATE')
+    site = current_settings()
+    low, high = site.min_hourly_rate, site.max_hourly_rate
     if (low is None and high is None) or hours <= 0:
         return []
     rate = (quotation.labour_amount / hours).quantize(CENT, rounding=ROUND_HALF_UP)
@@ -498,10 +496,17 @@ def higher_cost_issue(handyman, purchase):
         return "This is only for a Service Quotation the customer approved."
     if getattr(service, 'final_material', None) is not None:
         return "The final material quotation has already been sent."
+    if service.request.status in ('cancelled', 'completed'):
+        return "This request is closed."
     if service.materials_amount <= 0:
         return "This quotation has no materials."
     if purchase.receipts_done_at:
         return "You said every receipt is uploaded, so it is too late to raise the cost. Ask the administrator."
+    spent = sum((r.amount_spent for r in purchase.receipts.all() if r.status != MaterialReceipt.REJECTED), Decimal('0'))
+    approved = approved_materials(service)
+    if spent > approved:
+        return (f"You already spent MUR {spent:,.2f}, more than the MUR {approved:,.2f} the customer approved. "
+                "A higher cost has to be approved before the materials are bought, so ask the administrator.")
     live = service.extra_costs.filter(status__in=WAITING + [Quotation.ACCEPTED]).first()
     if live is not None:
         return ("The customer already approved a higher cost." if live.status == Quotation.ACCEPTED
@@ -552,10 +557,13 @@ def send_higher_cost(handyman, purchase, *, materials, reason, previous=None):
             for n, m in enumerate(lines, start=1)])
         extra.send()
     ref = service.request.reference
+    declining = ("Declining keeps your job as quoted: the extra materials are not bought and you pay nothing more."
+                 if auto_invoice.money_received(service.request)
+                 else "Declining cancels your request: nothing has been paid or bought.")
     notify_user(service.request.customer, 'quotation', f"Higher material cost for {ref}",
-                f"Your handyman checked the prices before buying: the materials for {ref} now cost "
-                f"MUR {new_total:,.2f} instead of MUR {base:,.2f} (MUR {extra.total_amount:,.2f} more). "
-                "Approve it, ask for changes or decline. Declining cancels the request.",
+                f"Your handyman needs to raise the materials for {ref} from MUR {base:,.2f} to "
+                f"MUR {new_total:,.2f} (MUR {extra.total_amount:,.2f} more). Nothing more is bought until you "
+                f"approve it and pay the difference. Approve it, ask for changes or decline. {declining}",
                 url=reverse('payments:quotation_detail', args=[extra.pk]))
     return extra
 

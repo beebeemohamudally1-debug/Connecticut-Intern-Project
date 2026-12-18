@@ -45,7 +45,7 @@
 <div class="cp-notice"><svg class="cp-ic" aria-hidden="true"><use href="#i-file"/></svg><div><strong>Withdrawn by your handyman</strong><p>The materials stay at MUR {{ higher.before }}, as in your quotation.</p></div></div>
 {% endif %}
 {% elif quotation.status == 'expired' or quotation.status == 'sent' and expired %}
-<div class="cp-notice is-bad" data-hook="state-expired"><svg class="cp-ic" aria-hidden="true"><use href="#i-x-circle"/></svg><div><strong>This quotation has expired</strong><p>It was valid until {{ valid_until }}. Ask your handyman for a new quotation, or choose another handyman from your request.</p></div></div>
+<div class="cp-notice is-bad" data-hook="state-expired"><svg class="cp-ic" aria-hidden="true"><use href="#i-x-circle"/></svg><div><strong>This quotation has expired</strong><p>It was valid until {{ valid_until }}. Ask your handyman to send a new quotation, or raise a ticket in the Help Centre.</p></div></div>
 {% elif quotation.status == 'sent' %}
 <div class="cp-notice" data-hook="state-pending"><svg class="cp-ic" aria-hidden="true"><use href="#i-file"/></svg><div><strong>Your quote is ready to review</strong><p>{% if prepared_at %}Prepared {{ prepared_at }}{% endif %}{% if valid_until %} · Valid until {{ valid_until }}{% endif %}{% if prepared_at or valid_until %}. {% endif %}No work starts without your approval.</p></div></div>
 {% elif quotation.status == 'accepted' and higher_cost.status == 'sent' %}
@@ -85,7 +85,7 @@
         <div class="cp-detail"><dt>Materials (at cost)</dt><dd>MUR {{ amounts.materials }}</dd></div>
         {% if estimated_hours %}<div class="cp-detail"><dt>Estimated hours</dt><dd>{{ estimated_hours }}</dd></div>{% endif %}
       </dl>
-      {% if quotation.subject_to_change %}<p class="cp-tiny" data-hook="subject-to-change"><strong>Price may change on site.</strong> This price was set from your description and photos, without a visit. If the work turns out to be different, your handyman will send a revised quotation for you to approve before anything extra is charged.</p>{% endif %}{% endif %}
+      {% if quotation.subject_to_change %}<p class="cp-tiny" data-hook="subject-to-change"><strong>Price may change on site.</strong> This price was set from your description and photos, without a visit, so the work may turn out different on site. Once you accept, the labour price is fixed. If more materials are needed, your handyman must send them to you as a separate cost, and nothing extra is bought until you approve it.</p>{% endif %}{% endif %}
       {% if subtotal %}<dl class="cp-details"><div class="cp-detail"><dt>Subtotal</dt><dd>MUR {{ subtotal }}</dd></div>{% if extras_amount %}<div class="cp-detail"><dt>{{ extras_note|default:"Extras" }}</dt><dd>MUR {{ extras_amount }}</dd></div>{% endif %}</dl>{% endif %}
       {% endif %}
       <hr class="cp-divider">
