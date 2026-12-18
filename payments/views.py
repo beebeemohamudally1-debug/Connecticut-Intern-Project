@@ -15,7 +15,7 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 from .material_navigation import material_request_url as _material_request_url
 from accounts.paging import paginate
-from archive.services import in_lists
+from archive.services import in_lists, materials_in_lists
 from bookings.models import ServiceRequest, ServiceRequestAssignment
 from notifications.services import notify_admins, notify_user
 
@@ -415,9 +415,19 @@ def payment_record(request, quotation_id):
 
 
 # ============================================================== admin: materials
+def _small_number(text):
+    """The id in an address, or None."""
+    return int(text) if text.isascii() and text.isdigit() and len(text) < 12 else None
+
+
 @role_required('admin')
 def admin_materials(request):
-    purchase_requests = (MaterialPurchaseRequest.objects
+    # The archived ones are on the Archive page. One opened from a link (?find=mr-5 or rc-7) is still shown here.
+    kind, _, number = request.GET.get('find', '').partition('-')
+    linked = _small_number(number)
+    if kind == 'rc' and linked:
+        linked = MaterialReceipt.objects.filter(pk=linked).values_list('purchase_request', flat=True).first()
+    purchase_requests = (materials_in_lists(MaterialPurchaseRequest.objects.all(), request.user, keep=linked)
                          .select_related('request', 'request__customer', 'handyman', 'quotation', 'quotation__payment')
                          .prefetch_related('receipts'))
     receipts = MaterialReceipt.objects.select_related('purchase_request', 'purchase_request__request', 'uploaded_by')
@@ -690,9 +700,10 @@ def estimate_resubmit(request, pk):
 
 @role_required('handyman')
 def my_materials(request):
+    # The archived ones are on the Archive page. One opened from a link (?material=) is still shown here.
     purchases = (
-        MaterialPurchaseRequest.objects
-        .filter(handyman=request.user)
+        materials_in_lists(MaterialPurchaseRequest.objects.filter(handyman=request.user), request.user,
+                           keep=_small_number(request.GET.get('material', '')))
         .select_related('request', 'quotation')
         .prefetch_related('receipts')
         .order_by('-pk')

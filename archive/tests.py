@@ -14,7 +14,7 @@ from bookings.models import Appointment, ServiceRequest, ServiceRequestAssignmen
 from complaints.models import Complaint, ComplaintMessage
 from helpdesk.models import Ticket
 from jobs.models import Job
-from payments.models import DocumentCounter, Invoice, InvoicePayment, LabourEstimate, Quotation, Refund
+from payments.models import DocumentCounter, Invoice, InvoicePayment, LabourEstimate, MaterialPurchaseRequest, MaterialReceipt, Quotation, Refund
 from payments.payouts import HandymanPayout
 
 from . import services
@@ -461,6 +461,43 @@ class ButtonTests(Base):
         self.assertEqual(self.where(quotation), ALL)
         self.press(self.customer, 'unarchive', 'quotations', quotation)
         self.assertEqual([self.where(r) for r in (quotation, sr)], [['admin', 'handyman']] * 2)
+
+    def test_materials_follow_their_quotation(self):
+        def shown(user, page, query=''):
+            self.client.force_login(user)
+            answer = self.client.get(reverse(page) + query)
+            self.assertEqual(answer.status_code, 200)
+            rows = answer.context['purchase_requests' if user == self.admin else 'purchases']
+            return [p.items for p in rows] == ['Copper pipe']
+        mine, admins = (self.handyman, 'payments:my_materials'), (self.admin, 'payments:admin_materials')
+        quotation = self.quotation(self.finished(days=1), 'accepted')
+        purchase = MaterialPurchaseRequest.objects.create(
+            request=quotation.request, handyman=self.handyman, items='Copper pipe', estimated_cost=100,
+            status=MaterialPurchaseRequest.FORWARDED, quotation=quotation)
+        self.assertTrue(shown(*mine) and shown(*admins))
+        self.assertContains(self.press(self.handyman, 'archive', 'quotations', quotation), 'Copper pipe')
+        self.assertEqual((shown(*mine), shown(*admins)), (False, True))
+        self.assertTrue(shown(*mine, f'?material={purchase.pk}'))
+        self.press(self.handyman, 'unarchive', 'quotations', quotation)
+        self.assertTrue(shown(*mine))
+        self.press(self.admin, 'archive', 'requests', quotation.request)
+        self.assertEqual((shown(*mine), shown(*admins)), (True, False))
+        self.assertTrue(shown(*admins, f'?find=mr-{purchase.pk}'))
+        self.press(self.customer, 'archive', 'quotations', quotation)
+        self.assertNotContains(self.detail_of(self.customer, quotation), 'Shop receipt')
+        receipt = MaterialReceipt(purchase_request=purchase, uploaded_by=self.handyman, image='x.png', amount_spent=50)
+        MaterialReceipt.objects.bulk_create([receipt])
+        self.assertTrue(shown(*admins), 'a receipt waits for a check')
+        MaterialReceipt.objects.update(status=MaterialReceipt.APPROVED)
+        self.assertFalse(shown(*admins))
+        self.assertContains(self.detail_of(self.admin, quotation), 'Shop receipt')
+        for query in ('?material=x', '?material=%C2%B2', '?find=mr-', '?find=rc-99999999999999999999'):
+            shown(*mine, query)
+            shown(*admins, query)
+
+    def detail_of(self, user, quotation):
+        self.client.force_login(user)
+        return self.client.get(reverse('archive:detail', args=['quotations', quotation.pk]))
 
     def test_a_button_in_a_list_keeps_the_person_in_the_list(self):
         visit = self.finished(days=1).appointments.get()

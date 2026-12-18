@@ -35,7 +35,7 @@ from complaints.models import Complaint
 from helpdesk.models import Ticket
 from jobs.models import Job
 from jobs.permissions import get_role
-from payments.models import Invoice, InvoicePayment, Quotation, Refund
+from payments.models import Invoice, InvoicePayment, MaterialReceipt, Quotation, Refund
 from payments.payouts import HandymanPayout
 
 from .models import ArchiveEntry, ArchiveSchedule
@@ -140,6 +140,17 @@ def in_lists(rows, kind, user):
 def in_archive(kind, user, role):
     """The archived records of one kind that this person may open."""
     return with_filed_at(own(kind, user, role), kind, user, role).filter(filed_at__isnull=False)
+
+
+def materials_in_lists(purchases, user, keep=None):
+    """Material requests have no archive of their own: they follow their quotation or request. One with a receipt that
+    waits for a check or a replacement stays, because somebody still has to act. `keep` is one opened from a link."""
+    role = get_role(user)
+    gone = purchases.filter(Q(quotation__in=in_archive(QUOTATIONS, user, role).values('pk'))
+                            | Q(request__in=in_archive(REQUESTS, user, role).values('pk'))).prefetch_related('receipts')
+    hidden = [p.pk for p in gone if p.pk != keep and not p.replacements_needed
+              and not any(r.status == MaterialReceipt.SUBMITTED for r in p.receipts.all())]
+    return purchases.exclude(pk__in=hidden)
 
 
 def is_archived(kind, record, user):

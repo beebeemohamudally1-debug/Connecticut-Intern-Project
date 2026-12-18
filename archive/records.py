@@ -150,6 +150,15 @@ def _related(kind, record, user, role):
     return reverse('archive:detail', args=[kind, record.pk]) if there else ''
 
 
+def _materials(purchase, role):
+    """The materials and the shop receipts: for the administrator and the handyman who bought them."""
+    lines = [{'name': 'Materials', 'info': ', '.join(i.strip() for i in purchase.items.splitlines() if i.strip())}]
+    for r in purchase.receipts.order_by('pk'):
+        lines.append({'name': 'Shop receipt', 'info': f'{money(r.amount_spent)}, {r.get_status_display().lower()}',
+                      'file': r.image.url if r.image and role == 'admin' else ''})
+    return lines
+
+
 def _request(sr, user, role):
     facts = [('Service', sr.service_category or 'Service request'), ('Status', sr.get_status_display())]
     if role != 'customer':
@@ -181,6 +190,10 @@ def _request(sr, user, role):
     for q in quotations:
         lines.append({'name': f'Quotation {q.number}', 'info': f'{money(q.total_amount)}, {q.get_status_display().lower()}',
                       'url': _related(QUOTATIONS, q, user, role), 'pdf': reverse('payments:quotation_pdf', args=[q.pk])})
+    if role != 'customer':
+        purchases = sr.material_requests.all() if role == 'admin' else sr.material_requests.filter(handyman=user)
+        for purchase in purchases:
+            lines += _materials(purchase, role)
     if role != 'handyman':              # the invoices are between the customer and HandyConnect
         invoices = sr.invoices.select_related('request', 'request__customer', 'subscription').order_by('pk')
         if role == 'customer':
@@ -247,6 +260,9 @@ def _quotation(q, user, role):
               'url': _related(REQUESTS, q.request, user, role)}]
     if q.status != Quotation.DRAFT:
         lines.insert(0, {'name': 'Quotation', 'info': q.number, 'pdf': reverse('payments:quotation_pdf', args=[q.pk])})
+    purchase = getattr(q, 'purchase_request', None)
+    if purchase and role != 'customer':
+        lines += _materials(purchase, role)
     return {'heading': q.number, 'title': quotation_type(q), 'facts': facts, 'text_title': 'The work',
             'text': q.work_description, 'lines_title': 'Documents', 'lines': lines}
 
