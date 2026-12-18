@@ -28,13 +28,9 @@ from bookings.handymen import handyman_choices, other_handymen
 from bookings.models import ServiceRequestAssignment as Offer
 from django.conf import settings
 from bookings.services import can_choose_another, send_request
+from bookings.stages import CUSTOMER_STAGE_CHOICES, customer_stage
 
 # ---------------------------------------------------------------- helpers
-_STATUS = {
-    'requested': ('Awaiting quote', 'warn'), 'submitted': ('Waiting for handyman', 'warn'),
-    'reviewing': ('Under review', 'info'), 'assigned': ('Matching a professional', 'info'),
-    'booked': ('Scheduled', 'info'), 'completed': ('Completed', 'ok'), 'cancelled': ('Cancelled', 'bad'),
-}
 _APPT = {'pending': ('Pending', 'warn'), 'confirmed': ('Scheduled', 'info'),
          'cancelled': ('Cancelled', 'bad'), 'completed': ('Completed', 'ok')}
 _SLOT = {'morning': 'Morning · 09–12', 'afternoon': 'Afternoon · 13–17'}
@@ -51,22 +47,15 @@ def _shown_quote(sr):
             .exclude(status='replaced', sent_at__isnull=True).order_by('-created_at').first())
 
 
-def _progress(sr, offer):
-    """Status label and tone, from the request and the handyman's answer."""
-    if sr.status in ('booked', 'completed', 'cancelled') or offer is None:
-        return _STATUS.get(sr.status, (sr.get_status_display(), 'info'))
-    if offer.status == Offer.STATUS_ACCEPTED:
-        q = _shown_quote(sr)
-        if q and q.status == 'sent':
-            return 'Quotation ready', 'warn'
-        if q and q.status == 'accepted':
-            return 'Quotation accepted', 'ok'
-        return 'Handyman accepted', 'ok'
-    if offer.status == Offer.STATUS_REJECTED:
-        return 'Declined · choose another', 'bad'
-    if offer.status == Offer.STATUS_SENT:
-        return 'Waiting for handyman', 'warn'
-    return _STATUS.get(sr.status, (sr.get_status_display(), 'info'))
+# Request stage tone (bookings/stages.py) -> the customer portal's badge tone
+_STAGE_TONE = {'ok': 'ok', 'bad': 'bad', 'wait': 'warn', 'info': 'info'}
+
+
+def _progress(sr, offer=None):
+    """Stage label and tone (bookings/stages.py, the same stages the admin and handyman see).
+    offer is not needed any more; it stays so the existing calls keep working."""
+    stage = customer_stage(sr)
+    return stage.short, _STAGE_TONE[stage.tone]
 
 
 def _title(req):
@@ -143,16 +132,16 @@ def _kind(n):
 def requests_list(request):
     qs = ServiceRequest.objects.filter(customer=request.user)
     q = request.GET.get('q', '').strip()
-    status = request.GET.get('status', '')
+    status = request.GET.get('status', '')                 # a request stage (bookings/stages.py)
     if q:
         qs = qs.filter(Q(reference__icontains=q) | Q(service_category__icontains=q) | Q(problem_description__icontains=q))
+    rows = list(qs.order_by('-created_at', '-pk'))
     if status:
-        qs = qs.filter(status=status)
-    pager = paginate(request, qs.order_by('-created_at', '-pk'), noun='request', order='Newest first')
+        rows = [r for r in rows if customer_stage(r).key == status]
+    pager = paginate(request, rows, noun='request', order='Newest first')
     return render(request, 'customer/requests.html', {
         'requests': [_row(r) for r in pager.rows], 'pager': pager, 'f': request.GET, 'filtered': bool(q or status),
-        'status_choices': [('requested', 'Awaiting quote'), ('submitted', 'Waiting for handyman'), ('reviewing', 'Declined · choose another'), ('assigned', 'Handyman accepted'),
-                           ('booked', 'Scheduled'), ('completed', 'Completed'), ('cancelled', 'Cancelled')]})
+        'status_choices': CUSTOMER_STAGE_CHOICES})
 
 
 @role_required('customer')

@@ -19,9 +19,11 @@ from notifications.services import notify_admins
 from payments.models import LabourEstimate, Quotation, request_payment_state
 from services.models import Service
 
+from . import stages
 from .forms import ServiceRequestForm
 from .handymen import forward_block as _forward_block, other_handymen as _other_handymen
 from .models import (Appointment, HandymanProfileRequest, ServiceRequest, ServiceRequestAssignment, ServiceRequestAttachment)
+from .stages import stage_of, timeline_of
 from .services import (
     can_choose_another, cancel_appointment, change_handyman, confirm_appointment, create_appointment_proposal,
     decline_request, forward_request, notify_customer_rejection, propose_reschedule,
@@ -150,33 +152,36 @@ def _requests():
 
 @role_required('admin')
 def admin_requests(request):
-    """Manage Service Requests - list page."""
+    """Request History - list page: every request, newest first, with its stage (bookings/stages.py)."""
     rows = []
     for sr in _requests():
         latest = _latest(sr)
-        state = _state(sr, latest)
         chosen, sample = _chosen(sr, latest)
+        stage = stage_of(sr)
         rows.append({
-            # Accepted: the stage it has reached (quote sent, ready to schedule, ...)
-            'stage': _quotation_step(sr)[3] if state == 'accepted' else '',
             'ref': sr.reference, 'customer': _name(sr.customer), 'service': sr.service_category or 'Service request',
-            'handyman': _name(chosen), 'sample': sample, 'state': state, 'label': STATES[state],
+            'handyman': _name(chosen), 'sample': sample,
+            'stage': stage.key, 'stage_label': stage.label, 'stage_short': stage.short, 'tone': stage.tone,
+            'waiting': stage.waiting_on,
             'created': timezone.localdate(sr.created_at).isoformat(), 'created_label': f'{timezone.localtime(sr.created_at):%d %b %Y}',
             'url': reverse('bookings:admin_request_detail', args=[sr.pk]),
         })
+    done = (stages.CLOSED, stages.ARCHIVED, stages.CANCELLED)
     stats = {
         'all': len(rows),
-        'review': sum(r['state'] == 'review' for r in rows),
-        'forwarded': sum(r['state'] == 'forwarded' for r in rows),
-        'accepted': sum(r['state'] == 'accepted' for r in rows),
+        'admin': sum(r['waiting'] == 'Admin' and r['stage'] not in done for r in rows),
+        'hold': sum(r['stage'] == stages.ON_HOLD for r in rows),
+        'done': sum(r['stage'] in done for r in rows),
     }
     services = sorted({r['service'] for r in rows})
-    shown = filter_rows(request, rows, search=('ref', 'customer', 'handyman', 'service'),
-                        exact={'service': 'service', 'status': 'state'})
+    handymen = sorted({r['handyman'] for r in rows if r['handyman']})
+    shown = filter_rows(request, rows, search=('ref', 'customer', 'handyman', 'service', 'stage_label'),
+                        exact={'service': 'service', 'stage': 'stage', 'handyman': 'handyman'})
     pager = paginate(request, filter_by_age(request, shown, lambda r: r['created']), noun='request',
                      order='Newest first')
     return render(request, 'bookings/admin_service_requests.html',
-                  {'page': {'rows': pager.rows, 'stats': stats, 'services': services, 'states': STATES},
+                  {'page': {'rows': pager.rows, 'stats': stats, 'services': services, 'handymen': handymen,
+                            'stages': stages.STAGE_CHOICES},
                    'pager': pager, 'any_rows': bool(rows)})
 
 
@@ -197,6 +202,7 @@ def admin_request_detail(request, pk):
     appointment = sr.appointments.exclude(status=Appointment.STATUS_CANCELLED).order_by('-appointment_date').first()
     job = Job.objects.filter(service_request=sr).first()
     page = {
+        'stage': stage_of(sr), 'timeline': timeline_of(sr),
         'photos': sr.attachments.all(),
         'inspections': sr.inspection_requests.select_related('handyman'),
         'pk': sr.pk, 'ref': sr.reference, 'service': sr.service_category or 'Service request',
