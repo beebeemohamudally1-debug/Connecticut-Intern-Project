@@ -23,8 +23,8 @@ from bookings.models import Appointment, HandymanProfileRequest, ServiceRequest,
 from complaints.models import Complaint, ComplaintEvidence, ComplaintLog, ComplaintMessage
 from jobs.models import Job, ProgressReport, TimeLog, WorkEvidence
 from reviews.models import Review
-from payments.models import (Invoice, InvoicePayment, LabourEstimate, MaterialPurchaseRequest, MaterialReceipt,
-                             Payment, Penalty, Quotation, Receipt)
+from payments.models import (AdditionalMaterialEvidence, Invoice, InvoicePayment, LabourEstimate, MaterialPurchaseRequest, MaterialReceipt,
+                             Payment, Penalty, Quotation, Receipt, Refund)
 from payments.quotations import (answer_higher_cost, return_held, revise_service_quotation, send_final_if_ready,
                                  send_higher_cost, submit_service_quotation)
 from services.models import Service
@@ -124,12 +124,14 @@ class Command(BaseCommand):
         SubscriptionReminder.objects.filter(subscription__in=subs).delete()
         subs.delete()
         # Invoices (payments team) point to the quotations, so they go first: receipt, payment, invoice
+        Refund.objects.filter(invoice__request__customer__username__startswith='demo_').delete()
         Receipt.objects.filter(invoice__request__customer__username__startswith='demo_').delete()
         InvoicePayment.objects.filter(invoice__request__customer__username__startswith='demo_').delete()
         Invoice.objects.filter(**demo).delete()
         Payment.objects.filter(quotation__request__customer__username__startswith='demo_').delete()
         MaterialReceipt.objects.filter(purchase_request__request__customer__username__startswith='demo_').delete()
         MaterialPurchaseRequest.objects.filter(**demo).delete()
+        AdditionalMaterialEvidence.objects.filter(quotation__request__customer__username__startswith='demo_').delete()
         Quotation.objects.filter(**demo).update(previous=None, based_on=None, extra_for=None)   # versions, finals and higher costs point to each other
         Quotation.objects.filter(**demo).delete()
         LabourEstimate.objects.filter(**demo).delete()

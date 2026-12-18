@@ -215,19 +215,36 @@ def _service_quotation_admin(request, quotation):
 @role_required('admin')
 @require_POST
 def quotation_check(request, pk):
-    """The administrator decides on a held Service Quotation: approve (sent to the customer) or return it to
-    the handyman with a reason."""
-    quotation = get_object_or_404(Quotation, pk=pk, quotation_type=Quotation.SERVICE)
-    action, note = request.POST.get('action'), request.POST.get('note', '')
+    """Approve or return a held service or on-site additional quotation."""
+    quotation = get_object_or_404(
+        Quotation.objects.filter(
+            Q(quotation_type=Quotation.SERVICE)
+            | Q(quotation_type=Quotation.EXTRA, on_site=True)
+        ),
+        pk=pk,
+    )
+
+    action = request.POST.get('action')
+    note = request.POST.get('note', '')
+
     try:
         if action == 'approve':
             service_quotes.approve_held(request.user, quotation)
-            messages.success(request, 'Quotation approved and sent to the customer.')
+            messages.success(
+                request,
+                'Quotation approved and sent to the customer.'
+            )
         elif action == 'return':
-            service_quotes.return_held(request.user, quotation, note)
-            messages.success(request, 'Quotation returned to the handyman.')
+            service_quotes.return_held(
+                request.user, quotation, note
+            )
+            messages.success(
+                request,
+                'Quotation returned to the handyman.'
+            )
     except ValidationError as error:
         messages.error(request, ' '.join(error.messages))
+
     return redirect('payments:quotation_detail_admin', pk=pk)
 
 
@@ -1082,8 +1099,8 @@ def receipts_done(request, pk):
 # ================================================================== customer
 @role_required('customer')
 def my_quotations(request):
-    quotations = (Quotation.objects.filter(request__customer=request.user)
-                  .exclude(status__in=[Quotation.DRAFT, Quotation.REPLACED] + HIDDEN_FROM_CUSTOMER)
+    quotations = (_customer_visible(Quotation.objects.filter(request__customer=request.user))
+                  .exclude(status=Quotation.REPLACED)
                   .select_related('request').order_by('-created_at', '-pk'))
     pager = paginate(request, quotations, noun='quotation', order='Newest first')
     return render(request, 'payments/my_quotations.html', {'quotations': pager.rows, 'pager': pager})
@@ -1220,7 +1237,8 @@ def _customer_visible(quotations):
     """Quotations the customer may open: not drafts, not held or returned, and no replaced version that was
     never sent (one the administrator returned before the customer saw it)."""
     return (quotations.exclude(status__in=[Quotation.DRAFT] + HIDDEN_FROM_CUSTOMER)
-            .exclude(status=Quotation.REPLACED, sent_at__isnull=True))
+            .exclude(status=Quotation.REPLACED, sent_at__isnull=True)
+            .exclude(quotation_type=Quotation.EXTRA, on_site=True, status=Quotation.CANCELLED, sent_at__isnull=True))
 
 
 def _customer_quotation_context(quotation):
@@ -1292,7 +1310,8 @@ def _customer_quotation_context(quotation):
         latest = seen[0] if seen else quotation
         context['latest'] = latest if latest.pk != quotation.pk else None
         context['final_quotation'] = getattr(quotation, 'final_material', None)
-        context['higher_cost'] = service_quotes.latest_higher_cost(quotation)
+        context['higher_cost'] = (_customer_visible(quotation.extra_costs.all())
+                                  .exclude(status=Quotation.REPLACED).order_by('-created_at', '-pk').first())
         context['job_invoice'] = (quotation.request.invoices.filter(invoice_type=Invoice.JOB)
                                   .exclude(status=Invoice.CANCELLED).order_by('-issued_at', '-pk').first())
     return context
@@ -1638,6 +1657,11 @@ def additional_material_evidence(request, pk):
     )
 
     quotation = evidence.quotation
+
+    if request.user.pk == quotation.request.customer_id and not _customer_visible(
+        Quotation.objects.filter(pk=quotation.pk)
+    ).exists():
+        raise Http404
 
     allowed = (
         request.user.pk == quotation.request.customer_id

@@ -274,3 +274,100 @@ class SiteDutyTests(HigherCostBase):
         self.assertEqual(self.job.status, Job.IN_PROGRESS)
         self.assertIsNotNone(extra.hold_resolved_at)
         self.assertEqual(extra.hold_resolved_by, self.admin)
+    def test_held_extra_can_be_approved_by_admin_from_service_page(self):
+        from unittest.mock import patch
+        from django.urls import reverse
+        with patch('payments.quotations.check_quotation', return_value=['Report too short']):
+            extra = self.send_on_site()
+        self.assertEqual(extra.status, Quotation.HELD)
+        self.client.force_login(self.admin)
+        page = self.client.get(reverse('payments:quotation_detail_admin', args=[self.q.pk]))
+        self.assertContains(page, reverse('payments:quotation_check', args=[extra.pk]))
+        self.assertContains(page, 'Report too short')
+        self.assertContains(page, 'Return to Handyman')
+        self.client.post(reverse('payments:quotation_check', args=[extra.pk]), {'action': 'approve'})
+        extra.refresh_from_db()
+        self.job.refresh_from_db()
+        self.assertEqual(extra.status, Quotation.SENT)
+        self.assertEqual(self.job.waiting_on, 'customer_decision')
+
+    def test_held_extra_can_be_returned_by_admin(self):
+        from unittest.mock import patch
+        from django.urls import reverse
+        with patch('payments.quotations.check_quotation', return_value=['Report too short']):
+            extra = self.send_on_site()
+        self.client.force_login(self.admin)
+        self.client.post(reverse('payments:quotation_check', args=[extra.pk]),
+                         {'action': 'return', 'note': 'Please expand the report.'})
+        extra.refresh_from_db()
+        self.job.refresh_from_db()
+        self.assertEqual(extra.status, Quotation.RETURNED)
+        self.assertEqual(self.job.waiting_on, 'quotation_correction')
+
+    def test_cancelled_extra_quotation_hold_can_be_resolved(self):
+        from .quotations import resolve_declined_materials
+        extra = self.customer_ready_extra()
+        extra.cancel(self.admin)
+        self.job.refresh_from_db()
+        self.assertEqual(self.job.waiting_on, 'admin_decision')
+        resolve_declined_materials(self.admin, self.job, 'Proceed without the connector.')
+        self.job.refresh_from_db()
+        self.assertEqual(self.job.status, Job.IN_PROGRESS)
+
+    def test_cancelled_extra_invoice_restores_budget_and_releases_hold(self):
+        from .quotations import resolve_declined_materials
+        extra = self.customer_ready_extra()
+        answer_higher_cost(self.customer, extra, 'accept')
+        invoice = Invoice.objects.get(material_quotation=extra, invoice_type=Invoice.ADDITIONAL)
+        invoice.cancel(self.admin)
+        self.job.refresh_from_db()
+        extra.refresh_from_db()
+        self.assertEqual(extra.status, Quotation.CANCELLED)
+        self.assertEqual(self.job.waiting_on, 'admin_decision')
+        resolve_declined_materials(self.admin, self.job, 'Proceed without the connector.')
+        self.purchase.refresh_from_db()
+        self.job.refresh_from_db()
+        self.assertEqual(self.job.status, Job.IN_PROGRESS)
+        self.assertEqual(self.purchase.estimated_cost, Decimal('900'))
+        self.assertNotIn('Additional connector', self.purchase.items)
+
+    def test_paid_extra_reopens_receipt_uploads(self):
+        receipt = self.upload('900')
+        receipt.approve(self.admin)
+        self.purchase.receipts_done_at = timezone.now()
+        self.purchase.save(update_fields=['receipts_done_at'])
+        self.assertIsNone(send_final_if_ready(self.purchase))
+        extra = self.customer_ready_extra()
+        answer_higher_cost(self.customer, extra, 'accept')
+        invoice = Invoice.objects.get(material_quotation=extra, invoice_type=Invoice.ADDITIONAL)
+        self.pay(invoice)
+        self.purchase.refresh_from_db()
+        self.assertIsNone(self.purchase.receipts_done_at)
+        self.assertEqual(self.purchase.upload_issue, '')
+        self.upload('100')
+        self.assertEqual(self.purchase.receipts.count(), 2)
+
+    def test_receipt_rejected_before_completion_can_be_replaced_after(self):
+        receipt = self.upload('800')
+        receipt.reject(self.admin, 'Please upload a clearer receipt.')
+        completion = self.complete_work()
+        completion.confirm(self.customer)
+        self.purchase.receipts_done_at = timezone.now()
+        self.purchase.save(update_fields=['receipts_done_at'])
+        self.assertEqual(self.purchase.replacements_needed, 1)
+        self.assertIsNone(send_final_if_ready(self.purchase))
+        replacement = self.upload('800')
+        self.assertEqual(self.purchase.replacements_needed, 0)
+        self.assertTrue(self.purchase.upload_issue)
+        replacement.approve(self.admin)
+        self.assertEqual(send_final_if_ready(self.purchase).total_amount, Decimal('800'))
+
+    def test_extra_invoice_refund_reduces_payout_ceiling(self):
+        from .payouts import ceiling
+        extra = self.customer_ready_extra()
+        answer_higher_cost(self.customer, extra, 'accept')
+        invoice = Invoice.objects.get(material_quotation=extra, invoice_type=Invoice.ADDITIONAL)
+        self.pay(invoice)
+        Refund.objects.create(invoice=self.invoice, reason=Refund.UNUSED_MATERIALS, amount=Decimal('50'))
+        Refund.objects.create(invoice=invoice, reason=Refund.UNUSED_MATERIALS, amount=Decimal('25'))
+        self.assertEqual(ceiling(self.invoice), Decimal('1925'))

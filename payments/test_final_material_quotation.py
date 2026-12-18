@@ -17,6 +17,8 @@ from .models import Invoice, MaterialPurchaseRequest, MaterialReceipt, Payment
 from .quotations import receipts_done, send_final_if_ready
 from .test_service_quotation import ServiceFlowBase
 from bookings.models import ServiceRequest
+from jobs.models import Job
+from django.utils import timezone
 
 def image():
     buffer = BytesIO()
@@ -34,6 +36,11 @@ class FinalMaterialQuotationTests(ServiceFlowBase):
         self.q.accept(self.customer)
         self.purchase = MaterialPurchaseRequest.objects.get(request=self.req)
 
+    def complete_work(self):
+        Job.objects.create(service_request=self.req, customer=self.customer, handyman=self.handyman,
+                           service_name='Repair tap', description='Repair tap', address='Test address',
+                           status=Job.COMPLETED, completed_at=timezone.now())
+
     def upload(self, amount):
         receipt = MaterialReceipt(purchase_request=self.purchase, uploaded_by=self.handyman, image=image(),
                                   amount_spent=Decimal(amount))
@@ -48,6 +55,7 @@ class FinalMaterialQuotationTests(ServiceFlowBase):
         return send_final_if_ready(self.purchase)
 
     def test_sent_after_all_uploaded_and_every_receipt_approved(self):
+        self.complete_work()
         first, second = self.upload('600'), self.upload('250')
         self.assertIsNone(self.review(first))                 # one still waiting
         self.assertIsNone(self.review(second))                # every receipt approved, but not said "all uploaded"
@@ -58,6 +66,7 @@ class FinalMaterialQuotationTests(ServiceFlowBase):
         self.assertTrue(Notification.objects.filter(recipient=self.handyman, title__startswith='Final material').exists())
 
     def test_sent_by_the_last_approval_and_even_when_the_cost_is_the_same(self):
+        self.complete_work()
         receipt = self.upload('900')
         receipts_done(self.handyman, self.purchase)
         self.assertTrue(Notification.objects.filter(recipient=self.admin, title__startswith='Receipts ready').exists())
@@ -66,6 +75,7 @@ class FinalMaterialQuotationTests(ServiceFlowBase):
         self.assertIsNone(send_final_if_ready(self.purchase))  # only once
 
     def test_a_rejected_receipt_waits_for_its_replacement(self):
+        self.complete_work()
         good, bad = self.upload('600'), self.upload('400')
         receipts_done(self.handyman, self.purchase)
         self.review(good)
@@ -78,6 +88,7 @@ class FinalMaterialQuotationTests(ServiceFlowBase):
         self.assertEqual(self.review(replacement).total_amount, Decimal('850.00'))
 
     def test_customer_only_reads_it(self):
+        self.complete_work()
         receipt = self.upload('900')
         receipts_done(self.handyman, self.purchase)
         final = self.review(receipt)
@@ -91,7 +102,8 @@ class FinalMaterialQuotationTests(ServiceFlowBase):
         final.refresh_from_db()
         self.assertEqual(final.status, 'sent')
 
-    def test_invoice_bills_the_actual_cost_and_paid_before_work(self):
+    def test_legacy_manual_invoice_bills_the_actual_cost(self):
+        self.complete_work()
         receipt = self.upload('820')
         receipts_done(self.handyman, self.purchase)
         final = self.review(receipt)
@@ -107,6 +119,7 @@ class FinalMaterialQuotationTests(ServiceFlowBase):
         self.assertTrue(self.purchase.upload_issue)            # no more receipts once paid
 
     def test_handyman_button_and_admin_page(self):
+        self.complete_work()
         receipt = self.upload('900')
         self.client.login(username='han', password='x')
         self.assertContains(self.client.get(reverse('payments:my_materials')), 'All receipts uploaded')

@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('payments', '0017_quotation_hold_resolved_at_and_more'),
+        ('payments', '0022_quotation_hold_resolved_at_and_more'),
     ]
 
     operations = [

@@ -1262,15 +1262,79 @@ def resolve_declined_materials(admin, job, note):
             status=Quotation.REPLACED,
         ).order_by('-pk').first()
 
-        if (
-            extra is None
-            or extra.status != Quotation.DECLINED
-            or extra.supply_decision != 'decline'
-            or extra.handyman != job.handyman
-        ):
+        if extra is None or extra.handyman != job.handyman:
             raise ValidationError(
-                "No matching declined material quotation was found."
+                "No matching additional material quotation was found."
             )
+
+        declined = (
+            extra.status == Quotation.DECLINED
+            and extra.supply_decision == 'decline'
+        )
+
+        cancelled = extra.status == Quotation.CANCELLED
+
+        if not (declined or cancelled):
+            raise ValidationError(
+                "Only declined or cancelled additional material "
+                "quotations can be resolved here."
+            )
+
+        if extra.hold_resolved_at:
+            raise ValidationError(
+                "This material hold has already been resolved."
+            )
+
+        if Invoice.objects.filter(
+            material_quotation=extra,
+            invoice_type=Invoice.ADDITIONAL,
+            status__in=[Invoice.ISSUED, Invoice.PAID],
+        ).exists():
+            raise ValidationError(
+                "An active additional material invoice still exists."
+            )
+
+        if cancelled:
+            service = extra.extra_for
+
+            purchase = MaterialPurchaseRequest.objects.select_for_update().filter(
+                quotation=service,
+                handyman=job.handyman,
+            ).first()
+
+            if purchase is not None:
+                material_lines = list(
+                    service.lines.filter(line_type='material')
+                )
+
+                accepted_extras = service.extra_costs.filter(
+                    status=Quotation.ACCEPTED,
+                ).exclude(
+                    supply_decision='self_supply',
+                ).order_by('pk')
+
+                for approved_extra in accepted_extras:
+                    if approved_extra.on_site:
+                        material_lines.extend(
+                            approved_extra.lines.all()
+                        )
+                    else:
+                        material_lines = list(
+                            approved_extra.lines.all()
+                        )
+
+                purchase.items = '\n'.join(
+                    f"{line.quantity.normalize():f} x "
+                    f"{line.description} @ MUR {line.unit_price}"
+                    for line in material_lines
+                )
+
+                purchase.estimated_cost = approved_materials(service)
+
+                purchase.save(update_fields=[
+                    'items',
+                    'estimated_cost',
+                ])
 
         from django.utils import timezone
 
@@ -1386,13 +1450,19 @@ def final_waiting_for(purchase):
     ).exists():
         return "The handyman has not completed the work."
 
-    job = jobs.filter(
-        status=Job.COMPLETED,
-    ).order_by('-completed_at', '-pk').first()
+    job = jobs.filter(status=Job.COMPLETED).order_by(
+        '-completed_at', '-pk'
+    ).first()
+
+    if (
+        purchase.quotation is not None
+        and purchase.quotation.quotation_type == Quotation.SERVICE
+        and job is None
+    ):
+        return "The handyman has not completed the work."
 
     if job is not None:
         blocker = confirmation_blocker(job)
-
         if blocker:
             return blocker
 
@@ -1506,7 +1576,7 @@ def _notify_final_sent(final):
         message += (f" You already paid for the materials, so the unused MUR {unused:,.2f} is due to be refunded to you."
                     if unused > 0 else " This is what you already paid for the materials.")
     else:
-        message += " It will be on your invoice, paid before the work starts."
+        message += " It will be included on your invoice."
     notify_user(final.request.customer, 'quotation', f"Final material cost for {ref}", message,
                 url=reverse('payments:quotation_detail', args=[final.pk]))
     if service.handyman:

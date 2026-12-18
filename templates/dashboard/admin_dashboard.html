@@ -78,6 +78,13 @@
   </li>
 
   <li class="card stat-card">
+    <span class="stat-ico orange" aria-hidden="true">
+      <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M10 8v8M14 8v8"/></svg>
+    </span>
+    <div><strong class="stat-num">{{ stats.on_hold_jobs|default:0 }}</strong><span class="stat-label">On Hold</span></div>
+  </li>
+
+  <li class="card stat-card">
     <span class="stat-ico green" aria-hidden="true">
       <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8.5 12.5 2.5 2.5 4.5-5"/></svg>
     </span>

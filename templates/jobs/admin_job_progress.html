@@ -153,8 +153,8 @@
           Waiting for the handyman to confirm the customer-supplied materials.
 
         {% elif job.waiting_on == 'admin_decision' %}
-          The customer declined the additional materials.
-          Administrator intervention is required.
+          The additional material request was declined or cancelled.
+          Administrator instructions are required before work can resume.
 
         {% else %}
           Work is temporarily on hold.
