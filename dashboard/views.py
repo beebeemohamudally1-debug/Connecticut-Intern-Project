@@ -116,7 +116,13 @@ def handyman_dashboard(request):
                     .select_related('service_request').order_by('-sent_at'))
     today = timezone.localdate()
     active = [w for w in works if not w.job or w.job.is_open]
-    in_progress = [w for w in works if w.job and w.job.status == Job.IN_PROGRESS]
+    in_progress = [
+        w for w in works
+        if w.job and w.job.status in (
+            Job.IN_PROGRESS,
+            Job.ON_HOLD,
+        )
+    ]
     done_month = [w for w in works if w.job and w.job.status == Job.COMPLETED and w.job.completed_at
                   and timezone.localtime(w.job.completed_at).date().replace(day=1) == today.replace(day=1)]
     # What needs the handyman now, most urgent first
@@ -242,7 +248,7 @@ def job_in_progress(request):
 
     works = work_for(
         request.user,
-        statuses={'in_progress'}
+        statuses={'in_progress', 'on_hold'}
     )
 
     ctx = paginate_work(request, works, anchor='in-progress-jobs')

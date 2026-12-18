@@ -44,23 +44,79 @@ def _materials_to_buy(invoice, service_request):
 
 def _tell_handyman(invoice, service_request):
     handyman = invoice.handyman
+
     if handyman is None:
         return
+
     ref = f'{service_request.reference} · {invoice.number}'
-    if _materials_to_buy(invoice, service_request):
-        purchase = (MaterialPurchaseRequest.objects.filter(request=service_request, handyman=handyman)
-                    .order_by('-pk').first())
-        what = ('The extra materials are paid for. You can now buy them and upload the receipts.'
-                if invoice.invoice_type == Invoice.ADDITIONAL else
-                'The invoice is paid in full. You can now buy the materials and upload the receipts.')
-        notify_user(handyman, 'other', 'Invoice paid: you can buy the materials', f'{ref}. {what}',
-                    url=material_request_url(purchase))
+
+    extra = invoice.material_quotation
+
+    if (
+        invoice.invoice_type == Invoice.ADDITIONAL
+        and extra is not None
+        and extra.is_extra
+        and extra.on_site
+        and extra.supply_decision == 'pay'
+        and extra.status == Quotation.ACCEPTED
+    ):
+        purchase = getattr(
+            extra.extra_for, 'purchase_request', None
+        )
+
+        notify_user(
+            handyman,
+            'other',
+            'Additional material payment confirmed',
+            f'{ref}. The additional materials are paid for. '
+            'You can now purchase them and upload the receipts. '
+            'Check your job status before resuming work.',
+            url=material_request_url(purchase),
+        )
         return
-    from bookings.services import service_payment_readiness       # local import avoids a circular import
-    if invoice.invoice_type == Invoice.JOB and service_payment_readiness(service_request)['ready']:
+
+    if _materials_to_buy(invoice, service_request):
+        purchase = (
+            MaterialPurchaseRequest.objects.filter(
+                request=service_request,
+                handyman=handyman,
+            ).order_by('-pk').first()
+        )
+
+        what = (
+            'The extra materials are paid for. '
+            'You can now buy them and upload the receipts.'
+            if invoice.invoice_type == Invoice.ADDITIONAL
+            else
+            'The invoice is paid in full. '
+            'You can now buy the materials and upload the receipts.'
+        )
+
+        notify_user(
+            handyman,
+            'other',
+            'Invoice paid: you can buy the materials',
+            f'{ref}. {what}',
+            url=material_request_url(purchase),
+        )
+        return
+
+    from bookings.services import service_payment_readiness
+
+    if (
+        invoice.invoice_type == Invoice.JOB
+        and service_payment_readiness(service_request)['ready']
+    ):
         try:
             url = reverse('bookings:handyman_requests')
         except NoReverseMatch:
             url = ''
-        notify_user(handyman, 'other', 'Invoice paid: the job can now be scheduled',
-                    f'{ref}. The invoice is paid in full. You can now propose a date for the job.', url=url)
+
+        notify_user(
+            handyman,
+            'other',
+            'Invoice paid: the job can now be scheduled',
+            f'{ref}. The invoice is paid in full. '
+            'You can now propose a date for the job.',
+            url=url,
+        )

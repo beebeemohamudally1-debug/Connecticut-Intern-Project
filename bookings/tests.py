@@ -436,6 +436,23 @@ class BookingWorkflowTests(TestCase):
         with self.assertRaises(ValidationError):
             confirm_appointment(second, self.admin)
 
+    def test_on_hold_job_prevents_appointment_cancellation_and_rescheduling(self):
+        appointment = Appointment.objects.create(
+            service_request=self.request, handyman=self.handyman, appointment_type=Appointment.TYPE_SERVICE,
+            appointment_date=timezone.localdate() + timedelta(days=2), time_slot='morning',
+            status=Appointment.STATUS_CONFIRMED, customer_response=Appointment.CUSTOMER_ACCEPTED)
+        job = Job.objects.create(service_request=self.request, customer=self.customer, handyman=self.handyman,
+                                 status=Job.ON_HOLD, waiting_on='customer_decision')
+        with self.assertRaises(ValidationError):
+            cancel_appointment(appointment, self.admin, 'Change of plan')
+        with self.assertRaises(ValidationError):
+            propose_reschedule(appointment, day=timezone.localdate() + timedelta(days=3),
+                               slot='afternoon', notes='', actor=self.admin)
+        appointment.refresh_from_db()
+        job.refresh_from_db()
+        self.assertEqual(appointment.status, Appointment.STATUS_CONFIRMED)
+        self.assertEqual(job.status, Job.ON_HOLD)
+
     def test_cancellation_requires_reason_and_reschedule_requires_future_slot(self):
         self.accepted_assignment()
         appointment = create_appointment_proposal(service_request=self.request, handyman=self.handyman,

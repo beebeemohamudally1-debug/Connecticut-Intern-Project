@@ -14,7 +14,7 @@
     percent        -> latest ProgressReport.percent_complete (0 if none yet,
                       100 once the job is completed)
     due            -> job.due_date             (a date, no time)
-    status         -> 'assigned' | 'in_progress' | 'completed' | 'delayed'
+    status         -> 'assigned' | 'in_progress' | 'on_hold' | 'completed' | 'delayed'
                       ('delayed' = job.is_delayed, not a stored status)
     status_label   -> text shown in the pill
     url            -> link to this job's progress details page
@@ -64,6 +64,7 @@
         <option value="">All statuses</option>
         <option value="assigned"{% if request.GET.status == 'assigned' %} selected{% endif %}>Assigned</option>
         <option value="in_progress"{% if request.GET.status == 'in_progress' %} selected{% endif %}>In Progress</option>
+        <option value="on_hold"{% if request.GET.status == 'on_hold' %} selected{% endif %}>On Hold</option>
         <option value="delayed"{% if request.GET.status == 'delayed' %} selected{% endif %}>Delayed</option>
         <option value="completed"{% if request.GET.status == 'completed' %} selected{% endif %}>Completed</option>
       </select>
