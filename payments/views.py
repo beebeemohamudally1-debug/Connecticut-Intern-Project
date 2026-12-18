@@ -646,7 +646,9 @@ def handyman_quotation_revise(request, pk):
     est = quotation.labour_estimate
     form = ServiceQuotationForm(request.POST or None, services=service_quotes.services_for(quotation.request), initial={
         'service': quotation.service_id or '', 'work_to_do': est.work_to_do, 'parts_or_areas': est.parts_or_areas,
-        'labour_amount': quotation.labour_amount, 'note': quotation.handyman_note})
+        'labour_amount': quotation.labour_amount, 'note': quotation.handyman_note,
+        'estimated_hours': quotation.estimated_hours, 'valid_until': quotation.valid_until,
+        'subject_to_change': quotation.subject_to_change})
     rows = _material_rows(request.POST) if request.method == 'POST' else service_quotes.material_lines_for_form(quotation)
     if request.method == 'POST' and form.is_valid():
         try:
@@ -1044,6 +1046,10 @@ def _customer_quotation_context(quotation):
         }
         if quotation.sent_at:
             context['prepared_at'] = timezone.localtime(quotation.sent_at).strftime('%d %b %Y')
+        if quotation.valid_until:
+            context['valid_until'] = quotation.valid_until.strftime('%d %b %Y')
+            context['expired'] = quotation.is_expired
+        context['estimated_hours'] = f"{quotation.estimated_hours.normalize():f}" if quotation.estimated_hours else ''
         handyman = quotation.handyman
         if handyman:
             context['prepared_by'] = handyman.get_full_name() or handyman.username

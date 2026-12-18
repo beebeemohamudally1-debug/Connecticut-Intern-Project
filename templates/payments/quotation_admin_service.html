@@ -94,6 +94,9 @@
       <div class="qd-row"><span>Processing fee{% if q.fee_percent %} ({{ q.fee_percent|floatformat:"-2" }}% of labour){% endif %}</span><strong>MUR {{ q.fee_amount|floatformat:"2g" }}</strong></div>
       <div class="qd-row"><span>Materials (at cost)</span><strong>{% if q.materials_amount %}MUR {{ q.materials_amount|floatformat:"2g" }}{% else %}None{% endif %}</strong></div>
       <div class="qd-total"><span>Customer total</span><strong>MUR {{ q.total_amount|floatformat:"2g" }}</strong></div>
+      {% if q.estimated_hours %}<div class="qd-row"><span>Estimated hours</span><strong>{{ q.estimated_hours|floatformat:"-2" }}</strong></div>{% endif %}
+      {% if q.valid_until %}<div class="qd-row"><span>Valid until</span><strong>{{ q.valid_until|date:"d/m/Y" }}</strong></div>{% endif %}
+      {% if q.subject_to_change %}<div class="qd-row"><span>Price</span><strong>May change on site</strong></div>{% endif %}
     </div>
     {% if q.handyman_note %}<p class="qs-note"><strong>Handyman's note to the customer:</strong> {{ q.handyman_note|linebreaksbr }}</p>{% endif %}
   </section>

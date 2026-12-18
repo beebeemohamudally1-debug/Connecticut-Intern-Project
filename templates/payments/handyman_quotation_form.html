@@ -4,7 +4,7 @@
   Service Quotation form (handyman): new (payments:estimate_submit) or a new version after the customer asked
   for changes or the administrator returned it (payments:handyman_quotation_revise). The quotation checks run
   when it is saved: it is sent, or held for the administrator.
-  Context: form (ServiceQuotationForm: service, work_to_do, parts_or_areas, labour_amount, note), rows (material rows:
+  Context: form (ServiceQuotationForm: service, work_to_do, parts_or_areas, labour_amount, estimated_hours, valid_until, subject_to_change, note), rows (material rows:
   description, quantity, unit_price), service_request, quotation (the version being revised, or None),
   fee_percent (added to labour only).
   POST: the form fields plus material_description, material_quantity, material_unit_price (one per row).
@@ -36,6 +36,7 @@
       {% for field in form %}{% if field.name != 'note' %}
       <label for="{{ field.id_for_label }}">{{ field.label }}</label>
       {{ field }}
+      {% if field.help_text %}<p class="muted small">{{ field.help_text }}</p>{% endif %}
       {% if field.errors %}<ul class="errorlist">{% for e in field.errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
       {% endif %}{% endfor %}
     </section>
