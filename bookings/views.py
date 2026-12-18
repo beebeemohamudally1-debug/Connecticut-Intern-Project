@@ -13,6 +13,7 @@ from django.views.decorators.http import require_http_methods, require_POST
 
 from accounts.models import HandymanProfile, User
 from accounts.paging import filter_by_age, filter_rows, paginate
+from archive.services import in_lists
 from dashboard.permissions import role_required
 from jobs.models import Job
 from notifications.services import notify_admins
@@ -152,14 +153,14 @@ def _requests():
 def admin_requests(request):
     """Manage Service Requests - list page."""
     rows = []
-    for sr in _requests():
+    for sr in in_lists(_requests(), 'requests', request.user):      # the archived ones are on the Archive page
         latest = _latest(sr)
         state = _state(sr, latest)
         chosen, sample = _chosen(sr, latest)
         rows.append({
             # Accepted: the stage it has reached (quote sent, ready to schedule, ...)
             'stage': _quotation_step(sr)[3] if state == 'accepted' else '',
-            'ref': sr.reference, 'customer': _name(sr.customer), 'service': sr.service_category or 'Service request',
+            'record': sr, 'ref': sr.reference, 'customer': _name(sr.customer), 'service': sr.service_category or 'Service request',
             'handyman': _name(chosen), 'sample': sample, 'state': state, 'label': STATES[state],
             'created': timezone.localdate(sr.created_at).isoformat(), 'created_label': f'{timezone.localtime(sr.created_at):%d %b %Y}',
             'url': reverse('bookings:admin_request_detail', args=[sr.pk]),
@@ -232,7 +233,7 @@ def admin_request_detail(request, pk):
         'show_response': request.GET.get('response') == '1' and state in ('accepted', 'rejected'),
         'list_url': reverse('bookings:admin_requests'),
     }
-    return render(request, 'bookings/admin_service_request_detail.html', {'page': page})
+    return render(request, 'bookings/admin_service_request_detail.html', {'page': page, 'record': sr})
 
 
 @require_POST
@@ -514,9 +515,9 @@ def my_appointments(request):
         return redirect('dashboard:assigned_jobs')   # appointment notifications link here for both sides
     if request.user.role != 'customer':
         raise PermissionDenied
-    appointments = Appointment.objects.filter(
+    appointments = in_lists(Appointment.objects.filter(
         service_request__customer=request.user,
-    ).select_related('service_request', 'handyman').order_by('-created_at', '-pk')
+    ), 'appointments', request.user).select_related('service_request', 'handyman').order_by('-created_at', '-pk')
     pager = paginate(request, appointments, noun='appointment', order='Newest first')
     return render(request, 'bookings/my_appointments.html', {'appointments': pager.rows, 'pager': pager})
 

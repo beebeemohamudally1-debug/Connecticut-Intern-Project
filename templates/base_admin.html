@@ -19,6 +19,7 @@
 {% url 'accounts_admin:work_progress' as work_progress_url %}
 {# Styles used only by the Admin layout #}
 <link rel="stylesheet" href="{% static 'css/admin.css' %}?v=7">
+<link rel="stylesheet" href="{% static 'archive/css/archive.css' %}?v=3">
 
 <a class="skip" href="#main">Skip to main content</a>
 
@@ -105,6 +106,9 @@
       <a href="{% url 'reports:job_summary' %}" data-nav="reports">
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18"/><path d="M18 17V9M13 17V5M8 17v-3"/></svg>
         Reports</a>
+      <a href="{% url 'archive:list' %}" data-nav="archive">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="5" rx="1"/><path d="M4 9v10a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V9M10 13h4"/></svg>
+        Archive</a>
       <a href="{{ notifications_url }}" data-nav="notifications">
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
         Notifications</a>

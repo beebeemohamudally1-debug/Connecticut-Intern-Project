@@ -15,6 +15,7 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 from .material_navigation import material_request_url as _material_request_url
 from accounts.paging import paginate
+from archive.services import in_lists
 from bookings.models import ServiceRequest, ServiceRequestAssignment
 from notifications.services import notify_admins, notify_user
 
@@ -149,7 +150,8 @@ def estimate_action(request, pk):
 def quotation_list(request):
     """Service Quotations (view only): the handymen's Service Quotations (latest version of each) and the
     older labour quotations. Material quotations are on Material Quotations."""
-    quotations = (Quotation.objects.filter(quotation_type__in=[Quotation.SERVICE, Quotation.LABOUR])
+    quotations = (in_lists(Quotation.objects.filter(quotation_type__in=[Quotation.SERVICE, Quotation.LABOUR]),
+                           'quotations', request.user)       # the archived ones are on the Archive page
                   .exclude(status=Quotation.REPLACED)
                   .select_related('request', 'request__customer', 'labour_estimate__handyman', 'payment', 'service')
                   .order_by('-created_at'))
@@ -457,8 +459,9 @@ def admin_materials(request):
 def material_quotation_list(request):
     """Material Quotations - Quotations tab: the material quotations sent to customers (read only)."""
     # Older material quotations, plus the materials part of each Service Quotation that has materials
-    quotations = (Quotation.objects.filter(Q(quotation_type=Quotation.MATERIAL)
-                                           | Q(quotation_type=Quotation.SERVICE, materials_amount__gt=0))
+    quotations = (in_lists(Quotation.objects.filter(Q(quotation_type=Quotation.MATERIAL)
+                                                    | Q(quotation_type=Quotation.SERVICE, materials_amount__gt=0)),
+                           'quotations', request.user)
                   .exclude(status=Quotation.REPLACED)
                   .select_related('request', 'request__customer', 'purchase_request__handyman',
                                   'labour_estimate__handyman', 'payment')
@@ -529,10 +532,10 @@ def my_estimates(request):
     )
 
     quotes = (
-        Quotation.objects.filter(
+        in_lists(Quotation.objects.filter(
             quotation_type=Quotation.SERVICE,
             labour_estimate__handyman=request.user,
-        )
+        ), 'quotations', request.user)
         .exclude(status=Quotation.REPLACED)
         .select_related('request', 'request__customer', 'payment')
         .order_by('-created_at', '-pk')
@@ -931,7 +934,7 @@ def receipts_done(request, pk):
 # ================================================================== customer
 @role_required('customer')
 def my_quotations(request):
-    quotations = (Quotation.objects.filter(request__customer=request.user)
+    quotations = (in_lists(Quotation.objects.filter(request__customer=request.user), 'quotations', request.user)
                   .exclude(status__in=[Quotation.DRAFT, Quotation.REPLACED] + HIDDEN_FROM_CUSTOMER)
                   .select_related('request').order_by('-created_at', '-pk'))
     pager = paginate(request, quotations, noun='quotation', order='Newest first')
@@ -1070,7 +1073,7 @@ def payment_history(request):
 # ======================================================= admin: invoices
 @role_required('admin')
 def invoice_list(request):
-    invoices = (Invoice.objects.select_related('request', 'request__customer')
+    invoices = (in_lists(Invoice.objects, 'invoices', request.user).select_related('request', 'request__customer')
                 .prefetch_related('payments', 'receipts'))
     pager = paginate(request, invoices, noun='invoice')                  # 5 per page (accounts/paging.py)
     return render(request, 'payments/admin_invoice_list.html', {'invoices': pager.rows, 'pager': pager,
@@ -1275,7 +1278,8 @@ def invoice_cancel(request, pk):
 # ======================================================= customer: invoices
 @role_required('customer')
 def my_invoices(request):
-    invoices = (Invoice.objects.filter(request__customer=request.user).exclude(status=Invoice.CANCELLED)
+    invoices = (in_lists(Invoice.objects.filter(request__customer=request.user).exclude(status=Invoice.CANCELLED),
+                         'invoices', request.user)             # the archived ones are on the Archive page
                 .select_related('request').prefetch_related('payments', 'receipts').order_by('-issued_at', '-pk'))
     pager = paginate(request, invoices, noun='invoice', order='Newest first')
     return render(request, 'payments/customer_invoice_list.html', {'invoices': pager.rows, 'pager': pager})
