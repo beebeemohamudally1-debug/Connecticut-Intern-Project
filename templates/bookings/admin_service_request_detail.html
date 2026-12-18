@@ -71,6 +71,22 @@
   </section>
 </div>
 
+
+{% if page.inspections %}
+<section class="card sr-box">
+  <h2>Inspection Request</h2>
+  {% for i in page.inspections %}
+  <dl class="sr-dl sr-one">
+    <div><dt>Handyman</dt><dd>{{ i.handyman.get_full_name|default:i.handyman.username }}</dd></div>
+    <div><dt>Requested on</dt><dd>{{ i.created_at|date:"d M Y" }}</dd></div>
+    <div><dt>Status</dt><dd>{{ i.get_status_display }}</dd></div>
+    <div><dt>Reason</dt><dd class="sr-text">{{ i.reason }}</dd></div>
+  </dl>
+  {% endfor %}
+</section>
+{% endif %}
+
+
 <section class="card sr-next">
   <div>
     <h2>Next Action</h2>
@@ -177,5 +193,5 @@
 {% endblock %}
 
 {% block page_js %}
-<script src="{% static 'bookings/js/admin_service_requests.js' %}"></script>
+<script src="{% static 'bookings/js/admin_service_requests.js' %}?v=2"></script>
 {% endblock %}

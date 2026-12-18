@@ -16,9 +16,12 @@
     verified                     -> True when the profile is approved (ACTIVE), False while
                                     it is pending or rejected, None without a profile
     reports_url                  -> Daily Work Reports of the latest job ('' if none)
-    history, history_more        -> Job History pop-up: the 6 newest jobs (ref, service, customer,
-                                    status, date, url to Job Progress) and how many more there are
-  Not in the backend yet: availability ("Not recorded"). Suspend / Reactivate / Delete
+    history                      -> Job History pop-up: every job, newest first (ref, service, customer,
+                                    status, date, url to Job Progress)
+  skills_pager, services_pager, history_pager: 5 per page from the server (accounts/paging.py,
+  ?skills_page= / ?services_page= / ?history_page=). A history page link ends in #history, which
+  opens the Job History pop-up again (admin_user_detail.js).
+  Availability, experience, About and photo come from the handyman's My Profile. Suspend / Reactivate / Delete
   post to admin_actions.py; registration documents open Registration Verification.
   The three pop-ups live in _user_modals.html (screens 05, 06, 07).
 {% endcomment %}
@@ -28,7 +31,7 @@
 {% block crumb %}Users{% endblock %}
 
 {% block content %}
-<link rel="stylesheet" href="{% static 'accounts/css/admin_user_detail.css' %}?v=4">
+<link rel="stylesheet" href="{% static 'accounts/css/admin_user_detail.css' %}?v=7">
 {% url 'accounts_admin:users' as users_url %}
 
 <a class="back" href="{{ users_url|default:'#' }}">&larr; Back to Manage Users</a>
@@ -56,7 +59,7 @@
 <div class="hp-grid">
   <section class="card cd-card hp-profile" aria-label="Handyman overview">
     <div class="cd-id">
-      <span class="avatar big" aria-hidden="true">{{ handyman.initials }}</span>
+      <span class="avatar big" aria-hidden="true">{{ handyman.initials }}{% if handyman.photo %}<img src="{{ handyman.photo }}" alt="" onerror="this.remove()">{% endif %}</span>
       <div>
         <h2>{{ handyman.name }}</h2>
         {% if handyman.verified %}<span class="b gr">Verified</span>{% elif handyman.verified is False %}<span class="b ye">Not verified</span>{% endif %}
@@ -67,6 +70,8 @@
       <div><dt>Phone</dt><dd>{{ handyman.phone }}</dd></div>
       <div><dt>Service areas</dt><dd>{{ handyman.areas }}</dd></div>
       <div><dt>Availability</dt><dd>{{ handyman.availability }}</dd></div>
+      <div><dt>Experience</dt><dd>{{ handyman.experience }}</dd></div>
+      {% if handyman.about %}<div class="hp-about"><dt>About</dt><dd>{{ handyman.about|linebreaksbr }}</dd></div>{% endif %}
     </dl>
   </section>
 
@@ -79,10 +84,10 @@
     <div class="row"><span>Subscription</span><a class="state hp-sub {{ handyman.subscription.tone }}" href="{{ handyman.subscription.url }}">{{ handyman.subscription.text }}</a></div>
   </section>
 
-  <section class="card cd-card hp-skills">
+  <section class="card cd-card hp-skills" id="skills">
     <div class="card-head">
       <h2>{% if handyman.verified is False %}Skills{% else %}Approved Skills{% endif %}</h2>
-      <span class="b">{{ handyman.skills|length }} skill{{ handyman.skills|length|pluralize }}</span>
+      <span class="b">{{ skills_pager.total }} skill{{ skills_pager.total|pluralize }}</span>
     </div>
     <ul class="list">
       {% for s in handyman.skills %}
@@ -94,9 +99,10 @@
       <li class="mut">No approved skills yet.</li>
       {% endfor %}
     </ul>
+    {% include "accounts/_pager.html" with pager=skills_pager compact=True %}
   </section>
 
-  <section class="card cd-card hp-services">
+  <section class="card cd-card hp-services" id="services">
     <h2>Services Offered</h2>
     <ul class="list">
       {% for s in handyman.services %}
@@ -105,6 +111,7 @@
       <li class="mut">No approved services yet.</li>
       {% endfor %}
     </ul>
+    {% include "accounts/_pager.html" with pager=services_pager compact=True %}
   </section>
 
   <section class="card hp-verify">
@@ -126,20 +133,21 @@
   <p class="mut">{{ handyman.name }} &bull; {{ handyman.completed }} completed, {{ handyman.assigned }} open</p>
   {% if handyman.history %}
   <table class="hp-jobs">
-    <thead><tr><th>Job</th><th>Customer</th><th>Date</th><th>Status</th><th></th></tr></thead>
+    <thead><tr><th>Job</th><th>Customer</th><th>Date</th><th>Time taken</th><th>Status</th><th></th></tr></thead>
     <tbody>
       {% for j in handyman.history %}
       <tr>
         <td><strong>{{ j.ref }}</strong><span class="mut">{{ j.service }}</span></td>
         <td>{{ j.customer }}</td>
         <td>{{ j.date }}</td>
+        <td>{{ j.time }}</td>
         <td><span class="hp-st is-{{ j.status }}">{{ j.status_label }}</span></td>
         <td><a class="btn o s" href="{{ j.url }}">View</a></td>
       </tr>
       {% endfor %}
     </tbody>
   </table>
-  {% if handyman.history_more %}<p class="mut hp-more">And {{ handyman.history_more }} older job{{ handyman.history_more|pluralize }}: see Work Progress.</p>{% endif %}
+  {% include "accounts/_pager.html" with pager=history_pager compact=True %}
   {% else %}
   <p class="hp-none">No jobs yet.</p>
   {% endif %}
@@ -148,5 +156,5 @@
 {% endblock %}
 
 {% block page_js %}
-<script src="{% static 'accounts/js/admin_user_detail.js' %}"></script>
+<script src="{% static 'accounts/js/admin_user_detail.js' %}?v=2"></script>
 {% endblock %}

@@ -10,7 +10,9 @@ and remove. It prints the links to open at the end.
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from io import BytesIO
-
+from django.core.management.base import CommandError
+from django.db.models import QuerySet
+from helpdesk.models import Ticket, TicketMessage
 from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand
 from django.db import transaction
@@ -22,7 +24,7 @@ from complaints.models import Complaint, ComplaintEvidence, ComplaintLog, Compla
 from jobs.models import Job, ProgressReport, TimeLog, WorkEvidence
 from reviews.models import Review
 from payments.models import (Invoice, InvoicePayment, LabourEstimate, MaterialPurchaseRequest, MaterialReceipt,
-                             Payment, Quotation, Receipt)
+                             Payment, Penalty, Quotation, Receipt)
 from payments.quotations import (answer_higher_cost, return_held, revise_service_quotation, send_final_if_ready,
                                  send_higher_cost, submit_service_quotation)
 from services.models import Service
@@ -79,8 +81,40 @@ class Command(BaseCommand):
             u.save()
         return u
 
+    @transaction.atomic
     def reset(self):
         demo = {'request__customer__username__startswith': 'demo_'}
+
+        # Help Centre: remove demo-owned ticket history only during
+        # an explicit demo reset. Normal deletion remains prohibited.
+        demo_tickets = Ticket.objects.filter(
+            opened_by__username__startswith='demo_'
+        )
+
+        # Protect genuine ticket history if a demo administrator
+        # has participated in a non-demo user's conversation.
+        if TicketMessage.objects.filter(
+            author__username__startswith='demo_'
+        ).exclude(ticket__in=demo_tickets).exists():
+            raise CommandError(
+                'Cannot reset demo users because a demo account '
+                'has messages in a non-demo Help Centre ticket.'
+            )
+
+        demo_messages = TicketMessage.objects.filter(
+            ticket__in=demo_tickets
+        )
+
+        # Explicitly bypass the protected QuerySet.delete overrides
+        # for this narrowly scoped demo cleanup.
+        QuerySet.delete(demo_messages)
+        QuerySet.delete(demo_tickets)
+        
+        # Registration documents: the files go too, but only once the whole reset is saved
+        from accounts.models import ProviderDocument
+        for document in ProviderDocument.objects.filter(profile__user__username__startswith='demo_'):
+            transaction.on_commit(lambda file=document.file: file.storage.delete(file.name))
+            document.delete()
         # Handyman subscriptions (payments team): their invoices have no service request
         from payments.subscriptions import HandymanSubscription, SubscriptionReminder
         subs = HandymanSubscription.objects.filter(handyman__username__startswith='demo_')
@@ -110,6 +144,7 @@ class Command(BaseCommand):
         ServiceRequestAssignment.objects.filter(service_request__customer__username__startswith='demo_').delete()
         HandymanProfileRequest.objects.filter(handyman__username__startswith='demo_').delete()
         ServiceRequest.objects.filter(customer__username__startswith='demo_').delete()
+        Penalty.objects.filter(user__username__startswith='demo_').delete()
         User.objects.filter(username__startswith='demo_').delete()
         try:   # demo skills (Manage Skills), including the names used by older versions of this command
             from services.models import Skill
@@ -132,6 +167,7 @@ class Command(BaseCommand):
         self.user('demo_jean', 'handyman', 'Jean', 'Laval', '5 220 4810', active=False)
         self.profile_requests(admin, handymen)
         self.skills(handymen)
+        self.registration_documents()
         self.subscriptions(admin, handymen)
 
         # Service Quotations: the handyman prices each job in one quotation (labour, materials at cost, and the
@@ -259,6 +295,11 @@ class Command(BaseCommand):
                                      scheduled_start=when - timedelta(days=1))
             Job.objects.filter(pk=job.pk).update(created_at=when - timedelta(days=5))
             review_jobs.append(job)
+            # Finished visits, in minutes, so the work history shows the time taken. The last job has none.
+            visits = dict(enumerate([(120, 75), (95,), (240,), (60, 30), (150,), (45,)], 1)).get(len(review_jobs), ())
+            for day, spent in enumerate(reversed(visits)):
+                out = when - timedelta(hours=3, days=day)
+                TimeLog.objects.create(job=job, arrived_at=out - timedelta(minutes=spent), clocked_out_at=out)
             review = Review.objects.create(job=job, customer=customers[c], rating=rating, comment=comment)
             done = status != 'pending'
             Review.objects.filter(pk=review.pk).update(
@@ -485,8 +526,15 @@ class Command(BaseCommand):
             handymen[1]: ['Light fitting installation', 'Interior wall painting'],
             jean: ['Drain unblocking'], amir: ['Pipe leak repair'],
         }
+        about = {   # availability, years of experience, About me: what the handyman types on My Profile
+            handymen[0]: ('weekdays', 8, 'Plumber from Port Louis. I fix leaks, taps and water heaters, and leave the place clean.'),
+            handymen[1]: ('all_week', 5, 'Electrician and painter. Evenings on request.'),
+            jean: ('weekends', 2, ''), amir: ('on_request', None, ''),
+        }
         for user, status, names in profiles:
-            profile = HandymanProfile.objects.create(user=user, status=status)
+            availability, years, bio = about[user]
+            profile = HandymanProfile.objects.create(user=user, status=status, availability=availability,
+                                                     years_experience=years, bio=bio)
             profile.skills.set([skill[n] for n in names])
             chosen = list(Service.objects.filter(name__in=offered[user]))
             profile.services.set(chosen)
@@ -591,6 +639,22 @@ class Command(BaseCommand):
         # Assigned, not started yet
         for key, days in [('accepted', 4), ('accepted_waiting', 6)]:
             Job.objects.filter(pk=report_jobs[key].pk).update(due_date=today + timedelta(days=days))
+
+    def registration_documents(self):
+        """Registration Verification: Jean has his ID, BRN document and BRN number, so he can be approved. Amir
+        has no BRN, so Approve is blocked until he adds it on his status page."""
+        from accounts.models import HandymanProfile, ProviderDocument as D
+        for username, kinds in [('demo_jean', [D.KIND_ID, D.KIND_BRN, D.KIND_CERTIFICATE]),
+                                ('demo_amir', [D.KIND_ID, D.KIND_CERTIFICATE])]:
+            profile = HandymanProfile.objects.filter(user__username=username).first()
+            if profile is None:
+                continue
+            if D.KIND_BRN in kinds:
+                profile.brn_number = 'C07012345'
+                profile.save()
+            for n, kind in enumerate(kinds, 1):
+                name = f'{username}_{kind}.png'
+                D.objects.create(profile=profile, kind=kind, file=self.photo(name, n), original_name=name)
 
     def receipt_image(self, name, amount):
         """A small image that looks like a shop receipt."""

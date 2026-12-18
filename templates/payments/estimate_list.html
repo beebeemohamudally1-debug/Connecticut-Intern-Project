@@ -7,7 +7,12 @@
   Review = a pop-up per submitted estimate that posts to payments:estimate_action
   (action approve | revision | reject, note needed for revision and reject).
   Approved estimates link to payments:quotation_create, or to the quotation once it exists.
-  The number cards, filters and pages work in the browser on the rows on the page.
+  estimates is one page of rows (pager: accounts/paging.py); each has e.st, its status, and e.quote, its
+  quotation (payments/admin_lists.py). counts: the number cards (all estimates); customers: the Customer filter;
+  filters: the search and filters from the address (q, customer, status); any_rows: False when there are none.
+  A link to #est-<id> whose row is on another page reopens the list with ?find=est-<id> (admin_filters.js);
+  after a review the page comes back the same way, so the "Estimate approved" pop-up finds its row.
+  The search and filters are a get form (static/js/admin_filters.js sends it); the server filters and pages.
 {% endcomment %}
 
 {% block title %}Service Quotations | HandyConnect{% endblock %}
@@ -15,7 +20,7 @@
 {% block crumb %}Service Quotations{% endblock %}
 
 {% block content %}
-<link rel="stylesheet" href="{% static 'payments/css/admin_labour_quotations.css' %}">
+<link rel="stylesheet" href="{% static 'payments/css/admin_labour_quotations.css' %}?v=3">
 <link rel="stylesheet" href="{% static 'payments/css/admin_quotation_lists.css' %}">
 
 <div class="bar">
@@ -30,56 +35,56 @@
   <div class="card lq-stat lq-s-review">
     <div class="lq-stat-top"><p class="lq-stat-label">Awaiting estimate review</p>
       <span class="lq-chip"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg></span></div>
-    <p class="lq-stat-num" data-stat="review">00</p>
+    <p class="lq-stat-num">{{ counts.review|stringformat:"02d" }}</p>
     <p class="lq-stat-hint">Handyman costs to check</p>
   </div>
   <div class="card lq-stat lq-s-pending">
     <div class="lq-stat-top"><p class="lq-stat-label">Needs quote</p>
       <span class="lq-chip"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M12 18v-6M9 15h6"/></svg></span></div>
-    <p class="lq-stat-num" data-stat="ready">00</p>
+    <p class="lq-stat-num">{{ counts.ready|stringformat:"02d" }}</p>
     <p class="lq-stat-hint">Approved, quote not made yet</p>
   </div>
   <div class="card lq-stat lq-s-revision">
     <div class="lq-stat-top"><p class="lq-stat-label">Awaiting handyman</p>
       <span class="lq-chip"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></span></div>
-    <p class="lq-stat-num" data-stat="handyman">00</p>
+    <p class="lq-stat-num">{{ counts.handyman|stringformat:"02d" }}</p>
     <p class="lq-stat-hint">Revision asked from handyman</p>
   </div>
   <div class="card lq-stat lq-s-accepted">
     <div class="lq-stat-top"><p class="lq-stat-label">Quotes created</p>
       <span class="lq-chip"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg></span></div>
-    <p class="lq-stat-num" data-stat="quoted">00</p>
+    <p class="lq-stat-num">{{ counts.quoted|stringformat:"02d" }}</p>
     <p class="lq-stat-hint">See the Quotations tab</p>
   </div>
 </section>
 
-<section class="card lq-card" data-queue data-page-size="5" data-noun="estimate">
+<section class="card lq-card">
   <nav class="lq-tabs" aria-label="Service Quotations">
     <a href="{% url 'payments:quotation_list' %}">Quotations</a>
     <a href="{% url 'payments:estimate_list' %}" aria-current="page">Earlier estimates</a>
   </nav>
 
-  <div class="lq-tools">
+  <form class="lq-tools" method="get" data-filters>
     <label class="lq-search">
       <span class="sr-only">Search by request, customer or handyman</span>
       <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
-      <input class="in" type="search" placeholder="Request, customer or handyman..." data-search>
+      <input class="in" type="search" name="q" value="{{ filters.q }}" placeholder="Request, customer or handyman...">
     </label>
     <label><span class="sr-only">Customer</span>
-      <select class="in" data-customer><option value="">All customers</option></select>
+      <select class="in" name="customer"><option value="">All customers</option>{% for name in customers %}<option value="{{ name }}"{% if name == filters.customer %} selected{% endif %}>{{ name }}</option>{% endfor %}</select>
     </label>
     <label><span class="sr-only">Status</span>
-      <select class="in" data-status>
+      <select class="in" name="status">
         <option value="">All statuses</option>
-        <option value="review">Needs review</option>
-        <option value="ready">Needs quote</option>
-        <option value="handyman">Awaiting handyman</option>
-        <option value="quoted">Quote created</option>
-        <option value="rejected">Rejected</option>
+        <option value="review"{% if filters.status == 'review' %} selected{% endif %}>Needs review</option>
+        <option value="ready"{% if filters.status == 'ready' %} selected{% endif %}>Needs quote</option>
+        <option value="handyman"{% if filters.status == 'handyman' %} selected{% endif %}>Awaiting handyman</option>
+        <option value="quoted"{% if filters.status == 'quoted' %} selected{% endif %}>Quote created</option>
+        <option value="rejected"{% if filters.status == 'rejected' %} selected{% endif %}>Rejected</option>
       </select>
     </label>
-    <button class="btn o s" type="button" data-clear>Clear Filters</button>
-  </div>
+    <a class="btn o s" href="{% url 'payments:estimate_list' %}">Clear Filters</a>
+  </form>
 
   <table class="tb lq-table">
     <thead>
@@ -96,10 +101,8 @@
     </thead>
     <tbody>
       {% for e in estimates %}
-      {% with quote=e.quotations.first customer=e.request.customer %}
-      {% if e.status == 'submitted' %}{% firstof 'review' as st %}{% elif e.status == 'revision_requested' %}{% firstof 'handyman' as st %}{% elif e.status == 'rejected' %}{% firstof 'rejected' as st %}{% elif quote %}{% firstof 'quoted' as st %}{% else %}{% firstof 'ready' as st %}{% endif %}
-      <tr data-row data-estimate="{{ e.pk }}" data-status="{{ st }}" data-customer="{% firstof customer.get_full_name customer.username %}"
-          data-text="{{ e.request.reference|lower }} {% firstof customer.get_full_name customer.username %} {% firstof e.handyman.get_full_name e.handyman.username %} {{ e.request.service_category|lower }}">
+      {% with quote=e.quote customer=e.request.customer st=e.st %}
+      <tr data-row data-estimate="{{ e.pk }}" data-status="{{ st }}">
         <td data-label="Request"><span class="lq-id">{{ e.request.reference }}</span><span class="lq-sub">Estimate {{ e.pk }}</span></td>
         <td data-label="Customer">{% firstof customer.get_full_name customer.username %}</td>
         <td data-label="Handyman">{% firstof e.handyman.get_full_name e.handyman.username %}</td>
@@ -119,12 +122,9 @@
     </tbody>
   </table>
 
-  <p class="lq-empty" data-empty hidden>{% if estimates %}Nothing matches that search. Try clearing the filters.{% else %}No earlier estimates.{% endif %}</p>
+  {% if not estimates %}<p class="lq-empty">{% if any_rows %}Nothing matches that search. Try clearing the filters.{% else %}No earlier estimates.{% endif %}</p>{% endif %}
 
-  <div class="lq-foot">
-    <p class="mut" data-count aria-live="polite"></p>
-    <nav class="lq-pages" aria-label="Pagination" data-pages></nav>
-  </div>
+  {% include "accounts/_pager.html" %}
 </section>
 
 {# ---------- After Approve: offer to prepare the quotation straight away (admin_labour_quotations.js) ---------- #}
@@ -177,6 +177,7 @@
 {% endblock %}
 
 {% block page_js %}
-<script src="{% static 'payments/js/admin_quotation_lists.js' %}?v=3"></script>
-<script src="{% static 'payments/js/admin_labour_quotations.js' %}?v=2"></script>
+<script src="{% static 'payments/js/admin_quotation_lists.js' %}?v=4"></script>
+<script src="{% static 'payments/js/admin_labour_quotations.js' %}?v=3"></script>
+<script src="{% static 'js/admin_filters.js' %}?v=2"></script>
 {% endblock %}

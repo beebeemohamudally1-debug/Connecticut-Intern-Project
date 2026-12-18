@@ -17,7 +17,7 @@
 
 {% if works %}
 <div class="wk">
-    <nav class="wk-list" aria-label="Assigned jobs">
+    <nav class="wk-list" id="assigned-jobs" aria-label="Assigned jobs">
         {% for w in works %}
         <a class="wk-item{% if w == current %} on{% endif %}" href="?job={{ w.key }}"{% if w == current %} aria-current="true"{% endif %}>
             <span class="ref">{{ w.ref }}</span>
@@ -26,6 +26,8 @@
             {% with st=w.stage %}<span class="pill {{ st.1 }}">{{ st.0 }}</span>{% endwith %}
         </a>
         {% endfor %}
+
+        {% include "dashboard/_handyman_pagination.html" with pagination=pagination pagination_label="Assigned jobs pagination" %}
     </nav>
 
     {% with w=current %}

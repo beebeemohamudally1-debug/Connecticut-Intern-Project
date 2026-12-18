@@ -88,6 +88,61 @@ class LabourEstimate(models.Model):
 
 
 # ============================================================ quotations
+def quotation_base(service_request):
+    """QT-<request digits>: SR-1029 gives QT-1029 (the request id when there is no reference)."""
+    digits = ''.join(ch for ch in (service_request.reference or '') if ch.isdigit()) or str(service_request.pk)
+    return f'QT-{digits}'
+
+
+def highest_quotation_suffix(base, numbers):
+    """The highest position used among these numbers: QT-1029 is 1, QT-1029-3 is 3, none is 0."""
+    highest = 0
+    for number in numbers:
+        if number == base:
+            highest = max(highest, 1)
+        elif number.startswith(base + '-') and number[len(base) + 1:].isdigit():
+            highest = max(highest, int(number[len(base) + 1:]))
+    return highest
+
+
+def numbered(base, position):
+    return base if position == 1 else f'{base}-{position}'
+
+
+def quotation_number(service_request, quotations):
+    """The next quotation number worked out from the numbers given (a queryset or a list of numbers):
+    one above the highest, so a gap is never filled. Quotation._next_number also uses the request's
+    QuotationCounter, so a deleted highest number is not given out again either."""
+    base = quotation_base(service_request)
+    taken = quotations.exclude(number='').values_list('number', flat=True) if hasattr(quotations, 'exclude') else quotations
+    return numbered(base, highest_quotation_suffix(base, taken) + 1)
+
+
+class QuotationCounter(models.Model):
+    """The last quotation position given out for a request (QT-1029-3 is 3). It never goes down, so a number
+    is never given out twice, even after the quotation that had it is deleted."""
+
+    request = models.OneToOneField('bookings.ServiceRequest', on_delete=models.CASCADE, related_name='quotation_counter')
+    last = models.PositiveIntegerField(default=0)
+
+    def __str__(self):
+        return f"{self.request} - last quotation position {self.last}"
+
+    @classmethod
+    def take_next(cls, service_request):
+        """Move the counter on by one and return the new number. Call it inside the transaction that saves the
+        quotation, so a save that fails gives the position back."""
+        base = quotation_base(service_request)
+        used = Quotation.objects.filter(request=service_request).exclude(number='').values_list('number', flat=True)
+        highest = highest_quotation_suffix(base, used)
+        counter, _ = cls.objects.get_or_create(request=service_request)
+        # Never below a number that exists (a request from before the counter, or a number set by hand)
+        cls.objects.filter(pk=counter.pk, last__lt=highest).update(last=highest)
+        cls.objects.filter(pk=counter.pk).update(last=F('last') + 1)          # one step in the database
+        counter.refresh_from_db()
+        return numbered(base, counter.last)
+
+
 class Quotation(models.Model):
     """A customer-facing quotation in MUR.
 
@@ -96,7 +151,8 @@ class Quotation(models.Model):
     actual material cost, one line per receipt. The customer only reads it (nothing to accept).
     EXTRA: a higher material cost. Before buying, the handyman sends the new material prices when they are
     higher than the approved quotation; the customer approves (the new total is used), asks for changes or
-    declines (the request is cancelled). total_amount is the difference, materials_amount the new total.
+    declines (the request is cancelled when nothing is paid yet). total_amount is the difference,
+    materials_amount the new total. The customer pays the difference on its own invoice before the extra is bought.
     LABOUR and MATERIAL: the older separate quotations made by the administrator, kept so
     existing records, payments and invoices still work."""
 
@@ -122,6 +178,9 @@ class Quotation(models.Model):
                     (FINAL, 'Final material quotation'), (EXTRA, 'Higher material cost')]
 
     request = models.ForeignKey('bookings.ServiceRequest', on_delete=models.PROTECT, related_name='quotations')
+    # QT-1029 for request SR-1029; a later quotation on the same request is QT-1029-2, QT-1029-3...
+    # A new version of a quotation keeps its number (and gets the next revision_number). Set on save.
+    number = models.CharField(max_length=30, blank=True, editable=False, db_index=True)
     quotation_type = models.CharField(max_length=10, choices=TYPE_CHOICES, default=LABOUR)
     labour_estimate = models.ForeignKey(LabourEstimate, null=True, blank=True, on_delete=models.SET_NULL, related_name='quotations')
     work_description = models.TextField()
@@ -164,10 +223,46 @@ class Quotation(models.Model):
                                         'held', 'returned']),
                 name='one_live_quotation_per_request_and_type',
             ),
+            # Two quotations can never get the same number. A new version keeps its parent's number but always
+            # has a higher revision number, so the pair (number, revision) is unique. Stops a clash when two
+            # quotations are saved at the same moment, and still works when `previous` is cleared (seed_demo --reset).
+            models.UniqueConstraint(
+                fields=['number', 'revision_number'],
+                condition=~Q(number=''),
+                name='unique_quotation_number_and_revision',
+            ),
         ]
 
     def __str__(self):
-        return f"{self.get_quotation_type_display()} quotation {self.pk} - MUR {self.total_amount}"
+        return f"{self.get_quotation_type_display()} quotation {self.number or self.pk} - MUR {self.total_amount}"
+
+    NUMBER_TRIES = 5
+
+    def save(self, *args, **kwargs):
+        if self.number or not self.request_id:
+            return super().save(*args, **kwargs)
+        # A new number. The counter moves on in the same transaction as the save, so a refused save gives the
+        # number back. If another quotation took the same number at the same moment, the database refuses
+        # the save, so try again with the next number.
+        for attempt in range(self.NUMBER_TRIES):
+            try:
+                with transaction.atomic():
+                    self.number = self._next_number()
+                    return super().save(*args, **kwargs)
+            except IntegrityError:
+                clash = Quotation.objects.filter(number=self.number, revision_number=self.revision_number
+                                                 ).exclude(pk=self.pk).exists()
+                self.number = ''
+                if not clash or attempt == self.NUMBER_TRIES - 1:
+                    raise
+
+    def _next_number(self):
+        """The quotation number: tied to the request (SR-1029 gives QT-1029, then QT-1029-2...)."""
+        if self.previous_id:
+            previous = Quotation.objects.filter(pk=self.previous_id).values_list('number', flat=True).first()
+            if previous:
+                return previous                      # a new version keeps the number
+        return QuotationCounter.take_next(self.request)
 
     # ---- admin side ----
     def send(self):
@@ -198,8 +293,14 @@ class Quotation(models.Model):
 
     @property
     def amount_due(self):
-        """What the customer pays for this quotation. A Service Quotation with a final material quotation is
-        paid at the actual material cost: labour + fee + the final total."""
+        """What the customer pays for this quotation. A Service Quotation is paid on its job invoice, so once the
+        invoice is issued its amounts are locked (spec 3.1): the invoice total, whatever the receipts come to.
+        Requests invoiced after the final material quotation (the earlier way) pay labour + fee + the final total."""
+        if self.is_service:
+            invoice = (self.request.invoices.filter(invoice_type=Invoice.JOB).exclude(status=Invoice.CANCELLED)
+                       .order_by('-issued_at', '-pk').first())
+            if invoice is not None:
+                return invoice.total_amount
         final = getattr(self, 'final_material', None) if self.is_service else None
         if final is not None:
             return self.labour_amount + self.fee_amount + final.total_amount
@@ -264,7 +365,17 @@ class Quotation(models.Model):
     def is_paid(self):
         if self.is_final:          # paid together with its Service Quotation, on the same invoice
             return self.based_on_id is not None and self.based_on.is_paid
-        if self.is_extra:          # the same: the invoice bills the materials from the final quotation
+        if self.is_extra:
+            # A higher cost the customer declined, or that was withdrawn or replaced, is not a paid quotation,
+            # even when the job it belonged to is paid
+            if self.status != self.ACCEPTED:
+                return False
+            # Paid on its own invoice for the difference (extra materials). Requests from the earlier way have none:
+            # their job invoice, issued after the receipts, billed it.
+            invoice = (self.material_invoices.filter(invoice_type=Invoice.ADDITIONAL)
+                       .exclude(status=Invoice.CANCELLED).first())
+            if invoice is not None:
+                return invoice.status == Invoice.PAID
             return self.extra_for_id is not None and self.extra_for.is_paid
         return hasattr(self, 'payment')
 
@@ -289,9 +400,10 @@ class Quotation(models.Model):
 
 
 def processing_fee_percent():
-    """The processing fee added to labour, in percent. Override with PROCESSING_FEE_PERCENT in
-    settings.py until the Settings page exists."""
-    return Decimal(str(getattr(settings, 'PROCESSING_FEE_PERCENT', '15.00')))
+    """The processing fee added to labour, in percent: from the admin Settings page
+    (else PROCESSING_FEE_PERCENT in settings.py, default 15)."""
+    from site_settings.values import current
+    return current().processing_fee_percent
 
 
 class QuotationLine(models.Model):
@@ -318,7 +430,7 @@ class QuotationLine(models.Model):
 
 def request_payment_state(service_request):
     """'none', 'unpaid', 'partial' or 'paid', across all accepted quotations of a request."""
-    # A higher material cost is paid with its Service Quotation (it has no Payment of its own)
+    # A higher material cost has no Payment of its own: its invoice (extra materials) is checked below
     accepted = (Quotation.objects.filter(request=service_request, status=Quotation.ACCEPTED)
                 .exclude(quotation_type=Quotation.EXTRA))
     if not accepted.exists():
@@ -332,6 +444,9 @@ def request_payment_state(service_request):
         started = Invoice.objects.filter(request=service_request, invoice_type=Invoice.JOB, status=Invoice.ISSUED,
                                          payments__status=InvoicePayment.CLEARED).exists()
         return 'partial' if started else 'unpaid'
+    # The difference of an approved higher material cost is paid on its own invoice, before the extra is bought
+    if Invoice.objects.filter(request=service_request, invoice_type=Invoice.ADDITIONAL, status=Invoice.ISSUED).exists():
+        return 'partial'
     return 'paid'
 
 
@@ -343,9 +458,8 @@ def request_fully_paid(service_request):
 class Payment(models.Model):
     """The full offline payment, recorded by an administrator. No online gateway."""
 
-    # 'Cash' stays here only so payments saved before bank transfers became the only method still show correctly.
-    # The forms offer bank transfer only.
-    METHOD_CHOICES = [('cash', 'Cash'), ('bank_transfer', 'Bank transfer')]
+    # Bank transfer is the only method (spec contract C4). Migration 0900 turned older 'cash' rows into bank transfers.
+    METHOD_CHOICES = [('bank_transfer', 'Bank transfer')]
 
     # OneToOne means a second full payment for the same quotation is rejected
     quotation = models.OneToOneField(Quotation, on_delete=models.PROTECT, related_name='payment')
@@ -437,10 +551,15 @@ class MaterialPurchaseRequest(models.Model):
         quotation = self.quotation
         if quotation is None or quotation.status != Quotation.ACCEPTED:
             return "Receipts can be uploaded only after the customer accepts the quotation."
-        if quotation.is_paid:
-            return "This job is already paid."
         if getattr(quotation, 'final_material', None) is not None:
             return "The final material quotation has already been sent."
+        unpaid = (self.request.invoices.filter(status=Invoice.ISSUED,
+                                               invoice_type__in=[Invoice.JOB, Invoice.ADDITIONAL])
+                  .order_by('invoice_type').first())
+        if unpaid is not None:
+            if unpaid.invoice_type == Invoice.ADDITIONAL:
+                return "The customer has not paid the invoice for the extra materials yet. Buy them once the payment is confirmed."
+            return "The customer has not paid the invoice yet. Buy the materials once the payment is confirmed."
         if self.receipts_done_at and not self.replacements_needed:
             return "You said every receipt is uploaded. You can only replace a rejected receipt."
         if quotation.extra_costs.filter(status__in=[Quotation.SENT, Quotation.REVISION_REQUESTED]).exists():
@@ -593,14 +712,17 @@ class MaterialReceipt(models.Model):
 # keep working exactly as before. Those rows are written once, so nothing is counted twice.
 
 def inspection_fee():
-    """The fixed inspection fee in MUR. Override with INSPECTION_FEE in settings.py."""
-    return Decimal(str(getattr(settings, 'INSPECTION_FEE', '500.00')))
+    """The fixed inspection fee in MUR: from the admin Settings page (else INSPECTION_FEE, default 500)."""
+    from site_settings.values import current
+    return current().inspection_fee
 
 
 def default_payment_instructions():
-    """Set PAYMENT_BANK_NAME and PAYMENT_ACCOUNT_NUMBER in settings.py to fill the placeholders."""
-    bank = getattr(settings, 'PAYMENT_BANK_NAME', '[BANK NAME]')
-    account = getattr(settings, 'PAYMENT_ACCOUNT_NUMBER', '[ACCOUNT NUMBER]')
+    """Bank name and account number from the admin Settings page (else PAYMENT_BANK_NAME and
+    PAYMENT_ACCOUNT_NUMBER in settings.py, else placeholders)."""
+    from site_settings.values import current
+    site = current()
+    bank, account = site.bank_name, site.account_number
     return (f"Pay by bank transfer to {bank}, account {account}, "
             "using the invoice number as the reference.")
 
@@ -627,12 +749,15 @@ def invoice_quotations(service_request):
 
 
 def invoice_amounts(labour, material):
-    """(labour part, materials) in MUR for a job invoice. Service Quotation: labour + fee, and the materials
-    at the actual cost from the final material quotation (none: no materials)."""
+    """(labour part, materials) in MUR for a job invoice. Service Quotation: labour + fee, and the materials as
+    quoted (spec 3.1). Only a request that already has its final material quotation (invoiced the earlier way)
+    is billed the actual cost."""
     if labour is None:
         return Decimal('0'), Decimal('0')
     if labour.is_service:
-        return labour.labour_amount + labour.fee_amount, (material.total_amount if material else Decimal('0'))
+        # Billed when the customer approves: the materials as quoted. Once the final material quotation exists
+        # (older requests, invoiced after the receipts) the actual cost is billed instead.
+        return labour.labour_amount + labour.fee_amount, (material.total_amount if material else labour.materials_amount)
     return labour.total_amount, (material.total_amount if material else Decimal('0'))
 
 
@@ -662,9 +787,10 @@ class DocumentCounter(models.Model):
 class Invoice(models.Model):
     """What the customer has to pay: a job invoice (INV) or an inspection fee (INS)."""
 
-    JOB, INSPECTION, SUBSCRIPTION = 'job', 'inspection', 'subscription'
-    TYPE_CHOICES = [(JOB, 'Job invoice'), (INSPECTION, 'Inspection fee'), (SUBSCRIPTION, 'Handyman subscription')]
-    PREFIXES = {JOB: 'INV', INSPECTION: 'INS', SUBSCRIPTION: 'SUB'}
+    JOB, INSPECTION, SUBSCRIPTION, ADDITIONAL = 'job', 'inspection', 'subscription', 'additional'
+    TYPE_CHOICES = [(JOB, 'Job invoice'), (INSPECTION, 'Inspection fee'), (SUBSCRIPTION, 'Handyman subscription'),
+                    (ADDITIONAL, 'Extra materials')]
+    PREFIXES = {JOB: 'INV', INSPECTION: 'INS', SUBSCRIPTION: 'SUB', ADDITIONAL: 'ADD'}
     PLAN_CHOICES = [('monthly', 'Monthly'), ('yearly', 'Yearly')]
     ISSUED, PAID, CANCELLED = 'issued', 'paid', 'cancelled'
     STATUS_CHOICES = [(ISSUED, 'Awaiting payment'), (PAID, 'Paid'), (CANCELLED, 'Cancelled')]
@@ -719,9 +845,27 @@ class Invoice(models.Model):
         return self.invoice_type == self.SUBSCRIPTION
 
     @property
+    def is_additional(self):
+        """The invoice for a higher material cost the customer approved (spec 5.5a, 5.12)."""
+        return self.invoice_type == self.ADDITIONAL
+
+    @property
     def is_overdue(self):
         return self.status == self.ISSUED and self.due_date < timezone.localdate()
 
+    @property
+    def processing_fee(self):
+        """The processing fee included in labour_amount (0 when there is none)."""
+        quotation = self.labour_quotation
+        if self.invoice_type != self.JOB or quotation is None:
+            return Decimal('0')
+        fee = quotation.fee_amount or Decimal('0')
+        return fee if 0 < fee < self.labour_amount else Decimal('0')
+
+    @property
+    def labour_without_fee(self):
+        return self.labour_amount - self.processing_fee
+    
     @property
     def handyman(self):
         """The handyman who accepted the request (or who owns the subscription), if any."""
@@ -735,7 +879,8 @@ class Invoice(models.Model):
     # ---- issuing ----
     @classmethod
     def _create(cls, by, service_request, invoice_type, due_date, **fields):
-        _require_role(by, 'admin', "Only an administrator can issue an invoice.")
+        if by is not None:          # None = the system issues it by itself (see issue_job_if_ready)
+            _require_role(by, 'admin', "Only an administrator can issue an invoice.")
         if service_request.status == 'cancelled':
             raise ValidationError("The request is cancelled.")
         if due_date < timezone.localdate():
@@ -755,9 +900,6 @@ class Invoice(models.Model):
         labour, material = invoice_quotations(service_request)
         if labour is None:
             raise ValidationError("The labour quotation has not been accepted by the customer.")
-        if labour.is_service and labour.materials_amount > 0 and material is None:
-            raise ValidationError("The final material quotation has not been sent yet: every material receipt "
-                                  "must be uploaded and approved first.")
         if material is not None and not material.is_final and material.status != Quotation.ACCEPTED:
             raise ValidationError("The material quotation has not been accepted by the customer yet.")
         for quotation in (labour, material):
@@ -771,6 +913,46 @@ class Invoice(models.Model):
             total_amount=labour_part + materials,
             payment_instructions=payment_instructions or default_payment_instructions(),
         )
+
+    @classmethod
+    def issue_job_if_ready(cls, service_request):
+        """Issue the job invoice by itself as soon as the customer has approved the Service Quotation (spec 3.1).
+        It bills everything quoted: labour, the processing fee and the materials as quoted. Returns the new
+        invoice, or None when there is nothing to issue (not approved, an older labour or material quotation,
+        already invoiced, cancelled or paid).
+
+        The older labour and material quotations stay with the administrator, who decides when to bill them.
+        issued_by stays empty, which means the system issued it."""
+        labour, _ = invoice_quotations(service_request)
+        if labour is None or not labour.is_service:
+            return None
+        try:
+            return cls.issue_job(None, service_request, default_due_date())
+        except ValidationError:
+            return None
+        except IntegrityError:
+            return None             # two requests at the same moment: the other one issued it
+
+    @classmethod
+    def issue_additional(cls, by, extra, due_date):
+        """Bill the difference of a higher material cost the customer approved (spec 5.5a, 5.12). The handyman
+        buys the extra materials only once this invoice is paid. extra.total_amount is the difference."""
+        if not extra.is_extra or extra.status != Quotation.ACCEPTED:
+            raise ValidationError("The customer has not approved this higher material cost.")
+        return cls._create(
+            by, extra.request, cls.ADDITIONAL, due_date,
+            labour_quotation=extra.extra_for, material_quotation=extra,
+            labour_amount=Decimal('0'), materials_amount=extra.total_amount, total_amount=extra.total_amount,
+            reason=extra.handyman_note, payment_instructions=default_payment_instructions(),
+        )
+
+    @classmethod
+    def issue_additional_if_ready(cls, extra):
+        """issue_additional by the system, right after the customer approves. None when nothing was issued."""
+        try:
+            return cls.issue_additional(None, extra, default_due_date())
+        except (ValidationError, IntegrityError):
+            return None
 
     @classmethod
     def issue_inspection(cls, by, service_request, due_date, reason):
@@ -802,6 +984,18 @@ class Invoice(models.Model):
     def balance(self):
         """What the customer still owes: invoice total minus confirmed transfers."""
         return max(self.total_amount - self.confirmed_total, Decimal('0'))
+
+    @property
+    def refunded_total(self):
+        """Money already refunded or credited on this invoice (cancelled ones do not count)."""
+        return (self.refunds.exclude(status=Refund.CANCELLED).aggregate(total=Sum('amount'))['total']
+                or Decimal('0'))
+
+    @property
+    def refundable(self):
+        """Confirmed money that has not been refunded or credited yet. The balance and the receipts do not
+        change when a refund is recorded: a refund is a separate record against the original payment."""
+        return max(self.confirmed_total - self.refunded_total, Decimal('0'))
 
     @property
     def payment_state(self):
@@ -942,6 +1136,41 @@ class Invoice(models.Model):
         # A transfer the customer reported but nobody confirmed is not needed once the invoice is paid in full
         self.payments.filter(status=InvoicePayment.PENDING).update(status=InvoicePayment.CLOSED)
 
+    def record_refund(self, by, *, amount, kind, reason, note='', payment=None):
+        """Record a refund (money sent back) or a credit (kept for the customer's next payment), against this
+        invoice and, when given, against the confirmed transfer it comes from. Returns the Refund.
+
+        * Only confirmed money can be refunded, and never more than is left after earlier refunds.
+        * With `payment`, the refunds of that one transfer cannot add up to more than the transfer.
+        * It starts as 'being processed'. The administrator completes it when the money has been sent."""
+        _require_role(by, 'admin', "Only an administrator can record a refund or credit.")
+        if self.is_subscription or self.request_id is None:
+            raise ValidationError("Refunds and credits are only for job and inspection invoices, not subscriptions.")
+        if amount is None or amount <= 0:
+            raise ValidationError("The amount must be greater than zero.")
+        if amount.as_tuple().exponent < -2:
+            raise ValidationError("The amount can have at most two decimal places.")
+        if kind not in dict(Refund.KIND_CHOICES) or reason not in dict(Refund.REASON_CHOICES):
+            raise ValidationError("Choose a valid type and reason.")
+        with transaction.atomic():
+            invoice = Invoice.objects.select_for_update().get(pk=self.pk)
+            available = invoice.refundable
+            if available <= 0:
+                raise ValidationError("No confirmed money is left on this invoice to refund or credit.")
+            if amount > available:
+                raise ValidationError(f"The amount is more than the MUR {available:,.2f} that can still be "
+                                      "refunded or credited on this invoice.")
+            if payment is not None:
+                if payment.invoice_id != invoice.pk or payment.status != InvoicePayment.CLEARED:
+                    raise ValidationError("Choose a confirmed transfer of this invoice.")
+                taken = (payment.refunds.exclude(status=Refund.CANCELLED).aggregate(total=Sum('amount'))['total']
+                         or Decimal('0'))
+                if amount > payment.amount - taken:
+                    raise ValidationError(f"The amount is more than the MUR {payment.amount - taken:,.2f} left "
+                                          "on that transfer.")
+            return Refund.objects.create(invoice=invoice, payment=payment, kind=kind, reason=reason,
+                                         amount=amount, note=(note or '').strip(), created_by=by)
+
     def cancel(self, by):
         _require_role(by, 'admin', "Only an administrator can cancel an invoice.")
         if self.status != self.ISSUED:
@@ -967,7 +1196,7 @@ class InvoicePayment(models.Model):
     invoice = models.ForeignKey(Invoice, on_delete=models.PROTECT, related_name='payments')
     amount = models.DecimalField(max_digits=10, decimal_places=2, validators=[MinValueValidator(Decimal('0.01'))])
     date_received = models.DateField()
-    # Old rows keep the method they were saved with (some are 'cash'); new payments are bank transfers
+    # Bank transfer is the only method
     method = models.CharField(max_length=15, choices=Payment.METHOD_CHOICES, default=BANK_TRANSFER)
     reference = models.CharField(max_length=60, blank=True)
     received = models.BooleanField(default=True)
@@ -1018,7 +1247,75 @@ class Receipt(models.Model):
         return f"{self.number} for {self.invoice.number}"
 
 
-from .payouts import HandymanPayout  # noqa: E402,F401
+class Refund(models.Model):
+    """Money given back to a customer, recorded against the original payment: a refund (sent back by bank
+    transfer) or a credit (kept for the customer's next payment). The customer sees it in Payment History.
+
+    PENDING   = recorded by the administrator, the money has not been sent or applied yet.
+    COMPLETED = the refund was sent (with its bank reference) or the credit was applied.
+    CANCELLED = recorded by mistake or no longer needed. It does not count against the refundable amount."""
+
+    REFUND, CREDIT = 'refund', 'credit'
+    KIND_CHOICES = [(REFUND, 'Refund'), (CREDIT, 'Credit')]
+    CANCELLED_JOB, DISPUTE, UNUSED_MATERIALS, OVERPAYMENT, OTHER = (
+        'cancelled_job', 'dispute', 'unused_materials', 'overpayment', 'other')
+    REASON_CHOICES = [(CANCELLED_JOB, 'Cancelled paid job'), (DISPUTE, 'Dispute outcome'),
+                      (UNUSED_MATERIALS, 'Unused materials'), (OVERPAYMENT, 'Overpayment'), (OTHER, 'Other')]
+    PENDING, COMPLETED, CANCELLED = 'pending', 'completed', 'cancelled'
+    STATUS_CHOICES = [(PENDING, 'Being processed'), (COMPLETED, 'Completed'), (CANCELLED, 'Cancelled')]
+
+    invoice = models.ForeignKey(Invoice, on_delete=models.PROTECT, related_name='refunds')
+    payment = models.ForeignKey(InvoicePayment, null=True, blank=True, on_delete=models.PROTECT,
+                                related_name='refunds')            # the confirmed transfer it comes from
+    kind = models.CharField(max_length=10, choices=KIND_CHOICES, default=REFUND)
+    reason = models.CharField(max_length=20, choices=REASON_CHOICES)
+    amount = models.DecimalField(max_digits=10, decimal_places=2, validators=[MinValueValidator(Decimal('0.01'))])
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=PENDING)
+    note = models.TextField(blank=True)
+    reference = models.CharField(max_length=60, blank=True)         # bank reference of the refund transfer
+    # Empty when the system recorded it by itself (the unused part of the material money)
+    created_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.PROTECT, related_name='refunds_recorded')
+    created_at = models.DateTimeField(auto_now_add=True)
+    completed_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    completed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-created_at', '-pk']
+
+    def __str__(self):
+        return f"{self.get_kind_display()} MUR {self.amount} on {self.invoice.number} ({self.get_status_display()})"
+
+    @property
+    def customer_status(self):
+        """The wording the customer sees in Payment History."""
+        if self.status == self.COMPLETED:
+            return 'Refunded' if self.kind == self.REFUND else 'Credit applied'
+        if self.status == self.CANCELLED:
+            return 'Cancelled'
+        return 'Refund being processed' if self.kind == self.REFUND else 'Credit being applied'
+
+    def complete(self, by, reference=''):
+        _require_role(by, 'admin', "Only an administrator can complete a refund or credit.")
+        if self.status != self.PENDING:
+            raise ValidationError("Only a refund or credit that is being processed can be completed.")
+        reference = (reference or '').strip()
+        if self.kind == self.REFUND and not reference:
+            raise ValidationError("Enter the bank transfer reference of the refund.")
+        self.status, self.reference = self.COMPLETED, reference
+        self.completed_by, self.completed_at = by, timezone.now()
+        self.save(update_fields=['status', 'reference', 'completed_by', 'completed_at'])
+
+    def cancel(self, by):
+        _require_role(by, 'admin', "Only an administrator can cancel a refund or credit.")
+        if self.status != self.PENDING:
+            raise ValidationError("Only a refund or credit that is being processed can be cancelled.")
+        self.status = self.CANCELLED
+        self.save(update_fields=['status'])
+
+
+from .payouts import HandymanPayout, PayoutBatch  # noqa: E402,F401
+from .completion import JobCompletion  # noqa: E402,F401
+from .bank_details import HandymanBankDetails  # noqa: E402,F401
 from .subscriptions import HandymanSubscription, SubscriptionReminder  # noqa: E402,F401
 
 

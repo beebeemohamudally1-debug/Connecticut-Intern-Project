@@ -1,15 +1,25 @@
-from django.shortcuts import render
+import logging
+
+from django.contrib import messages
+from django.contrib.auth.decorators import login_required
+from django.http import FileResponse, Http404
+from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
+from django.views.decorators.http import require_POST
 from zoneinfo import ZoneInfo
 from django.utils import timezone
 from notifications.models import Notification
+from accounts.paging import paginate as admin_paginate   # the handyman pages use .pagination.paginate
 from .permissions import role_required
+from .pagination import paginate, paginate_work, paginate_complaints
 from .services import (
     get_admin_dashboard_stats,
     get_recent_activities,
     get_admin_pending_tasks,
     get_admin_payment_details,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def _handyman_page(name, template):
@@ -28,7 +38,7 @@ def report_customer(request):
     from django.shortcuts import get_object_or_404
 
     jobs = jobs_for(request.user)
-    complaints = complaints_for(request.user).order_by('-created_at')
+    complaints = complaints_for(request.user).order_by('-created_at', '-pk')
 
     initial = {}
     job_id = request.GET.get('job', '')
@@ -61,11 +71,12 @@ def report_customer(request):
 
     context = {
         'jobs': jobs,
-        'complaints': complaints,
         'form': form,
         'selected_complaint': selected,
     }
-
+    context.update(
+        paginate_complaints(request, complaints, selected)
+    )
     if selected:
         context.update({
             'thread': _visible_messages(
@@ -143,172 +154,353 @@ def handyman_dashboard(request):
 
 @role_required('handyman')
 def job_requests(request):
-    from bookings.models import ServiceRequestAssignment
-    assignments = (ServiceRequestAssignment.objects.filter(handyman=request.user)
-                   .select_related('service_request', 'service_request__customer')
-                   .prefetch_related('service_request__attachments').order_by('-sent_at'))
-    return render(request, 'dashboard/handyman_job_requests.html', {
-        'new': [a for a in assignments if a.status == ServiceRequestAssignment.STATUS_SENT],
-        'answered': [a for a in assignments if a.status != ServiceRequestAssignment.STATUS_SENT][:20],
-    })
+    from bookings.models import ServiceRequestAssignment, ServiceRequest
+
+    assignments = (
+        ServiceRequestAssignment.objects
+        .filter(handyman=request.user)
+        .select_related(
+            'service_request',
+            'service_request__customer'
+        )
+        .prefetch_related('service_request__attachments', 'service_request__inspection_requests','service_request__quotations')
+        .order_by('-sent_at', '-pk')
+    )
+
+    new_requests = assignments.filter(
+        status=ServiceRequestAssignment.STATUS_SENT
+    )
+
+    answered_requests = assignments.exclude(
+        status=ServiceRequestAssignment.STATUS_SENT
+    )
+
+    new_pagination = paginate(
+        request,
+        new_requests,
+        parameter='new_page',
+        anchor='new-requests',
+    )
+
+    answered_pagination = paginate(
+        request,
+        answered_requests,
+        parameter='answered_page',
+        anchor='answered-requests',
+    )
+
+    answered = list(answered_pagination['page'].object_list)
+    for a in answered:
+        sr = a.service_request
+        # this handyman's own inspection request (not another handyman's), and whether they may ask for one
+        a.inspection = next((i for i in sr.inspection_requests.all() if i.handyman_id == request.user.id), None)
+        a.can_request_inspection = (
+            a.status == ServiceRequestAssignment.STATUS_ACCEPTED
+            and sr.status == ServiceRequest.STATUS_ASSIGNED
+            and a.inspection is None
+            and not sr.quotations.all()
+        )
+
+    return render(
+        request,
+        'dashboard/handyman_job_requests.html',
+        {
+            'new': list(new_pagination['page'].object_list),
+            'answered': answered,
+            'new_pagination': new_pagination,
+            'answered_pagination': answered_pagination,
+        }
+    )
 
 
 @role_required('handyman')
 def assigned_jobs(request):
-    from .handyman_work import pick, work_for
-    works = work_for(request.user, statuses={'none', 'assigned'})
-    return render(request, 'dashboard/handyman_assigned_jobs.html', {
-        'works': works, 'current': pick(works, request.GET.get('job')),
-    })
+    from .handyman_work import work_for
+
+    works = work_for(
+        request.user,
+        statuses={'none', 'assigned'}
+    )
+
+    context = paginate_work(request, works, anchor='assigned-jobs')
+
+    return render(
+        request,
+        'dashboard/handyman_assigned_jobs.html',
+        context
+    )
+
 
 
 @role_required('handyman')
 def job_in_progress(request):
     from jobs.forms import CompletionForm, EvidenceForm, ProgressReportForm
-    from .handyman_work import job_extras, pick, work_for
-    works = work_for(request.user, statuses={'in_progress'})
-    current = pick(works, request.GET.get('job'))
-    ctx = {'works': works, 'current': current}
+    from .handyman_work import job_extras, work_for
+
+    works = work_for(
+        request.user,
+        statuses={'in_progress'}
+    )
+
+    ctx = paginate_work(request, works, anchor='in-progress-jobs')
+    current = ctx['current']
+
     if current:
         extras = job_extras(current.job)
         ctx.update(extras)
-        ctx['report_form'] = ProgressReportForm(instance=extras['today_report'])
+        ctx['report_form'] = ProgressReportForm(
+            instance=extras['today_report']
+        )
         ctx['evidence_form'] = EvidenceForm(job=current.job)
         ctx['complete_form'] = CompletionForm()
-    return render(request, 'dashboard/handyman_job_in_progress.html', ctx)
+
+    return render(
+        request,
+        'dashboard/handyman_job_in_progress.html',
+        ctx
+    )
+
+
 
 
 @role_required('handyman')
 def job_completed(request):
-    from .handyman_work import job_extras, pick, work_for
-    works = work_for(request.user, statuses={'completed'})
-    works.sort(key=lambda w: w.job.completed_at or w.job.updated_at, reverse=True)
-    current = pick(works, request.GET.get('job'))
-    ctx = {'works': works, 'current': current}
+    from .handyman_work import job_extras, work_for
+
+    works = work_for(
+        request.user,
+        statuses={'completed'}
+    )
+
+    works.sort(
+        key=lambda w: (
+            w.job.completed_at or w.job.updated_at,
+            w.job.pk,
+        ),
+        reverse=True
+    )
+
+    ctx = paginate_work(request, works, anchor='completed-jobs')
+    current = ctx['current']
+
     if current:
         ctx.update(job_extras(current.job))
+
         from django.core.exceptions import ObjectDoesNotExist
+
         try:
             ctx['review'] = current.job.review
-        except ObjectDoesNotExist:      # no review yet
-            ctx['review'] = None
-    return render(request, 'dashboard/handyman_job_completed.html', ctx)
-
-
-def _handyman_profile_data(user):
-    """Read-only data for the My Profile page, taken from the existing models (nothing is saved here).
-
-    - profile: name, phone, region, About me (HandymanProfile.bio) and account status
-    - skills: approved skills (HandymanProfile.skills)
-    - requests: skill requests (bookings.HandymanProfileRequest, request_type = skill)
-    - history: completed jobs (jobs.Job) with the customer's rating and comment once the review is approved
-    - catalog / categories: active skills and categories for the "Request a skill" form
-    """
-    from django.core.exceptions import ObjectDoesNotExist
-    from accounts.models import HandymanProfile
-    from bookings.models import HandymanProfileRequest
-    from jobs.models import Job
-    from reviews.models import Review
-    from services.models import ServiceCategory, Skill
-
-    tz = ZoneInfo('Indian/Mauritius')
-
-    def day(value):
-        if not value:
-            return ''
-        if hasattr(value, 'hour'):
-            value = timezone.localtime(value, tz)
-        return value.strftime('%d %b %Y').lstrip('0')
-
-    profile = HandymanProfile.objects.filter(user=user).first()
-    skills = []
-    if profile is not None:
-        skills = [{'name': s.name, 'category': s.category.name if s.category else ''}
-                  for s in profile.skills.select_related('category').order_by('name')]
-
-    skill_category = dict(Skill.objects.filter(category__isnull=False).values_list('name', 'category__name'))
-    status_label = {
-        HandymanProfileRequest.STATUS_PENDING: 'Pending review',
-        HandymanProfileRequest.STATUS_APPROVED: 'Approved',
-        HandymanProfileRequest.STATUS_REJECTED: 'Rejected',
-    }
-    requests = []
-    for r in HandymanProfileRequest.objects.filter(
-            handyman=user, request_type=HandymanProfileRequest.TYPE_SKILL).order_by('-submitted_at'):
-        name = r.requested_value or r.current_value
-        requests.append({
-            'id': f'SKR-{100 + r.pk}',   # same reference format as the admin skill pages
-            'skill': name,
-            'action': r.get_action_display(),
-            'category': skill_category.get(name, ''),
-            'why': r.reason,
-            'submitted': day(r.submitted_at),
-            'status': status_label.get(r.status, r.get_status_display()),
-            'note': r.admin_note,
-            'server': True,
-        })
-
-    jobs = Job.objects.filter(handyman=user)
-    history = []
-    for job in jobs.filter(status=Job.COMPLETED).select_related('customer').order_by('-completed_at', '-created_at')[:50]:
-        try:
-            review = job.review
         except ObjectDoesNotExist:
-            review = None
-        approved = review is not None and review.status == Review.APPROVED
-        history.append({
-            'id': job.reference,
-            'title': job.service_name,
-            'customer': job.customer.get_full_name() or job.customer.get_username(),
-            'date': day(job.completed_at or job.updated_at),
-            'stars': review.rating if approved else 0,
-            'text': review.comment if approved else '',
-            'reviewed': review is not None,
-        })
+            ctx['review'] = None
 
-    return {
-        'profile': {
-            'first': user.first_name,
-            'last': user.last_name,
-            'phone': user.phone or '',
-            'region': user.region.name if user.region_id else '',
-            'about': profile.bio if profile is not None else '',
-            'status': profile.status if profile is not None else '',
-            'status_label': profile.get_status_display() if profile is not None else 'Not registered',
-        },
-        'skills': skills,
-        'requests': requests,
-        'history': history,
+    return render(
+        request,
+        'dashboard/handyman_job_completed.html',
+        ctx
+    )
+
+
+
+def _profile_page(request, *, form=None, skill_form=None, tab='profile'):
+    """My profile, with its four tabs. form and skill_form are passed in when they hold errors to show."""
+    from accounts.models import HandymanProfile
+    from jobs.models import Job
+    from services.models import ServiceCategory, Skill
+    from .profile_form import HandymanProfileForm
+    from .skill_form import SkillRequestForm
+
+    user = request.user
+    profile = HandymanProfile.objects.filter(user=user).prefetch_related('categories').first()
+    if form is None and profile is not None:
+        form = HandymanProfileForm(instance=HandymanProfile.objects.select_related('user').get(pk=profile.pk))
+    skills = profile.skills.select_related('category').order_by('name') if profile else []
+    asked = _skill_requests(user)
+    taken = {name.lower() for name in [s.name for s in skills] + [r['skill'] for r in asked if r['pending']]}
+    jobs = Job.objects.filter(handyman=user)
+    return render(request, 'dashboard/handyman_profile.html', {
+        'profile': profile,
+        'form': form,
+        'chosen_regions': _chosen_regions(form),
+        'tab': tab if tab in PROFILE_TABS else 'profile',
         'stats': {
             'assigned': jobs.filter(status__in=Job.OPEN_STATUSES).count(),
             'completed': jobs.filter(status=Job.COMPLETED).count(),
+            'skills': len(skills),
+            'pending': sum(r['pending'] for r in asked),
+            'rejected': sum(r['tone'] == 're' for r in asked),
         },
-        'catalog': [[s.name, s.category.name if s.category else 'Other']
-                    for s in Skill.objects.filter(is_active=True).select_related('category').order_by('name')],
-        'categories': list(ServiceCategory.objects.filter(is_active=True).order_by('name')
-                           .values_list('name', flat=True)),
-    }
+        'skills': paginate(request, skills, parameter='skills_page', anchor='my-skills', set_parameters={'tab': 'skills'}),
+        'skill_requests': paginate(request, asked, parameter='requests_page', anchor='my-requests',
+                                   set_parameters={'tab': 'skills'}),
+        'skill_form': skill_form or SkillRequestForm(handyman=user),
+        'skill_options': [(s, s.name.lower() in taken) for s in
+                          Skill.objects.filter(is_active=True).select_related('category').order_by('name')],
+        'categories': ServiceCategory.objects.filter(is_active=True).order_by('name'),
+        'history': paginate(request, _work_history(user), parameter='history_page', anchor='work-history',
+                            set_parameters={'tab': 'history'}),
+    })
+
+
+def _skill_requests(user):
+    """The handyman's skill requests, newest first, with the administrator's answer."""
+    from accounts.skill_requests import details, skill_of
+    from bookings.models import HandymanProfileRequest as Request
+
+    labels = {Request.STATUS_PENDING: ('Pending review', 'ye'), Request.STATUS_APPROVED: ('Approved', 'gr'),
+              Request.STATUS_REJECTED: ('Rejected', 're')}
+    rows = []
+    for r in Request.objects.filter(handyman=user, request_type=Request.TYPE_SKILL).order_by('-submitted_at', '-pk'):
+        label, tone = labels.get(r.status, (r.get_status_display(), ''))
+        rows.append({
+            'ref': f'SKR-{100 + r.pk}',               # same reference as the admin skill pages
+            'skill': skill_of(r), 'action': r.action, 'current': r.current_value, 'submitted': r.submitted_at,
+            'status': label, 'tone': tone, 'pending': r.status == Request.STATUS_PENDING, 'note': r.admin_note,
+            'reason': details(r)['reason'],
+        })
+    return rows
 
 
 @role_required('handyman')
 def handyman_profile(request):
-    return render(request, 'dashboard/handyman_profile.html', {
-        'profile_data': _handyman_profile_data(request.user),
-    })
+    """My profile. The Profile tab is a normal form: name and phone (User), and regions, experience, availability,
+    About me and photo (HandymanProfile). Customers and the administrator see the saved details."""
+    from accounts.models import HandymanProfile
+    from .profile_form import HandymanProfileForm
+
+    if request.method != 'POST':
+        return _profile_page(request, tab=request.GET.get('tab'))
+    profile = HandymanProfile.objects.select_related('user').filter(user=request.user).first()
+    if profile is None:
+        messages.error(request, 'Your handyman profile is not set up yet. Contact the administrator from the Help Centre.')
+        return redirect('dashboard:handyman_profile')
+    form = HandymanProfileForm(request.POST, request.FILES, instance=profile)
+    if form.is_valid():
+        try:
+            form.save()
+        except OSError:
+            logger.exception('Could not save the profile photo of handyman %s', request.user.pk)
+            form.add_error('new_photo', 'Your photo could not be stored, so nothing was saved. Try again.')
+        else:
+            messages.success(request, 'Profile saved. Customers and the administrator now see these details.')
+            return redirect('dashboard:handyman_profile')
+    else:
+        messages.error(request, 'Nothing was saved yet. Check the fields marked below.')
+    form.photo_lost = bool(request.FILES)          # a browser never sends a chosen file twice
+    return _profile_page(request, form=form)
+
+
+@role_required('handyman')
+@require_POST
+def skill_request(request):
+    """Skills tab: ask the administrator to add a skill."""
+    from .skill_form import SkillRequestForm
+
+    form = SkillRequestForm(request.POST, request.FILES, handyman=request.user)
+    sent = None
+    if form.is_valid():
+        try:
+            sent = form.save()
+        except OSError:
+            logger.exception('Could not save the certificate of handyman %s', request.user.pk)
+            form.add_error('certificate', 'Your file could not be stored, so nothing was sent. Try again.')
+    if sent is None:
+        messages.error(request, 'Your request was not sent. Check the fields marked below.')
+        form.file_lost = bool(request.FILES)
+        return _profile_page(request, skill_form=form, tab='skills')
+    messages.success(request, f'Your request for {sent.requested_value} was sent. The administrator will review it.')
+    return redirect(reverse('dashboard:handyman_profile') + '?tab=skills')
+
+
+def _work_history(user):
+    """Every job the handyman completed, newest first, with what the page shows: customer, review and time on site."""
+    from jobs.models import Job
+
+    return (Job.objects.filter(handyman=user, status=Job.COMPLETED)
+            .select_related('customer', 'review').prefetch_related('time_logs')
+            .order_by('-completed_at', '-pk'))
+
+
+PROFILE_TABS = ('profile', 'skills', 'history', 'plan')
+
+
+def _chosen_regions(form):
+    """Ids of the ticked regions as text: what was just sent, else what is saved."""
+    if form is None:
+        return []
+    value = form['service_areas'].value() or []
+    return [str(getattr(area, 'pk', area)) for area in value]
+
+
+@login_required
+def handyman_photo(request, user_id):
+    """A handyman's photo. Signed-in people see it while the handyman is approved and active;
+    the handyman and the administrators always do. Anything else is a 404."""
+    from accounts.models import HandymanProfile
+
+    profile = get_object_or_404(HandymanProfile.objects.select_related('user'), user_id=user_id)
+    viewer, owner = request.user, profile.user
+    is_admin = viewer.is_staff and (viewer.is_superuser or viewer.role == 'admin')
+    listed = profile.is_approved and owner.is_active and not owner.is_suspended
+    if not profile.photo or not (is_admin or viewer.pk == owner.pk or listed):
+        raise Http404
+    try:
+        response = FileResponse(profile.photo.open('rb'), content_type='image/jpeg')
+    except FileNotFoundError:
+        raise Http404
+    response['X-Content-Type-Options'] = 'nosniff'
+    response['Cache-Control'] = 'private, max-age=86400'      # a new photo has a new address (photo_url)
+    return response
+
 
 
 @role_required('handyman')
 def notifications(request):
+    from django.db.models import Q
+
     items = Notification.objects.filter(
         recipient=request.user
-    ).order_by('-created_at')
+    ).order_by('-created_at', '-pk')
+
+    unread_count = items.filter(is_read=False).count()
+
+    active_filter = request.GET.get('filter', 'all')
+
+    allowed_filters = {
+        'all',
+        'unread',
+        'appointment',
+        'job',
+        'complaint',
+        'ticket',
+    }
+
+    if active_filter not in allowed_filters:
+        active_filter = 'all'
+
+    appointment_filter = (
+        Q(title__icontains='appointment')
+        | Q(notification_type='appointment')
+    ) & ~Q(notification_type='ticket')
+
+    if active_filter == 'unread':
+        items = items.filter(is_read=False)
+
+    elif active_filter == 'appointment':
+        items = items.filter(appointment_filter)
+
+    elif active_filter in {'job', 'complaint', 'ticket'}:
+        items = items.filter(
+            notification_type=active_filter
+        ).exclude(appointment_filter)
+
+    pagination = paginate(request, items, anchor='notification-list')
 
     rows = []
 
-    for n in items:
+    for n in pagination['page'].object_list:
         kind = n.notification_type
 
-        if 'appointment' in n.title.lower():
+        if kind != 'ticket' and 'appointment' in n.title.lower():
             kind = 'appointment'
 
         rows.append({
@@ -329,9 +521,12 @@ def notifications(request):
         'dashboard/handyman_notifs.html',
         {
             'notifications': rows,
-            'unread_count': items.filter(is_read=False).count(),
+            'unread_count': unread_count,
+            'pagination': pagination,
+            'active_filter': active_filter,
         }
     )
+
 
 
 @role_required('customer')
@@ -342,13 +537,34 @@ def customer_dashboard(request):
 
 @role_required('admin')
 def admin_dashboard(request):
+    # Recent Activities: every activity, newest first, 5 per page (?activities_page=)
+    activities = admin_paginate(request, get_recent_activities(limit=None), noun='activity', order='Newest first',
+                          param='activities_page', anchor='panel-activities')
+    # Pending Tasks: the filter buttons are links (?tasks=<category>), the task rows are 5 per page
+    # (?tasks_page=) and the Payments table is 5 per page (?pay_page=). Their links end in #panel-pending,
+    # which opens the Pending Tasks tab (admin_dashboard.js).
+    pending = get_admin_pending_tasks()
+    chosen = request.GET.get('tasks', 'all')
+    if chosen != 'all' and chosen not in {c['key'] for c in pending['categories']}:
+        chosen = 'all'
+    tasks = admin_paginate(request, [t for t in pending['tasks'] if chosen in ('all', t['cat'])], noun='task',
+                     param='tasks_page', anchor='panel-pending')
+    payments = get_admin_payment_details(limit=None)
+    pay_pager = admin_paginate(request, payments['payment_actions'], noun='payment', order='Newest first',
+                         param='pay_page', anchor='panel-pending')
     return render(
         request,
         'dashboard/admin_dashboard.html',
         {
             'stats': get_admin_dashboard_stats(),
-            'activities': get_recent_activities(),
-            **get_admin_pending_tasks(),
-            **get_admin_payment_details(),
+            'activities': activities.rows,
+            'activities_pager': activities,
+            **pending,
+            **payments,
+            'tasks': tasks.rows,
+            'tasks_pager': tasks,
+            'chosen_tasks': chosen,
+            'payment_actions': pay_pager.rows,
+            'pay_pager': pay_pager,
         },
     )

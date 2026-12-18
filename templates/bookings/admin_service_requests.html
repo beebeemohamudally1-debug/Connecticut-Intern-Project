@@ -12,8 +12,9 @@
   (ServiceRequestAssignment): review (not sent yet), forwarded (sent, no answer), accepted,
   rejected, booked, completed, cancelled. The handyman is the one the customer chose (once sent,
   the one it was sent to); sample is True when that choice is SAMPLE data (no backend field yet).
-  Search, the service / status / date filters and the page buttons work in the browser on the
-  rows sent (5 per page).
+  page.rows is one page (pager: accounts/paging.py, 5 per page). The search (q) and the service, status and
+  date (7, 30, old) filters are done by the server from the address (a get form sent by
+  static/js/admin_filters.js). The number cards count every request.
 {% endcomment %}
 
 {% block title %}Service Requests | HandyConnect{% endblock %}
@@ -21,7 +22,7 @@
 {% block crumb %}Service Requests{% endblock %}
 
 {% block content %}
-<link rel="stylesheet" href="{% static 'payments/css/admin_labour_quotations.css' %}">
+<link rel="stylesheet" href="{% static 'payments/css/admin_labour_quotations.css' %}?v=3">
 <link rel="stylesheet" href="{% static 'bookings/css/admin_service_requests.css' %}?v=3">
 
 <div class="bar">
@@ -58,36 +59,36 @@
   </div>
 </section>
 
-<section class="card lq-card" data-requests data-page-size="5">
+<section class="card lq-card">
   <h2 class="sr-title">Customer Requests</h2>
-  <div class="lq-tools sr-tools">
+  <form class="lq-tools sr-tools" method="get" data-filters>
     <label class="lq-search">
       <span class="sr-only">Search by request, customer or handyman</span>
       <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
-      <input class="in" type="search" placeholder="Search ID, customer or handyman..." data-search>
+      <input class="in" type="search" name="q" value="{{ request.GET.q }}" placeholder="Search ID, customer or handyman...">
     </label>
     <label><span class="sr-only">Service</span>
-      <select class="in" data-service>
+      <select class="in" name="service">
         <option value="">All services</option>
-        {% for s in page.services %}<option value="{{ s }}">{{ s }}</option>{% endfor %}
+        {% for s in page.services %}<option value="{{ s }}"{% if s == request.GET.service %} selected{% endif %}>{{ s }}</option>{% endfor %}
       </select>
     </label>
     <label><span class="sr-only">Status</span>
-      <select class="in" data-status>
+      <select class="in" name="status">
         <option value="">All statuses</option>
-        {% for key, label in page.states.items %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
+        {% for key, label in page.states.items %}<option value="{{ key }}"{% if key == request.GET.status %} selected{% endif %}>{{ label }}</option>{% endfor %}
       </select>
     </label>
     <label><span class="sr-only">Date</span>
-      <select class="in" data-date>
+      <select class="in" name="date">
         <option value="">All dates</option>
-        <option value="7">Last 7 days</option>
-        <option value="30">Last 30 days</option>
-        <option value="old">Older than 30 days</option>
+        <option value="7"{% if request.GET.date == '7' %} selected{% endif %}>Last 7 days</option>
+        <option value="30"{% if request.GET.date == '30' %} selected{% endif %}>Last 30 days</option>
+        <option value="old"{% if request.GET.date == 'old' %} selected{% endif %}>Older than 30 days</option>
       </select>
     </label>
-    <button class="btn o s" type="button" data-clear>Clear Filters</button>
-  </div>
+    <a class="btn o s" href="{% url 'bookings:admin_requests' %}">Clear Filters</a>
+  </form>
 
   <table class="tb lq-table sr-table">
     <thead>
@@ -103,8 +104,7 @@
     </thead>
     <tbody>
       {% for r in page.rows %}
-      <tr data-row data-status="{{ r.state }}" data-service="{{ r.service }}" data-date="{{ r.created }}"
-          data-text="{{ r.ref|lower }} {{ r.customer|lower }} {{ r.handyman|lower }} {{ r.service|lower }}">
+      <tr>
         <td data-label="Request ID"><span class="lq-id">{{ r.ref }}</span></td>
         <td data-label="Customer">{{ r.customer }}</td>
         <td data-label="Service">{{ r.service }}</td>
@@ -117,15 +117,13 @@
     </tbody>
   </table>
 
-  <p class="lq-empty" data-empty hidden>{% if page.rows %}Nothing matches that search. Try clearing the filters.{% else %}No service requests yet.{% endif %}</p>
+  {% if not page.rows %}<p class="lq-empty">{% if any_rows %}Nothing matches that search. Try clearing the filters.{% else %}No service requests yet.{% endif %}</p>{% endif %}
 
-  <div class="lq-foot">
-    <p class="mut" data-count aria-live="polite"></p>
-    <nav class="lq-pages" aria-label="Pagination" data-pages></nav>
-  </div>
+  {% include "accounts/_pager.html" %}
 </section>
 {% endblock %}
 
 {% block page_js %}
-<script src="{% static 'bookings/js/admin_service_requests.js' %}"></script>
+<script src="{% static 'bookings/js/admin_service_requests.js' %}?v=3"></script>
+<script src="{% static 'js/admin_filters.js' %}?v=2"></script>
 {% endblock %}

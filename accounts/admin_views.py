@@ -12,6 +12,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from accounts.models import HandymanProfile
+from accounts.paging import filter_rows, paginate
 from bookings.models import HandymanProfileRequest, ServiceRequest
 from complaints.models import Complaint, ComplaintMessage
 from dashboard.permissions import role_required
@@ -64,7 +65,7 @@ def profile(request):
         'saved': request.GET.get('saved') == '1'})
 # ---------- Manage Users (section 3): real accounts.User and accounts.HandymanProfile data ----------
 # Suspend / reactivate / delete are in admin_actions.py and registration verification in
-# admin_verification.py. Not in the backend yet: availability (shown as "Not recorded").
+# admin_verification.py. Availability, experience and photo are what the handyman saved on My Profile.
 
 def _profile(u):
     """The handyman's HandymanProfile, or None (customers, or a handyman without one)."""
@@ -103,7 +104,7 @@ def _local_date(dt):
     return timezone.localtime(dt).strftime('%d %B %Y') if dt else '-'
 
 
-SEARCH_LIMIT = 6   # results shown per group; the rest is counted
+SEARCH_NOUNS = {'users': 'user', 'jobs': 'job', 'requests': 'service request'}
 
 
 def _match(qs, text, fields):
@@ -130,24 +131,28 @@ def search(request):
         requests_ = _match(ServiceRequest.objects.select_related('customer'), q,
                            ['reference', 'service_category', 'service_address', 'contact_name',
                             'customer__first_name', 'customer__last_name']).order_by('-created_at')
+        # Each group has its own pages (5 per page): ?users_page=, ?jobs_page=, ?requests_page=
+        pagers = {key: paginate(request, qs, noun=SEARCH_NOUNS[key], param=f'{key}_page', anchor=key)
+                  for key, qs in (('users', people), ('jobs', jobs), ('requests', requests_))}
         groups = [
-            {'key': 'users', 'title': 'Users', 'count': people.count(), 'rows': [{
+            {'key': 'users', 'title': 'Users', 'count': pagers['users'].total, 'pager': pagers['users'], 'rows': [{
                 'title': _person_name(u), 'sub': f'{u.get_role_display()} · {u.email or u.username}',
                 'tag': _account_status(u), 'tone': 'ok' if u.is_active else 'bad', 'url': _user_url(u),
-            } for u in people[:SEARCH_LIMIT]]},
-            {'key': 'jobs', 'title': 'Jobs', 'count': jobs.count(), 'rows': [{
+            } for u in pagers['users'].rows]},
+            {'key': 'jobs', 'title': 'Jobs', 'count': pagers['jobs'].total, 'pager': pagers['jobs'], 'rows': [{
                 'title': f'{j.reference} · {j.service_name}',
                 'sub': f'{_person_name(j.customer)} → {_person_name(j.handyman)}',
                 'tag': _job_state(j)[1], 'tone': 'info',
                 'url': reverse('accounts_admin:work_progress_job', args=[j.pk]),
-            } for j in jobs[:SEARCH_LIMIT]]},
-            {'key': 'requests', 'title': 'Service requests', 'count': requests_.count(), 'rows': [{
+            } for j in pagers['jobs'].rows]},
+            {'key': 'requests', 'title': 'Service requests', 'count': pagers['requests'].total,
+             'pager': pagers['requests'], 'rows': [{
                 'title': f'{r.reference} · {r.service_category or "Service request"}',
                 'sub': _person_name(r.customer), 'tag': r.get_status_display(), 'tone': 'info',
                 'url': reverse('bookings:admin_request_detail', args=[r.pk]),
-            } for r in requests_[:SEARCH_LIMIT]]},
+            } for r in pagers['requests'].rows]},
         ]
-    page = {'q': q, 'groups': groups, 'total': sum(g['count'] for g in groups), 'limit': SEARCH_LIMIT}
+    page = {'q': q, 'groups': groups, 'total': sum(g['count'] for g in groups)}
     return render(request, 'accounts/admin_search.html', {'page': page})
 
 
@@ -181,14 +186,20 @@ def users(request):
         'email': u.email, 'status': _account_status(u), 'url': _user_url(u),
         # an approved handyman who cannot take new requests: no paid subscription
         'sub_note': STATE_LABELS[subs.get(u.pk, NEW)] if u.role == 'handyman' and subs.get(u.pk, NEW) not in (ACTIVE, CANCELLING) else '',
+        'role_key': u.role,
     } for u in accounts]
+    for r in rows:
+        r['status_key'] = r['status'].lower()
     stats = {
         'total': len(rows),
         'customers': sum(1 for u in accounts if u.role == 'customer'),
         'handymen': sum(1 for u in accounts if u.role == 'handyman'),
         'pending': sum(1 for r in rows if r['status'] == 'Pending'),   # handymen waiting for approval
     }
-    return render(request, 'accounts/admin_users.html', {'page': {'stats': stats, 'users': rows}})
+    shown = filter_rows(request, rows, search=('name', 'email'), exact={'role': 'role_key', 'status': 'status_key'})
+    pager = paginate(request, shown, noun='account')
+    return render(request, 'accounts/admin_users.html', {'page': {'stats': stats, 'users': pager.rows}, 'pager': pager,
+                                                         'any_rows': bool(rows)})
 
 
 @role_required('admin')
@@ -217,7 +228,9 @@ def customer_detail(request, pk):
             'state': 'done' if r.status == done else 'cancel' if r.status == cancelled else 'wait',
         } for r in reqs],
     }
-    return render(request, 'accounts/admin_customer_detail.html', {'customer': customer})
+    pager = paginate(request, customer['requests'], noun='request', param='requests_page', anchor='requests')
+    customer['requests'] = pager.rows
+    return render(request, 'accounts/admin_customer_detail.html', {'customer': customer, 'requests_pager': pager})
 
 
 def _approved_values(u, kind):
@@ -239,7 +252,7 @@ def _approved_values(u, kind):
 def handyman_profile(request, pk):
     """Handyman Profile: account, jobs, and the skills, services and areas of the HandymanProfile."""
     u = get_object_or_404(User.objects.select_related('region'), pk=pk, role='handyman')
-    jobs = list(Job.objects.filter(handyman=u).select_related('customer'))
+    jobs = list(Job.objects.filter(handyman=u).select_related('customer').prefetch_related('time_logs'))
     latest = jobs[0] if jobs else None          # newest first
     profile = _profile(u)
     if profile:
@@ -259,7 +272,11 @@ def handyman_profile(request, pk):
         'id': f'USR-{u.pk:04d}', 'verified': verified,
         'status': _account_status(u), 'email': u.email or '-', 'phone': u.phone or '-',
         'areas': areas or (u.region.name if u.region else 'Not recorded'),
-        'availability': 'Not recorded',   # no availability field in the backend yet
+        'availability': profile.get_availability_display() if profile else 'Not recorded',
+        'experience': (f'{profile.years_experience} year{"" if profile.years_experience == 1 else "s"}'
+                       if profile and profile.years_experience is not None else 'Not given'),
+        'about': profile.bio if profile else '',
+        'photo': profile.photo_url if profile else '',
         'registered': _local_date(u.date_joined),
         'subscription': _subscription(u),
         'completed': sum(1 for j in jobs if j.status == Job.COMPLETED),
@@ -267,16 +284,26 @@ def handyman_profile(request, pk):
         'skills': skills,
         'services': services,
         'reports_url': reverse('accounts_admin:work_progress_reports', args=[latest.pk]) if latest else '',
-        # Job history pop-up: the newest jobs, each opening its Job Progress page (Work Progress)
+        # Job history pop-up: every job, newest first, 5 per page; each opens its Job Progress page
         'history': [{
             'ref': j.reference, 'service': j.service_name, 'customer': _person_name(j.customer),
             'status': j.status, 'status_label': j.get_status_display(),
             'date': timezone.localtime(j.completed_at or j.scheduled_start or j.created_at).strftime('%d %b %Y'),
+            'time': j.time_taken_label if j.status == Job.COMPLETED or j.finished_visits else '-',
             'url': reverse('accounts_admin:work_progress_job', args=[j.pk]),
-        } for j in jobs[:6]],
-        'history_more': max(len(jobs) - 6, 0),
+        } for j in jobs],
     }
-    return render(request, 'accounts/admin_handyman_profile.html', {'handyman': handyman})
+    pagers = {
+        'skills_pager': paginate(request, handyman['skills'], noun='skill', param='skills_page', anchor='skills'),
+        'services_pager': paginate(request, handyman['services'], noun='service', param='services_page',
+                                   anchor='services'),
+        'history_pager': paginate(request, handyman['history'], noun='job', order='Newest first',
+                                  param='history_page', anchor='history'),
+    }
+    handyman['skills'] = pagers['skills_pager'].rows
+    handyman['services'] = pagers['services_pager'].rows
+    handyman['history'] = pagers['history_pager'].rows
+    return render(request, 'accounts/admin_handyman_profile.html', {'handyman': handyman, **pagers})
 
 @role_required('admin')
 def notifications(request):
@@ -290,12 +317,35 @@ def notifications(request):
         is_read=False
     ).count()
 
+    # The filter buttons (?show=): all, unread, read or one kind; counts for every button
+    kinds = [
+        'service_request',
+        'quotation',
+        'job',
+        'complaint',
+        'ticket',
+        'feedback',
+    ]
+    total = notifications_list.count()
+    counts = {'all': total, 'unread': unread_count, 'read': total - unread_count}
+    for kind in kinds:
+        counts[kind] = notifications_list.filter(notification_type=kind).count()
+    show = request.GET.get('show', 'all')
+    shown = {'unread': notifications_list.filter(is_read=False),
+             'read': notifications_list.filter(is_read=True)}.get(show)
+    if shown is None:
+        shown = notifications_list.filter(notification_type=show) if show in kinds else notifications_list
+    pager = paginate(request, shown, noun='notification', order='Newest first')
+
     return render(
         request,
         'notifications/admin_notifications.html',
         {
-            'notifications': notifications_list,
+            'notifications': pager.rows,
             'unread_count': unread_count,
+            'counts': counts,
+            'show': show if show in counts else 'all',
+            'pager': pager,
         }
     )
 # ---------- Monitor Work Progress (section 5): real data from the jobs app ----------
@@ -354,7 +404,11 @@ def work_progress(request):
             'url': reverse('accounts_admin:work_progress_job', args=[j.pk]),
         })
     services = sorted({r['service'] for r in rows})
-    return render(request, 'jobs/admin_work_progress.html', {'page': {'services': services, 'jobs': rows}})
+    shown = filter_rows(request, rows, search=('reference', 'customer', 'handyman'),
+                        exact={'service': 'service', 'status': 'status'})
+    pager = paginate(request, shown, noun='assigned job')
+    return render(request, 'jobs/admin_work_progress.html', {'page': {'services': services, 'jobs': pager.rows},
+                                                             'pager': pager, 'any_rows': bool(rows)})
 
 def _format_work_duration(duration):
     """Format a working duration as hours and minutes."""
@@ -509,13 +563,14 @@ def daily_reports(request, pk):
             args=[j.pk]
         ),
         'handymen': sorted({r['handyman'] for r in reports}),
-        'reports': reports,
     }
+    pager = paginate(request, filter_rows(request, reports, exact={'handyman': 'handyman'}), noun='report')
+    page['reports'] = pager.rows
 
     return render(
         request,
         'jobs/admin_daily_reports.html',
-        {'page': page}
+        {'page': page, 'pager': pager, 'any_rows': bool(reports)}
     )
 
 
@@ -566,7 +621,9 @@ def work_evidence(request, pk, report_pk=None):
         'is_flagged': j.is_flagged, 'flag_reason': j.flag_reason,
         'flag_url': reverse('jobs:flag', args=[j.pk]), 'next_url': here,
     }
-    return render(request, 'jobs/admin_work_evidence.html', {'page': page})
+    pager = paginate(request, page['photos'], noun='photo', param='photos_page', anchor='photos')
+    page['photos'] = pager.rows
+    return render(request, 'jobs/admin_work_evidence.html', {'page': page, 'pager': pager})
 
 # ---------- Complaints (section 12): real data from the complaints app ----------
 # The pages post to the complaints app's own views (complaints:enquiry and
@@ -658,7 +715,14 @@ def complaint_queue(request):
     stats = {'total': len(rows)}
     for key in (Complaint.PENDING, Complaint.IN_PROGRESS, Complaint.RESOLVED):
         stats[key] = sum(1 for r in rows if r['status'] == key)
-    return render(request, 'complaints/admin_complaint_queue.html', {'page': {'stats': stats, 'complaints': rows}})
+    shown = filter_rows(request, rows, search=('reference', 'subject', 'filed_by', 'job'),
+                        exact={'status': 'status', 'by': 'role'})
+    start, end = request.GET.get('from', ''), request.GET.get('to', '')       # YYYY-MM-DD from the date boxes
+    shown = [r for r in shown if (not start or f"{timezone.localdate(r['created_at'])}" >= start)
+             and (not end or f"{timezone.localdate(r['created_at'])}" <= end)]
+    pager = paginate(request, shown, noun='complaint', order='Newest first')
+    return render(request, 'complaints/admin_complaint_queue.html', {'page': {'stats': stats, 'complaints': pager.rows},
+                                                                    'pager': pager, 'any_rows': bool(rows)})
 
 
 @role_required('admin')

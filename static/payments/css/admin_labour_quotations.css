@@ -148,3 +148,11 @@
 /* Prepare Quote in the "Estimate approved" pop-up: main action, orange outline */
 .btn.lq-main { color: var(--orange); background: #fff; border-color: var(--orange); font-weight: 600; text-decoration: none; }
 .btn.lq-main:hover { background: #FFF5EE; filter: none; box-shadow: 0 4px 12px rgba(37, 99, 235, 0.25); }
+
+/* Pages with the stat cards on top (quotations, materials, reviews) fit a laptop screen
+   (about 1534 x 766): a little less space between the blocks. Pages without them keep the normal spacing. */
+.lq-stats { margin-bottom: 10px; }
+.lq-stats ~ .lq-card { padding-top: 12px; padding-bottom: 12px; }
+.lq-stats ~ .lq-card .lq-tabs { margin-bottom: 6px; }
+.lq-stats ~ .lq-card .lq-tools { margin-bottom: 4px; }
+.lq-stats ~ .lq-card .pg-foot { margin-top: 6px; }

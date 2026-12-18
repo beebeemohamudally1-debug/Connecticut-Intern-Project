@@ -6,7 +6,7 @@
 {% if role == 'customer' %}{% include "customer/_job_detail.html" %}{% else %}
 {% include "jobs/_messages.html" %}
 <div class="bar"><div>
-  <div class="lab"><a href="{% url 'jobs:list' %}">← Jobs</a></div>
+  <div class="lab">{% if role == 'admin' %}<a href="{% url 'jobs:list' %}">← Jobs</a>{% else %}Handyman · Jobs{% endif %}</div>
   <h1>{{ job.reference }} · {{ job.service_name }}</h1>
   <p class="sub"><span class="b {{ job.badge }}">{{ job.get_status_display }}</span>
     {% if job.is_delayed %}<span class="b re">Delayed</span>{% endif %}
@@ -132,6 +132,8 @@
   </div>
 
   {% endif %}
+
+  {% include "payments/_completion_card.html" %}
 
   {% if role == 'handyman' and job.status == 'completed' %}
   <div class="card"><h2>Payout</h2>

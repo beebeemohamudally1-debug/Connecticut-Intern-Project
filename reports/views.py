@@ -3,6 +3,7 @@ from datetime import date
 from django.shortcuts import render
 from django.db.models import Count, Prefetch, Q
 
+from accounts.paging import paginate
 from dashboard.permissions import role_required
 from jobs.models import Job
 from payments.models import Quotation
@@ -99,9 +100,17 @@ def job_summary_report(request):
         job.payment_state = ('none' if not quotes else 'paid' if len(paid) == len(quotes)
                              else 'partial' if paid else 'unpaid')
 
+    # On screen: one page of 5 (accounts/paging.py). Preview and Print still show every job, so every
+    # row is sent and the rows of the other pages are marked off_page (hidden on screen only).
+    pager = paginate(request, jobs, noun='job', order='Preview and Print include every job')
+    on_page = {job.pk for job in pager.rows}
+    for job in jobs:
+        job.off_page = job.pk not in on_page
+
     context = {
         'report_title': 'Job Summary Report',
         'jobs': jobs,
+        'pager': pager,
         'status_choices': Job.STATUS_CHOICES,
         'selected_status': status,
         'selected_status_label': valid_statuses.get(

@@ -6,6 +6,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods, require_POST
 
+from accounts.paging import filter_by_age, filter_rows, paginate
 from jobs.models import Job
 from .forms import ReviewForm, ReviewAssessmentForm
 from .models import Review
@@ -82,13 +83,15 @@ def my_reviews(request):
         customer=request.user
     ).select_related(
         'job'
-    ).order_by('-created_at')
+    ).order_by('-created_at', '-pk')
+    pager = paginate(request, reviews, noun=('feedback', 'feedback'), order='Newest first')
 
     return render(
         request,
         'reviews/my_reviews.html',
         {
-            'reviews': reviews
+            'reviews': pager.rows,
+            'pager': pager
         }
     )
 
@@ -119,11 +122,24 @@ def admin_reviews(request):
             status=selected_status
         )
 
+    # Search (q) and the date filter (?date=7, 30, 365) on the server, then one page of 5
+    reviews = list(reviews.select_related('job__handyman'))
+    for r in reviews:
+        handyman = r.job.handyman
+        r.search_text = ' '.join([f'fb-{r.pk}', r.job.reference, r.customer.get_full_name() or r.customer.username,
+                                  (handyman.get_full_name() or handyman.username) if handyman else '',
+                                  r.job.service_name or ''])
+    shown = filter_rows(request, reviews, search=('search_text',))
+    pager = paginate(request, filter_by_age(request, shown, lambda r: timezone.localdate(r.created_at)),
+                     noun=('feedback', 'feedback'), order='Newest first')
+
     return render(
         request,
         'reviews/admin_reviews.html',
         {
-            'reviews': reviews,
+            'reviews': pager.rows,
+            'pager': pager,
+            'any_rows': bool(reviews),
             'selected_status': selected_status,
             'pending_count': Review.objects.filter(
                 status=Review.PENDING

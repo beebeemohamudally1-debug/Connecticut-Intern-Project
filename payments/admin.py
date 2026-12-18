@@ -1,7 +1,7 @@
 from django.contrib import admin
 
 from .models import (DocumentCounter, HandymanSubscription, Invoice, InvoicePayment, LabourEstimate, MaterialPurchaseRequest,
-                     MaterialReceipt, Payment, Quotation, QuotationLine, Receipt, SubscriptionReminder)
+                     MaterialReceipt, Payment, Quotation, QuotationLine, Receipt, Refund, SubscriptionReminder)
 
 admin.site.register(LabourEstimate)
 admin.site.register(MaterialPurchaseRequest)
@@ -42,6 +42,12 @@ class InvoicePaymentAdmin(admin.ModelAdmin):
 class ReceiptAdmin(admin.ModelAdmin):
     list_display = ('number', 'invoice', 'issued_at')
     readonly_fields = ('number',)
+
+
+@admin.register(Refund)
+class RefundAdmin(admin.ModelAdmin):
+    list_display = ('invoice', 'kind', 'reason', 'amount', 'status', 'created_by', 'created_at')
+    list_filter = ('kind', 'reason', 'status')
 
 
 admin.site.register(DocumentCounter)

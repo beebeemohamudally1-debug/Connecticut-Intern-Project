@@ -118,3 +118,8 @@ html.rp-preview .rp-preview-bar { display: flex; align-items: center; justify-co
   html.rp-preview .rp-print-head { flex-direction: column; align-items: flex-start; }
   html.rp-preview .rp-print-head dl { flex-wrap: wrap; gap: 12px 24px; }
 }
+/* Fit a laptop screen (about 1520 x 770) with the page numbers under the jobs */
+.rp-bar .sub { margin-bottom: 0; }
+.rp-field { margin-bottom: 0; }
+.rp-foot .pg-foot { margin-top: 0; }
+.rp-bar, .rp-filters, .rp-stats { margin-bottom: 8px; }

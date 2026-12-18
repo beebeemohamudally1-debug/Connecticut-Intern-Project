@@ -26,8 +26,52 @@ class NotifyHandymanTests(TestCase):
         notify_handyman_material_approved(self.quotation, self.admin)
         note = Notification.objects.get(recipient=self.handyman)
         self.assertEqual(note.notification_type, 'quotation')
-        self.assertEqual(note.url, reverse('payments:my_materials'))
+        purchase = MaterialPurchaseRequest.objects.get(quotation=self.quotation)
+        expected_url = reverse('payments:my_materials') + f'?material={purchase.pk}#material-{purchase.pk}'
+        self.assertEqual(note.url, expected_url)
         self.assertIn(self.req.reference, note.message)
+
+    def test_notification_opens_material_request_on_second_page(self):
+        purchase = MaterialPurchaseRequest.objects.get(
+            quotation=self.quotation
+        )
+
+        for i in range(5):
+            MaterialPurchaseRequest.objects.create(
+                request=make_service_request(self.customer),
+                handyman=self.handyman,
+                items=f'New material request {i}',
+                estimated_cost=Decimal('500.00'),
+            )
+
+        notify_handyman_material_approved(
+            self.quotation, self.admin
+        )
+
+        note = Notification.objects.get(
+            recipient=self.handyman
+        )
+
+        self.client.force_login(self.handyman)
+
+        response = self.client.get(note.url)
+
+        self.assertEqual(response.status_code, 200)
+
+        self.assertEqual(
+            response.context['pagination']['page'].number,
+            2,
+        )
+
+        self.assertIn(
+            purchase,
+            response.context['purchases'],
+        )
+
+        self.assertContains(
+            response,
+            f'id="material-{purchase.pk}"',
+        )
 
     def test_it_cannot_be_sent_twice(self):
         notify_handyman_material_approved(self.quotation, self.admin)
@@ -57,7 +101,7 @@ class NotifyHandymanTests(TestCase):
         self.client.logout()
         self.client.login(username='kevin', password=PASSWORD)
         feed = self.client.get(reverse('notifications:my_notification_list')).json()['notifications']
-        self.assertEqual(feed[0]['title'], f'Material quotation Q-{self.quotation.pk} approved')
+        self.assertEqual(feed[0]['title'], f'Material quotation {self.quotation.number} approved')
 
     def test_the_button_needs_a_post_and_an_admin(self):
         url = reverse('payments:quotation_notify_handyman', args=[self.quotation.pk])
@@ -90,7 +134,7 @@ class OtherNoticesTests(TestCase):
         quotation = self.labour_quotation(Quotation.ACCEPTED)
         notify_handyman_material_approved(quotation, self.admin)
         note = Notification.objects.get(recipient=self.handyman)
-        self.assertEqual(note.title, f'Labour quotation Q-{quotation.pk} accepted')
+        self.assertEqual(note.title, f'Labour quotation {quotation.number} accepted')
         self.assertIn('material request', note.message)
         self.assertEqual(note.url, reverse('payments:my_materials'))
 
@@ -107,7 +151,12 @@ class OtherNoticesTests(TestCase):
                                                estimated_cost=Decimal('1500.00'), quotation=quotation,
                                                status=MaterialPurchaseRequest.FORWARDED)
         notify_handyman_material_approved(quotation, self.admin)
-        self.assertIn('do not buy the materials', Notification.objects.get(recipient=self.handyman).message)
+        note = Notification.objects.get(recipient=self.handyman)
+        self.assertIn('do not buy the materials', note.message)
+
+        purchase = MaterialPurchaseRequest.objects.get(quotation=quotation)
+        expected_url = reverse('payments:my_materials') + f'?material={purchase.pk}#material-{purchase.pk}'
+        self.assertEqual(note.url, expected_url)
 
     def test_nothing_to_send_before_the_customer_answers(self):
         quotation = self.labour_quotation(Quotation.SENT)
@@ -172,7 +221,8 @@ class MaterialResubmitTests(TestCase):
         self.send_back()
         self.client.login(username='kevin', password=PASSWORD)
         response = self.client.post(self.url, {'items': 'Cement, sand', 'estimated_cost': '650.00'})
-        self.assertRedirects(response, reverse('payments:my_materials'), fetch_redirect_response=False)
+        expected_url = reverse('payments:my_materials') + f'?material={self.purchase.pk}#material-{self.purchase.pk}'
+        self.assertRedirects(response, expected_url, fetch_redirect_response=False)
         self.purchase.refresh_from_db()
         # A revised request under the review limit goes straight to the customer as a material quotation
         self.assertEqual(self.purchase.status, MaterialPurchaseRequest.FORWARDED)
@@ -189,7 +239,8 @@ class MaterialResubmitTests(TestCase):
     def test_wrong_status_is_rejected(self):
         self.client.login(username='kevin', password=PASSWORD)       # still 'submitted'
         response = self.client.post(self.url, {'items': 'Changed', 'estimated_cost': '1'})
-        self.assertRedirects(response, reverse('payments:my_materials'), fetch_redirect_response=False)
+        expected_url = reverse('payments:my_materials') + f'?material={self.purchase.pk}#material-{self.purchase.pk}'
+        self.assertRedirects(response, expected_url, fetch_redirect_response=False)
         self.purchase.refresh_from_db()
         self.assertEqual(self.purchase.items, 'Cement')
 

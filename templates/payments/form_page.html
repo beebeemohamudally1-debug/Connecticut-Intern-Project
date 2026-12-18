@@ -2,6 +2,7 @@
 {% block title %}{{ title }} | HandyConnect{% endblock %}
 {% block page %}{{ nav_page }}{% endblock %}
 {% block content %}
+{% if base_template == 'base_admin.html' and back_url %}<a class="back" href="{% url back_url %}">&larr; Back</a>{% endif %}
 <h1>{{ title }}</h1>
 <p class="sub">{{ subtitle }}</p>
 {% include "payments/_messages.html" %}
@@ -12,7 +13,11 @@
     {% include "payments/_form_fields.html" %}
     <div style="display:flex;gap:12px;margin-top:12px">
       <button class="btn">{{ button }}</button>
-      {% if back_url %}<a class="btn o" href="{% url back_url %}">Cancel</a>{% endif %}
+      {% if back_href %}
+        <a class="btn o" href="{{ back_href }}">Cancel</a>
+      {% elif back_url %}
+        <a class="btn o" href="{% url back_url %}">Cancel</a>
+      {% endif %}
     </div>
   </form>
 </div>

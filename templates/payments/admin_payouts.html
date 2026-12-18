@@ -4,13 +4,13 @@
 {% block content %}
 <div class="lab">Admin · Payouts</div>
 <h1>Handyman payouts</h1>
-<p class="sub">Pay handymen offline after the job is completed and the customer's payment is cleared. Record each payout here.</p>
+<p class="sub">Handymen are paid by bank transfer once the customer confirmed the job (or the deadline passed), you reviewed the job and its expenses, and the customer's payment is cleared. Payouts are grouped into one statement per handyman and cycle.</p>
 {% include "payments/_messages.html" %}
 
-<div class="card" style="margin-bottom:24px">
+<div class="card" style="margin-bottom:24px" id="ready">
   <h2>Ready to pay</h2>
   <table class="tb">
-    <thead><tr><th>Job</th><th>Handyman</th><th>Customer</th><th>Labour (MUR)</th><th>Materials (MUR)</th><th></th></tr></thead>
+    <thead><tr><th>Job</th><th>Handyman</th><th>Customer</th><th>Labour (MUR)</th><th>Materials (MUR)</th><th>Most payable (MUR)</th><th>Payout day</th><th></th></tr></thead>
     <tbody>
     {% for row in ready %}
       <tr>
@@ -18,17 +18,52 @@
         <td>{{ row.job.handyman }}</td>
         <td>{{ row.job.customer }}</td>
         <td>{{ row.labour|default:"enter it" }}</td>
-        <td>{{ row.materials }}</td>
+        <td>{{ row.materials }}{% if row.warning %}<br><span class="b re">Check</span> <span class="mut">{{ row.warning }}</span>{% endif %}</td>
+        <td>{{ row.limit }}{% if row.held %}<br><span class="mut">MUR {{ row.held }} held</span>{% endif %}</td>
+        <td>{{ row.payout_date|date:"d/m/Y" }}</td>
         <td><a class="btn s" href="{% url 'payments:payout_record' row.job.pk %}">Record payout</a></td>
       </tr>
     {% empty %}
-      <tr><td colspan="6" class="mut">No jobs are waiting for a payout.</td></tr>
+      <tr><td colspan="8" class="mut">No jobs are ready for a payout.</td></tr>
     {% endfor %}
     </tbody>
   </table>
+  {% include "accounts/_pager.html" with pager=ready_pager %}
+  {% if handymen %}
+  <form method="post" action="{% url 'payments:payout_cycle_pay' %}" style="display:flex;gap:12px;flex-wrap:wrap;align-items:end;margin-top:16px">
+    {% csrf_token %}
+    <div><label for="cp-handyman">Pay all ready jobs of</label>
+      <select class="in" id="cp-handyman" name="handyman">{% for h in handymen %}<option value="{{ h.pk }}">{{ h }}</option>{% endfor %}</select></div>
+    <div><label for="cp-date">Date paid</label><input class="in" id="cp-date" name="date_paid" type="date" value="{{ today|date:'Y-m-d' }}" required></div>
+    <div><label for="cp-ref">Bank reference</label><input class="in" id="cp-ref" name="reference" maxlength="60"></div>
+    <button class="btn">Pay the cycle</button>
+  </form>
+  {% endif %}
 </div>
 
-<div class="card" style="margin-bottom:24px">
+<div class="card" style="margin-bottom:24px" id="blocked">
+  <h2>Not ready yet</h2>
+  <table class="tb">
+    <thead><tr><th>Job</th><th>Handyman</th><th>What is needed</th><th></th></tr></thead>
+    <tbody>
+    {% for row in blocked %}
+      <tr>
+        <td>{{ row.job.reference }} · {{ row.job.service_name }}</td>
+        <td>{{ row.job.handyman }}</td>
+        <td>{{ row.problem }}{% if row.held %} <span class="mut">(MUR {{ row.held }} held)</span>{% endif %}</td>
+        <td>{% if row.can_review %}
+          <form method="post" action="{% url 'payments:completion_review' row.job.pk %}">{% csrf_token %}<button class="btn s">Review job and expenses</button></form>
+        {% else %}<a href="{% url 'jobs:detail' row.job.pk %}">Open job</a>{% endif %}</td>
+      </tr>
+    {% empty %}
+      <tr><td colspan="4" class="mut">Nothing is held up.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% include "accounts/_pager.html" with pager=blocked_pager %}
+</div>
+
+<div class="card" style="margin-bottom:24px" id="waiting">
   <h2>Waiting for the customer's payment</h2>
   <table class="tb">
     <thead><tr><th>Job</th><th>Handyman</th><th>Customer</th></tr></thead>
@@ -40,9 +75,25 @@
     {% endfor %}
     </tbody>
   </table>
+  {% include "accounts/_pager.html" with pager=waiting_pager %}
 </div>
 
-<div class="card">
+{% if batches %}
+<div class="card" style="margin-bottom:24px" id="statements">
+  <h2>Payout statements</h2>
+  <table class="tb">
+    <thead><tr><th>Statement</th><th>Handyman</th><th>Cycle</th><th>Total (MUR)</th><th></th></tr></thead>
+    <tbody>
+    {% for b in batches %}
+      <tr><td>{{ b.number }}</td><td>{{ b.handyman }}</td><td>{{ b.cycle_date|date:"d/m/Y" }}</td><td>{{ b.total }}</td>
+          <td><a href="{% url 'payments:batch_detail' b.pk %}">View</a></td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+
+<div class="card" id="payouts">
   <div class="bar">
     <h2>Payouts</h2>
     <div style="display:flex;gap:12px;font-size:14px">
@@ -52,7 +103,7 @@
     </div>
   </div>
   <table class="tb">
-    <thead><tr><th>Number</th><th>Job</th><th>Handyman</th><th>Customer paid (MUR)</th><th>Payout (MUR)</th><th>Margin (MUR)</th><th>Status</th><th>Check</th><th></th></tr></thead>
+    <thead><tr><th>Number</th><th>Job</th><th>Handyman</th><th>Customer paid (MUR)</th><th>Payout (MUR)</th><th>Platform keeps (MUR)</th><th>Status</th><th>Check</th><th></th></tr></thead>
     <tbody>
     {% for p in payouts %}
       <tr>
@@ -71,5 +122,6 @@
     {% endfor %}
     </tbody>
   </table>
+  {% include "accounts/_pager.html" %}
 </div>
 {% endblock %}

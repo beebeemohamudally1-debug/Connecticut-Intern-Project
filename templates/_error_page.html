@@ -1,0 +1,29 @@
+{% load static %}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>{% block title %}Something went wrong{% endblock %} | HandyConnect</title>
+<link rel="stylesheet" href="{% static 'css/error_pages.css' %}">
+</head>
+<body>
+{# Layout of 403.html, 404.html, 500.html and 403_csrf.html. 500.html is shown with no context at all, so nothing here may need one. #}
+<header class="er-top"><a class="er-brand" href="/"><span class="er-mark"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg></span>HandyConnect</a></header>
+<main class="er-main">
+  <div class="er-card">
+    <p class="er-code">{% block code %}Error{% endblock %}</p>
+    <h1>{% block heading %}Something went wrong{% endblock %}</h1>
+    <p class="er-text">{% block text %}{% endblock %}</p>
+    <div class="er-btns">
+      <a class="er-btn is-main" href="{{ nav_dashboard_url|default:'/' }}">{% if nav_dashboard_url %}Go to my dashboard{% else %}Go to the home page{% endif %}</a>
+      <button class="er-btn" type="button" id="er-back" hidden>&larr; Go back</button>
+    </div>
+  </div>
+</main>
+<script>
+  /* Only offered when there is a page to go back to */
+  (function () { var b = document.getElementById('er-back'); if (history.length > 1) { b.hidden = false; b.onclick = function () { history.back(); }; } })();
+</script>
+</body>
+</html>

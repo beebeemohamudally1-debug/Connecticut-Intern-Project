@@ -4,7 +4,8 @@
   Appointments - Appointment Details (admin). View: accounts/admin_appointments.py appointment_detail
   Context `page`: the appointment row (ref, request_ref, service, type, type_label, customer, handyman,
   date, slot, status, status_label) plus service_address, notes, customer_email, customer_phone,
-  preferred (the customer's preferred date and slot), when, slot_time, history (label, when, done),
+  preferred (the customer's preferred date and slot), when, slot_time, history (label, when, done; one page of 5,
+  history_pager, ?history_page=),
   checks (service appointments only: rows of label / value / ok, and ready), fee (inspection only:
   the inspection fee invoice row with issue_url / pay_url; Confirm waits until it is paid),
   job_url (confirmed service appointment: its Work Progress page), conflict (another
@@ -19,7 +20,7 @@
 
 {% block content %}
 <link rel="stylesheet" href="{% static 'payments/css/admin_quotation_lists.css' %}">
-<link rel="stylesheet" href="{% static 'bookings/css/admin_appointments.css' %}?v=2">
+<link rel="stylesheet" href="{% static 'bookings/css/admin_appointments.css' %}?v=3">
 
 <a class="back" href="{{ page.list_url }}">&larr; Back to Appointments</a>
 <div class="bar ap-bar">
@@ -99,13 +100,14 @@
     {% endif %}
   </section>
 
-  <section class="card ap-box">
+  <section class="card ap-box" id="history">
     <h2>Status History</h2>
     <ol class="ap-steps">
       {% for s in page.history %}
       <li class="{% if s.stop %}stop{% elif s.done %}done{% else %}current{% endif %}"><span class="ap-dot"></span><strong>{{ s.label }}</strong><span>{% if s.when %}{{ s.when|date:"d M Y, H:i" }}{% else %}In progress{% endif %}{% if s.detail %}<br>{{ s.detail }}{% endif %}</span></li>
       {% endfor %}
     </ol>
+    {% include "accounts/_pager.html" with pager=history_pager compact=True %}
   </section>
 </div>
 
@@ -172,7 +174,7 @@
 {% endblock %}
 
 {% block page_js %}
-<script src="{% static 'payments/js/admin_quotation_lists.js' %}"></script>
-<script src="{% static 'bookings/js/admin_appointments.js' %}"></script>
+<script src="{% static 'payments/js/admin_quotation_lists.js' %}?v=2"></script>
+<script src="{% static 'bookings/js/admin_appointments.js' %}?v=2"></script>
 {% if page.show_confirmed %}<script>(function(){var d=document.getElementById('modal-confirmed');if(d)d.showModal();})();</script>{% endif %}
 {% endblock %}

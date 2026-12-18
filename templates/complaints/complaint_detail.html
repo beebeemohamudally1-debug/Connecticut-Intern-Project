@@ -5,7 +5,7 @@
 {% if role == 'customer' %}{% include "customer/_complaint_detail.html" %}{% else %}
 {% include "jobs/_messages.html" %}
 <div class="bar"><div>
-  <div class="lab"><a href="{% url 'complaints:list' %}">← Complaints</a></div>
+  <div class="lab">{% if role == 'admin' %}<a href="{% url 'complaints:list' %}">← Complaints</a>{% else %}Complaints{% endif %}</div>
   <h1>{{ c.reference }} · {{ c.subject }}</h1>
   <p class="sub"><span class="b {{ c.badge }}">{{ c.get_status_display }}</span> Submitted {{ c.created_at|date:"d/m/Y H:i" }}</p>
 </div></div>

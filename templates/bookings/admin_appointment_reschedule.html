@@ -16,7 +16,7 @@
 
 {% block content %}
 <link rel="stylesheet" href="{% static 'payments/css/admin_quotation_lists.css' %}">
-<link rel="stylesheet" href="{% static 'bookings/css/admin_appointments.css' %}?v=3">
+<link rel="stylesheet" href="{% static 'bookings/css/admin_appointments.css' %}?v=4">
 
 <a class="back" href="{{ page.detail_url }}">&larr; Back to Appointment</a>
 <div class="bar ap-bar">
@@ -98,7 +98,7 @@
 {% endblock %}
 
 {% block page_js %}
-<script src="{% static 'payments/js/admin_quotation_lists.js' %}"></script>
-<script src="{% static 'bookings/js/admin_appointments.js' %}"></script>
+<script src="{% static 'payments/js/admin_quotation_lists.js' %}?v=2"></script>
+<script src="{% static 'bookings/js/admin_appointments.js' %}?v=2"></script>
 <script>(function () { var d = document.querySelector('[data-auto-open]'); if (d) d.showModal(); })();</script>
 {% endblock %}
