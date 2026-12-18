@@ -23,7 +23,7 @@ _HELP = ('helpdesk:list', 'Help Centre')
 _MY_QUOTES = ('payments:my_estimates', 'My quotations')
 _MATERIALS = ('payments:my_materials', 'My materials')
 _EARNINGS = ('payments:my_earnings', 'Earnings')
-_SUBSCRIPTION = ('payments:my_subscription', 'My subscription')
+_BILLING = ('payments:my_subscription', 'Billing')
 
 # page -> (parent page, its name)
 PARENTS = {
@@ -51,7 +51,7 @@ PARENTS = {
     'payments:payout_detail': _EARNINGS,
     'payments:batch_detail': _EARNINGS,
     'payments:bank_details': _EARNINGS,
-    'payments:subscription_receipt': _SUBSCRIPTION,
+    'payments:subscription_receipt': _BILLING,
     'dashboard:report_customer': _HELP,
     'dashboard:skill_request': ('dashboard:handyman_profile', 'My Profile'),      # shown again when it has errors
     # both

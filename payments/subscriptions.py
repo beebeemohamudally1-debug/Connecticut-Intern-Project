@@ -365,14 +365,14 @@ class SubscriptionReminder(models.Model):
 
 def _bell(user, title, message, url=''):
     """Show a message in the user's bell menu (the notifications app). Long messages are shortened to the
-    first paragraph; the full text, with the payment instructions, stays on the My Subscription page."""
+    first paragraph; the full text, with the payment instructions, stays on the Billing page."""
     from notifications.services import notify_user
     return notify_user(user, 'other', title[:150], message.split('\n\n')[0],
                        url=url or reverse('payments:my_subscription'))
 
 
 def _notify(subscription, kind, subject, message):
-    """Send a message once per kind: save it (shown on My Subscription), show it in the handyman's bell and
+    """Send a message once per kind: save it (shown on Billing), show it in the handyman's bell and
     email it."""
     reminder, created = SubscriptionReminder.objects.get_or_create(
         subscription=subscription, kind=kind, defaults={'subject': subject, 'message': message})

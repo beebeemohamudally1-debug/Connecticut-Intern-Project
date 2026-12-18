@@ -65,7 +65,7 @@
         <main class="content">
             {% include "_back_link.html" %}
             {% if hc_subscription.show_banner and url_name != 'my_subscription' %}
-            <div class="notice"><strong>{{ hc_subscription.banner_title }}</strong><p>{{ hc_subscription.banner_text }} <a href="{% url 'payments:my_subscription' %}"><b>Open my subscription</b></a></p></div>
+            <div class="notice"><strong>{{ hc_subscription.banner_title }}</strong><p>{{ hc_subscription.banner_text }} <a href="{% url 'payments:my_subscription' %}"><b>Open Billing</b></a></p></div>
             {% endif %}
             {% block content %}{% endblock %}
         </main>

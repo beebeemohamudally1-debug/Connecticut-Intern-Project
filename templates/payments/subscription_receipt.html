@@ -1,6 +1,7 @@
 {% extends "dashboard/handyman_base.html" %}
 {% block title %}Subscription receipt | HandyConnect{% endblock %}
 {% block page %}subscription{% endblock %}
+{% block crumbs %} › Billing{% endblock %}
 {% block content %}
 {% with handyman=invoice.subscription.handyman %}
 <div style="max-width:560px;margin:0 auto">

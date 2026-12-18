@@ -1321,7 +1321,8 @@ def receipt_detail(request, pk):
     role = getattr(request.user, 'role', None)
     receipts = Receipt.objects.select_related(
         'invoice', 'invoice__request', 'invoice__request__customer',
-        'invoice__labour_quotation', 'invoice__material_quotation', 'payment', 'payment__recorded_by')
+        'invoice__labour_quotation', 'invoice__material_quotation', 'invoice__subscription__handyman',
+        'payment', 'payment__recorded_by')
     if role == 'admin':
         receipt = get_object_or_404(receipts, pk=pk)
     elif role == 'customer':
@@ -1331,6 +1332,7 @@ def receipt_detail(request, pk):
     invoice = receipt.invoice
     return render(request, 'payments/customer_receipt.html', {
         'receipt': receipt, 'invoice': invoice, 'is_admin': role == 'admin',
+        'payer': invoice.subscription.handyman if invoice.is_subscription else invoice.request.customer,
         'base_template': 'base_admin.html' if role == 'admin' else 'base_customer.html',
         'all_receipts': invoice.receipts.order_by('issued_at', 'pk')})
 
