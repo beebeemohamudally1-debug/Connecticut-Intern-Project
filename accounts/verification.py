@@ -2,7 +2,7 @@ import logging
 import secrets
 from datetime import timedelta
 
-from django.core.mail import send_mail
+from django.core.mail import mailers, send_mail
 from django.utils import timezone
 from django.utils.crypto import constant_time_compare, salted_hmac
 
@@ -93,7 +93,8 @@ def status(email, purpose):
 
 
 def send_code(email, code):
-    """Email the code. Returns True if it was sent."""
+    """Email the code. Returns True if it was sent. A code that could not be sent is removed: nobody has it, so
+    it must not count for the waiting time or the hourly limit, and the person can try again at once."""
     try:
         send_mail(
             'Your HandyConnect verification code',
@@ -104,4 +105,23 @@ def send_code(email, code):
     except Exception:
         # Shown in the server terminal so a bad API key or unverified sender is easy to spot.
         logger.exception('Could not send verification code to %s', email)
+        _forget(email, code)
         return False
+
+
+def pretend_to_send(email, code):
+    """For an address without an account: send nothing, but answer exactly as send_code() would. When emails cannot
+    be sent at all, both say so. Otherwise the error would tell a stranger which addresses have an account."""
+    try:
+        connection = mailers.default
+        connection.open()
+        connection.close()
+        return True
+    except Exception:
+        logger.exception('The email service cannot be reached')
+        _forget(email, code)
+        return False
+
+
+def _forget(email, code):
+    EmailVerification.objects.filter(email=normalise(email), code_hash=_hash(code), used=False).delete()

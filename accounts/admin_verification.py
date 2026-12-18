@@ -1,5 +1,7 @@
+import logging
 import os
 
+from django.contrib import messages
 from django.core.mail import send_mail
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404, redirect, render
@@ -12,6 +14,8 @@ from dashboard.permissions import role_required
 from .admin_views import _local_date, _person_name
 from .paging import paginate
 from .models import HandymanProfile, ProviderDocument
+
+logger = logging.getLogger(__name__)
 
 TEMPLATE = 'accounts/admin_handyman_verify.html'
 LABELS = {
@@ -80,6 +84,7 @@ def handyman_verify(request, pk):
 
 
 def _notify(profile, approved, notes):
+    """Email the decision. Returns False when it could not be sent: the decision itself is already saved."""
     if approved:
         subject = 'Your HandyConnect registration was approved'
         body = 'Your registration was approved. You can now log in.'
@@ -88,8 +93,10 @@ def _notify(profile, approved, notes):
         body = 'Your registration was not approved. Reason: ' + notes
     try:
         send_mail(subject, body, None, [profile.user.email])
+        return True
     except Exception:
-        pass
+        logger.exception('Could not email handyman %s about the registration decision', profile.user_id)
+        return False
 
 
 @role_required('admin')
@@ -113,7 +120,9 @@ def handyman_decide(request, pk):
     profile.decided_at = timezone.now()
     profile.decided_by = request.user
     profile.save()
-    _notify(profile, approved, notes)
+    if not _notify(profile, approved, notes):
+        messages.warning(request, f'The decision was saved, but the email to {profile.user.email} could not be sent. '
+                                  'Please tell the handyman yourself.')
     return redirect('accounts_admin:handyman_verify', pk=pk)
 
 
