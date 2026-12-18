@@ -14,7 +14,7 @@ from django.utils import timezone
 from bookings.models import Appointment, ServiceRequest, ServiceRequestAssignment
 from jobs.models import Job
 from payments import quotations as service_quotes
-from payments.models import LabourEstimate, MaterialPurchaseRequest, Quotation
+from payments.models import Invoice, LabourEstimate, MaterialPurchaseRequest, Quotation
 
 
 # ------------------------------------------------------------------ materials
@@ -39,6 +39,8 @@ class Purchase:
             self.label, self.tone = 'Quotation being checked by the admin', 'pending'
         elif q.status == Quotation.RETURNED:
             self.label, self.tone = 'Quotation returned: edit and resend', 'revision_requested'
+        elif q.status == Quotation.ACCEPTED and self.extra_wait:
+            self.label, self.tone = 'Higher cost: do not buy more yet', 'pending'
         elif q.status == Quotation.ACCEPTED and self.bought:
             self.label, self.tone = 'Bought: receipts sent to the admin', 'approved'
         elif q.status == Quotation.ACCEPTED and self.wait_reason:
@@ -68,13 +70,29 @@ class Purchase:
         return bool(q is not None and q.is_service and not service_quotes.higher_cost_issue(self.obj.handyman, self.obj))
 
     @property
+    def extra_wait(self):
+        """After a first purchase: the higher cost is waiting for the customer, or its invoice is unpaid. Buying more
+        has to wait for that, even though some receipts are already in. '' when nothing is being waited for."""
+        q = self.quotation
+        if q is None or not q.is_service or q.status != Quotation.ACCEPTED:
+            return ''
+        if getattr(q, 'final_material', None) is not None:
+            return ''
+        if q.extra_costs.filter(status__in=service_quotes.WAITING).exists():
+            return 'The customer has not answered the higher material cost yet. Buy nothing more until they do.'
+        if q.request.invoices.filter(invoice_type=Invoice.ADDITIONAL, status=Invoice.ISSUED).exists():
+            return ('The customer has not paid the invoice for the extra materials yet. '
+                    'Buy them once the payment is confirmed.')
+        return ''
+
+    @property
     def wait_reason(self):
         """Why an approved Service Quotation's materials cannot be bought yet (payment or higher cost), or ''."""
         q = self.quotation
         if q is None or not q.is_service or q.status != Quotation.ACCEPTED:
             return ''
         if self.bought:
-            return ''               # already bought
+            return self.extra_wait  # bought before: only a higher cost still being answered or paid holds more buying
         return self.obj.upload_issue
 
     @property

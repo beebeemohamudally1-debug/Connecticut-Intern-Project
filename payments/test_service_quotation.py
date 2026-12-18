@@ -243,7 +243,7 @@ class PageTests(ServiceFlowBase):
         self.assertContains(page, reverse('payments:estimate_submit', args=[self.req.pk]))
         self.assertContains(self.client.get(reverse('payments:estimate_submit', args=[self.req.pk])), 'New quotation')
         response = self.client.post(reverse('payments:estimate_submit', args=[self.req.pk]), {
-            'service': self.any_service(), 'work_to_do': 'Fix the leak under the bathroom basin', 'parts_or_areas': 'Bathroom', 'labour_amount': '800', 'note': '',
+            'service': self.any_service(), 'work_to_do': 'Fix the leak under the bathroom basin', 'parts_or_areas': 'Bathroom', 'labour_amount': '800', 'estimated_hours': '2', 'note': '',
             'material_description': ['Seal', ''], 'material_quantity': ['2', ''], 'material_unit_price': ['50', '']})
         q = Quotation.objects.get(quotation_type='service')
         self.assertRedirects(response, reverse('payments:handyman_quotation_detail', args=[q.pk]))
@@ -254,7 +254,7 @@ class PageTests(ServiceFlowBase):
     def test_handyman_form_errors_keep_the_rows(self):
         self.client.login(username='han', password='x')
         response = self.client.post(reverse('payments:estimate_submit', args=[self.req.pk]), {
-            'service': self.any_service(), 'work_to_do': 'Fix', 'parts_or_areas': 'Bath', 'labour_amount': '800',
+            'service': self.any_service(), 'work_to_do': 'Fix', 'parts_or_areas': 'Bath', 'labour_amount': '800', 'estimated_hours': '2',
             'material_description': [''], 'material_quantity': ['2'], 'material_unit_price': ['50']})
         self.assertContains(response, 'describe the item')
         self.assertFalse(Quotation.objects.exists())

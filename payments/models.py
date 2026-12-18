@@ -88,6 +88,15 @@ class LabourEstimate(models.Model):
 
 
 # ============================================================ quotations
+def quotation_valid_days():
+    """How many days a sent quotation stays valid. An open decision (spec section 13), so it is a plain setting:
+    QUOTATION_VALID_DAYS in config/settings.py. Empty or 0 means quotations do not expire by themselves."""
+    try:
+        return max(int(getattr(settings, 'QUOTATION_VALID_DAYS', 0) or 0), 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 def quotation_base(service_request):
     """QT-<request digits>: SR-1029 gives QT-1029 (the request id when there is no reference)."""
     digits = ''.join(ch for ch in (service_request.reference or '') if ch.isdigit()) or str(service_request.pk)
@@ -159,6 +168,7 @@ class Quotation(models.Model):
     DRAFT, SENT, REVISION_REQUESTED, REVISED = 'draft', 'sent', 'revision_requested', 'revised'
     ACCEPTED, DECLINED, CANCELLED = 'accepted', 'declined', 'cancelled'
     REPLACED = 'replaced'          # an earlier version of a Service Quotation, kept for history
+    EXPIRED = 'expired'            # nobody answered by the validity date (run: python manage.py expire_quotations)
     HELD = 'held'                  # a quotation check failed: waits for the administrator (not sent yet)
     RETURNED = 'returned'          # the administrator sent a held quotation back to the handyman to fix
     STATUS_CHOICES = [
@@ -172,6 +182,7 @@ class Quotation(models.Model):
         (REPLACED, 'Replaced by a newer version'),
         (HELD, 'Held for the admin to check'),
         (RETURNED, 'Returned to the handyman'),
+        (EXPIRED, 'Expired'),
     ]
     LABOUR, MATERIAL, SERVICE, FINAL, EXTRA = 'labour', 'material', 'service', 'final', 'extra'
     TYPE_CHOICES = [(LABOUR, 'Labour'), (MATERIAL, 'Material'), (SERVICE, 'Service quotation'),
@@ -213,6 +224,10 @@ class Quotation(models.Model):
                                    related_name='quotations_checked')
     checked_at = models.DateTimeField(null=True, blank=True)
     admin_note = models.TextField(blank=True)          # why the administrator returned it
+    # Estimated hours, the validity date and the "price may change on site" flag (Service Quotations)
+    estimated_hours = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
+    valid_until = models.DateField(null=True, blank=True)     # the customer cannot answer after this day
+    subject_to_change = models.BooleanField(default=False)    # priced from photos: may change on site (spec I.6)
 
     class Meta:
         constraints = [
@@ -273,7 +288,18 @@ class Quotation(models.Model):
             self.revision_number += 1
         self.status = self.SENT
         self.sent_at = timezone.now()
+        if self.valid_until is not None and self.valid_until < timezone.localdate():
+            self.valid_until = None            # a date that passed while it was held or being revised is not reused
+        if self.valid_until is None and self.is_service:
+            days = quotation_valid_days()
+            if days:
+                self.valid_until = timezone.localdate() + timedelta(days=days)
         self.save()
+
+    @property
+    def is_expired(self):
+        """True once the validity date has passed (the day itself still counts)."""
+        return self.valid_until is not None and self.valid_until < timezone.localdate()
 
     @property
     def is_service(self):
@@ -352,6 +378,9 @@ class Quotation(models.Model):
             raise ValidationError("The final material quotation is for your information: there is nothing to answer.")
         if self.status != self.SENT:
             raise ValidationError("Only a sent quotation can be answered.")
+        if self.is_expired:
+            raise ValidationError(f"This quotation was valid until {self.valid_until:%d/%m/%Y}. Ask your handyman "
+                                  "for a new one.")
         if by != self.request.customer:
             raise ValidationError("Only the customer who made the request can respond.")
         self.status = new_status

@@ -72,6 +72,14 @@ def quotation_pdf(request, pk):
     note = (quotation.handyman_note or '').strip()
     if note and note != (quotation.work_description or '').strip():
         detail_parts.append(f'Handyman note: {quotation.handyman_note}')
+    if quotation.estimated_hours:
+        detail_parts.append(f'Estimated hours: {quotation.estimated_hours.normalize():f}')
+    if quotation.valid_until:
+        detail_parts.append(f'Valid until {quotation.valid_until:%d/%m/%Y}')
+    if quotation.subject_to_change:
+        detail_parts.append('The price may change on site: it was set from the description and photos, '
+                            'without a visit. The labour price is fixed once accepted; extra materials need '
+                            'the customer\'s approval before they are bought.')
     if quotation.based_on_id:
         detail_parts.append(f'Completes quotation {quotation.based_on.number}')
     if quotation.extra_for_id:

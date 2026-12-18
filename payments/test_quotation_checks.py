@@ -138,7 +138,7 @@ class QuotationCheckTests(ServiceFlowBase):
         self.client.login(username='han', password='x')
         response = self.client.post(reverse('payments:estimate_submit', args=[self.req.pk]), {
             'service': str(self.tap.pk), 'work_to_do': 'Replace tap', 'parts_or_areas': 'Kitchen',
-            'labour_amount': '800', 'note': ''})
+            'labour_amount': '800', 'estimated_hours': '2', 'note': ''})
         q = Quotation.objects.get(quotation_type='service')
         self.assertEqual(q.status, 'held')
         page = self.client.get(response.url)

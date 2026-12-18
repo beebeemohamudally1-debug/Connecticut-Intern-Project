@@ -10,6 +10,7 @@ from django.core.exceptions import ValidationError
 from django.http import HttpResponse
 from django.test import override_settings
 from django.urls import reverse
+from django.utils import timezone
 
 from notifications.models import Notification
 
@@ -80,9 +81,19 @@ class SendTests(HigherCostBase):
         with self.assertRaisesMessage(ValidationError, 'already waiting'):
             self.send()
 
-    def test_only_before_buying(self):
+    def test_can_be_raised_during_the_job_after_some_receipts(self):
+        # Spec 5.5a: items found on site, or prices that changed after the first purchase
         self.upload('300')
-        self.assertIn('before buying', higher_cost_issue(self.handyman, self.purchase))
+        self.assertEqual(higher_cost_issue(self.handyman, self.purchase), '')
+        extra = self.send()
+        self.assertEqual((extra.status, extra.total_amount), ('sent', Decimal('100.00')))
+        self.assertIn('not answered', self.purchase.upload_issue)           # no more buying until the customer answers
+
+    def test_not_after_the_handyman_said_every_receipt_is_uploaded(self):
+        self.upload('300')
+        self.purchase.receipts_done_at = timezone.now()
+        self.purchase.save()
+        self.assertIn('every receipt is uploaded', higher_cost_issue(self.handyman, self.purchase))
 
     def test_only_after_the_customer_approved_the_quotation(self):
         self.q.status = Quotation.SENT

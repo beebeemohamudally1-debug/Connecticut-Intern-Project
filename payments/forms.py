@@ -49,8 +49,22 @@ class ServiceQuotationForm(StyledMixin, forms.Form):
                                      widget=forms.Textarea(attrs={'rows': 2}))
     labour_amount = forms.DecimalField(label='Labour (MUR)', max_digits=10, decimal_places=2,
                                        min_value=Decimal('0.01'))
+    estimated_hours = forms.DecimalField(label='Estimated hours', max_digits=6, decimal_places=2,
+                                         min_value=Decimal('0.25'), max_value=Decimal('999'))
+    valid_until = forms.DateField(label='Valid until (optional)', required=False,
+                                  widget=forms.DateInput(attrs={'type': 'date'}),
+                                  help_text='The last day the customer can answer. Leave empty to use the usual period.')
+    subject_to_change = forms.BooleanField(
+        label='Priced from photos: the price may change on site', required=False,
+        help_text='Tick this when the customer declined an inspection. The customer is told the work may differ on site; the labour price is fixed once they accept.')
     note = forms.CharField(label='Note to the customer (optional)', required=False, max_length=1000,
                            widget=forms.Textarea(attrs={'rows': 2}))
+
+    def clean_valid_until(self):
+        day = self.cleaned_data.get('valid_until')
+        if day and day < timezone.localdate():
+            raise forms.ValidationError('The validity date cannot be in the past.')
+        return day
 
     def __init__(self, *args, services=(), **kwargs):
         super().__init__(*args, **kwargs)
@@ -64,6 +78,7 @@ class ServiceQuotationForm(StyledMixin, forms.Form):
             choices = [(str(svc.pk), svc.name) for svc in services]
         self.fields['service'].choices = [('', 'Choose the service')] + choices
         self.style_fields()
+        self.fields['subject_to_change'].widget.attrs.pop('class', None)      # a tick box is not a full-width input
 
 
 class PaymentForm(StyledModelForm):

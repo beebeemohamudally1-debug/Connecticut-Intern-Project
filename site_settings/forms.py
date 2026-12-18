@@ -12,7 +12,7 @@ TABS = {
     'company': ['company_name', 'address', 'phone', 'email', 'support_hours'],
     'documents': ['logo', 'remove_logo', 'brn', 'vat_number'],
     'payments': ['bank_name', 'account_number', 'processing_fee_percent', 'inspection_fee',
-                 'quotation_hold_amount'],
+                 'quotation_hold_amount', 'min_hourly_rate', 'max_hourly_rate'],
 }
 
 
@@ -57,6 +57,21 @@ class SiteSettingsForm(forms.ModelForm):
     def clean_quotation_hold_amount(self):
         return self._amount('quotation_hold_amount', Decimal('0.01'), None,
                             'Enter an amount above 0, or leave it empty for no limit.')
+
+    def clean_min_hourly_rate(self):
+        return self._amount('min_hourly_rate', Decimal('0.01'), None,
+                            'Enter a rate above 0, or leave it empty for no limit.')
+
+    def clean_max_hourly_rate(self):
+        return self._amount('max_hourly_rate', Decimal('0.01'), None,
+                            'Enter a rate above 0, or leave it empty for no limit.')
+
+    def clean(self):
+        data = super().clean()
+        low, high = data.get('min_hourly_rate'), data.get('max_hourly_rate')
+        if low is not None and high is not None and low > high:
+            self.add_error('max_hourly_rate', 'The highest rate cannot be lower than the lowest rate.')
+        return data
 
     def tab_with_error(self):
         for tab, names in TABS.items():

@@ -69,6 +69,9 @@
       <div><dt>Processing fee{% if q.fee_percent %} ({{ q.fee_percent|floatformat:"-2" }}%){% endif %}</dt><dd>MUR {{ q.fee_amount|floatformat:"2g" }}</dd></div>
       <div><dt>Materials (at cost)</dt><dd>MUR {{ q.materials_amount|floatformat:"2g" }}</dd></div>
       <div class="hq-total"><dt>Customer total</dt><dd>MUR {{ q.total_amount|floatformat:"2g" }}</dd></div>
+      {% if q.estimated_hours %}<div><dt>Estimated hours</dt><dd>{{ q.estimated_hours|floatformat:"-2" }}</dd></div>{% endif %}
+      {% if q.valid_until %}<div><dt>Valid until</dt><dd>{{ q.valid_until|date:"d/m/Y" }}</dd></div>{% endif %}
+      {% if q.subject_to_change %}<div><dt>Price</dt><dd>May change on site</dd></div>{% endif %}
     </dl>
   </aside>
 </div>
