@@ -6,6 +6,7 @@ from .models import (
     ServiceRequestAssignment,
     Appointment,
     HandymanProfileRequest,
+    InspectionRequest
 )
 
 
@@ -92,3 +93,11 @@ class HandymanProfileRequestAdmin(admin.ModelAdmin):
                 obj.reviewed_at = timezone.now()
             obj.reviewed_by = request.user
         super().save_model(request, obj, form, change)
+
+
+@admin.register(InspectionRequest)
+class InspectionRequestAdmin(admin.ModelAdmin):
+    list_display = ('service_request', 'handyman', 'status', 'created_at')
+    list_filter = ('status',)
+    search_fields = ('service_request__reference', 'handyman__username', 'reason')
+    readonly_fields = ('created_at',)

@@ -49,7 +49,7 @@
 <div class="bar">
   <div>
     <h1>{% if q.quotation_type == 'material' %}Material Quotation{% else %}Service Quotation{% endif %} Details</h1>
-    <p class="sub">Q-{{ q.pk }} &bull;
+    <p class="sub">{{ q.number }} &bull;
       <span class="qd-pill is-{{ q.status }}{% if q.is_paid %} is-paid{% endif %}">{% if q.status == 'sent' %}Awaiting customer{% elif q.status == 'revision_requested' %}Changes requested{% elif q.status == 'revised' %}Revised, not sent{% elif q.is_paid %}Paid{% elif q.status == 'accepted' and q.quotation_type == 'material' %}Approved{% else %}{{ q.get_status_display }}{% endif %}</span>
     </p>
   </div>
@@ -113,7 +113,7 @@
         </dd></div>
         {% endif %}
         {% if q.status == 'accepted' %}
-        <div><dt>{% if q.quotation_type == 'labour' %}Material quotation{% else %}Service quotation{% endif %}</dt><dd>{% if q.quotation_type == 'labour' and mats.state == 'none' %}<span class="mut">{{ mats.label }}</span>{% elif other %}<a class="qd-link" href="{% url 'payments:quotation_detail_admin' other.pk %}">Q-{{ other.pk }}</a> {% if other.status == 'sent' %}Awaiting customer{% elif other.status == 'accepted' %}{% if other.is_paid %}Paid{% elif other.quotation_type == 'material' %}Approved{% else %}Accepted{% endif %}{% else %}{{ other.get_status_display }}{% endif %}{% else %}<span class="mut">Not issued yet</span>{% endif %}</dd></div>
+        <div><dt>{% if q.quotation_type == 'labour' %}Material quotation{% else %}Service quotation{% endif %}</dt><dd>{% if q.quotation_type == 'labour' and mats.state == 'none' %}<span class="mut">{{ mats.label }}</span>{% elif other %}<a class="qd-link" href="{% url 'payments:quotation_detail_admin' other.pk %}">{{ other.number }}</a> {% if other.status == 'sent' %}Awaiting customer{% elif other.status == 'accepted' %}{% if other.is_paid %}Paid{% elif other.quotation_type == 'material' %}Approved{% else %}Accepted{% endif %}{% else %}{{ other.get_status_display }}{% endif %}{% else %}<span class="mut">Not issued yet</span>{% endif %}</dd></div>
         <div><dt>Whole request</dt><dd>{% if request_payment == 'paid' and other.status == 'accepted' or request_payment == 'paid' and mats.state == 'none' %}Paid{% elif request_payment == 'partial' %}Partly paid{% else %}Not paid{% endif %}</dd></div>
         {% endif %}
       </dl>
@@ -159,7 +159,7 @@
     <h2 id="rs-title">{% if q.quotation_type == 'material' %}{% if q.status == 'accepted' %}Customer Approved the Material Quotation{% elif q.status == 'revision_requested' %}Customer Asked to Change the Material Quotation{% else %}Customer Rejected the Material Quotation{% endif %}{% else %}{% if q.status == 'accepted' %}Customer Accepted Quotation{% elif q.status == 'revision_requested' %}Customer Requested a Revision{% else %}Customer Rejected Quotation{% endif %}{% endif %}</h2>
     <dl class="qd-rs-info">
       <div><dt>Name</dt><dd>{% firstof customer.get_full_name customer.username %}</dd></div>
-      <div><dt>Job ID</dt><dd>{{ q.request.reference }} &bull; Q-{{ q.pk }}</dd></div>
+      <div><dt>Job ID</dt><dd>{{ q.request.reference }} &bull; {{ q.number }}</dd></div>
       <div><dt>Answered on</dt><dd>{{ q.responded_at|date:"d M Y"|default:"-" }}</dd></div>
     </dl>
     {% if q.status == 'accepted' %}
@@ -220,7 +220,7 @@
   <form method="post" action="{% url 'payments:quotation_cancel' q.pk %}">
     {% csrf_token %}
     <h2 id="cn-title">Cancel this quotation?</h2>
-    <p class="mut">{% firstof customer.get_full_name customer.username %} will no longer be able to accept quotation Q-{{ q.pk }}. This cannot be undone.</p>
+    <p class="mut">{% firstof customer.get_full_name customer.username %} will no longer be able to accept quotation {{ q.number }}. This cannot be undone.</p>
     <div class="qd-btns">
       <button class="btn o" type="button" data-close>Keep Quotation</button>
       <button class="btn soft-red" type="submit">Cancel Quotation</button>

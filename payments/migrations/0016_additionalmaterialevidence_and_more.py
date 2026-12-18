@@ -9,7 +9,7 @@ class Migration(migrations.Migration):
 
     dependencies = [
         ('bookings', '0009_servicerequest_materials_provider'),
-        ('payments', '0015_additional_invoice'),
+        ('payments', '0020_quotation_counter'),
         ('services', '0004_service_price_range'),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]

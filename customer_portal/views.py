@@ -7,18 +7,20 @@ from django.contrib import messages
 from django.contrib.auth import update_session_auth_hash
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
-from django.db.models import Q
+from django.db.models import Case, F, Q, When
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from accounts.models import User
+from accounts.paging import paginate
 from bookings.models import Appointment, ServiceRequest
 from dashboard.permissions import role_required
 from jobs.models import Job
 from notifications.models import Notification
 from payments.history import customer_payment_rows
+from payments.models import Quotation
 from services.models import ServiceArea, ServiceCategory
 from django.db import transaction
 from bookings.attachments import check_photos, save_photos
@@ -100,7 +102,7 @@ def _row(req):
         next_label, next_url = 'View request', reverse('customer_portal:request_submitted', args=[req.pk])
     return {'reference': req.reference, 'service': _title(req), 'title': _title(req), 'requested_at': _fmt(req.created_at),
             'status_label': label, 'status_tone': tone, 'next_label': next_label, 'next_url': next_url, 'url': next_url,
-            'quote_label': f'QT-{q.pk} · {q.get_status_display()}' if q else ('Being prepared' if preparing else 'Not issued'),
+            'quote_label': f'{q.number} · {q.get_status_display()}' if q else ('Being prepared' if preparing else 'Not issued'),
             'amount': f'MUR {q.total_amount:,.0f}' if q and q.status == 'accepted' else ''}
 
 
@@ -112,7 +114,6 @@ def _appt_row(a):
             'session': _SLOT.get(a.time_slot, a.get_time_slot_display()), 'address': req.service_address,
             'provider_name': a.handyman.get_full_name() or a.handyman.username, 'provider_initials': _initials(a.handyman),
             'status_label': label, 'status_tone': tone, 'status': a.status,
-            'upcoming': a.appointment_date >= date.today() and a.status in ('pending', 'confirmed'),
             'url': reverse('jobs:detail', args=[job.pk]) if job else ''}
 
 
@@ -147,8 +148,9 @@ def requests_list(request):
         qs = qs.filter(Q(reference__icontains=q) | Q(service_category__icontains=q) | Q(problem_description__icontains=q))
     if status:
         qs = qs.filter(status=status)
+    pager = paginate(request, qs.order_by('-created_at', '-pk'), noun='request', order='Newest first')
     return render(request, 'customer/requests.html', {
-        'requests': [_row(r) for r in qs], 'f': request.GET,
+        'requests': [_row(r) for r in pager.rows], 'pager': pager, 'f': request.GET, 'filtered': bool(q or status),
         'status_choices': [('requested', 'Awaiting quote'), ('submitted', 'Waiting for handyman'), ('reviewing', 'Declined · choose another'), ('assigned', 'Handyman accepted'),
                            ('booked', 'Scheduled'), ('completed', 'Completed'), ('cancelled', 'Cancelled')]})
 
@@ -334,20 +336,53 @@ def _steps(sr, offer, name, submitted):
 # ---------------------------------------------------------------- appointments
 @role_required('customer')
 def appointments(request):
+    """Visits to come first (the next one on top), then past and cancelled ones (the latest on top)."""
+    upcoming = Q(appointment_date__gte=timezone.localdate(), status__in=['pending', 'confirmed'])
     qs = Appointment.objects.filter(service_request__customer=request.user).select_related('service_request', 'handyman')
-    return render(request, 'customer/appointments.html', {'appointments': [_appt_row(a) for a in qs]})
+    show = request.GET.get('show')
+    if show == 'upcoming':
+        qs = qs.filter(upcoming)
+    elif show == 'past':
+        qs = qs.exclude(upcoming)
+    else:
+        show = 'all'
+    # time_slot sorts by name, so "morning" comes first when it is descending
+    qs = (qs.annotate(next_date=Case(When(upcoming, then='appointment_date')), next_slot=Case(When(upcoming, then='time_slot')))
+          .order_by(F('next_date').asc(nulls_last=True), F('next_slot').desc(nulls_last=True),
+                    '-appointment_date', 'time_slot', '-pk'))
+    pager = paginate(request, qs, noun='appointment')
+    return render(request, 'customer/appointments.html', {
+        'appointments': [_appt_row(a) for a in pager.rows], 'pager': pager, 'show': show,
+        'tabs': [('all', 'All'), ('upcoming', 'Upcoming'), ('past', 'Past')]})
 
 
 # ---------------------------------------------------------------- notifications
+# The tabs of the page. They choose the same rows as _kind() above, but in the database, so a tab covers every page.
+_VISIT = (Q(title__icontains='appointment') | Q(title__icontains='visit') | Q(notification_type='appointment')) & ~Q(notification_type='ticket')
+_NOTIFICATION_TABS = {
+    'all': ('All notifications', Q()),
+    'unread': ('Unread', Q(is_read=False)),
+    'appointment': ('Appointments', _VISIT),
+    'complaint': ('Complaints', Q(notification_type='complaint') & ~_VISIT & ~Q(title__icontains='payment')),
+    'ticket': ('Help Centre', Q(notification_type='ticket')),
+}
+
+
 @role_required('customer')
 def notifications(request):
-    items = request.user.notifications.all()[:100]
+    show = request.GET.get('show')
+    if show not in _NOTIFICATION_TABS:
+        show = 'all'
+    pager = paginate(request, request.user.notifications.filter(_NOTIFICATION_TABS[show][1]).order_by('-created_at', '-pk'),
+                     noun='notification')
     rows = [{'id': n.pk, 'title': n.title, 'detail': n.message, 'unread': not n.is_read, 'kind': _kind(n),
              'when': timezone.localtime(n.created_at, ZoneInfo('Indian/Mauritius')).strftime('%b %d · %I:%M %p'),
              'url': reverse('customer_portal:notification_open', args=[n.pk]),
-             'destination_url': n.url} for n in items]
+             'destination_url': n.url} for n in pager.rows]
     prefs = request.session.get('cp_prefs', {})
-    return render(request, 'customer/notifications.html', {'notifications': rows, 'prefs': prefs})
+    return render(request, 'customer/notifications.html', {
+        'notifications': rows, 'prefs': prefs, 'pager': pager, 'show': show,
+        'tabs': [(key, label) for key, (label, _) in _NOTIFICATION_TABS.items()]})
 
 
 @role_required('customer')
@@ -429,20 +464,75 @@ def profile(request):
 
 
 # ---------------------------------------------------------------- history
+def _id_in(text, *prefixes):
+    """The number in an ID typed by the customer: "AP-12" or "ap 12" gives 12 for the prefix AP. Else None."""
+    found = re.fullmatch(r'(?:%s)[-\s]?(\d{1,9})' % '|'.join(prefixes), text, re.I)
+    return int(found.group(1)) if found else None
+
+
+def _quotation_number(text):
+    """A quotation number as it is saved: "qt 1029-2" gives "QT-1029-2". Anything else gives None."""
+    found = re.fullmatch(r'QT[-\s]?(\d{1,20}(?:-\d{1,9})?)', text, re.I)
+    return f'QT-{found.group(1)}' if found else None
+
+
+def _requests_about(user, text):
+    """The customer's requests that a search is about: its words, a quotation number, or an appointment or job ID."""
+    quotations = (Quotation.objects.filter(number=_quotation_number(text), request__customer=user)
+                  .exclude(status__in=['draft', 'held', 'returned']))          # not sent to the customer yet
+    return (Q(reference__icontains=text) | Q(service_category__icontains=text) | Q(problem_description__icontains=text)
+            | Q(pk__in=quotations.values('request'))
+            | Q(pk__in=Appointment.objects.filter(pk=_id_in(text, 'AP') or 0).values('service_request'))
+            | Q(pk__in=Job.objects.filter(reference__iexact=text, service_request__isnull=False).values('service_request')))
+
+
 @role_required('customer')
 def history(request):
-    f = request.GET
-    reqs = ServiceRequest.objects.filter(customer=request.user)
-    if f.get('q'):
-        t = f['q'].strip()
-        reqs = reqs.filter(Q(reference__icontains=t) | Q(service_category__icontains=t) | Q(problem_description__icontains=t))
-    for key, lookup in (('from', 'created_at__date__gte'), ('to', 'created_at__date__lte')):
+    """Three lists, each with its own pages. The search, service and dates apply to all three."""
+    user, f = request.user, request.GET
+    text, service = ' '.join(f.get('q', '').split()), f.get('service', '')
+    services = sorted(set(ServiceCategory.objects.filter(is_active=True).values_list('name', flat=True))
+                      | set(user.service_requests.exclude(service_category='').values_list('service_category', flat=True)))
+    if service not in services:
+        service = ''
+    days = {}
+    for key in ('from', 'to'):
         try:
-            reqs = reqs.filter(**{lookup: date.fromisoformat(f.get(key, ''))})
+            days[key] = date.fromisoformat(f.get(key, ''))
         except ValueError:
-            pass
+            days[key] = None
+    start, end = days['from'], days['to']
+
+    reqs = ServiceRequest.objects.filter(customer=user)
+    rows = customer_payment_rows(user)
+    jobs = Job.objects.filter(customer=user, status=Job.COMPLETED).select_related('review')
+    if service:
+        reqs = reqs.filter(service_category=service)
+        jobs = jobs.filter(Q(service_request__service_category=service) | Q(service_request=None, service_name=service))
+        of_service = set(reqs.values_list('reference', flat=True))
+        rows = [r for r in rows if r.request_reference in of_service]
+    if text:
+        # A payment is found by its own ID or bank reference, or by the request it paid for
+        about = set(reqs.filter(_requests_about(user, text)).values_list('reference', flat=True))
+        direct = [r for r in rows if r.code.lower() == text.lower() or text.lower() in r.reference.lower()]
+        reqs = reqs.filter(reference__in=about | {r.request_reference for r in direct})
+        rows = [r for r in rows if r in direct or r.request_reference in about]
+        jobs = jobs.filter(Q(reference__icontains=text) | Q(service_name__icontains=text) | Q(service_request__in=reqs))
+    if start:
+        reqs, jobs = reqs.filter(created_at__date__gte=start), jobs.filter(completed_at__date__gte=start)
+        rows = [r for r in rows if r.date >= start]
+    if end:
+        reqs, jobs = reqs.filter(created_at__date__lte=end), jobs.filter(completed_at__date__lte=end)
+        rows = [r for r in rows if r.date <= end]
+
+    records_pager = paginate(request, reqs.order_by('-created_at', '-pk'), noun='request', order='Newest first',
+                             param='records_page', anchor='history-requests')
+    payments_pager = paginate(request, rows, noun='payment', order='Newest first', param='payments_page',
+                              anchor='history-payments')
+    feedback_pager = paginate(request, jobs.order_by(F('completed_at').desc(nulls_last=True), '-pk'), noun='job',
+                              order='Newest first', param='feedback_page', anchor='history-feedback')
     records = []
-    for r in reqs:
+    for r in records_pager.rows:
         a = r.appointments.order_by('-appointment_date').first()
         row = _row(r)
         records.append({'request_ref': r.reference, 'service': _title(r), 'url': row['url'], 'quotation_label': row['quote_label'],
@@ -453,14 +543,18 @@ def history(request):
                  'paid_label': f"{r.date.strftime('%b %d')} · {r.method}",
                  'status_label': 'Paid · Verified' if r.confirmed else 'Awaiting verification',
                  'status_tone': 'ok' if r.confirmed else 'wait'}
-                for r in customer_payment_rows(request.user)]
+                for r in payments_pager.rows]
     feedback = []
-    for j in Job.objects.filter(customer=request.user, status=Job.COMPLETED).select_related('review'):
+    for j in feedback_pager.rows:
         rv = getattr(j, 'review', None)
         feedback.append({'job_ref': j.reference, 'eligibility': f"Completed {j.completed_at.strftime('%b %d')}" if j.completed_at else 'Completed',
                          'feedback_label': 'Submitted privately' if rv else 'Share feedback',
                          'url': '' if rv else reverse('reviews:submit_review', args=[j.pk])})
-    return render(request, 'customer/history.html', {'f': f, 'records': records, 'payments': payments, 'feedback': feedback})
+    return render(request, 'customer/history.html', {
+        'f': f, 'service': service, 'services': services, 'filtered': bool(text or service or start or end),
+        'wrong_dates': bool(start and end and end < start),
+        'records': records, 'payments': payments, 'feedback': feedback,
+        'records_pager': records_pager, 'payments_pager': payments_pager, 'feedback_pager': feedback_pager})
 
 
 # ---------------------------------------------------------------- dashboard data (used by dashboard.views.customer_dashboard)

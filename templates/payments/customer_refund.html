@@ -22,7 +22,7 @@
     <div style="display:flex;gap:12px;margin-top:24px">
       <a class="btn" href="{% url 'payments:refund_pdf' refund.pk %}">View / save PDF</a>
       <button class="btn o" type="button" onclick="window.print()">Print notice</button>
-      {% if is_admin %}<a class="btn o" href="{% url 'payments:refund_list' %}">Back to refunds</a>{% else %}<a class="btn o" href="{% url 'payments:payment_history' %}">Back to my payments</a>{% endif %}
+      {% if is_admin %}<a class="btn o" href="{% url 'payments:refund_list' %}">Back to refunds</a>{% endif %}
     </div>
   </div>
 </div>

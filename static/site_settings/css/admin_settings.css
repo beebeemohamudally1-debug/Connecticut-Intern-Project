@@ -1,0 +1,365 @@
+/* ==========================================================
+   Admin Settings page (templates/site_settings/admin_settings.html)
+   Colours and shared parts (.card, .btn, .in, .bar) come from style.css and admin.css.
+   ========================================================== */
+
+/* Same raised (3D) look and blue hover glow as the other admin pages */
+:root {
+  --card-shadow: 0 1px 2px rgba(20, 45, 72, 0.06), 0 6px 16px rgba(20, 45, 72, 0.08);
+  --card-hover: 0 8px 22px rgba(37, 99, 235, 0.25);
+}
+
+/* ---------- Saved / error message ---------- */
+.st-msg {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 14px;
+  padding: 10px 14px;
+  font-size: 14px;
+  color: var(--green);
+  background: #E3F4EF;
+  border: 1px solid #BFE5D8;
+  border-radius: 8px;
+}
+
+.st-msg.is-error {
+  color: var(--red);
+  background: #FBECEC;
+  border-color: #F1C9C9;
+}
+
+/* ---------- Card and tabs ---------- */
+.st-card {
+  margin-top: 12px;
+  padding: 8px 24px 20px;
+  overflow: visible;
+  box-shadow: var(--card-shadow);
+  transition: box-shadow 0.15s ease;
+}
+
+.st-card:hover {
+  box-shadow: var(--card-hover);
+}
+
+.st-tabs {
+  display: flex;
+  gap: 8px;
+  margin: 0 -8px 18px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.st-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 48px;
+  padding: 0 12px;
+  margin-bottom: -1px;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+  cursor: pointer;
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+}
+
+.st-tab:hover {
+  color: var(--navy);
+}
+
+.st-tab[aria-selected="true"] {
+  color: var(--navy);
+  border-bottom-color: var(--orange);
+}
+
+.st-tab[aria-selected="true"] .ico {
+  color: var(--orange);
+}
+
+.st-tab:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: -2px;
+  border-radius: 6px;
+}
+
+/* ---------- Fields ---------- */
+.st-intro {
+  margin: 0 0 16px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.st-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px 24px;
+}
+
+.st-field {
+  margin-bottom: 14px;
+}
+
+.st-grid .st-field {
+  margin-bottom: 0;
+}
+
+.st-field label,
+.st-label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--navy);
+}
+
+.st-field .in.invalid {
+  border-color: var(--red);
+}
+
+.st-help {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.field-error {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--red);
+}
+
+/* ---------- Logo ---------- */
+.st-docs {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 28px;
+  align-items: start;
+}
+
+.st-logo-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.st-logo-box {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 72px;
+  height: 72px;
+  overflow: hidden;
+  background: var(--grey-bg);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.st-logo-box {
+  box-shadow: var(--card-shadow);
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.st-logo-box:hover {
+  box-shadow: var(--card-hover);
+  transform: scale(1.06);
+}
+
+.st-logo-box img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.st-logo-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+
+.btn.orange {
+  color: var(--orange);
+  border-color: var(--orange);
+}
+
+.st-upload,
+.st-foot .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.st-card .st-upload {
+  margin: 0;
+  color: var(--orange);
+}
+
+/* The real file box is hidden; the orange button above opens it */
+.st-file {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.st-logo-actions:has(.st-file:focus-visible) .st-upload {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.st-field .st-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.st-file-name {
+  font-size: 12px;
+  color: var(--muted);
+  word-break: break-all;
+}
+
+.st-file-name.is-error {
+  color: var(--red);
+}
+
+/* ---------- PDF preview ---------- */
+.st-preview {
+  margin: 0;
+}
+
+.st-preview figcaption {
+  margin-bottom: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--navy);
+}
+
+.st-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 18px 12px;
+  background: var(--white);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: var(--card-shadow);
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.st-sheet:hover {
+  box-shadow: var(--card-hover);
+  transform: translateY(-2px);
+}
+
+.st-sheet-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.st-sheet-head img {
+  width: 32px;
+  height: 32px;
+  object-fit: contain;
+  border-radius: 6px;
+}
+
+.st-sheet-head strong {
+  font-size: 16px;
+  color: var(--navy);
+}
+
+.st-sheet-title {
+  display: flex;
+  justify-content: space-between;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.st-sheet-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.st-sheet-lines i {
+  display: block;
+  height: 6px;
+  background: var(--line);
+  border-radius: 3px;
+}
+
+.st-sheet-lines i:nth-child(2) { width: 80%; }
+.st-sheet-lines i:nth-child(3) { width: 55%; }
+
+.st-sheet-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 8px;
+  font-size: 10px;
+  color: var(--muted);
+  border-top: 1px solid var(--line);
+}
+
+.st-sheet-foot > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.st-sheet-foot > span:last-child {
+  flex-shrink: 0;
+}
+
+/* ---------- Bottom row: last change + Save ---------- */
+.st-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.st-updated {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* No movement for people who turn animations off */
+@media (prefers-reduced-motion: reduce) {
+  .st-sheet:hover,
+  .st-logo-box:hover { transform: none; }
+}
+
+/* ---------- Phones ---------- */
+@media (max-width: 760px) {
+  .st-card { padding: 6px 16px 16px; }
+  .st-tabs { gap: 0; }
+  .st-tab { padding: 0 8px; font-size: 13px; }
+  .st-grid,
+  .st-docs { grid-template-columns: minmax(0, 1fr); }
+  .st-foot { flex-direction: column-reverse; align-items: stretch; }
+  .st-foot .btn { justify-content: center; }
+}

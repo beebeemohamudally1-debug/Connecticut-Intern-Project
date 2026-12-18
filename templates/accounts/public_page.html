@@ -11,7 +11,7 @@
 {% block page %}public-page{% endblock %}
 {% block body %}
 <link rel="stylesheet" href="{% static 'accounts/css/home.css' %}">
-<link rel="stylesheet" href="{% static 'accounts/css/public_pages.css' %}">
+<link rel="stylesheet" href="{% static 'accounts/css/public_pages.css' %}?v=2">
 {% include "accounts/_public_sprite.html" %}
 <div class="hm">
   <a class="hm-skip" href="#main">Skip to content</a>
@@ -50,11 +50,12 @@
         {% if page.contact_card %}
         <section class="pp-contact" aria-labelledby="pp-contact-title">
           <h2 id="pp-contact-title">Get in touch</h2>
-          <p class="pp-tag"><svg class="hm-ic" aria-hidden="true"><use href="#hm-i-info"/></svg>Placeholder: contact details will be published here once they are confirmed.</p>
-          <ul class="pp-contact-list">
-            <li><span class="pp-contact-ic" aria-hidden="true"><svg class="hm-ic"><use href="#hm-i-mail"/></svg></span><div><strong>Email</strong><span class="pp-empty">Support email address to be added</span></div></li>
-            <li><span class="pp-contact-ic" aria-hidden="true"><svg class="hm-ic"><use href="#hm-i-phone"/></svg></span><div><strong>Phone</strong><span class="pp-empty">Support phone number to be added</span></div></li>
-            <li><span class="pp-contact-ic" aria-hidden="true"><svg class="hm-ic"><use href="#hm-i-clock"/></svg></span><div><strong>Support hours</strong><span class="pp-empty">Opening hours to be added</span></div></li>
+          {# Email, phone and hours come from the admin Settings page; an empty one keeps its "to be added" text #}
+          {% if not site.email and not site.phone and not site.support_hours %}<p class="pp-tag"><svg class="hm-ic" aria-hidden="true"><use href="#hm-i-info"/></svg>Placeholder: contact details will be published here once they are confirmed.</p>{% endif %}
+          <ul class="pp-contact-list{% if site.email or site.phone %} has-details{% endif %}">
+            <li><span class="pp-contact-ic" aria-hidden="true"><svg class="hm-ic"><use href="#hm-i-mail"/></svg></span><div><strong>Email</strong>{% if site.email %}<a class="pp-contact-value" href="mailto:{{ site.email }}">{{ site.email }}</a>{% else %}<span class="pp-empty">Support email address to be added</span>{% endif %}</div></li>
+            <li><span class="pp-contact-ic" aria-hidden="true"><svg class="hm-ic"><use href="#hm-i-phone"/></svg></span><div><strong>Phone</strong>{% if site.phone %}<a class="pp-contact-phone" href="tel:{{ site.phone|cut:' ' }}">{{ site.phone }}</a>{% else %}<span class="pp-empty">Support phone number to be added</span>{% endif %}</div></li>
+            <li><span class="pp-contact-ic" aria-hidden="true"><svg class="hm-ic"><use href="#hm-i-clock"/></svg></span><div><strong>Support hours</strong>{% if site.support_hours %}<span>{{ site.support_hours }}</span>{% else %}<span class="pp-empty">Opening hours to be added</span>{% endif %}</div></li>
           </ul>
         </section>
         {% endif %}

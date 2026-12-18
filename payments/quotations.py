@@ -30,6 +30,7 @@ Quotation checks: before a Service Quotation (or a new version) reaches the cust
 customer. The administrator approves it (sent to the customer) or returns it to the handyman with a
 reason; the handyman fixes it and sends it again, and the checks run again.
     price            total outside the price range the admin set for the service (Manage Services)
+    high amount      total above the quotation hold amount on the admin Settings page (none when it is empty)
     missing details  work to be done, or parts or areas, is empty
     too short        the work to be done has fewer than QUOTATION_MIN_WORDS words (settings.py, default 5)
     does not match   the description shares no word with the service, its category or their keywords
@@ -46,10 +47,19 @@ from bookings.models import ServiceRequest
 from bookings.models import ServiceRequestAssignment
 from notifications.services import notify_admins, notify_user
 from services.models import Service, ServiceCategory
+from site_settings.values import current as current_settings
 from .material_navigation import material_request_url
 from . import auto_invoice
-from .models import (Invoice, InvoicePayment, LabourEstimate, MaterialPurchaseRequest, MaterialReceipt, Quotation, QuotationLine,
-                     processing_fee_percent)
+from .cancellation import cancel_unpaid_invoices
+from .models import (
+    Invoice,
+    LabourEstimate,
+    MaterialPurchaseRequest,
+    MaterialReceipt,
+    Quotation,
+    QuotationLine,
+    processing_fee_percent,
+)
 
 CENT = Decimal('0.01')
 LIVE = [Quotation.DRAFT, Quotation.SENT, Quotation.REVISION_REQUESTED, Quotation.REVISED, Quotation.ACCEPTED,
@@ -368,6 +378,10 @@ def check_quotation(quotation, work_to_do, parts_or_areas):
                      else f"at least MUR {low:,.2f}" if low is not None else f"up to MUR {high:,.2f}")
             reasons.append(f"Price: the total MUR {total:,.2f} is outside the usual range for {svc.name} "
                            f"({shown}).")
+    hold = current_settings().quotation_hold_amount
+    if hold is not None and quotation.total_amount > hold:
+        reasons.append(f"High amount: the total MUR {quotation.total_amount:,.2f} is above MUR {hold:,.2f}, "
+                       "so an administrator checks it first.")
     expected = _match_words(quotation)
     if expected and not (_words(f"{work_to_do} {parts_or_areas}") & expected):
         asked = quotation.service.name if quotation.service_id else quotation.request.service_category
@@ -592,7 +606,12 @@ def higher_cost_issue(handyman, purchase):
         return "Resolve the existing material request before submitting another one."
 
     on_site = jobs.filter(status=Job.IN_PROGRESS).exists()
-
+    if on_site and not service.is_paid:
+        return (
+            "The original service quotation must be paid "
+            "in full before requesting additional materials."
+        )
+    
     if not on_site and jobs.filter(
         status__in=[Job.COMPLETED, Job.CANCELLED],
     ).exists():
@@ -1303,9 +1322,8 @@ def _cancel_request(service):
     unpaid invoices are cancelled."""
     service.status = Quotation.CANCELLED
     service.save(update_fields=['status'])
-    (Invoice.objects.filter(request=service.request, status=Invoice.ISSUED)
-     .exclude(payments__status=InvoicePayment.CLEARED).update(status=Invoice.CANCELLED))
     service_request = service.request
+    cancel_unpaid_invoices(service_request)
     service_request.status = 'cancelled'
     service_request.save(update_fields=['status', 'updated_at'])
 
@@ -1348,37 +1366,84 @@ def receipts_done(handyman, purchase):
 
 
 def final_waiting_for(purchase):
-    """What the final material quotation is waiting for, in plain words, or '' when it can be sent."""
-    from jobs.models import Job
+    """Return why the final material quotation cannot be sent,
+    or an empty string when it is ready."""
 
-    if Job.objects.filter(
+    from jobs.models import Job
+    from .completion import confirmation_blocker
+
+    jobs = Job.objects.filter(
         service_request=purchase.request,
         handyman_id=purchase.handyman_id,
-        status__in=[Job.IN_PROGRESS, Job.ON_HOLD],
+    )
+
+    if jobs.filter(
+        status__in=[
+            Job.ASSIGNED,
+            Job.IN_PROGRESS,
+            Job.ON_HOLD,
+        ],
     ).exists():
         return "The handyman has not completed the work."
 
+    job = jobs.filter(
+        status=Job.COMPLETED,
+    ).order_by('-completed_at', '-pk').first()
+
+    if job is not None:
+        blocker = confirmation_blocker(job)
+
+        if blocker:
+            return blocker
+
     if purchase.request.invoices.filter(
-        invoice_type=Invoice.ADDITIONAL,
+        invoice_type__in=[
+            Invoice.JOB,
+            Invoice.ADDITIONAL,
+        ],
         status=Invoice.ISSUED,
     ).exists():
-        return "The additional material payment is outstanding."
-    if purchase.quotation is not None and waiting_higher_cost(purchase.quotation) is not None:
-        return "The customer has not answered the higher material cost."
-    receipts = list(purchase.receipts.all())
+        return "An outstanding payment must be confirmed first."
+
+    if purchase.quotation is not None:
+        if purchase.quotation.extra_costs.filter(
+            status__in=[
+                Quotation.DRAFT,
+                Quotation.SENT,
+                Quotation.REVISION_REQUESTED,
+                Quotation.REVISED,
+                Quotation.HELD,
+                Quotation.RETURNED,
+            ],
+        ).exists():
+            return "An additional material quotation is awaiting resolution."
+
     if not purchase.receipts_done_at:
         return "The handyman has not finished uploading the receipts."
-    if any(r.status == MaterialReceipt.SUBMITTED for r in receipts):
+
+    receipts = list(purchase.receipts.all())
+
+    if any(
+        r.status == MaterialReceipt.SUBMITTED
+        for r in receipts
+    ):
         return "Some receipts are waiting for review."
+
     if purchase.replacements_needed:
         return "A rejected receipt is waiting for its replacement."
+
     if purchase.no_materials_purchased:
         if receipts:
             return "The no-purchase declaration conflicts with uploaded receipts."
+
         return ""
 
-    if not any(r.status == MaterialReceipt.APPROVED for r in receipts):
+    if not any(
+        r.status == MaterialReceipt.APPROVED
+        for r in receipts
+    ):
         return "No receipt is approved."
+
     return ""
 
 
@@ -1403,7 +1468,11 @@ def send_final_if_ready(purchase):
         final = Quotation(request=service.request, quotation_type=Quotation.FINAL, based_on=service,
                           labour_estimate=service.labour_estimate, created_by=reviewer, total_amount=total,
                           materials_amount=actual,
-                          work_description=f"Actual material cost for {ref}, from the approved receipts.")
+                          work_description=(
+                            f"No material expenditure declared for {ref}."
+                            if purchase.no_materials_purchased
+                            else f"Actual material cost for {ref}, from the approved receipts."
+                        ))
         final.full_clean()
         final.save()
         QuotationLine.objects.bulk_create([
@@ -1420,7 +1489,12 @@ def send_final_if_ready(purchase):
 def _notify_final_sent(final):
     service, ref = final.based_on, final.request.reference
     agreed = approved_materials(service)
-    if final.materials_amount > final.total_amount:
+    if final.materials_amount == 0:
+        message = (
+            f"No material expenditure was recorded for {ref}. "
+            "The final material cost is MUR 0.00."
+        )
+    elif final.materials_amount > final.total_amount:
         message = (f"Your handyman bought the materials for {ref}. The receipts came to MUR {final.materials_amount:,.2f}, "
                    f"more than the MUR {agreed:,.2f} you approved, so you pay only MUR {final.total_amount:,.2f}.")
     else:

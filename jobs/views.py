@@ -8,6 +8,7 @@ from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
+from accounts.paging import paginate
 from .forms import (
     CompletionForm,
     EvidenceForm,
@@ -50,13 +51,15 @@ def job_list(request):
         jobs = jobs.filter(status=status)
     if role == 'admin' and handyman.isdigit():
         jobs = jobs.filter(handyman_id=int(handyman))
-    jobs = list(jobs)
+    jobs = jobs.order_by('-created_at', '-pk')
     if request.GET.get('delayed'):
         jobs = [j for j in jobs if j.is_delayed]
     if request.GET.get('flagged') and role == 'admin':
         jobs = [j for j in jobs if j.is_flagged]
+    pager = paginate(request, jobs, noun='job', order='Newest first')
     context = {
-        'base_template': base_template_for(request.user), 'role': role, 'jobs': jobs,
+        'base_template': base_template_for(request.user), 'role': role, 'jobs': pager.rows, 'pager': pager,
+        'filtered': any(request.GET.get(name) for name in ('q', 'status', 'handyman', 'delayed', 'flagged')),
         'status_choices': Job.STATUS_CHOICES, 'f': request.GET,
         'handymen': get_user_model().objects.filter(role='handyman') if role == 'admin' else [],
     }
@@ -105,6 +108,13 @@ def clock_in(request, pk):
                 'This job is no longer open.'
             )
 
+        elif job.status == Job.ON_HOLD:
+            messages.error(
+                request,
+                'This job is on hold. Resolve the outstanding '
+                'material request before resuming work.'
+            )
+            
         elif job.time_logs.filter(
             clocked_out_at__isnull=True
         ).exists():
@@ -382,11 +392,6 @@ def complete_job(request, pk):
                     event_type=AppointmentEvent.COMPLETED,
                     actor=request.user,
                 )
-        from payments.quotations import (
-            receipts_done,
-            send_final_if_ready,
-        )
-
         for purchase in purchases:
             if (
                 purchase.quotation is None
@@ -400,21 +405,25 @@ def complete_job(request, pk):
             ):
                 continue
 
-            if purchase.receipts.exists():
-                receipts_done(request.user, purchase)
+            purchase.no_materials_purchased = (
+                request.POST.get('no_materials_purchased') == '1'
+            )
 
-            elif request.POST.get('no_materials_purchased') == '1':
-                purchase.no_materials_purchased = True
-                purchase.receipts_done_at = completed_at
+            purchase.receipts_done_at = completed_at
 
-                purchase.save(update_fields=[
-                    'no_materials_purchased',
-                    'receipts_done_at',
-                ])
+            purchase.save(update_fields=[
+                'no_materials_purchased',
+                'receipts_done_at',
+            ])
 
-                send_final_if_ready(purchase)
+        from payments.completion import JobCompletion
+        JobCompletion.start(job)
     job_completed.send(sender=Job, job=job)
-    messages.success(request, 'Job submitted as completed. The administrator has been informed.')
+    messages.success(
+        request,
+        'Job submitted successfully. Waiting for the customer '
+        'to confirm the completed work.'
+    )
     return _back(request, pk)
 
 

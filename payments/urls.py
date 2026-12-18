@@ -2,6 +2,7 @@ from django.urls import path
 from django.contrib.auth.decorators import login_required
 from .payout_urls import urlpatterns as payout_urlpatterns
 from .subscription_urls import urlpatterns as subscription_urlpatterns
+from .completion_urls import urlpatterns as completion_urlpatterns
 from . import alert_views, pdf_views, refund_pdfs, views
 
 app_name = 'payments'
@@ -79,3 +80,4 @@ urlpatterns = [
 
 urlpatterns += payout_urlpatterns
 urlpatterns += subscription_urlpatterns
+urlpatterns += completion_urlpatterns

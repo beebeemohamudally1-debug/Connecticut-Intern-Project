@@ -29,6 +29,7 @@ from .alerts import handyman_for, handyman_notified_on
 from . import auto_invoice
 from . import quotations as service_quotes
 from . import admin_lists
+from . import payment_notices
 
 from django.conf import settings
 
@@ -499,22 +500,68 @@ def material_request_action(request, pk):
 @role_required('admin')
 @require_POST
 def receipt_action(request, pk):
+    from jobs.models import Job
+    from .completion import confirmation_blocker
+
     receipt = get_object_or_404(MaterialReceipt, pk=pk)
-    action, note = request.POST.get('action'), request.POST.get('note', '')
+    purchase = receipt.purchase_request
+
+    if purchase.quotation and purchase.quotation.is_service:
+        job = Job.objects.filter(
+            service_request_id=purchase.request_id,
+            handyman_id=purchase.handyman_id,
+        ).exclude(
+            status=Job.CANCELLED,
+        ).order_by('-pk').first()
+
+        if job is not None:
+            if job.status != Job.COMPLETED:
+                messages.error(
+                    request,
+                    'Material receipts can only be reviewed '
+                    'after the job has been completed.',
+                )
+                return redirect('payments:admin_materials')
+
+            blocker = confirmation_blocker(job)
+
+            if blocker:
+                messages.error(request, blocker)
+                return redirect('payments:admin_materials')
+
+    action = request.POST.get('action')
+    note = request.POST.get('note', '')
+
     if action == 'approve':
-        done = _run(request, lambda: receipt.approve(request.user), 'Receipt approved.')
+        done = _run(
+            request,
+            lambda: receipt.approve(request.user),
+            'Receipt approved.',
+        )
+
     elif action == 'reject':
-        done = _run(request, lambda: receipt.reject(request.user, note), 'Receipt rejected.')
+        done = _run(
+            request,
+            lambda: receipt.reject(request.user, note),
+            'Receipt rejected.',
+        )
+
     else:
         done = False
-    if done:
-        # Service Quotation: once every receipt is reviewed, the final material quotation is sent by itself
-        final = service_quotes.send_final_if_ready(receipt.purchase_request)
-        if final is not None:
-            messages.success(request, f'Every receipt is reviewed: the final material quotation '
-                                      f'(MUR {final.total_amount:,.2f}) was sent to the customer.')
-    return redirect('payments:admin_materials')
 
+    if done:
+        final = service_quotes.send_final_if_ready(purchase)
+
+        if final is not None:
+            messages.success(
+                request,
+                f'Every receipt is reviewed: the final '
+                f'material quotation '
+                f'(MUR {final.total_amount:,.2f}) '
+                'was sent to the customer.',
+            )
+
+    return redirect('payments:admin_materials')
 
 # ================================================================= handyman
 @role_required('handyman')
@@ -1037,8 +1084,9 @@ def receipts_done(request, pk):
 def my_quotations(request):
     quotations = (Quotation.objects.filter(request__customer=request.user)
                   .exclude(status__in=[Quotation.DRAFT, Quotation.REPLACED] + HIDDEN_FROM_CUSTOMER)
-                  .select_related('request').order_by('-created_at'))
-    return render(request, 'payments/my_quotations.html', {'quotations': quotations})
+                  .select_related('request').order_by('-created_at', '-pk'))
+    pager = paginate(request, quotations, noun='quotation', order='Newest first')
+    return render(request, 'payments/my_quotations.html', {'quotations': pager.rows, 'pager': pager})
 
 
 @role_required('customer')
@@ -1254,8 +1302,9 @@ def _customer_quotation_context(quotation):
 def payment_history(request):
     """Every confirmed (and reported) bank transfer, each with its own receipt. Read from the same
     invoice payments as the invoice page, so the two always agree."""
-    rows = customer_payment_rows(request.user, include_refunds=True)
-    return render(request, 'payments/payment_history.html', {'rows': rows, 'payments': rows})
+    pager = paginate(request, customer_payment_rows(request.user, include_refunds=True), noun='payment',
+                     order='Newest first')
+    return render(request, 'payments/payment_history.html', {'rows': pager.rows, 'payments': pager.rows, 'pager': pager})
 
 # ======================================================= admin: invoices
 @role_required('admin')
@@ -1353,6 +1402,7 @@ def invoice_record_payment(request, pk):
                     left = f'MUR {receipt.balance_after:,.2f}' if receipt.balance_after else 'nothing, the invoice is paid in full'
                     messages.success(request, f'Payment of MUR {payment.amount:,.2f} confirmed. '
                                               f'Receipt {receipt.number} issued. Still to pay: {left}.')
+                    payment_notices.payment_confirmed(payment)       # spec 3.6: the customer (and the handyman) are told
                 else:
                     messages.info(request, f'This payment was already confirmed (receipt {receipt.number}). Nothing was added twice.')
                 invoice.refresh_from_db()
@@ -1465,8 +1515,9 @@ def invoice_cancel(request, pk):
 @role_required('customer')
 def my_invoices(request):
     invoices = (Invoice.objects.filter(request__customer=request.user).exclude(status=Invoice.CANCELLED)
-                .select_related('request').prefetch_related('payments', 'receipts'))
-    return render(request, 'payments/customer_invoice_list.html', {'invoices': invoices})
+                .select_related('request').prefetch_related('payments', 'receipts').order_by('-issued_at', '-pk'))
+    pager = paginate(request, invoices, noun='invoice', order='Newest first')
+    return render(request, 'payments/customer_invoice_list.html', {'invoices': pager.rows, 'pager': pager})
 
 @role_required('customer')
 def invoice_detail(request, pk):
@@ -1560,16 +1611,17 @@ def penalty_mark_paid(request, pk):
 
 @role_required('customer')
 def my_penalties(request):
-    penalties = Penalty.objects.filter(user=request.user).select_related('request')
+    penalties = Penalty.objects.filter(user=request.user).select_related('request').order_by('-issued_at', '-pk')
+    pager = paginate(request, penalties, noun='penalty', order='Newest first')
     # The keys match what customer_penalties.html already expects, so that template needs no change.
-    return render(request, 'payments/customer_penalties.html', {'penalties': [{
+    return render(request, 'payments/customer_penalties.html', {'pager': pager, 'penalties': [{
         'date': timezone.localtime(p.issued_at).date(),
         'job_reference': p.request.reference if p.request else '-',
         'reason': p.get_reason_display(),
         'amount': p.amount,
         'status_label': p.get_status_display(),
         'paid': p.is_paid,
-    } for p in penalties]})
+    } for p in pager.rows]})
 
 def additional_material_evidence(request, pk):
     from payments.models import AdditionalMaterialEvidence
@@ -1662,3 +1714,4 @@ def on_site_material_request(request, job_id):
         'payments:higher_cost_send',
         pk=purchase.pk,
     )
+

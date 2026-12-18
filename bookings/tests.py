@@ -100,7 +100,8 @@ class BookingWorkflowTests(TestCase):
     def test_roles_are_required_for_customer_and_handyman_pages(self):
         self.client.force_login(self.handyman)
         self.assertEqual(self.client.get(reverse('bookings:my_requests')).status_code, 403)
-        self.assertEqual(self.client.get(reverse('bookings:my_appointments')).status_code, 403)
+        # Appointment notifications link here, so the handyman lands on a page of their own portal
+        self.assertRedirects(self.client.get(reverse('bookings:my_appointments')), reverse('dashboard:assigned_jobs'))
         self.client.force_login(self.customer)
         self.assertEqual(self.client.get(reverse('bookings:handyman_requests')).status_code, 403)
 
@@ -239,7 +240,7 @@ class BookingWorkflowTests(TestCase):
         self.assertEqual(self.client.get(url).context['works'], [])
         respond_to_assignment(offer, self.handyman, True)
         work = self.client.get(url).context['works'][0]
-        self.assertEqual((work.sr, work.stage[0]), (self.request, 'Send your labour estimate'))
+        self.assertEqual((work.sr, work.stage[0]), (self.request, 'Send your quotation'))
         LabourEstimate.objects.create(request=self.request, handyman=self.handyman, amount=1000,
                                       breakdown='Fix leak')
         work = self.client.get(url).context['works'][0]

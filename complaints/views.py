@@ -1,4 +1,5 @@
 from django.contrib import messages
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Q
 from django.http import FileResponse, Http404
@@ -9,6 +10,7 @@ from django.views.decorators.http import require_POST
 
 from jobs.permissions import base_template_for, get_role, role_required
 from jobs.views import jobs_for
+from accounts.paging import paginate
 from dashboard.pagination import paginate_complaints
 from .forms import ComplaintForm, EnquiryForm, ReplyForm, ResolutionForm
 from .models import Complaint, ComplaintEvidence, ComplaintLog, ComplaintMessage
@@ -53,9 +55,11 @@ def complaint_list(request):
             Q(submitted_by__username__icontains=q) | Q(against__username__icontains=q))
     if role == 'admin' and by in ('customer', 'handyman'):
         items = items.filter(submitted_by__role=by)
+    pager = paginate(request, items.order_by('-created_at', '-pk'), noun='complaint', order='Newest first')
     return render(request, 'complaints/complaint_list.html', {
         'base_template': base_template_for(request.user), 'role': role,
-        'complaints': items, 'status_choices': Complaint.STATUS_CHOICES, 'f': request.GET,
+        'complaints': pager.rows, 'pager': pager, 'filtered': bool(q or status or by),
+        'status_choices': Complaint.STATUS_CHOICES, 'f': request.GET,
         'user_id': request.user.pk,
     })
 
@@ -290,20 +294,31 @@ def complaint_resolution(request, pk):
     old = complaint.status
     new = form.cleaned_data['status']
     outcome = form.cleaned_data['outcome'].strip()
-    with transaction.atomic():
-        complaint.status = new
-        if outcome:
-            complaint.outcome = outcome
-        if new == Complaint.RESOLVED:
-            complaint.resolved_by, complaint.resolved_at = request.user, timezone.now()
-        complaint.save()
-        ComplaintLog.objects.create(
-            complaint=complaint, actor=request.user, from_status=old, to_status=new,
-            note='Outcome recorded' if outcome else '')
+    try:
+        with transaction.atomic():
+            complaint.status = new
+            if outcome:
+                complaint.outcome = outcome
+            if new == Complaint.RESOLVED:
+                complaint.resolved_by, complaint.resolved_at = request.user, timezone.now()
+            # The money side: the disputed amount, the outcome type and any refund (payments/disputes.py)
+            from payments.disputes import apply_outcome
+            apply_outcome(complaint, request.user, form.cleaned_data)
+            complaint.save()
+            _log_resolution(complaint, request.user, old, new, outcome)
+    except ValidationError as error:
+        messages.error(request, ' '.join(error.messages))
+        return _back(request, pk)
     if new != old:
         complaint_status_changed.send(sender=Complaint, complaint=complaint)
     messages.success(request, 'Complaint updated.')
     return _back(request, pk)
+
+
+def _log_resolution(complaint, user, old, new, outcome):
+    ComplaintLog.objects.create(
+        complaint=complaint, actor=user, from_status=old, to_status=new,
+        note='Outcome recorded' if outcome else '')
 
 
 @role_required(*ALL_ROLES)

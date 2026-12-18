@@ -9,8 +9,6 @@
 <script src="{% static 'payments/js/handyman_quotation_form.js' %}" defer></script>
 {% endblock %}
 {% block content %}
-
-<a class="hq-back" href="{{ back_href }}">&larr; My materials</a>
 <h1 class="page-title">
   {% if on_site %}
     Additional material quotation
@@ -25,7 +23,6 @@
   Request {{ purchase.request.reference }} &middot;
   {% firstof purchase.request.customer.get_full_name purchase.request.customer.username %}
 </p>
-
 {% include "payments/_messages.html" %}
 
 {% if on_site %}

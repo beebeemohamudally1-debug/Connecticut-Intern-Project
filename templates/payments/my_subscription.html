@@ -62,7 +62,7 @@
 </div>
 {% endif %}
 
-<div class="card">
+<div class="card" id="receipts">
   <h2>Receipts</h2>
   <div class="tw">
     <table>
@@ -82,6 +82,7 @@
       </tbody>
     </table>
   </div>
+  {% include "dashboard/_handyman_pagination.html" with pagination=receipt_pages pagination_label="Receipts pages" %}
 </div>
 
 {% if reminders %}

@@ -7,6 +7,7 @@ from django.core.validators import (
 )
 from django.db import models
 from django.utils import timezone
+from datetime import timedelta
 from bookings.models import ServiceRequest
 
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024  # 5 MB, as in the registration rules
@@ -106,6 +107,31 @@ class Job(models.Model):
     def is_delayed(self):
         """Open job past its due date (FR-A-6.5)."""
         return bool(self.due_date and self.is_open and self.due_date < timezone.localdate())
+
+    @property
+    def finished_visits(self):
+        """Visits with both a clock-in and a clock-out. One that is still open does not count yet.
+        List pages should prefetch time_logs."""
+        return [log for log in self.time_logs.all() if log.clocked_out_at]
+
+    @property
+    def time_taken(self):
+        """Total time on site over every finished visit, or None when no time was recorded (which is not 0)."""
+        visits = self.finished_visits
+        return sum((log.duration for log in visits), timedelta()) if visits else None
+
+    @property
+    def time_taken_label(self):
+        """'3 h 15 min over 2 visits', or 'Time not recorded'."""
+        visits = self.finished_visits
+        if not visits:
+            return 'Time not recorded'
+        hours, minutes = divmod(round(self.time_taken.total_seconds() / 60), 60)
+        parts = [f'{hours} h'] if hours else []
+        if minutes:
+            parts.append(f'{minutes} min')
+        text = ' '.join(parts) or 'Under 1 min'
+        return f'{text} over {len(visits)} visits' if len(visits) > 1 else text
 
     @property
     def badge(self):
