@@ -154,29 +154,29 @@ def _requests():
 def admin_requests(request):
     """Request History - list page: every request, newest first, with its stage (bookings/stages.py)."""
     rows = []
-    for sr in _requests():
+    for sr in stages.with_records(_requests()):          # every stage record loaded in one go
         latest = _latest(sr)
         chosen, sample = _chosen(sr, latest)
         stage = stage_of(sr)
         rows.append({
             'ref': sr.reference, 'customer': _name(sr.customer), 'service': sr.service_category or 'Service request',
-            'handyman': _name(chosen), 'sample': sample,
+            'handyman': _name(chosen), 'handyman_id': str(chosen.pk) if chosen and not sample else '', 'sample': sample,
             'stage': stage.key, 'stage_label': stage.label, 'stage_short': stage.short, 'tone': stage.tone,
             'waiting': stage.waiting_on,
             'created': timezone.localdate(sr.created_at).isoformat(), 'created_label': f'{timezone.localtime(sr.created_at):%d %b %Y}',
             'url': reverse('bookings:admin_request_detail', args=[sr.pk]),
         })
-    done = (stages.CLOSED, stages.ARCHIVED, stages.CANCELLED)
     stats = {
         'all': len(rows),
-        'admin': sum(r['waiting'] == 'Admin' and r['stage'] not in done for r in rows),
+        'admin': sum(r['waiting'] == 'Admin' for r in rows),
         'hold': sum(r['stage'] == stages.ON_HOLD for r in rows),
-        'done': sum(r['stage'] in done for r in rows),
+        'closed': sum(r['stage'] in (stages.CLOSED, stages.ARCHIVED) for r in rows),
     }
     services = sorted({r['service'] for r in rows})
-    handymen = sorted({r['handyman'] for r in rows if r['handyman']})
+    # The Handyman filter uses each handyman's id, so two handymen with the same name never mix
+    handymen = sorted({(r['handyman_id'], r['handyman']) for r in rows if r['handyman_id']}, key=lambda h: (h[1].lower(), h[0]))
     shown = filter_rows(request, rows, search=('ref', 'customer', 'handyman', 'service', 'stage_label'),
-                        exact={'service': 'service', 'stage': 'stage', 'handyman': 'handyman'})
+                        exact={'service': 'service', 'stage': 'stage', 'handyman': 'handyman_id'})
     pager = paginate(request, filter_by_age(request, shown, lambda r: r['created']), noun='request',
                      order='Newest first')
     return render(request, 'bookings/admin_service_requests.html',

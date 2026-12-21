@@ -3,7 +3,7 @@ Job Completion). Read-only: every action on those pages posts to the existing en
 jobs and payments apps, so the business rules stay in one place.
 
 One `Work` is one service request this handyman accepted, with everything the pages show about it:
-the job (once booked), the labour estimate, the materials (who provides them, purchase requests, the
+the job (once booked), the quotation (or the earlier labour estimate), the materials (who provides them, purchase requests, the
 customer's approval and the receipts) and the next step.
 """
 from datetime import timedelta
@@ -13,6 +13,7 @@ from django.utils import timezone
 
 from bookings.models import Appointment, ServiceRequest, ServiceRequestAssignment
 from jobs.models import Job
+from payments import quotations as service_quotes
 from payments.models import LabourEstimate, MaterialPurchaseRequest, Quotation
 from bookings.stages import stage_of
 
@@ -38,6 +39,14 @@ class Purchase:
             self.label, self.tone = 'Rejected', 'rejected'
         elif q is None:
             self.label, self.tone = 'Sent', 'pending'
+        elif q.status == Quotation.HELD:
+            self.label, self.tone = 'Quotation being checked by the admin', 'pending'
+        elif q.status == Quotation.RETURNED:
+            self.label, self.tone = 'Quotation returned: edit and resend', 'revision_requested'
+        elif q.status == Quotation.ACCEPTED and self.bought:
+            self.label, self.tone = 'Bought: receipts sent to the admin', 'approved'
+        elif q.status == Quotation.ACCEPTED and self.wait_reason:
+            self.label, self.tone = 'Approved: do not buy yet', 'pending'
         elif q.status == Quotation.ACCEPTED:
             self.label, self.tone = ('Approved and paid: buy now' if q.is_paid else 'Approved by the customer: buy now'), 'approved'
         elif q.status in (Quotation.SENT, Quotation.REVISED):
@@ -48,6 +57,29 @@ class Purchase:
             self.label, self.tone = 'Declined by the customer', 'rejected'
         else:
             self.label, self.tone = q.get_status_display(), 'declined'
+
+    @property
+    def bought(self):
+        """A Service Quotation's materials have been bought: receipts uploaded, marked done, or the final quotation sent."""
+        q = self.quotation
+        return bool(q is not None and q.is_service and q.status == Quotation.ACCEPTED
+                    and (self.receipts or self.obj.receipts_done_at or getattr(q, 'final_material', None) is not None))
+
+    @property
+    def can_send_higher_cost(self):
+        """Same rule as My Materials: only before buying anything, and only when none is already waiting or approved."""
+        q = self.quotation
+        return bool(q is not None and q.is_service and not service_quotes.higher_cost_issue(self.obj.handyman, self.obj))
+
+    @property
+    def wait_reason(self):
+        """Why an approved Service Quotation's materials cannot be bought yet (payment or higher cost), or ''."""
+        q = self.quotation
+        if q is None or not q.is_service or q.status != Quotation.ACCEPTED:
+            return ''
+        if self.bought:
+            return ''               # already bought
+        return self.obj.upload_issue
 
     @property
     def can_upload_receipt(self):
@@ -72,7 +104,8 @@ class Purchase:
 class Work:
     """A request the handyman accepted, plus its job, estimate and materials."""
 
-    def __init__(self, assignment, job, estimates, purchases, labour_quotations, appointments):
+    def __init__(self, assignment, job, estimates, purchases, labour_quotations, appointments,
+                 service_quotations=()):
         self.assignment = assignment
         # A job an administrator created directly may have no accepted assignment, or no request at all
         self.sr = assignment.service_request if assignment else (job.service_request if job else None)
@@ -81,6 +114,9 @@ class Work:
         self.purchases = [Purchase(p) for p in purchases]
         self.labour_quotation = labour_quotations[0] if labour_quotations else None
         self.appointment = appointments[0] if appointments else None
+        self.service_quotation = service_quotations[0] if service_quotations else None
+        # Requests started the earlier way (estimate reviewed by the admin) finish that way (quotations.can_quote)
+        self.uses_old_estimate = self.service_quotation is None and bool(estimates or labour_quotations)
 
     # ---- materials
     @property
@@ -96,11 +132,27 @@ class Work:
 
     @property
     def materials_hint(self):
+        if self.quotes_materials:
+            return ('List the materials you will buy on your quotation. Buy nothing until the customer has approved it and '
+                    'the payment is confirmed. If they will cost more than quoted, send a higher cost before buying.')
         if self.provider == ServiceRequest.MATERIALS_CUSTOMER:
             return ('Check the customer\'s materials on site. If they are wrong or not enough, take photos, add them to your '
                     'daily report and send a material request. Buy nothing until the customer approves the cost.')
         return ('Send a material request with what you will buy and its cost. Buy only after the customer approves it, '
                 'then upload each receipt.')
+
+    @property
+    def materials_step(self):
+        """How far the materials are: 1 request or quotation sent, 2 customer approved, 3 allowed to buy, 4 receipts in."""
+        step = 1
+        for p in self.purchases:
+            if p.receipts or p.bought:
+                return 4
+            if p.can_upload_receipt:
+                step = max(step, 3)
+            elif p.quotation is not None and p.quotation.status == Quotation.ACCEPTED:
+                step = max(step, 2)
+        return step
 
     @property
     def materials_waiting(self):
@@ -110,6 +162,18 @@ class Work:
     @property
     def receipts_missing(self):
         return [p for p in self.purchases if p.needs_receipt]
+
+    @property
+    def quotes_materials(self):
+        """True when materials belong on the Service Quotation, so no separate material request is wanted."""
+        if not self.can_use_payments or self.uses_old_estimate:
+            return False
+        q = self.service_quotation
+        if q is None and self.job:
+            return False            # booked without a quotation: materials still go by request
+        if q is None or q.status in (Quotation.DECLINED, Quotation.CANCELLED):
+            return self.provider != ServiceRequest.MATERIALS_CUSTOMER
+        return q.materials_amount > 0
 
     # ---- links
     @property
@@ -144,10 +208,6 @@ class Work:
     def material_url(self):
         return reverse('payments:material_request_submit', args=[self.sr.pk]) if self.can_use_payments else ''
 
-    @property
-    def estimate_url(self):
-        return reverse('payments:estimate_submit', args=[self.sr.pk]) if self.can_use_payments else ''
-
     # ---- where it stands, for the Assigned Jobs list
     @property
     def stage(self):
@@ -176,7 +236,8 @@ class Work:
     @property
     def step(self):
         """(label, pill class): what this handyman does next, shown under the stage."""
-        e, q, job = self.estimate, self.labour_quotation, self.job
+        e, job = self.estimate, self.job
+        q = self.labour_quotation if self.uses_old_estimate else self.service_quotation
         if job and job.status == Job.IN_PROGRESS:
             return 'In progress', 'in_progress'
         if job and job.status == Job.COMPLETED:
@@ -186,11 +247,23 @@ class Work:
         if self.appointment and self.appointment.status == Appointment.STATUS_PENDING:
             return 'Date proposed to the customer', 'pending'
         if q and q.status == Quotation.ACCEPTED:
+            if not self.uses_old_estimate and q.is_paid:
+                return 'Quotation paid: waiting for booking', 'pending'
             return 'Quotation accepted: waiting for payment and booking', 'pending'
         if q and q.status in (Quotation.SENT, Quotation.REVISED):
             return 'Quotation with the customer', 'pending'
+        if not self.uses_old_estimate:
+            if q is None:
+                return 'Send your quotation', 'scheduled'
+            return {
+                Quotation.HELD: ('Quotation being checked', 'pending'),
+                Quotation.RETURNED: ('Quotation returned: edit and resend', 'revision_requested'),
+                Quotation.REVISION_REQUESTED: ('Customer asked for changes', 'revision_requested'),
+                Quotation.DECLINED: ('Quotation declined', 'rejected'),
+                Quotation.CANCELLED: ('Quotation cancelled', 'rejected'),
+            }.get(q.status, (q.get_status_display(), 'pending'))
         if e is None:
-            return 'Send your labour estimate', 'scheduled'
+            return 'Waiting for the earlier estimate process', 'pending'
         if e.status == LabourEstimate.REVISION_REQUESTED:
             return 'Estimate: changes asked', 'revision_requested'
         if e.status == LabourEstimate.REJECTED:
@@ -200,8 +273,14 @@ class Work:
         return 'Estimate approved', 'approved'
 
     @property
-    def can_send_estimate(self):
-        return self.can_use_payments and not self.job and (self.estimate is None or self.estimate.status == LabourEstimate.REJECTED)
+    def can_create_quotation(self):
+        return (self.can_use_payments and not self.job
+                and not service_quotes.can_quote(self.assignment.handyman, self.sr))
+
+    @property
+    def can_revise_quotation(self):
+        q = self.service_quotation
+        return q is not None and q.status in (Quotation.REVISION_REQUESTED, Quotation.RETURNED)
 
     @property
     def can_revise_estimate(self):
@@ -226,13 +305,17 @@ def work_for(user, statuses=None):
     ids = [a.service_request_id for a in assignments]
     jobs = _group(Job.objects.filter(handyman=user, service_request_id__in=ids).exclude(status=Job.CANCELLED)
                   .order_by('-created_at'), lambda j: j.service_request_id)
-    estimates = _group(LabourEstimate.objects.filter(handyman=user, request_id__in=ids).order_by('-created_at'),
+    estimates = _group(LabourEstimate.objects.filter(handyman=user, request_id__in=ids)
+                       .exclude(quotations__quotation_type=Quotation.SERVICE).order_by('-created_at'),
                        lambda e: e.request_id)
     purchases = _group(MaterialPurchaseRequest.objects.filter(handyman=user, request_id__in=ids)
                        .select_related('quotation', 'quotation__payment').prefetch_related('receipts')
                        .order_by('created_at'), lambda p: p.request_id)
     labour = _group(Quotation.objects.filter(request_id__in=ids, quotation_type=Quotation.LABOUR)
                     .exclude(status=Quotation.CANCELLED).order_by('-created_at'), lambda q: q.request_id)
+    service = _group(Quotation.objects.filter(request_id__in=ids, quotation_type=Quotation.SERVICE,
+                                              labour_estimate__handyman=user)
+                     .exclude(status=Quotation.REPLACED).order_by('-created_at', '-pk'), lambda q: q.request_id)
     appointments = _group(Appointment.objects.filter(handyman=user, service_request_id__in=ids,
                                                      appointment_type=Appointment.TYPE_SERVICE)
                           .exclude(status=Appointment.STATUS_CANCELLED).order_by('-created_at'),
@@ -242,7 +325,7 @@ def work_for(user, statuses=None):
         sr_id = a.service_request_id
         job = (jobs.get(sr_id) or [None])[0]
         w = Work(a, job, estimates.get(sr_id, []), purchases.get(sr_id, []), labour.get(sr_id, []),
-                 appointments.get(sr_id, []))
+                 appointments.get(sr_id, []), service.get(sr_id, []))
         if statuses is not None:
             state = job.status if job else 'none'
             if state not in statuses:

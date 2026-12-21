@@ -4,11 +4,12 @@
   Request History (FR-A-4, spec "Request History") - list page. View: bookings.views.admin_requests (admin only).
 
   Data comes from the view as `page`:
-    page.stats    -> all, admin (waiting on the administrator), hold (on hold), done (closed, archived or cancelled)
-    page.rows     -> ref, customer, service, handyman, sample, stage (key), stage_label, stage_short (for the badge),
+    page.stats    -> all, admin (waiting on the administrator, cancelled ones with a refund to send included), hold (on hold),
+                     closed (closed or archived: the payout is confirmed; cancelled requests are not counted)
+    page.rows     -> ref, customer, service, handyman, handyman_id, sample, stage (key), stage_label, stage_short (for the badge),
                      tone (ok/bad/wait/info),
                      waiting (who the request is waiting on), created (YYYY-MM-DD), created_label, url
-    page.services, page.handymen -> names for the Service and Handyman filters
+    page.services -> service names for the Service filter; page.handymen -> [(id, name)] for the Handyman filter (by id)
     page.stages   -> [(key, label)] for the Stage filter
   The stage is worked out by bookings/stages.py from the request's records (the same stages the customer and
   handyman see). The handyman is the one the customer chose (once sent, the one it was sent to); sample is True
@@ -55,8 +56,8 @@
   <div class="card lq-stat lq-s-accepted">
     <div class="lq-stat-top"><p class="lq-stat-label">Closed</p>
       <span class="lq-chip"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg></span></div>
-    <p class="lq-stat-num">{{ page.stats.done|stringformat:"02d" }}</p>
-    <p class="lq-stat-hint">Closed or cancelled</p>
+    <p class="lq-stat-num">{{ page.stats.closed|stringformat:"02d" }}</p>
+    <p class="lq-stat-hint">Payout confirmed by the handyman</p>
   </div>
 </section>
 
@@ -83,7 +84,7 @@
     <label><span class="sr-only">Handyman</span>
       <select class="in" name="handyman">
         <option value="">All handymen</option>
-        {% for name in page.handymen %}<option value="{{ name }}"{% if name == request.GET.handyman %} selected{% endif %}>{{ name }}</option>{% endfor %}
+        {% for id, name in page.handymen %}<option value="{{ id }}"{% if id == request.GET.handyman %} selected{% endif %}>{{ name }}</option>{% endfor %}
       </select>
     </label>
     <label><span class="sr-only">Date</span>

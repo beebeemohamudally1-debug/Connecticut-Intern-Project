@@ -28,7 +28,7 @@ from bookings.handymen import handyman_choices, other_handymen
 from bookings.models import ServiceRequestAssignment as Offer
 from django.conf import settings
 from bookings.services import can_choose_another, send_request
-from bookings.stages import CUSTOMER_STAGE_CHOICES, customer_stage
+from bookings.stages import CUSTOMER_STAGE_CHOICES, customer_stage, with_records as stage_records
 
 # ---------------------------------------------------------------- helpers
 _APPT = {'pending': ('Pending', 'warn'), 'confirmed': ('Scheduled', 'info'),
@@ -135,7 +135,7 @@ def requests_list(request):
     status = request.GET.get('status', '')                 # a request stage (bookings/stages.py)
     if q:
         qs = qs.filter(Q(reference__icontains=q) | Q(service_category__icontains=q) | Q(problem_description__icontains=q))
-    rows = list(qs.order_by('-created_at', '-pk'))
+    rows = list(stage_records(qs.order_by('-created_at', '-pk')))     # every stage record loaded in one go
     if status:
         rows = [r for r in rows if customer_stage(r).key == status]
     pager = paginate(request, rows, noun='request', order='Newest first')

@@ -40,9 +40,10 @@ class StageBase(PayoutBase):
                                         created_by=self.handyman, status=status,
                                         sent_at=timezone.now() if status != Quotation.DRAFT else None, **extra)
 
-    def appointment(self, sr, kind=Appointment.TYPE_SERVICE, status=Appointment.STATUS_CONFIRMED):
-        return Appointment.objects.create(service_request=sr, handyman=self.handyman, appointment_type=kind,
-                                          appointment_date=TODAY + timedelta(days=3), time_slot='morning', status=status,
+    def appointment(self, sr, kind=Appointment.TYPE_SERVICE, status=Appointment.STATUS_CONFIRMED, **extra):
+        extra.setdefault('appointment_date', TODAY + timedelta(days=3))
+        return Appointment.objects.create(service_request=sr, handyman=self.handyman, appointment_type=kind, **extra,
+                                          time_slot='morning', status=status,
                                           confirmed_at=timezone.now() if status == Appointment.STATUS_CONFIRMED else None)
 
     def job(self, sr, status=Job.ASSIGNED):
@@ -250,10 +251,11 @@ class JobStageTests(StageBase):
 
 class OtherTests(StageBase):
     def test_cancelled_at_any_point(self):
-        sr, _ = self.paid_request()
+        sr = self.request('assigned', 'accepted')
+        self.quotation(sr, Quotation.SENT)
         ServiceRequest.objects.filter(pk=sr.pk).update(status='cancelled')
         stage = self.stage(sr)
-        self.assertEqual((stage.key, stage.waiting_on, stage.tone), (stages.CANCELLED, 'Nobody', 'bad'))
+        self.assertEqual((stage.key, stage.waiting_on, stage.tone, stage.note), (stages.CANCELLED, 'Nobody', 'bad', ''))
 
     def test_every_stage_has_a_label_and_order(self):
         self.assertEqual(len(stages.STAGE_CHOICES), 17)
@@ -293,7 +295,7 @@ class PageTests(StageBase):
         self.assertContains(page, 'Request History')
         self.assertContains(page, 'Quotation held')
         stats = page.context['page']['stats']
-        self.assertEqual((stats['all'], stats['admin'], stats['hold'], stats['done']), (3, 2, 0, 1))
+        self.assertEqual((stats['all'], stats['admin'], stats['hold'], stats['closed']), (3, 2, 0, 0))
         self.assertEqual([r['ref'] for r in self.rows(stage='quotation_held').context['page']['rows']],
                          [self.held.reference])
         self.assertEqual(self.rows(stage='closed').context['page']['rows'], [])
@@ -302,8 +304,8 @@ class PageTests(StageBase):
     def test_handyman_filter(self):
         other = self.request('submitted')
         ServiceRequest.objects.filter(pk=other.pk).update(chosen_handyman=self.other_handyman)
-        name = self.other_handyman.get_full_name() or self.other_handyman.username
-        self.assertEqual([r['ref'] for r in self.rows(handyman=name).context['page']['rows']], [other.reference])
+        self.assertEqual([r['ref'] for r in self.rows(handyman=str(self.other_handyman.pk)).context['page']['rows']],
+                         [other.reference])
 
     def test_details_show_the_stage_and_timeline(self):
         from django.urls import reverse
@@ -329,3 +331,248 @@ class PageTests(StageBase):
         from django.urls import reverse
         self.client.force_login(self.customer)
         self.assertNotEqual(self.client.get(reverse('bookings:admin_requests')).status_code, 200)
+
+
+class ReviewFixTests(StageBase):
+    """The points from the first review of this PR."""
+
+    def booked_job(self, status=Job.IN_PROGRESS):
+        return self.booked_job_on(TODAY + timedelta(days=3), status)
+
+    def booked_job_on(self, day, status=Job.IN_PROGRESS):
+        sr, _ = self.paid_request()
+        self.appointment(sr, appointment_date=day)
+        return sr, self.job(sr, status)
+
+    # 1. A transfer waiting for a check
+    def test_awaiting_payment_waits_on_admin_when_a_transfer_needs_checking(self):
+        sr = self.request('assigned', 'accepted')
+        self.quotation(sr, Quotation.ACCEPTED)
+        invoice = Invoice.issue_job(self.admin, sr, TODAY + timedelta(days=5))
+        self.assertEqual(self.stage(sr).waiting_on, 'Customer')
+        invoice.record_payment(self.admin, amount=invoice.total_amount, date_received=TODAY)      # not checked yet
+        stage = self.stage(sr)
+        self.assertEqual((stage.key, stage.waiting_on), (stages.AWAITING_PAYMENT, 'Admin'))
+        self.assertIn('waiting to be checked', stage.note)
+
+    # 2. Help Centre tickets and the job's On hold status
+    def test_an_open_ticket_does_not_hold_the_work_by_itself(self):
+        from helpdesk.models import Ticket
+        sr, job = self.booked_job()
+        for category, _ in Ticket.CATEGORY_CHOICES:
+            Ticket.objects.create(opened_by=self.customer, category=category, subject='Problem', job=job)
+        self.assertEqual(self.stage(sr).key, stages.IN_PROGRESS)
+        texts = [e['text'] for e in stages.timeline_of(sr)]
+        self.assertTrue(any(t.startswith('Help Centre ticket') for t in texts))     # the admin still sees them
+
+    def test_the_job_on_hold_status_holds_the_work(self):
+        from unittest.mock import patch
+        sr, job = self.booked_job()
+        with patch.object(Job, 'ON_HOLD', 'on_hold', create=True):          # the Site Duty status
+            Job.objects.filter(pk=job.pk).update(status='on_hold')
+            stage = self.stage(sr)
+            self.assertEqual((stage.key, stage.note), (stages.ON_HOLD, 'The job is on hold.'))
+            job.refresh_from_db()
+            job.hold_reason = 'Additional materials waiting for the customer.'
+            self.assertEqual(stages._hold_reason(job), 'Additional materials waiting for the customer.')
+            Job.objects.filter(pk=job.pk).update(status=Job.IN_PROGRESS)
+            self.assertEqual(self.stage(sr).key, stages.IN_PROGRESS)
+
+    def test_closing_a_ticket_does_not_release_a_hold(self):
+        from unittest.mock import patch
+        from helpdesk.models import Ticket
+        sr, job = self.booked_job()
+        ticket = Ticket.objects.create(opened_by=self.customer, category='job', subject='Materials', job=job)
+        with patch.object(Job, 'ON_HOLD', 'on_hold', create=True):
+            Job.objects.filter(pk=job.pk).update(status='on_hold')
+            Ticket.objects.filter(pk=ticket.pk).update(status=Ticket.CLOSED)
+            self.assertEqual(self.stage(sr).key, stages.ON_HOLD)
+        sr2, job2 = self.booked_job_on(TODAY + timedelta(days=20))
+        quote = sr2.quotations.get(quotation_type=Quotation.SERVICE)
+        self.quotation(sr2, Quotation.SENT, kind=Quotation.EXTRA, extra_for=quote)       # extra materials waiting
+        ticket2 = Ticket.objects.create(opened_by=self.customer, category='job', subject='Materials', job=job2)
+        Ticket.objects.filter(pk=ticket2.pk).update(status=Ticket.CLOSED)
+        self.assertEqual(self.stage(sr2).key, stages.ON_HOLD)
+
+    # 3. Paid, then cancelled: the refund
+    def test_cancelled_after_paying_waits_for_the_refund(self):
+        from payments.models import Refund
+        sr, invoice = self.paid_request()
+        ServiceRequest.objects.filter(pk=sr.pk).update(status='cancelled')
+        stage = self.stage(sr)
+        self.assertEqual((stage.key, stage.waiting_on), (stages.CANCELLED, 'Admin'))
+        self.assertIn(f'Refund to send: MUR {invoice.total_amount:,.2f}', stage.note)
+        refund = Refund.objects.create(invoice=invoice, reason=Refund.OTHER, amount=invoice.total_amount)
+        self.assertEqual(self.stage(sr).waiting_on, 'Admin')                     # recorded, not sent yet
+        Refund.objects.filter(pk=refund.pk).update(status=Refund.COMPLETED, completed_at=timezone.now())
+        stage = self.stage(sr)
+        self.assertEqual((stage.waiting_on, stage.note), ('Nobody', ''))
+
+    def test_part_refund_leaves_the_rest_to_send(self):
+        from payments.models import Refund
+        sr, invoice = self.paid_request()
+        ServiceRequest.objects.filter(pk=sr.pk).update(status='cancelled')
+        Refund.objects.create(invoice=invoice, reason=Refund.OTHER, amount=Decimal('100.00'), status=Refund.COMPLETED,
+                              completed_at=timezone.now())
+        self.assertIn(f'MUR {invoice.total_amount - Decimal("100.00"):,.2f}', self.stage(sr).note)
+
+    def test_cancelled_refund_record_does_not_count(self):
+        from payments.models import Refund
+        sr, invoice = self.paid_request()
+        ServiceRequest.objects.filter(pk=sr.pk).update(status='cancelled')
+        Refund.objects.create(invoice=invoice, reason=Refund.OTHER, amount=invoice.total_amount, status=Refund.CANCELLED)
+        self.assertEqual(self.stage(sr).waiting_on, 'Admin')
+
+    # 4. Booked needs a confirmed service appointment, also for older requests
+    def test_old_booked_status_without_an_appointment_is_not_booked(self):
+        sr = self.request('booked', 'accepted')
+        self.assertEqual(self.stage(sr).key, stages.ASSIGNED)
+        sr2, _ = self.paid_request()
+        ServiceRequest.objects.filter(pk=sr2.pk).update(status='booked')
+        self.assertEqual(self.stage(sr2).key, stages.READY_TO_SCHEDULE)
+        self.appointment(sr2, Appointment.TYPE_INSPECTION)                       # an inspection is not a booking
+        self.assertEqual(self.stage(sr2).key, stages.READY_TO_SCHEDULE)
+
+    # 5. Who answers a proposed date
+    def test_proposed_date_waits_on_the_right_person(self):
+        sr, _ = self.paid_request()
+        visit = self.appointment(sr, status=Appointment.STATUS_PENDING)
+        self.assertEqual(self.stage(sr).waiting_on, 'Customer')
+        Appointment.objects.filter(pk=visit.pk).update(customer_response=Appointment.CUSTOMER_REJECTED)
+        self.assertEqual(self.stage(sr).waiting_on, 'Handyman')
+        Appointment.objects.filter(pk=visit.pk).update(customer_response=Appointment.CUSTOMER_ACCEPTED)
+        self.assertEqual(self.stage(sr).waiting_on, 'Admin')
+        Appointment.objects.filter(pk=visit.pk).update(status=Appointment.STATUS_CONFIRMED)
+        self.assertEqual(self.stage(sr).key, stages.BOOKED)
+
+    # 6. The same answer as the payments helper
+    def test_payment_state_matches_the_payments_helper(self):
+        from payments.models import request_payment_state
+        from bookings.stages import _Records
+        sr = self.request('assigned', 'accepted')
+        self.quotation(sr, Quotation.ACCEPTED)
+        checks = [sr]
+        invoice = Invoice.issue_job(self.admin, sr, TODAY + timedelta(days=5))
+        invoice.record_payment(self.admin, amount=Decimal('100.00'), date_received=TODAY, clear=True)
+        paid, _ = self.paid_request()
+        for request in checks + [paid]:
+            request.refresh_from_db()
+            self.assertEqual(_Records(request).payment_state(), request_payment_state(request))
+
+
+class ListTests(StageBase):
+    def setUp(self):
+        super().setUp()
+        self.admin.is_staff = True
+        self.admin.save()
+
+    def admin_rows(self, **filters):
+        from django.urls import reverse
+        self.client.force_login(self.admin)
+        return self.client.get(reverse('bookings:admin_requests'), filters).context['page']
+
+    # 7. Handyman filter by id
+    def test_two_handymen_with_the_same_name_do_not_mix(self):
+        for user in (self.handyman, self.other_handyman):
+            user.first_name, user.last_name = 'Sam', 'Lee'
+            user.save()
+        mine = self.request('submitted', 'sent')
+        theirs = self.request('submitted')
+        ServiceRequestAssignment.objects.create(service_request=theirs, handyman=self.other_handyman, status='sent')
+        ServiceRequest.objects.filter(pk=theirs.pk).update(chosen_handyman=self.other_handyman)
+        page = self.admin_rows()
+        self.assertEqual(len(page['handymen']), 2)
+        self.assertEqual([r['ref'] for r in self.admin_rows(handyman=str(self.other_handyman.pk))['rows']],
+                         [theirs.reference])
+        self.assertEqual([r['ref'] for r in self.admin_rows(handyman=str(self.handyman.pk))['rows']], [mine.reference])
+        self.assertEqual(self.admin_rows(handyman='Sam Lee')['rows'], [])
+
+    # 8. The Closed card
+    def test_closed_card_counts_only_closed_requests(self):
+        job = self.make_job()
+        payout = self.pay(job)
+        payout.confirm(self.handyman)
+        self.request('cancelled')
+        stats = self.admin_rows()['stats']
+        self.assertEqual(stats['closed'], 1)
+
+    # 9. Database queries
+    def test_the_list_needs_the_same_number_of_queries_for_more_requests(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        def count():
+            with CaptureQueriesContext(connection) as queries:
+                for sr in stages.with_records(ServiceRequest.objects.all()):
+                    stages.stage_of(sr)
+            return len(queries)
+        first, _ = self.paid_request()
+        self.appointment(first, appointment_date=TODAY + timedelta(days=9))     # one of each kind of record
+        self.make_job()
+        few = count()
+        for day in range(4):
+            sr, _ = self.paid_request()
+            self.appointment(sr, appointment_date=TODAY + timedelta(days=10 + day))
+            self.job(sr, Job.IN_PROGRESS)
+        self.assertEqual(count(), few)
+
+    # 10. Same stage in all three portals
+    def test_the_three_portals_show_the_same_stage(self):
+        from django.urls import reverse
+        from dashboard.handyman_work import work_for
+        made = [self.request('assigned', 'accepted')]
+        sent = self.request('assigned', 'accepted')
+        self.quotation(sent, Quotation.SENT)
+        made.append(sent)
+        paid, _ = self.paid_request()
+        made.append(paid)
+        admin = {r['ref']: r['stage_label'] for r in self.admin_rows()['rows']}
+        self.client.force_login(self.customer)
+        customer = {r['reference']: r['status_label'] for r in
+                    self.client.get(reverse('customer_portal:requests')).context['requests']}
+        handyman = {w.sr.reference: w.stage[0] for w in work_for(self.handyman, statuses={'none', 'assigned'}) if w.sr}
+        for sr in made:
+            self.assertEqual(admin[sr.reference], customer[sr.reference], sr.reference)
+            self.assertEqual(admin[sr.reference], handyman[sr.reference], sr.reference)
+
+
+class TimelineHistoryTests(StageBase):
+    # 11. The timeline keeps earlier events when statuses change later
+    def test_accepted_then_cancelled_quotation_stays_in_the_timeline(self):
+        sr = self.request('assigned', 'accepted')
+        quote = self.quotation(sr, Quotation.ACCEPTED, responded_at=timezone.now())
+        Quotation.objects.filter(pk=quote.pk).update(status=Quotation.CANCELLED)
+        texts = [e['text'] for e in stages.timeline_of(sr)]
+        self.assertIn(f'Quotation {quote.number} sent', texts)
+        self.assertIn(f'Quotation {quote.number} answered by the customer', texts)
+
+    def test_changes_asked_then_new_version(self):
+        sr = self.request('assigned', 'accepted')
+        old = self.quotation(sr, Quotation.REPLACED, responded_at=timezone.now())
+        self.quotation(sr, Quotation.SENT, previous=old, revision_number=2)
+        texts = [e['text'] for e in stages.timeline_of(sr)]
+        self.assertIn(f'Customer asked for changes on {old.number}', texts)
+
+    def test_date_proposals_and_answers(self):
+        from bookings.models import AppointmentEvent
+        sr, _ = self.paid_request()
+        visit = self.appointment(sr, status=Appointment.STATUS_PENDING)
+        for kind in (AppointmentEvent.CREATED, AppointmentEvent.CUSTOMER_REJECTED, AppointmentEvent.RESCHEDULED,
+                     AppointmentEvent.CUSTOMER_ACCEPTED, AppointmentEvent.CONFIRMED):
+            AppointmentEvent.objects.create(appointment=visit, event_type=kind)
+        texts = [e['text'] for e in stages.timeline_of(sr)]
+        for expected in ('Service date proposed for', 'Service date declined by the customer', 'Service moved to',
+                         'Service date accepted by the customer', 'Service booked for'):
+            self.assertTrue(any(t.startswith(expected) for t in texts), expected)
+        self.assertEqual(sum(t.startswith('Service booked for') for t in texts), 1)      # not twice
+
+    def test_refund_and_complaint_in_the_timeline(self):
+        from payments.models import Refund
+        job = self.make_job()
+        Complaint.objects.create(submitted_by=self.customer, against=self.handyman, job=job, subject='Leak', description='x')
+        invoice = Invoice.objects.filter(request=job.service_request).first()
+        Refund.objects.create(invoice=invoice, reason=Refund.OTHER, amount=Decimal('50.00'), status=Refund.COMPLETED,
+                              completed_at=timezone.now())
+        texts = [e['text'] for e in stages.timeline_of(job.service_request)]
+        self.assertTrue(any(t.startswith('Complaint ') and t.endswith('opened') for t in texts))
+        self.assertIn('Refund of MUR 50.00 sent', texts)
