@@ -23,9 +23,9 @@ from bookings.models import Appointment, HandymanProfileRequest, ServiceRequest,
 from complaints.models import Complaint, ComplaintEvidence, ComplaintLog, ComplaintMessage
 from jobs.models import Job, ProgressReport, TimeLog, WorkEvidence
 from reviews.models import Review
-from payments.models import (Invoice, InvoicePayment, LabourEstimate, MaterialPurchaseRequest, MaterialReceipt,
-                             Payment, Penalty, Quotation, Receipt)
-from payments.quotations import (answer_higher_cost, return_held, revise_service_quotation, send_final_if_ready,
+from payments.models import (AdditionalMaterialEvidence, Invoice, InvoicePayment, LabourEstimate, MaterialPurchaseRequest, MaterialReceipt,
+                             Payment, Penalty, Quotation, Receipt, Refund)
+from payments.quotations import (answer_higher_cost, return_held, revise_service_quotation,
                                  send_higher_cost, submit_service_quotation)
 from services.models import Service
 
@@ -124,12 +124,14 @@ class Command(BaseCommand):
         SubscriptionReminder.objects.filter(subscription__in=subs).delete()
         subs.delete()
         # Invoices (payments team) point to the quotations, so they go first: receipt, payment, invoice
+        Refund.objects.filter(invoice__request__customer__username__startswith='demo_').delete()
         Receipt.objects.filter(invoice__request__customer__username__startswith='demo_').delete()
         InvoicePayment.objects.filter(invoice__request__customer__username__startswith='demo_').delete()
         Invoice.objects.filter(**demo).delete()
         Payment.objects.filter(quotation__request__customer__username__startswith='demo_').delete()
         MaterialReceipt.objects.filter(purchase_request__request__customer__username__startswith='demo_').delete()
         MaterialPurchaseRequest.objects.filter(**demo).delete()
+        AdditionalMaterialEvidence.objects.filter(quotation__request__customer__username__startswith='demo_').delete()
         Quotation.objects.filter(**demo).update(previous=None, based_on=None, extra_for=None)   # versions, finals and higher costs point to each other
         Quotation.objects.filter(**demo).delete()
         LabourEstimate.objects.filter(**demo).delete()
@@ -216,8 +218,8 @@ class Command(BaseCommand):
                    'changes_requested_2': 'Please do one coat only, and finish before Friday.',
                    'changes_requested_3': 'Can you use the existing vent instead of cutting a new one?'}
         # Material receipts uploaded by the handyman after the customer approved: (amount, review status).
-        # In every one of these the handyman clicked "All receipts uploaded"; once each receipt is approved the
-        # system sends the final material quotation (accepted: approve the last receipt to see it happen).
+        # In all these examples the handyman clicked "All receipts uploaded". Final quotations wait
+        # until the linked job is completed and confirmed by the customer, and all receipts are reviewed.
         receipts = {'accepted': [('1850', 'approved'), ('1250', 'submitted')],
                     'ready_invoice': [('950', 'approved'), ('350', 'approved')],
                     'paid': [('1150', 'approved'), ('690', 'approved')],
@@ -263,10 +265,8 @@ class Command(BaseCommand):
             if key in receipts:
                 purchase.receipts_done_at = timezone.now()
                 purchase.save(update_fields=['receipts_done_at'])
-                send_final_if_ready(purchase)
-                quote.refresh_from_db()
             if stage == 'paid':
-                # The current flow: job invoice (labour + fee + actual material cost), then the bank transfer is
+                # The current flow: job invoice (labour + fee + quoted material cost), then the bank transfer is
                 # cleared, which issues the receipt and marks the quotation paid
                 invoice = Invoice.issue_job(admin, req, timezone.localdate() + timedelta(days=5))
                 invoice.record_payment(admin, amount=invoice.total_amount, date_received=timezone.localdate(),
@@ -874,7 +874,7 @@ class Command(BaseCommand):
         out(f'  Admin list:        {BASE}/payments/quotations/')
         out('\nQuotation details (admin)')
         for key, label in [('sent', 'Sent, awaiting customer'), ('changes', 'Changes asked'), ('revised', 'Revised (version 2)'),
-                           ('accepted', 'Approved, receipt to check'), ('labour_only', 'Approved, no materials'),
+                           ('accepted', 'Approved, receipts uploaded'), ('labour_only', 'Approved, no materials'),
                            ('paid', 'Paid'), ('declined', 'Declined'), ('cancelled', 'Cancelled')]:
             if key in quotes:
                 out(f'  {label + ":":30} {BASE}/payments/quotations/{quotes[key].pk}/')
@@ -894,12 +894,12 @@ class Command(BaseCommand):
                          'declined': 'Declined, request cancelled'}.get(q.status, q.get_status_display())
                 out(f'  {label + " (" + q.request.customer.username + "):":42} {BASE}/payments/my/quotations/{q.pk}/')
         if 'accepted' in quotes:
-            out('\nPayment Status (approve the last receipt: the final material quotation is sent by itself)')
+            out('\nPayment Status (receipt example: final quotation waits for job completion, customer confirmation and receipt review)')
             out(f'  {BASE}/admin-portal/payments/{quotes["accepted"].request_id}/')
         ready = Quotation.objects.filter(request__customer__username__startswith='demo_', quotation_type='final',
                                          based_on__payment__isnull=True).first()
         if ready:
-            out('\nPayment Status (final material quotation sent, ready to invoice)')
+            out('\nPayment Status (final material quotation sent after job completion and receipt review)')
             out(f'  {BASE}/admin-portal/payments/{ready.request_id}/')
         out('\nLists')
         out(f'  Materials:         {BASE}/payments/materials/')

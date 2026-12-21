@@ -306,7 +306,7 @@ def propose_reschedule(appointment, *, day, slot, notes, actor):
         job = Job.objects.select_for_update().filter(
             service_request=appointment.service_request, handyman=appointment.handyman,
         ).exclude(status=Job.CANCELLED).order_by('-created_at').first()
-        if job and job.status in (Job.IN_PROGRESS, Job.COMPLETED):
+        if job and job.status in (Job.IN_PROGRESS, Job.ON_HOLD, Job.COMPLETED):
             raise ValidationError('This appointment cannot be rescheduled after work has started or completed.')
         if job:
             job.status = Job.CANCELLED
@@ -394,7 +394,7 @@ def confirm_appointment(appointment, admin_user):
         sr.status = ServiceRequest.STATUS_BOOKED
         sr.save(update_fields=['status', 'updated_at'])
         active_job = Job.objects.filter(
-            service_request=sr, status__in=[Job.ASSIGNED, Job.IN_PROGRESS, Job.COMPLETED],
+            service_request=sr, status__in=[Job.ASSIGNED, Job.IN_PROGRESS, Job.ON_HOLD, Job.COMPLETED],
         ).first()
         if not active_job:
             job = Job(
@@ -435,7 +435,7 @@ def cancel_appointment(appointment, admin_user, reason):
         related_job = Job.objects.select_for_update().filter(
             service_request=appointment.service_request,
         ).exclude(status=Job.CANCELLED).order_by('-created_at').first()
-    if related_job and related_job.status in (Job.IN_PROGRESS, Job.COMPLETED):
+    if related_job and related_job.status in (Job.IN_PROGRESS, Job.ON_HOLD, Job.COMPLETED):
         raise ValidationError('An appointment cannot be cancelled after work has started or completed.')
     appointment.status = Appointment.STATUS_CANCELLED
     appointment.cancellation_reason = reason[:300]

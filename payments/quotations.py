@@ -43,7 +43,7 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.urls import reverse
 from django.utils import timezone
-
+from bookings.models import ServiceRequest
 from bookings.models import ServiceRequestAssignment
 from notifications.services import notify_admins, notify_user
 from services.models import Service, ServiceCategory
@@ -51,8 +51,15 @@ from site_settings.values import current as current_settings
 from .material_navigation import material_request_url
 from . import auto_invoice
 from .cancellation import cancel_unpaid_invoices
-from .models import (LabourEstimate, MaterialPurchaseRequest, MaterialReceipt, Quotation, QuotationLine,
-                     processing_fee_percent)
+from .models import (
+    Invoice,
+    LabourEstimate,
+    MaterialPurchaseRequest,
+    MaterialReceipt,
+    Quotation,
+    QuotationLine,
+    processing_fee_percent,
+)
 
 CENT = Decimal('0.01')
 LIVE = [Quotation.DRAFT, Quotation.SENT, Quotation.REVISION_REQUESTED, Quotation.REVISED, Quotation.ACCEPTED,
@@ -176,9 +183,11 @@ def _build(service_request, handyman, *, work_to_do, parts_or_areas, labour, mat
 
 
 def _sync_purchase(quotation, handyman, materials):
-    """Keep one material purchase record per request in step with the quotation's material lines,
-    so the handyman can upload receipts once the quotation is approved."""
-    purchase = MaterialPurchaseRequest.objects.filter(request=quotation.request, handyman=handyman).first()
+    purchase = MaterialPurchaseRequest.objects.filter(
+        request=quotation.request,
+        handyman=handyman,
+    ).first()
+
     if not materials:
         if purchase and not purchase.receipts.exists():
             purchase.delete()
@@ -186,13 +195,58 @@ def _sync_purchase(quotation, handyman, materials):
             purchase.quotation = quotation
             purchase.save(update_fields=['quotation'])
         return
-    items = '\n'.join(f"{m['quantity'].normalize():f} x {m['description']} @ MUR {m['unit_price']}" for m in materials)
+
+    items = '\n'.join(
+        f"{m['quantity'].normalize():f} x "
+        f"{m['description']} @ MUR {m['unit_price']}"
+        for m in materials
+    )
+
     if purchase is None:
-        purchase = MaterialPurchaseRequest(request=quotation.request, handyman=handyman)
-    purchase.items, purchase.estimated_cost = items, quotation.materials_amount
-    purchase.status, purchase.quotation = MaterialPurchaseRequest.FORWARDED, quotation
+        purchase = MaterialPurchaseRequest(
+            request=quotation.request,
+            handyman=handyman,
+        )
+
+    purchase.items = items
+    purchase.estimated_cost = quotation.materials_amount
+    purchase.status = MaterialPurchaseRequest.FORWARDED
+    purchase.quotation = quotation
     purchase.save()
 
+def ensure_on_site_purchase(job):
+    """Get or create the purchase record for an active job."""
+
+    from jobs.models import Job
+
+    if job.status != Job.IN_PROGRESS:
+        return None
+
+    if not job.service_request_id:
+        return None
+
+    quotation = Quotation.objects.filter(
+        request_id=job.service_request_id,
+        labour_estimate__handyman_id=job.handyman_id,
+        quotation_type=Quotation.SERVICE,
+        status=Quotation.ACCEPTED,
+    ).order_by('-pk').first()
+
+    if quotation is None:
+        return None
+
+    purchase, _ = MaterialPurchaseRequest.objects.get_or_create(
+        quotation=quotation,
+        defaults={
+            'request': job.service_request,
+            'handyman': job.handyman,
+            'items': '',
+            'estimated_cost': quotation.materials_amount,
+            'status': MaterialPurchaseRequest.FORWARDED,
+        },
+    )
+
+    return purchase
 
 def submit_service_quotation(handyman, service_request, *, work_to_do, parts_or_areas, labour_amount,
                              materials=(), note='', service=None):
@@ -216,13 +270,19 @@ def revise_service_quotation(handyman, quotation, *, work_to_do, parts_or_areas,
                              materials=(), note='', service=None):
     """The handyman sends a new version: after the customer asked for changes, or after the administrator
     returned a held quotation. The new version is checked again."""
+    quotation.refresh_from_db()
+
     if not quotation.is_service:
         raise ValidationError("Only a Service Quotation can be revised by the handyman.")
+
     if quotation.handyman != handyman:
         raise ValidationError("Only the handyman who sent this quotation can revise it.")
+
     if quotation.status not in (Quotation.REVISION_REQUESTED, Quotation.RETURNED):
-        raise ValidationError("This quotation can be changed only after the customer asks for changes or the "
-                              "administrator returns it.")
+        raise ValidationError(
+            "This quotation can be changed only after the customer asks for changes or the "
+            "administrator returns it."
+        )
     labour = _validate(work_to_do, parts_or_areas, labour_amount)
     materials = clean_materials(materials)
     service = _clean_service(service, quotation.request)
@@ -307,7 +367,11 @@ def check_quotation(quotation, work_to_do, parts_or_areas):
         reasons.append(f"Too short: the work to be done has {count} word{'s' if count != 1 else ''} "
                        f"(at least {min_words()} needed).")
     svc = quotation.service
-    if svc is not None and (svc.price_min is not None or svc.price_max is not None):
+    if (
+        not quotation.is_extra
+        and svc is not None
+        and (svc.price_min is not None or svc.price_max is not None)
+    ):
         low, high, total = svc.price_min, svc.price_max, quotation.total_amount
         if (low is not None and total < low) or (high is not None and total > high):
             shown = (f"MUR {low:,.2f} to {high:,.2f}" if low is not None and high is not None
@@ -338,33 +402,127 @@ def _after_check(quotation):
 
 
 def approve_held(admin, quotation):
-    """The administrator approves a held quotation: it is sent to the customer."""
-    _check_admin_decision(admin, quotation)
+    """Approve a held quotation and send it to the customer."""
+    from jobs.models import Job
+
     with transaction.atomic():
-        quotation.checked_by, quotation.checked_at = admin, timezone.now()
+        quotation = Quotation.objects.select_for_update().get(
+            pk=quotation.pk
+        )
+
+        _check_admin_decision(admin, quotation)
+
+        if quotation.is_extra and quotation.on_site:
+            job = Job.objects.select_for_update().filter(
+                service_request=quotation.request,
+                handyman=quotation.handyman,
+                status=Job.ON_HOLD,
+                waiting_on='quotation_review',
+            ).first()
+
+            if job is None:
+                raise ValidationError(
+                    "No matching job is awaiting quotation review."
+                )
+
+            job.waiting_on = 'customer_decision'
+            job.save(update_fields=['waiting_on'])
+
+        quotation.checked_by = admin
+        quotation.checked_at = timezone.now()
         quotation.send()
+
     notify_customer_sent(quotation)
+
     if quotation.handyman:
         ref = quotation.request.reference
-        notify_user(quotation.handyman, 'quotation', f"Quotation approved and sent for {ref}",
-                    f"The administrator checked your quotation for {ref} and sent it to the customer.",
-                    url=reverse('payments:handyman_quotation_detail', args=[quotation.pk]))
+
+        if quotation.is_extra and quotation.on_site:
+            url = material_request_url(
+                getattr(quotation.extra_for, 'purchase_request', None)
+            )
+        else:
+            url = reverse(
+                'payments:handyman_quotation_detail',
+                args=[quotation.pk],
+            )
+
+        notify_user(
+            quotation.handyman,
+            'quotation',
+            f"Quotation approved and sent for {ref}",
+            f"The administrator checked your quotation for {ref} "
+            "and sent it to the customer.",
+            url=url,
+        )
+
     return quotation
 
 
 def return_held(admin, quotation, note):
-    """The administrator sends a held quotation back to the handyman with a reason."""
-    _check_admin_decision(admin, quotation)
+    """Return a held quotation to the handyman for correction."""
+    from jobs.models import Job
+
     if not (note or '').strip():
         raise ValidationError("Say what the handyman should change.")
-    quotation.status, quotation.admin_note = Quotation.RETURNED, note.strip()
-    quotation.checked_by, quotation.checked_at = admin, timezone.now()
-    quotation.save(update_fields=['status', 'admin_note', 'checked_by', 'checked_at'])
+
+    with transaction.atomic():
+        quotation = Quotation.objects.select_for_update().get(
+            pk=quotation.pk
+        )
+
+        _check_admin_decision(admin, quotation)
+
+        if quotation.is_extra and quotation.on_site:
+            job = Job.objects.select_for_update().filter(
+                service_request=quotation.request,
+                handyman=quotation.handyman,
+                status=Job.ON_HOLD,
+                waiting_on='quotation_review',
+            ).first()
+
+            if job is None:
+                raise ValidationError(
+                    "No matching job is awaiting quotation review."
+                )
+
+            job.waiting_on = 'quotation_correction'
+            job.save(update_fields=['waiting_on'])
+
+        quotation.status = Quotation.RETURNED
+        quotation.admin_note = note.strip()
+        quotation.checked_by = admin
+        quotation.checked_at = timezone.now()
+
+        quotation.save(update_fields=[
+            'status',
+            'admin_note',
+            'checked_by',
+            'checked_at',
+        ])
+
     if quotation.handyman:
         ref = quotation.request.reference
-        notify_user(quotation.handyman, 'quotation', f"Quotation returned for {ref}",
-                    f"The administrator returned your quotation for {ref}: {quotation.admin_note}",
-                    url=reverse('payments:handyman_quotation_detail', args=[quotation.pk]))
+
+        if quotation.is_extra and quotation.on_site:
+            url = material_request_url(
+                getattr(quotation.extra_for, 'purchase_request', None)
+            )
+        else:
+            url = reverse(
+                'payments:handyman_quotation_detail',
+                args=[quotation.pk],
+            )
+
+        notify_user(
+            quotation.handyman,
+            'quotation',
+            f"Quotation returned for {ref}",
+            f"The administrator returned your quotation for {ref}: "
+            f"{quotation.admin_note}",
+            url=url,
+        )
+
     return quotation
 
 
@@ -402,10 +560,17 @@ WAITING = [Quotation.SENT, Quotation.REVISION_REQUESTED]
 
 
 def approved_materials(service):
-    """The material amount the customer agreed to: the approved higher cost, else the quotation's materials."""
-    extra = service.extra_costs.filter(status=Quotation.ACCEPTED).first()
-    return extra.materials_amount if extra else service.materials_amount
+    """Return the total approved material budget."""
+    latest = service.extra_costs.filter(
+        status=Quotation.ACCEPTED,
+    ).exclude(
+        supply_decision='self_supply',
+    ).order_by('-pk').first()
 
+    if latest is not None:
+        return latest.materials_amount
+
+    return service.materials_amount
 
 def waiting_higher_cost(service):
     """The higher material cost waiting for the customer (sent, or changes asked), or None."""
@@ -418,73 +583,335 @@ def latest_higher_cost(service):
 
 
 def higher_cost_issue(handyman, purchase):
-    """Why the handyman cannot send a higher material cost now. Empty text means they can."""
+    """Return why an additional material quotation cannot be sent."""
+    from jobs.models import Job
+
     service = purchase.quotation
+
     if purchase.handyman_id != getattr(handyman, 'pk', None):
         return "Only the handyman buying the materials can do this."
+
     if service is None or not service.is_service or service.status != Quotation.ACCEPTED:
         return "This is only for a Service Quotation the customer approved."
+
     if getattr(service, 'final_material', None) is not None:
         return "The final material quotation has already been sent."
-    if service.materials_amount <= 0:
-        return "This quotation has no materials."
-    if purchase.receipts.exists():
-        return "You already uploaded receipts. A higher cost must be sent before buying anything."
-    live = service.extra_costs.filter(status__in=WAITING + [Quotation.ACCEPTED]).first()
-    if live is not None:
-        return ("The customer already approved a higher cost." if live.status == Quotation.ACCEPTED
-                else "A higher cost is already waiting for the customer.")
+
+    jobs = Job.objects.filter(
+        service_request=service.request,
+        handyman=handyman,
+    )
+
+    if jobs.filter(status=Job.ON_HOLD).exists():
+        return "Resolve the existing material request before submitting another one."
+
+    on_site = jobs.filter(status=Job.IN_PROGRESS).exists()
+    if on_site and not service.is_paid:
+        return (
+            "The original service quotation must be paid "
+            "in full before requesting additional materials."
+        )
+    
+    if not on_site and jobs.filter(
+        status__in=[Job.COMPLETED, Job.CANCELLED],
+    ).exists():
+        return "Additional materials cannot be requested after work has ended."
+
+    if not on_site:
+        if service.materials_amount <= 0:
+            return "This quotation has no materials."
+
+        if purchase.receipts.exists():
+            return "You already uploaded receipts. A higher cost must be sent before buying anything."
+
+    pending = service.extra_costs.filter(
+        status__in=[
+            Quotation.DRAFT,
+            Quotation.SENT,
+            Quotation.REVISION_REQUESTED,
+            Quotation.REVISED,
+            Quotation.HELD,
+            Quotation.RETURNED,
+        ]
+    ).exists()
+
+    if pending:
+        return "An additional material quotation is already waiting for a decision."
+
+    for extra in service.extra_costs.filter(status=Quotation.ACCEPTED):
+        if extra.supply_decision == 'self_supply':
+            continue
+
+        if not on_site:
+            return "The customer already approved a higher cost."
+
+        if not extra.is_paid:
+            return "The previous additional material payment is still pending."
+
     return ""
 
 
-def send_higher_cost(handyman, purchase, *, materials, reason, previous=None):
-    """The handyman sends the new material prices before buying. Returns the new higher material cost.
-    previous: the version the customer asked to change (it becomes "replaced")."""
-    service = purchase.quotation
-    if previous is not None:
-        if not previous.is_extra or previous.extra_for_id != getattr(service, 'pk', None):
-            raise ValidationError("This higher cost does not belong to this quotation.")
-        if previous.status != Quotation.REVISION_REQUESTED:
-            raise ValidationError("A new version can be sent only after the customer asks for changes.")
-        if purchase.handyman_id != getattr(handyman, 'pk', None):
-            raise ValidationError("Only the handyman buying the materials can do this.")
-    else:
-        issue = higher_cost_issue(handyman, purchase)
-        if issue:
-            raise ValidationError(issue)
+def send_higher_cost(handyman, purchase, *, materials, reason,
+                     previous=None, report='', photos=None):
+    """Submit or revise an additional material quotation."""
+    from jobs.models import Job, validate_file_size
+    from .models import AdditionalMaterialEvidence
+    from django.core.validators import FileExtensionValidator
+    from django.forms import ImageField
+
+    if purchase.handyman_id != handyman.pk:
+        raise ValidationError(
+            "Only the handyman buying the materials can do this."
+        )
+
     reason = (reason or '').strip()
+    report = (report or '').strip()
+    photos = list(photos or [])
+
     if not reason:
         raise ValidationError("Explain why the materials cost more.")
+
     lines = clean_materials(materials)
+
     if not lines:
         raise ValidationError("Add the materials with their new prices.")
-    new_total = sum((m['total'] for m in lines), Decimal('0'))
-    base = service.materials_amount
-    if new_total <= base:
-        raise ValidationError(f"The new total (MUR {new_total:,.2f}) is not higher than the approved MUR {base:,.2f}. "
-                              "If the prices are the same or lower, just buy the materials.")
+
     with transaction.atomic():
+        service = Quotation.objects.select_for_update().get(
+            pk=purchase.quotation_id
+        )
+        if service.request.status == ServiceRequest.STATUS_CANCELLED:
+            raise ValidationError("This request has been cancelled.")
+
+        if service.status != Quotation.ACCEPTED:
+            raise ValidationError(
+                "The original Service Quotation must be accepted."
+            )
+
+        if getattr(service, 'final_material', None) is not None:
+            raise ValidationError(
+                "The final material quotation has already been sent."
+            )
+
+        if previous is not None:
+            previous = Quotation.objects.select_for_update().get(
+                pk=previous.pk
+            )
+
+            if (
+                not previous.is_extra
+                or previous.extra_for_id != service.pk
+                or previous.handyman != handyman
+            ):
+                raise ValidationError(
+                    "This additional quotation does not belong to you."
+                )
+
+            on_site = previous.on_site
+
+            expected_status = (
+                Quotation.RETURNED
+                if on_site
+                else Quotation.REVISION_REQUESTED
+            )
+
+            if previous.status != expected_status:
+                raise ValidationError(
+                    "This quotation cannot currently be revised."
+                )
+
+        else:
+            issue = higher_cost_issue(handyman, purchase)
+
+            if issue:
+                raise ValidationError(issue)
+
+            on_site = Job.objects.filter(
+                service_request=service.request,
+                handyman=handyman,
+                status=Job.IN_PROGRESS,
+            ).exists()
+
+        job = None
+
+        if on_site:
+            jobs = Job.objects.select_for_update().filter(
+                service_request=service.request,
+                handyman=handyman,
+            )
+
+            if previous is not None:
+                job = jobs.filter(
+                    status=Job.ON_HOLD,
+                    waiting_on='quotation_correction',
+                ).first()
+            else:
+                job = jobs.filter(
+                    status=Job.IN_PROGRESS,
+                ).first()
+
+            if job is None:
+                raise ValidationError(
+                    "No matching job is available for this quotation."
+                )
+
+            if not report:
+                raise ValidationError(
+                    "Provide a short report explaining why "
+                    "additional materials are required."
+                )
+
+            if not photos and previous is None:
+                raise ValidationError(
+                    "Upload photographic evidence of the "
+                    "additional materials required."
+                )
+
+            validate_extension = FileExtensionValidator(
+                allowed_extensions=['jpg', 'jpeg', 'png']
+            )
+
+            for photo in photos:
+                validate_file_size(photo)
+                validate_extension(photo)
+                ImageField().clean(photo)
+                photo.seek(0)
+
+        base = approved_materials(service)
+
+        quoted_total = sum(
+            (m['total'] for m in lines),
+            Decimal('0'),
+        )
+
+        new_total = (
+            base + quoted_total
+            if on_site
+            else quoted_total
+        )
+
+        if new_total <= base:
+            raise ValidationError(
+                f"The new total (MUR {new_total:,.2f}) "
+                f"is not higher than the approved MUR {base:,.2f}."
+            )
+
         if previous is not None:
             previous.status = Quotation.REPLACED
             previous.save(update_fields=['status'])
-        extra = Quotation(request=service.request, quotation_type=Quotation.EXTRA, extra_for=service,
-                          labour_estimate=service.labour_estimate, created_by=handyman,
-                          work_description=reason, handyman_note=reason, materials_amount=new_total,
-                          total_amount=new_total - base, previous=previous,
-                          revision_number=previous.revision_number + 1 if previous else 1)
+
+        extra = Quotation(
+            request=service.request,
+            quotation_type=Quotation.EXTRA,
+            extra_for=service,
+            labour_estimate=service.labour_estimate,
+            created_by=handyman,
+            work_description=reason,
+            handyman_note=reason,
+            materials_amount=new_total,
+            total_amount=new_total - base,
+            previous=previous,
+            on_site=on_site,
+            on_site_report=report if on_site else '',
+            revision_number=(
+                previous.revision_number + 1
+                if previous else 1
+            ),
+        )
+
         extra.full_clean()
         extra.save()
+
         QuotationLine.objects.bulk_create([
-            QuotationLine(quotation=extra, line_type=QuotationLine.MATERIAL, position=n, description=m['description'],
-                          quantity=m['quantity'], unit_price=m['unit_price'], total=m['total'])
-            for n, m in enumerate(lines, start=1)])
-        extra.send()
+            QuotationLine(
+                quotation=extra,
+                line_type=QuotationLine.MATERIAL,
+                position=n,
+                description=m['description'],
+                quantity=m['quantity'],
+                unit_price=m['unit_price'],
+                total=m['total'],
+            )
+            for n, m in enumerate(lines, start=1)
+        ])
+
+        if on_site:
+            if previous is not None:
+                for evidence in previous.on_site_evidence.filter(
+                    uploaded_by=handyman
+                ):
+                    AdditionalMaterialEvidence.objects.create(
+                        quotation=extra,
+                        image=evidence.image.name,
+                        uploaded_by=handyman,
+                    )
+
+            for photo in photos:
+                AdditionalMaterialEvidence.objects.create(
+                    quotation=extra,
+                    image=photo,
+                    uploaded_by=handyman,
+                )
+
+            if not extra.on_site_evidence.exists():
+                raise ValidationError(
+                    "Photographic evidence is required."
+                )
+
+            reasons = check_quotation(
+                extra,
+                report,
+                ' '.join(m['description'] for m in lines),
+            )
+
+            if reasons:
+                extra.status = Quotation.HELD
+                extra.hold_reasons = '\n'.join(reasons)
+                extra.save(update_fields=[
+                    'status',
+                    'hold_reasons',
+                ])
+            else:
+                extra.send()
+
+            job.status = Job.ON_HOLD
+            job.hold_reason = report
+            job.waiting_on = (
+                'quotation_review'
+                if extra.status == Quotation.HELD
+                else 'customer_decision'
+            )
+
+            job.save(update_fields=[
+                'status',
+                'hold_reason',
+                'waiting_on',
+            ])
+
+        else:
+            extra.send()
+
     ref = service.request.reference
-    notify_user(service.request.customer, 'quotation', f"Higher material cost for {ref}",
-                f"Your handyman checked the prices before buying: the materials for {ref} now cost "
-                f"MUR {new_total:,.2f} instead of MUR {base:,.2f} (MUR {extra.total_amount:,.2f} more). "
-                "Approve it, ask for changes or decline. Declining cancels the request.",
-                url=reverse('payments:quotation_detail', args=[extra.pk]))
+
+    if on_site:
+        _after_check(extra)
+    else:
+        notify_user(
+            service.request.customer,
+            'quotation',
+            f"Higher material cost for {ref}",
+            f"Your handyman checked the prices before buying: "
+            f"the materials for {ref} now cost "
+            f"MUR {new_total:,.2f} instead of MUR {base:,.2f} "
+            f"(MUR {extra.total_amount:,.2f} more). "
+            "Approve it, ask for changes or decline. "
+            "Declining cancels the request.",
+            url=reverse(
+                'payments:quotation_detail',
+                args=[extra.pk],
+            ),
+        )
+
     return extra
 
 
@@ -493,6 +920,11 @@ def withdraw_higher_cost(handyman, extra):
     works). Receipts can be uploaded again at the approved amount."""
     if not extra.is_extra or extra.handyman != handyman:
         raise ValidationError("Only the handyman who sent this higher cost can withdraw it.")
+    if extra.on_site:
+        raise ValidationError(
+            'An on-site additional material quotation cannot be withdrawn. '
+            'The administrator must resolve the material hold.'
+        )
     if extra.status not in WAITING:
         raise ValidationError("Only a higher cost waiting for the customer can be withdrawn.")
     extra.status = Quotation.CANCELLED
@@ -504,12 +936,20 @@ def withdraw_higher_cost(handyman, extra):
                 url=reverse('payments:quotation_detail', args=[extra.extra_for_id]))
 
 
-def answer_higher_cost(customer, extra, answer, note=''):
+def answer_higher_cost(customer, extra, answer, note='', photos=None):
     """The customer approves ('accept'), asks for changes ('revision') or declines ('decline').
     Approving issues an invoice for the difference. Declining cancels the request when nothing is paid yet;
     a job that is already paid stays open."""
     if not extra.is_extra:
         raise ValidationError("This is not a higher material cost.")
+    if extra.on_site:
+        return answer_on_site_extra(
+            customer,
+            extra,
+            answer,
+            note=note,
+            photos=photos,
+        )
     service, ref = extra.extra_for, extra.request.reference
     handyman = extra.handyman
     with transaction.atomic():
@@ -563,6 +1003,383 @@ def answer_higher_cost(customer, extra, answer, note=''):
         notify_user(handyman, 'quotation', title, message, url=url)
     return extra
 
+def answer_on_site_extra(customer, extra, answer, note='', photos=None):
+    from jobs.models import Job
+
+    with transaction.atomic():
+        extra = Quotation.objects.select_for_update().get(pk=extra.pk)
+
+        if not extra.on_site or not extra.is_extra:
+            raise ValidationError("This is not an on-site quotation.")
+
+        if extra.request.customer_id != customer.pk:
+            raise ValidationError("Only the customer can answer this quotation.")
+
+        if extra.status != Quotation.SENT:
+            raise ValidationError("This quotation is no longer awaiting a decision.")
+
+        service = extra.extra_for
+        ref = extra.request.reference
+
+        job = Job.objects.select_for_update().filter(
+            service_request=extra.request,
+            handyman=extra.handyman,
+            status=Job.ON_HOLD,
+            waiting_on='customer_decision',
+        ).first()
+
+        if job is None:
+            raise ValidationError("No matching job is awaiting this decision.")
+
+        if answer == 'accept':
+            extra.accept(customer)
+            extra.supply_decision = 'pay'
+            extra.save(update_fields=['supply_decision'])
+
+            invoice = auto_invoice.issue_additional_if_ready(extra)
+
+            if invoice is None:
+                raise ValidationError("The additional invoice could not be issued.")
+
+            purchase = getattr(service, 'purchase_request', None)
+
+            if purchase is not None:
+                additional_items = '\n'.join(
+                    f"{l.quantity.normalize():f} x {l.description} @ MUR {l.unit_price}"
+                    for l in extra.lines.all()
+                )
+
+                purchase.estimated_cost = extra.materials_amount
+                purchase.items = '\n'.join(
+                    item for item in [
+                        purchase.items,
+                        additional_items,
+                    ] if item
+                )
+
+                purchase.save(
+                    update_fields=['estimated_cost', 'items']
+                )
+
+            job.waiting_on = 'additional_payment'
+            job.save(update_fields=['waiting_on'])
+
+            message = (
+                f"The customer approved the additional materials for {ref}. "
+                "Wait until the administrator confirms payment before buying."
+            )
+
+        elif answer == 'self_supply':
+            from .models import AdditionalMaterialEvidence
+            from jobs.models import validate_file_size
+            from django.core.validators import FileExtensionValidator
+            from django.forms import ImageField
+
+            photos = list(photos or [])
+
+            if not photos:
+                raise ValidationError(
+                    "Upload photographic proof of the materials you will supply."
+                )
+
+            validate_extension = FileExtensionValidator(
+                allowed_extensions=['jpg', 'jpeg', 'png']
+            )
+
+            for photo in photos:
+                validate_file_size(photo)
+                validate_extension(photo)
+                ImageField().clean(photo)
+
+                AdditionalMaterialEvidence.objects.create(
+                    quotation=extra,
+                    image=photo,
+                    uploaded_by=customer,
+                )
+
+            extra.accept(customer)
+            extra.supply_decision = 'self_supply'
+            extra.save(update_fields=['supply_decision'])
+
+            job.waiting_on = 'material_confirmation'
+            job.save(update_fields=['waiting_on'])
+
+            message = (
+                f"The customer will supply the additional materials for {ref}. "
+                "Check the supplied materials before resuming work."
+            )
+
+        elif answer == 'decline':
+            extra.decline(customer)
+            extra.supply_decision = 'decline'
+            extra.save(update_fields=['supply_decision'])
+
+            job.waiting_on = 'admin_decision'
+            job.save(update_fields=['waiting_on'])
+
+            message = (
+                f"The customer declined the additional materials for {ref}. "
+                "Wait for the administrator to decide how work should continue."
+            )
+
+            notify_admins(
+                'service_request',
+                f"Additional materials declined for {ref}",
+                message,
+                url=reverse(
+                    'bookings:admin_request_detail',
+                    args=[extra.request_id],
+                ),
+            )
+
+        else:
+            raise ValidationError("Unknown on-site decision.")
+
+        if extra.handyman:
+            notify_user(
+                extra.handyman,
+                'quotation',
+                f"Additional material decision for {ref}",
+                message,
+                url=material_request_url(
+                    getattr(service, 'purchase_request', None)
+                ),
+            )
+
+    return extra
+
+def confirm_customer_materials(handyman, extra):
+    from jobs.models import Job
+
+    with transaction.atomic():
+        extra = Quotation.objects.select_for_update().get(pk=extra.pk)
+
+        if extra.handyman != handyman:
+            raise ValidationError(
+                "You cannot confirm materials for this quotation."
+            )
+
+        if (
+            not extra.is_extra
+            or not extra.on_site
+            or extra.status != Quotation.ACCEPTED
+            or extra.supply_decision != 'self_supply'
+        ):
+            raise ValidationError(
+                "This quotation is not awaiting material confirmation."
+            )
+
+        job = Job.objects.select_for_update().filter(
+            service_request=extra.request,
+            handyman=handyman,
+            status=Job.ON_HOLD,
+            waiting_on='material_confirmation',
+        ).first()
+
+        if job is None:
+            raise ValidationError(
+                "No job is awaiting confirmation of these materials."
+            )
+
+        latest = Quotation.objects.filter(
+            request=extra.request,
+            quotation_type=Quotation.EXTRA,
+            on_site=True,
+        ).exclude(
+            status=Quotation.REPLACED,
+        ).order_by('-pk').first()
+
+        if latest is None or latest.pk != extra.pk:
+            raise ValidationError(
+                "This is not the current additional material quotation."
+            )
+
+        if not extra.on_site_evidence.filter(
+            uploaded_by=extra.request.customer,
+        ).exists():
+            raise ValidationError(
+                "The customer must provide photographic evidence."
+            )
+
+        job.status = Job.IN_PROGRESS
+        from django.utils import timezone
+        extra.materials_confirmed_at = timezone.now()
+        extra.save(update_fields=['materials_confirmed_at'])
+        job.hold_reason = ''
+        job.waiting_on = ''
+
+        job.save(update_fields=[
+            'status',
+            'hold_reason',
+            'waiting_on',
+        ])
+
+        notify_user(
+            extra.request.customer,
+            'quotation',
+            'Supplied materials confirmed',
+            'Your handyman has confirmed that the supplied '
+            'materials are suitable. Work can now resume.',
+            url=reverse(
+                'payments:quotation_detail',
+                args=[extra.pk],
+            ),
+        )
+
+    return job
+
+def resolve_declined_materials(admin, job, note):
+    from jobs.models import Job
+
+    if getattr(admin, 'role', None) != 'admin' and not admin.is_superuser:
+        raise ValidationError(
+            "Only an administrator can resolve this hold."
+        )
+
+    note = (note or '').strip()
+
+    if not note:
+        raise ValidationError(
+            "Enter instructions explaining how the remaining work should proceed."
+        )
+
+    with transaction.atomic():
+        job = Job.objects.select_for_update().get(pk=job.pk)
+
+        if (
+            job.status != Job.ON_HOLD
+            or job.waiting_on != 'admin_decision'
+        ):
+            raise ValidationError(
+                "This job is not awaiting an administrator decision."
+            )
+
+        extra = Quotation.objects.select_for_update().filter(
+            request=job.service_request,
+            quotation_type=Quotation.EXTRA,
+            on_site=True,
+        ).exclude(
+            status=Quotation.REPLACED,
+        ).order_by('-pk').first()
+
+        if extra is None or extra.handyman != job.handyman:
+            raise ValidationError(
+                "No matching additional material quotation was found."
+            )
+
+        declined = (
+            extra.status == Quotation.DECLINED
+            and extra.supply_decision == 'decline'
+        )
+
+        cancelled = extra.status == Quotation.CANCELLED
+
+        if not (declined or cancelled):
+            raise ValidationError(
+                "Only declined or cancelled additional material "
+                "quotations can be resolved here."
+            )
+
+        if extra.hold_resolved_at:
+            raise ValidationError(
+                "This material hold has already been resolved."
+            )
+
+        if Invoice.objects.filter(
+            material_quotation=extra,
+            invoice_type=Invoice.ADDITIONAL,
+            status__in=[Invoice.ISSUED, Invoice.PAID],
+        ).exists():
+            raise ValidationError(
+                "An active additional material invoice still exists."
+            )
+
+        if cancelled:
+            service = extra.extra_for
+
+            purchase = MaterialPurchaseRequest.objects.select_for_update().filter(
+                quotation=service,
+                handyman=job.handyman,
+            ).first()
+
+            if purchase is not None:
+                material_lines = list(
+                    service.lines.filter(line_type='material')
+                )
+
+                accepted_extras = service.extra_costs.filter(
+                    status=Quotation.ACCEPTED,
+                ).exclude(
+                    supply_decision='self_supply',
+                ).order_by('pk')
+
+                for approved_extra in accepted_extras:
+                    if approved_extra.on_site:
+                        material_lines.extend(
+                            approved_extra.lines.all()
+                        )
+                    else:
+                        material_lines = list(
+                            approved_extra.lines.all()
+                        )
+
+                purchase.items = '\n'.join(
+                    f"{line.quantity.normalize():f} x "
+                    f"{line.description} @ MUR {line.unit_price}"
+                    for line in material_lines
+                )
+
+                purchase.estimated_cost = approved_materials(service)
+
+                purchase.save(update_fields=[
+                    'items',
+                    'estimated_cost',
+                ])
+
+        from django.utils import timezone
+
+        extra.admin_note = note
+        extra.hold_resolved_at = timezone.now()
+        extra.hold_resolved_by = admin
+
+        extra.save(update_fields=[
+            'admin_note',
+            'hold_resolved_at',
+            'hold_resolved_by',
+        ])
+
+        job.status = Job.IN_PROGRESS
+        job.hold_reason = ''
+        job.waiting_on = ''
+
+        job.save(update_fields=[
+            'status',
+            'hold_reason',
+            'waiting_on',
+        ])
+
+        notify_user(
+            job.handyman,
+            'quotation',
+            'Administrator authorised work to resume',
+            note,
+            url=material_request_url(
+                getattr(extra.extra_for, 'purchase_request', None)
+            ),
+        )
+
+        notify_user(
+            job.customer,
+            'quotation',
+            'Additional material decision resolved',
+            note,
+            url=reverse(
+                'payments:quotation_detail',
+                args=[extra.pk],
+            ),
+        )
+
+    return job
 
 def _cancel_request(service):
     """The customer declined a higher cost before paying anything: the request, its Service Quotation and its
@@ -586,6 +1403,16 @@ def receipts_done(handyman, purchase):
         raise ValidationError("This is only for an approved Service Quotation.")
     if getattr(quotation, 'final_material', None) is not None:
         raise ValidationError("The final material quotation has already been sent.")
+    from jobs.models import Job
+
+    if Job.objects.filter(
+        service_request=purchase.request,
+        handyman=handyman,
+        status__in=[Job.IN_PROGRESS, Job.ON_HOLD],
+    ).exists():
+        raise ValidationError(
+            "Finish the work before finalising the material receipts."
+        )
     if purchase.receipts_done_at:
         raise ValidationError("You already said every receipt is uploaded.")
     if not purchase.receipts.exists():
@@ -603,18 +1430,90 @@ def receipts_done(handyman, purchase):
 
 
 def final_waiting_for(purchase):
-    """What the final material quotation is waiting for, in plain words, or '' when it can be sent."""
-    if purchase.quotation is not None and waiting_higher_cost(purchase.quotation) is not None:
-        return "The customer has not answered the higher material cost."
-    receipts = list(purchase.receipts.all())
+    """Return why the final material quotation cannot be sent,
+    or an empty string when it is ready."""
+
+    from jobs.models import Job
+    from .completion import confirmation_blocker
+
+    jobs = Job.objects.filter(
+        service_request=purchase.request,
+        handyman_id=purchase.handyman_id,
+    )
+
+    if jobs.filter(
+        status__in=[
+            Job.ASSIGNED,
+            Job.IN_PROGRESS,
+            Job.ON_HOLD,
+        ],
+    ).exists():
+        return "The handyman has not completed the work."
+
+    job = jobs.filter(status=Job.COMPLETED).order_by(
+        '-completed_at', '-pk'
+    ).first()
+
+    if (
+        purchase.quotation is not None
+        and purchase.quotation.quotation_type == Quotation.SERVICE
+        and job is None
+    ):
+        return "The handyman has not completed the work."
+
+    if job is not None:
+        blocker = confirmation_blocker(job)
+        if blocker:
+            return blocker
+
+    if purchase.request.invoices.filter(
+        invoice_type__in=[
+            Invoice.JOB,
+            Invoice.ADDITIONAL,
+        ],
+        status=Invoice.ISSUED,
+    ).exists():
+        return "An outstanding payment must be confirmed first."
+
+    if purchase.quotation is not None:
+        if purchase.quotation.extra_costs.filter(
+            status__in=[
+                Quotation.DRAFT,
+                Quotation.SENT,
+                Quotation.REVISION_REQUESTED,
+                Quotation.REVISED,
+                Quotation.HELD,
+                Quotation.RETURNED,
+            ],
+        ).exists():
+            return "An additional material quotation is awaiting resolution."
+
     if not purchase.receipts_done_at:
         return "The handyman has not finished uploading the receipts."
-    if any(r.status == MaterialReceipt.SUBMITTED for r in receipts):
+
+    receipts = list(purchase.receipts.all())
+
+    if any(
+        r.status == MaterialReceipt.SUBMITTED
+        for r in receipts
+    ):
         return "Some receipts are waiting for review."
+
     if purchase.replacements_needed:
         return "A rejected receipt is waiting for its replacement."
-    if not any(r.status == MaterialReceipt.APPROVED for r in receipts):
+
+    if purchase.no_materials_purchased:
+        if receipts:
+            return "The no-purchase declaration conflicts with uploaded receipts."
+
+        return ""
+
+    if not any(
+        r.status == MaterialReceipt.APPROVED
+        for r in receipts
+    ):
         return "No receipt is approved."
+
     return ""
 
 
@@ -629,14 +1528,21 @@ def send_final_if_ready(purchase):
     actual = sum((r.amount_spent for r in approved), Decimal('0'))
     # Bought more than approved without asking first: the customer pays only the approved amount
     total = min(actual, approved_materials(service))
-    reviewer = max(approved, key=lambda r: r.reviewed_at).reviewed_by or service.created_by
+    reviewer = (
+        max(approved, key=lambda r: r.reviewed_at).reviewed_by
+        or service.created_by
+    ) if approved else service.created_by
     ref = service.request.reference
     with transaction.atomic():
         # total_amount: what the customer pays; materials_amount: what the receipts came to
         final = Quotation(request=service.request, quotation_type=Quotation.FINAL, based_on=service,
                           labour_estimate=service.labour_estimate, created_by=reviewer, total_amount=total,
                           materials_amount=actual,
-                          work_description=f"Actual material cost for {ref}, from the approved receipts.")
+                          work_description=(
+                            f"No material expenditure declared for {ref}."
+                            if purchase.no_materials_purchased
+                            else f"Actual material cost for {ref}, from the approved receipts."
+                        ))
         final.full_clean()
         final.save()
         QuotationLine.objects.bulk_create([
@@ -653,7 +1559,12 @@ def send_final_if_ready(purchase):
 def _notify_final_sent(final):
     service, ref = final.based_on, final.request.reference
     agreed = approved_materials(service)
-    if final.materials_amount > final.total_amount:
+    if final.materials_amount == 0:
+        message = (
+            f"No material expenditure was recorded for {ref}. "
+            "The final material cost is MUR 0.00."
+        )
+    elif final.materials_amount > final.total_amount:
         message = (f"Your handyman bought the materials for {ref}. The receipts came to MUR {final.materials_amount:,.2f}, "
                    f"more than the MUR {agreed:,.2f} you approved, so you pay only MUR {final.total_amount:,.2f}.")
     else:
@@ -662,10 +1573,10 @@ def _notify_final_sent(final):
                    + (", the same as approved." if same else f" (you approved MUR {agreed:,.2f})."))
     if auto_invoice.paid_job_invoice(final.request) is not None:
         unused = agreed - final.total_amount
-        message += (f" You already paid for the materials, so the unused MUR {unused:,.2f} is refunded to you."
+        message += (f" You already paid for the materials, so the unused MUR {unused:,.2f} is due to be refunded to you."
                     if unused > 0 else " This is what you already paid for the materials.")
     else:
-        message += " It will be on your invoice, paid before the work starts."
+        message += " It will be included on your invoice."
     notify_user(final.request.customer, 'quotation', f"Final material cost for {ref}", message,
                 url=reverse('payments:quotation_detail', args=[final.pk]))
     if service.handyman:
@@ -682,6 +1593,20 @@ def _notify_final_sent(final):
 
 # ------------------------------------------------------------- notifications
 def notify_customer_sent(quotation):
+    if quotation.is_extra and quotation.on_site:
+        notify_user(
+            quotation.request.customer,
+            'quotation',
+            'Additional materials required',
+            'Your handyman has requested additional materials during work. '
+            'Review the report and photos, then approve and pay, '
+            'supply the materials yourself, or decline.',
+            url=reverse(
+                'payments:quotation_detail',
+                args=[quotation.pk],
+            ),
+        )
+        return
     ref = quotation.request.reference
     title = (f"Revised quotation for {ref}" if quotation.previous_id else f"New quotation for {ref}")
     message = (f"Your handyman sent a quotation of MUR {quotation.total_amount:,.2f} for {ref}. "

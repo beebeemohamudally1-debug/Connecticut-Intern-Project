@@ -78,6 +78,7 @@ def job_summary_report(request):
         in_progress_jobs=Count(
             'id', filter=Q(status=Job.IN_PROGRESS)
         ),
+        on_hold_jobs=Count('id', filter=Q(status=Job.ON_HOLD)),
         completed_jobs=Count(
             'id', filter=Q(status=Job.COMPLETED)
         ),

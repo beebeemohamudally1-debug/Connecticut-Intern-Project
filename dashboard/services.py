@@ -43,6 +43,7 @@ def get_admin_dashboard_stats():
         'in_progress_jobs': Job.objects.filter(
             status=Job.IN_PROGRESS
         ).count(),
+        'on_hold_jobs': Job.objects.filter(status=Job.ON_HOLD).count(),
         'completed_jobs': Job.objects.filter(
             status=Job.COMPLETED
         ).count(),
