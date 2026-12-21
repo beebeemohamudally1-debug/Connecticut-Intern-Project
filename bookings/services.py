@@ -12,7 +12,8 @@ from jobs.models import Job
 from notifications.models import Notification
 from notifications.services import notify_admins
 from payments.cancellation import cancel_unpaid_invoices
-from payments.models import Invoice, Quotation
+from payments.inspection_fee import cancel_for_visit, issue_for_visit, move_deadline
+from payments.models import Invoice, Quotation, inspection_fee
 
 from .handymen import forward_block
 from .models import Appointment, AppointmentEvent, InspectionRequest, ServiceRequest, ServiceRequestAssignment
@@ -274,6 +275,11 @@ def create_appointment_proposal(*, service_request, handyman, appointment_type, 
         status__in=[Appointment.STATUS_PENDING, Appointment.STATUS_CONFIRMED],
     ).exists():
         raise ValidationError('An active appointment of this type already exists for this request.')
+    if appointment_type == Appointment.TYPE_INSPECTION:
+        inspection = service_request.inspection_requests.filter(
+            handyman=handyman, status=InspectionRequest.ACCEPTED).first()
+        if inspection is None:
+            raise ValidationError('The handyman must ask for the inspection and the customer must accept it first.')
 
     appointment = Appointment(
         service_request=service_request, handyman=handyman,
@@ -291,6 +297,8 @@ def create_appointment_proposal(*, service_request, handyman, appointment_type, 
     for recipient in {service_request.customer, handyman}:
         _notify(recipient, 'appointment', 'Appointment proposal',
                 f'An appointment was proposed for {service_request.reference} on {day:%d %b %Y} ({slot}).', link)
+    if appointment_type == Appointment.TYPE_INSPECTION:
+        issue_for_visit(service_request, inspection, day)
     return appointment
 
 
@@ -331,6 +339,8 @@ def propose_reschedule(appointment, *, day, slot, notes, actor):
     if appointment.appointment_type == Appointment.TYPE_SERVICE and sr.status == ServiceRequest.STATUS_BOOKED:
         sr.status = ServiceRequest.STATUS_ASSIGNED
         sr.save(update_fields=['status', 'updated_at'])
+    if appointment.appointment_type == Appointment.TYPE_INSPECTION:
+        move_deadline(sr, day)
     for recipient in {sr.customer, appointment.handyman}:
         _notify(recipient, 'appointment', 'Appointment time changed',
                 f'A new time was proposed for {sr.reference}: {day:%d %b %Y} ({slot}).',
@@ -449,9 +459,11 @@ def cancel_appointment(appointment, admin_user, reason):
         sr.save(update_fields=['status', 'updated_at'])
     AppointmentEvent.objects.create(appointment=appointment, event_type=AppointmentEvent.CANCELLED,
                                     actor=admin_user, detail=reason[:300])
+    money = cancel_for_visit(sr) if appointment.appointment_type == Appointment.TYPE_INSPECTION else ''
     for recipient in {sr.customer, appointment.handyman}:
         _notify(recipient, 'appointment', 'Appointment cancelled',
-                f'Appointment APT-{1000 + appointment.pk} for {sr.reference} was cancelled: {reason[:200]}',
+                f'Appointment APT-{1000 + appointment.pk} for {sr.reference} was cancelled: {reason[:200]}'
+                + (f'.{money}' if money and recipient == sr.customer else ''),
                 reverse('bookings:my_appointments'))
     return appointment
 
@@ -478,14 +490,118 @@ def request_inspection(service_request, handyman, reason):
         raise ValidationError('You already requested an inspection for this request.')
     try:
         with transaction.atomic():
-            inspection = InspectionRequest.objects.create(service_request=sr, handyman=handyman, reason=reason)
+            inspection = InspectionRequest.objects.create(
+                service_request=sr, handyman=handyman, reason=reason, fee=inspection_fee())
     except IntegrityError:
         raise ValidationError('You already requested an inspection for this request.')
     notify_admins('service_request', 'Inspection requested',
-                  f'{_name(handyman)} asked to inspect {sr.reference}: {reason}',
+                  f'{_name(handyman)} asked to inspect {sr.reference}: {reason} Waiting for the customer to answer.',
                   reverse('bookings:admin_request_detail', args=[sr.pk]))
     _notify(sr.customer, 'service_request', 'The handyman needs to inspect your job',
             f'{_name(handyman)} needs to see the job for {sr.reference} before quoting. '
-            'The administrator will arrange the visit.',
-            reverse('bookings:my_request_detail', args=[sr.pk]))
+            f'The visit costs MUR {inspection.fee:,.2f}. Please accept or decline it.',
+            reverse('customer_portal:request_submitted', args=[sr.pk]) + '#inspection')
     return inspection
+
+
+def latest_inspection(service_request):
+    """The inspection asked for by the handyman who has the request now, or None."""
+    accepted = service_request.handyman_responses.filter(
+        status=ServiceRequestAssignment.STATUS_ACCEPTED).values('handyman')
+    return service_request.inspection_requests.select_related('handyman').filter(handyman__in=accepted).first()
+
+
+def can_answer_inspection(inspection):
+    """The customer can still accept or decline: no answer, no quotation and no visit yet, request still open."""
+    sr = inspection.service_request
+    return (
+        inspection.status == InspectionRequest.REQUESTED
+        and sr.status == ServiceRequest.STATUS_ASSIGNED
+        and sr.handyman_responses.filter(handyman=inspection.handyman_id,
+                                         status=ServiceRequestAssignment.STATUS_ACCEPTED).exists()
+        and not sr.quotations.exists()
+        and not has_active_inspection_visit(sr)
+    )
+
+
+def has_active_inspection_visit(service_request):
+    return service_request.appointments.filter(
+        appointment_type=Appointment.TYPE_INSPECTION).exclude(status=Appointment.STATUS_CANCELLED).exists()
+
+
+@transaction.atomic
+def answer_inspection(inspection, customer, accept):
+    """The customer accepts or declines the visit and its fee. The handyman and the admins are told."""
+    sr = ServiceRequest.objects.select_for_update().get(pk=inspection.service_request_id)
+    inspection = InspectionRequest.objects.select_for_update().select_related('handyman').get(pk=inspection.pk)
+    inspection.service_request = sr
+    if sr.customer_id != customer.pk:
+        raise ValidationError('Only the customer who made this request can answer.')
+    if inspection.status in (InspectionRequest.ACCEPTED, InspectionRequest.DECLINED):
+        raise ValidationError('You already answered this inspection request.')
+    if not can_answer_inspection(inspection):
+        raise ValidationError('This inspection request is no longer waiting for an answer.')
+    inspection.status = InspectionRequest.ACCEPTED if accept else InspectionRequest.DECLINED
+    inspection.responded_at = timezone.now()
+    if inspection.fee is None:                    # asked for before the fee was saved on the inspection
+        inspection.fee = inspection_fee()
+    inspection.save(update_fields=['status', 'responded_at', 'fee'])
+    if accept:
+        title = 'Customer accepted the inspection'
+        admin_text = f'The customer accepted the inspection for {sr.reference}. You can schedule the visit.'
+        handyman_text = f'The customer accepted your inspection for {sr.reference}. The administrator will schedule the visit.'
+    else:
+        title = 'Customer declined the inspection'
+        admin_text = f'The customer declined the inspection for {sr.reference}. The handyman can still quote without a visit.'
+        handyman_text = f'The customer declined your inspection for {sr.reference}. You can still quote from the description and photos.'
+    notify_admins('service_request', title, admin_text, reverse('bookings:admin_request_detail', args=[sr.pk]))
+    _notify(inspection.handyman, 'service_request', title, handyman_text, reverse('dashboard:job_requests'))
+    return inspection
+
+
+def can_complete_inspection(visit):
+    """A confirmed inspection visit can be marked as done from its day on."""
+    return (visit.appointment_type == Appointment.TYPE_INSPECTION and visit.status == Appointment.STATUS_CONFIRMED
+            and visit.appointment_date <= timezone.localdate()
+            and visit.service_request.status not in (ServiceRequest.STATUS_CANCELLED, ServiceRequest.STATUS_COMPLETED))
+
+
+@transaction.atomic
+def complete_inspection(visit, actor):
+    """The handyman (or an admin for them) marks the visit as done, so the quotation can be sent."""
+    visit = Appointment.objects.select_for_update().select_related(
+        'service_request', 'service_request__customer', 'handyman').get(pk=visit.pk)
+    by_handyman = actor.pk == visit.handyman_id
+    if not by_handyman:
+        _require_admin(actor)
+    if visit.status == Appointment.STATUS_COMPLETED:
+        raise ValidationError('This visit is already marked as done.')
+    if visit.status == Appointment.STATUS_CONFIRMED and visit.appointment_date > timezone.localdate():
+        raise ValidationError('This visit can be marked as done from its date on.')
+    if not can_complete_inspection(visit):
+        raise ValidationError('Only a confirmed inspection visit can be marked as done.')
+    visit.status = Appointment.STATUS_COMPLETED
+    visit.save(update_fields=['status', 'updated_at'])
+    AppointmentEvent.objects.create(appointment=visit, event_type=AppointmentEvent.COMPLETED, actor=actor)
+    sr = visit.service_request
+    _notify(sr.customer, 'appointment', 'Inspection visit done',
+            f'The inspection for {sr.reference} is done. {_name(visit.handyman)} will send you a quotation next.',
+            reverse('customer_portal:request_submitted', args=[sr.pk]))
+    if by_handyman:
+        notify_admins('appointment', 'Inspection visit done',
+                      f'{_name(visit.handyman)} marked the inspection for {sr.reference} as done.',
+                      reverse('accounts_admin:appointment_detail', args=[visit.pk]))
+    else:
+        _notify(visit.handyman, 'appointment', 'Inspection visit done',
+                f'The inspection for {sr.reference} was marked as done. You can send your quotation.',
+                reverse('dashboard:assigned_jobs') + f'?job=r{sr.pk}')
+    return visit
+
+
+def close_inspection(service_request, handyman):
+    """The handyman quoted without waiting for the visit: an inspection that is not scheduled is not needed any more."""
+    if has_active_inspection_visit(service_request):
+        return
+    service_request.inspection_requests.filter(
+        handyman=handyman, status__in=[InspectionRequest.REQUESTED, InspectionRequest.ACCEPTED],
+    ).update(status=InspectionRequest.CLOSED)

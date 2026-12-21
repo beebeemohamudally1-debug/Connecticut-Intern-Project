@@ -325,7 +325,7 @@ def stage_of(sr):
     """Where this service request has got to. See the module notes."""
     from jobs.models import Job
     from payments.models import LabourEstimate, Quotation
-    from .models import Appointment, ServiceRequest, ServiceRequestAssignment
+    from .models import Appointment, InspectionRequest, ServiceRequest, ServiceRequestAssignment
 
     if getattr(sr, 'is_archived', False):       # set by the page: in the archive of the person looking (archive app)
         return make(ARCHIVED)
@@ -353,8 +353,11 @@ def stage_of(sr):
     inspections = rec.inspections()
     if any(a.status != Appointment.STATUS_COMPLETED for a in inspections):
         return make(INSPECTION, 'The inspection visit is being arranged or is due.', 'Customer and handyman')
-    if rec.inspection_asks and not inspections:
-        return make(INSPECTION, 'The handyman asked for an inspection; the administrator schedules it.')
+    ask = rec.inspection_asks[0] if rec.inspection_asks and not inspections else None      # newest first
+    if ask and ask.status == InspectionRequest.REQUESTED:
+        return make(INSPECTION, 'The handyman asked for an inspection; waiting for the customer to accept or decline.', 'Customer')
+    if ask and ask.status == InspectionRequest.ACCEPTED:
+        return make(INSPECTION, 'The customer accepted the inspection; the administrator schedules it.')
 
     if rec.estimates:                                           # requests started the earlier way
         estimate = rec.estimates[-1]
@@ -370,6 +373,8 @@ def stage_of(sr):
     if latest and latest.status == ServiceRequestAssignment.STATUS_ACCEPTED:
         if any(a.status == Appointment.STATUS_COMPLETED for a in inspections):
             return make(ASSIGNED, "The inspection is done; waiting for the handyman's quotation.")
+        if ask and ask.status == InspectionRequest.DECLINED:
+            return make(ASSIGNED, "The customer declined the inspection; waiting for the handyman's quotation.")
         return make(ASSIGNED, "Waiting for the handyman's quotation.")
     if latest is None or latest.status == ServiceRequestAssignment.STATUS_WITHDRAWN:
         return make(SUBMITTED, 'Not sent to a handyman yet.', 'Admin')
@@ -426,7 +431,7 @@ def timeline_of(sr):
     from payments.completion import JobCompletion
     from payments.models import InvoicePayment, Quotation, Refund
     from payments.payouts import HandymanPayout
-    from .models import Appointment, AppointmentEvent, ServiceRequestAssignment
+    from .models import Appointment, AppointmentEvent, InspectionRequest, ServiceRequestAssignment
 
     rec = _Records(sr)
     events = [(sr.created_at, f'Request {sr.reference} submitted')]
@@ -438,6 +443,9 @@ def timeline_of(sr):
             events.append((answer.responded_at, f'Declined by {_name(answer.handyman)}'))
     for ask in rec.inspection_asks:
         events.append((ask.created_at, 'Inspection requested by the handyman'))
+        if ask.responded_at:             # still there if the inspection was closed after the customer accepted it
+            answer = 'declined' if ask.status == InspectionRequest.DECLINED else 'accepted'
+            events.append((ask.responded_at, f'Inspection {answer} by the customer'))
     replaced_by = {q.previous_id for q in rec.quotations if q.previous_id}
     for quote in rec.quotations:
         name = ('Quotation' if quote.quotation_type != Quotation.EXTRA else

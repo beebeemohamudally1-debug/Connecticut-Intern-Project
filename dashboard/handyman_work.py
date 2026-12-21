@@ -339,6 +339,32 @@ class Work:
                 and not service_quotes.can_quote(self.assignment.handyman, self.sr))
 
     @property
+    def inspection_text(self):
+        """The Inspection line: the customer's answer, then the visit once it is scheduled. '' = no inspection."""
+        visit = (self.sr.appointments.filter(appointment_type=Appointment.TYPE_INSPECTION, handyman=self.assignment.handyman)
+                 .exclude(status=Appointment.STATUS_CANCELLED).order_by('-pk').first())
+        if visit:
+            when = f'{visit.appointment_date.day} {visit.appointment_date:%b %Y} \u00b7 {visit.get_time_slot_display()}'
+            if visit.status == Appointment.STATUS_COMPLETED:
+                return f'{when} (done)'
+            if visit.status == Appointment.STATUS_CONFIRMED:
+                return f'{when} (confirmed)'
+            if visit.customer_response == Appointment.CUSTOMER_REJECTED:
+                return f'{when} (date declined by customer)'
+            return f'{when} (not confirmed yet)'
+        ask = self.sr.inspection_requests.filter(handyman=self.assignment.handyman).first()
+        if ask is None:
+            return ''
+        return 'Accepted, waiting for a date' if ask.status == ask.ACCEPTED else ask.get_status_display()
+
+    @property
+    def inspection_first(self):
+        """An inspection visit is still to be done, so the quotation waits (quotations.can_quote)."""
+        return not self.service_quotation and self.sr.appointments.filter(
+            appointment_type=Appointment.TYPE_INSPECTION,
+            status__in=[Appointment.STATUS_PENDING, Appointment.STATUS_CONFIRMED]).exists()
+
+    @property
     def can_revise_quotation(self):
         q = self.service_quotation
         return q is not None and q.status in (Quotation.REVISION_REQUESTED, Quotation.RETURNED)

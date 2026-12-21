@@ -13,7 +13,7 @@ from payments.models import Invoice, Payment, Quotation
 from payments.subscriptions import HandymanSubscription
 from services.models import ServiceArea, ServiceCategory
 
-from .models import Appointment, AppointmentEvent, ServiceRequest, ServiceRequestAssignment
+from .models import Appointment, AppointmentEvent, InspectionRequest, ServiceRequest, ServiceRequestAssignment
 from .services import (
     can_choose_another, cancel_appointment, confirm_appointment, create_appointment_proposal, send_request,
     decline_request, forward_request, propose_reschedule, respond_to_appointment,
@@ -62,6 +62,11 @@ class BookingWorkflowTests(TestCase):
             status=ServiceRequestAssignment.STATUS_ACCEPTED,
             sent_by=self.admin,
         )
+
+    def accepted_inspection(self, service_request=None):
+        """The handyman asked for an inspection and the customer accepted it."""
+        return InspectionRequest.objects.create(service_request=service_request or self.request, handyman=self.handyman,
+                                                reason='Site visit', status=InspectionRequest.ACCEPTED)
 
     def paid_labour_quote(self, service_request=None):
         sr = service_request or self.request
@@ -332,6 +337,7 @@ class BookingWorkflowTests(TestCase):
             create_appointment_proposal(service_request=self.request, handyman=self.handyman,
                 appointment_type=Appointment.TYPE_SERVICE, day=tomorrow, slot='morning', notes='', actor=self.admin)
 
+        self.accepted_inspection()
         inspection = create_appointment_proposal(service_request=self.request, handyman=self.handyman,
             appointment_type=Appointment.TYPE_INSPECTION, day=tomorrow, slot='morning', notes='', actor=self.admin)
         self.assertEqual(inspection.status, Appointment.STATUS_PENDING)
@@ -364,6 +370,7 @@ class BookingWorkflowTests(TestCase):
 
     def test_admin_schedule_customer_accept_admin_confirm_routes(self):
         self.accepted_assignment()
+        self.accepted_inspection()
         self.client.force_login(self.admin)
         response = self.client.post(
             reverse('accounts_admin:appointment_schedule', args=[Appointment.TYPE_INSPECTION]),
@@ -383,7 +390,7 @@ class BookingWorkflowTests(TestCase):
         self.assertRedirects(response, reverse('bookings:my_appointments'))
 
         # An inspection is confirmed only once its fee is paid (payments team's rule)
-        fee = Invoice.issue_inspection(self.admin, self.request, timezone.localdate(), 'Site visit')
+        fee = Invoice.objects.get(request=self.request, invoice_type=Invoice.INSPECTION)
         fee.record_payment(self.admin, amount=fee.total_amount, date_received=timezone.localdate(), method='bank_transfer', clear=True)
         self.client.force_login(self.admin)
         response = self.client.post(reverse('accounts_admin:appointment_confirm', args=[appointment.pk]))
@@ -420,6 +427,7 @@ class BookingWorkflowTests(TestCase):
 
     def test_confirm_rejects_unaccepted_customer_response_and_slot_conflict(self):
         self.accepted_assignment()
+        self.accepted_inspection()
         day = timezone.localdate() + timedelta(days=3)
         first = create_appointment_proposal(service_request=self.request, handyman=self.handyman,
             appointment_type=Appointment.TYPE_INSPECTION, day=day, slot='morning', notes='', actor=self.admin)
@@ -430,6 +438,7 @@ class BookingWorkflowTests(TestCase):
 
         second_request = self.make_request(customer=self.other_customer, chosen_handyman=self.handyman)
         self.accepted_assignment(second_request)
+        self.accepted_inspection(second_request)
         second = create_appointment_proposal(service_request=second_request, handyman=self.handyman,
             appointment_type=Appointment.TYPE_INSPECTION, day=day, slot='morning', notes='', actor=self.admin)
         respond_to_appointment(second, self.other_customer, True)
@@ -455,6 +464,7 @@ class BookingWorkflowTests(TestCase):
 
     def test_cancellation_requires_reason_and_reschedule_requires_future_slot(self):
         self.accepted_assignment()
+        self.accepted_inspection()
         appointment = create_appointment_proposal(service_request=self.request, handyman=self.handyman,
             appointment_type=Appointment.TYPE_INSPECTION, day=timezone.localdate() + timedelta(days=4),
             slot='morning', notes='', actor=self.admin)

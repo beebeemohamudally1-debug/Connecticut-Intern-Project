@@ -1409,10 +1409,16 @@ def invoice_issue(request, request_id):
 def inspection_invoice_issue(request, request_id):
     """Issue the fixed inspection fee for a job that cannot be priced from photos."""
     service_request = get_object_or_404(ServiceRequest, pk=request_id)
-    form = InspectionInvoiceForm(request.POST or None)
+    # Scheduling the visit issues the fee by itself. This page is for a visit left without an invoice
+    from bookings.services import has_active_inspection_visit, latest_inspection     # avoids a circular import
+    inspection = latest_inspection(service_request)
+    fee = inspection.fee if inspection and inspection.fee is not None else inspection_fee()
+    form = InspectionInvoiceForm(request.POST or None, initial={'reason': inspection.reason} if inspection else None)
     if request.method == 'POST' and form.is_valid():
         try:
-            invoice = Invoice.issue_inspection(request.user, service_request, **form.cleaned_data)
+            if not has_active_inspection_visit(service_request):
+                raise ValidationError('Schedule the inspection first: the fee invoice is then issued by itself.')
+            invoice = Invoice.issue_inspection(request.user, service_request, fee=fee, **form.cleaned_data)
         except ValidationError as error:
             _form_error(form, error)
         else:
@@ -1421,7 +1427,7 @@ def inspection_invoice_issue(request, request_id):
     assignment = (ServiceRequestAssignment.objects.filter(service_request=service_request, status='accepted')
                   .select_related('handyman').first())
     return render(request, 'payments/admin_inspection_invoice.html', {
-        'form': form, 'service_request': service_request, 'fee': inspection_fee(),
+        'form': form, 'service_request': service_request, 'fee': fee,
         'handyman': assignment.handyman if assignment else None,
     })
 
