@@ -41,7 +41,7 @@
                 <tbody>
                 {% for w, p in materials %}
                 <tr>
-                    <td><a href="{% if w.job.status == 'in_progress' %}{% url 'dashboard:job_in_progress' %}{% else %}{% url 'dashboard:assigned_jobs' %}{% endif %}?job={{ w.key }}">{{ w.ref }}</a></td>
+                    <td><a href="{% if w.job.status == 'in_progress' or w.job.status == 'on_hold' %}{% url 'dashboard:job_in_progress' %}{% else %}{% url 'dashboard:assigned_jobs' %}{% endif %}?job={{ w.key }}">{{ w.ref }}</a></td>
                     <td>{{ p.obj.items|truncatechars:40 }}</td>
                     <td>MUR {{ p.obj.estimated_cost }}</td>
                     <td><span class="pill {{ p.tone }}">{{ p.label }}</span></td>

@@ -135,6 +135,10 @@
             <button class="btn soft-green s" type="submit" name="action" value="approve">Approve</button>
           </form>
           <button class="btn soft-red s" type="button" data-open="modal-reject" data-receipt="{% url 'payments:receipt_action' r.id %}">Reject</button>
+          {% elif r.can_close %}
+          <button class="btn o s" type="button" data-open="modal-close-rejected" data-receipt="{% url 'payments:receipt_action' r.id %}">No replacement needed</button>
+          {% elif r.status == 'rejected' and not r.replacement_required %}
+          <span class="mut">Closed &mdash; no replacement needed</span>
           {% else %}<span class="mut">Reviewed</span>{% endif %}
         </td>
       </tr>
@@ -165,6 +169,23 @@
   </form>
 </dialog>
 
+{# ---------- Close a rejected duplicate or unnecessary receipt ---------- #}
+<dialog class="qd-modal" id="modal-close-rejected" aria-labelledby="close-rejected-title">
+  <form method="post" action="" data-reject-form>
+    {% csrf_token %}
+    <input type="hidden" name="next" value="{{ request.get_full_path }}">
+    <input type="hidden" name="action" value="close_rejected">
+    <h2 id="close-rejected-title">Close rejected receipt?</h2>
+    <p class="mut">Use this only when no replacement is needed, for example a duplicate of a valid receipt. This receipt stays rejected and is not included in the material cost.</p>
+    <label class="ps-field"><span>Reason <span class="ps-req">*</span></span>
+      <textarea class="in" name="note" rows="3" required placeholder="e.g. Duplicate of an approved receipt."></textarea></label>
+    <div class="qd-btns">
+      <button class="btn o" type="button" data-close>Cancel</button>
+      <button class="btn" type="submit">Close without replacement</button>
+    </div>
+  </form>
+</dialog>
+
 {# ---------- Payment receipt (read only) ---------- #}
 {% if page.invoice.receipt_info %}{% with r=page.invoice.receipt_info %}
 <dialog class="qd-modal" id="modal-receipt" aria-labelledby="rc-title"><form method="dialog">
@@ -184,5 +205,5 @@
 {% endblock %}
 
 {% block page_js %}
-<script src="{% static 'payments/js/admin_payment_status.js' %}?v=5"></script>
+<script src="{% static 'payments/js/admin_payment_status.js' %}?v=6"></script>
 {% endblock %}

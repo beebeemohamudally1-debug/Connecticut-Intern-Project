@@ -13,12 +13,13 @@ from django.utils import timezone
 
 from accounts.models import HandymanProfile
 from accounts.paging import filter_rows, paginate
+from archive.services import in_lists
 from bookings.models import HandymanProfileRequest, ServiceRequest
 from complaints.models import Complaint, ComplaintMessage
 from dashboard.permissions import role_required
 from jobs.models import Job
 from notifications.models import Notification
-from payments.models import Invoice
+from payments.models import Invoice, Quotation
 from payments.payouts import HandymanPayout
 from payments.subscriptions import ACTIVE, CANCELLING, LAPSED, NEW, STATE_LABELS, HandymanSubscription
 
@@ -354,9 +355,12 @@ def notifications(request):
 # so the admin comes back to the same Work Evidence page.
 
 def _job_state(job):
-    """Status for the pill: 'delayed' when an open job is past its due date (job.is_delayed)."""
+    if job.status == Job.ON_HOLD:
+        return 'on_hold', 'On Hold'
+
     if job.is_delayed:
         return 'delayed', 'Delayed'
+
     return job.status, job.get_status_display()
 
 
@@ -390,14 +394,14 @@ def _get_job(pk):
 @role_required('admin')
 def work_progress(request):
     """Monitor Work Progress - Overview (every job except cancelled ones)."""
-    jobs = (Job.objects.exclude(status=Job.CANCELLED)
-            .select_related('customer', 'handyman').prefetch_related('reports'))
+    jobs = (in_lists(Job.objects.exclude(status=Job.CANCELLED), 'jobs', request.user)
+            .select_related('customer', 'handyman', 'service_request').prefetch_related('reports'))
     rows = []
     for j in jobs:
         status, label = _job_state(j)
         latest = next(iter(j.reports.all()), None)
         rows.append({
-            'reference': j.reference, 'service': j.service_name,
+            'record': j, 'reference': j.reference, 'service': j.service_name,
             'customer': _person_name(j.customer), 'handyman': _person_name(j.handyman),
             'percent': _job_percent(j, latest), 'due': j.due_date,
             'status': status, 'status_label': label, 'is_flagged': j.is_flagged,
@@ -424,6 +428,32 @@ def _format_work_duration(duration):
 def job_progress(request, pk):
     """Monitor Work Progress - Job Progress Details."""
     j = _get_job(pk)
+
+    if request.method == 'POST':
+        from django.contrib import messages
+        from django.core.exceptions import ValidationError
+        from django.shortcuts import redirect
+        from payments.quotations import resolve_declined_materials
+
+        if request.POST.get('action') == 'resolve_material_hold':
+            try:
+                resolve_declined_materials(
+                    request.user,
+                    j,
+                    request.POST.get('resolution_note', ''),
+                )
+                messages.success(
+                    request,
+                    'Material hold resolved. Work may resume.',
+                )
+            except ValidationError as exc:
+                messages.error(request, ' '.join(exc.messages))
+
+        return redirect(
+            'accounts_admin:work_progress_job',
+            pk=j.pk,
+        )
+
     status, label = _job_state(j)
     reports = list(j.reports.all())            # newest first
     latest = reports[0] if reports else None
@@ -491,6 +521,19 @@ def job_progress(request, pk):
     # Only 4 events fit on one screen: the assignment and the latest 3 (all reports are on Daily Work Reports).
     if len(timeline) > 4:
         timeline = timeline[:1] + timeline[-3:]
+    additional_materials = []
+
+    if j.service_request_id:
+        additional_materials = list(
+            Quotation.objects.filter(
+                request_id=j.service_request_id,
+                labour_estimate__handyman=j.handyman,
+                quotation_type=Quotation.EXTRA,
+                on_site=True,
+            )
+            .prefetch_related('on_site_evidence', 'lines')
+            .order_by('-pk')
+        )
 
     job = {
         'reference': j.reference, 'title': j.description.splitlines()[0][:80] if j.description else j.service_name,
@@ -508,6 +551,7 @@ def job_progress(request, pk):
         'payout': _payout_step(j),
         'visits': visits,
         'visit_count': len(visits),
+        'additional_materials': additional_materials,
         'completed_visit_count': sum(
             1 for visit in visits if not visit['is_active']
         ),
@@ -515,8 +559,16 @@ def job_progress(request, pk):
         'has_active_visit': any(
             visit['is_active'] for visit in visits
         ),
+        'pk': j.pk,
+        'on_hold': j.status == Job.ON_HOLD,
+        'hold_reason': j.hold_reason,
+        'waiting_on': j.waiting_on,
+        'can_resolve_material_hold': (
+            j.status == Job.ON_HOLD
+            and j.waiting_on == 'admin_decision'
+        ),
     }
-    return render(request, 'jobs/admin_job_progress.html', {'job': job})
+    return render(request, 'jobs/admin_job_progress.html', {'job': job, 'record': j})
 
 
 def _payout_step(j):
@@ -706,12 +758,12 @@ def _get_complaint(pk):
 def complaint_queue(request):
     """Complaints - Complaint Queue (all complaints, newest first)."""
     rows = [{
-        'reference': c.reference, 'subject': c.subject, 'filed_by': _person_name(c.submitted_by),
+        'record': c, 'reference': c.reference, 'subject': c.subject, 'filed_by': _person_name(c.submitted_by),
         'role': c.submitted_by.role, 'role_label': c.submitted_by.get_role_display(),
         'job': c.job.reference, 'created_at': c.created_at,
         'status': c.status, 'status_label': c.get_status_display(),
         'url': reverse('accounts_admin:complaint_case', args=[c.pk]),
-    } for c in Complaint.objects.select_related('submitted_by', 'job')]
+    } for c in in_lists(Complaint.objects.select_related('submitted_by', 'job'), 'complaints', request.user)]
     stats = {'total': len(rows)}
     for key in (Complaint.PENDING, Complaint.IN_PROGRESS, Complaint.RESOLVED):
         stats[key] = sum(1 for r in rows if r['status'] == key)
@@ -728,7 +780,8 @@ def complaint_queue(request):
 @role_required('admin')
 def complaint_case(request, pk):
     """Complaints - Case Overview (also shows a resolved case)."""
-    return render(request, 'complaints/admin_complaint_case.html', {'page': _case_page(_get_complaint(pk))})
+    c = _get_complaint(pk)
+    return render(request, 'complaints/admin_complaint_case.html', {'page': _case_page(c), 'record': c})
 
 
 @role_required('admin')

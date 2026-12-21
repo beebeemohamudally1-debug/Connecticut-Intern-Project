@@ -1,0 +1,66 @@
+{% extends base %}
+{% comment %}
+  Archive: the same page in the three portals. View: archive/views.py archive_list.
+  Context: rows (kind, kind_label, reference, title, person, status, status_label, archived, url), pager (5 per page),
+  kinds [(key, one, many)], months [(value, label)], kind, month, q, filtered, any_rows, days, person_label, role.
+  The filters are a GET form done by the server; static/js/admin_filters.js is not needed.
+{% endcomment %}
+{% block title %}Archive | HandyConnect{% endblock %}
+{% block page %}archive{% endblock %}
+{% block crumb %}Archive{% endblock %}
+{% block crumbs %} / Archive{% endblock %}
+
+{% block content %}
+<div class="arc">
+  <header class="arc-head">
+    <h1>Archive</h1>
+    <p>{% if role == 'admin' %}Finished records from the past. They still count in Reports.{% else %}Your finished records from the past. You can read them here at any time.{% endif %}</p>
+  </header>
+
+  <section class="arc-card">
+    <form class="arc-tools" method="get">
+      <div class="arc-field is-search"><label for="arc-q">Search</label>
+        <input class="arc-in" id="arc-q" type="search" name="q" value="{{ q }}" maxlength="100" placeholder="Reference or name"></div>
+      <div class="arc-field"><label for="arc-type">Type</label>
+        <select class="arc-in" id="arc-type" name="type"><option value="">All types</option>{% for key, one, many in kinds %}<option value="{{ key }}"{% if key == kind %} selected{% endif %}>{{ many }}</option>{% endfor %}</select></div>
+      <div class="arc-field"><label for="arc-month">Archived in</label>
+        <select class="arc-in" id="arc-month" name="month"><option value="">All months</option>{% for value, label in months %}<option value="{{ value }}"{% if value == month %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+      <div class="arc-btns"><button class="arc-btn is-main" type="submit">Filter</button><a class="arc-btn" href="{{ request.path }}">Clear</a></div>
+    </form>
+
+    {% if rows %}
+    <table class="arc-table">
+      <thead><tr><th scope="col">Type</th><th scope="col">Record</th><th scope="col">{{ person_label }}</th><th scope="col">Status</th><th scope="col">Archived</th><th scope="col"><span class="arc-sr">Action</span></th></tr></thead>
+      <tbody>
+        {% for r in rows %}
+        <tr>
+          <td data-label="Type"><span class="arc-kind is-{{ r.kind }}">{{ r.kind_label }}</span></td>
+          <td data-label="Record"><strong>{{ r.reference }}</strong><span class="arc-sub">{{ r.title|truncatechars:60 }}</span></td>
+          <td data-label="{{ person_label }}">{{ r.person }}</td>
+          <td data-label="Status"><span class="arc-status is-{{ r.status }}">{{ r.status_label }}</span></td>
+          <td data-label="Archived">{{ r.archived }}</td>
+          <td class="arc-go"><a class="arc-btn is-small" href="{{ r.url }}">View<span class="arc-sr"> {{ r.reference }}</span></a></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <div class="arc-foot">
+      <p>{{ pager.summary }}</p>
+      {% if pager.has_pages %}
+      <nav class="arc-pages" aria-label="Pages">
+        {% if pager.previous_url %}<a href="{{ pager.previous_url }}" aria-label="Previous page">&lsaquo;</a>{% endif %}
+        {% for link in pager.links %}{% if link %}<a href="{{ link.url }}"{% if link.current %} aria-current="page"{% endif %}>{{ link.number }}</a>{% else %}<span aria-hidden="true">&hellip;</span>{% endif %}{% endfor %}
+        {% if pager.next_url %}<a href="{{ pager.next_url }}" aria-label="Next page">&rsaquo;</a>{% endif %}
+      </nav>
+      {% endif %}
+    </div>
+    {% else %}
+    <div class="arc-empty">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="5" rx="1"/><path d="M4 9v10a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V9M10 13h4"/></svg>
+      {% if any_rows %}<strong>Nothing matches</strong><p>Try another word, type or month.</p>
+      {% else %}<strong>Nothing archived yet</strong><p>Finished records move here about {{ days }} days after they are done.</p>{% endif %}
+    </div>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

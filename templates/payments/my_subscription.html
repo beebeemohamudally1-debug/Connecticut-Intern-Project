@@ -74,7 +74,7 @@
           <td>{{ r.invoice.get_subscription_plan_display }}</td>
           <td>{{ r.invoice.period_start|date:"d/m/Y" }} to {{ r.invoice.period_end|date:"d/m/Y" }}</td>
           <td>MUR {{ r.payment.amount|floatformat:"2g" }}</td>
-          <td>{{ r.payment.cleared_at|date:"d/m/Y" }} · <a href="{% url 'payments:receipt_pdf' r.pk %}">PDF</a></td>
+          <td>{{ r.payment.cleared_at|date:"d/m/Y" }} · <a href="{% url 'payments:receipt_pdf' r.pk %}">PDF</a> {% load archive_tags %}{% archive_button 'invoices' r.invoice stay=True %}</td>
         </tr>
       {% empty %}
         <tr><td colspan="5" class="empty">No payments yet.</td></tr>

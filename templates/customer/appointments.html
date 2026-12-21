@@ -26,6 +26,7 @@
     </form>
     {% endif %}
     {% if a.url %}<a class="cp-btn is-light" href="{{ a.url }}">View appointment</a>{% endif %}
+    {% load archive_tags %}{% archive_button 'appointments' a.record stay=True %}
   </article>
   {% empty %}
   <section class="cp-panel"><div class="cp-empty"><svg class="cp-ic" aria-hidden="true"><use href="#i-calendar"/></svg>{% if show == "upcoming" %}<strong>No visit coming up</strong><p>Your next visit appears here once it is booked.</p>{% elif show == "past" %}<strong>No past appointments</strong><p>Finished and cancelled visits appear here.</p>{% else %}<strong>No appointments yet</strong><p>Once you accept a quotation and your offline payment is verified, your visit appears here.</p>{% endif %}</div></section>

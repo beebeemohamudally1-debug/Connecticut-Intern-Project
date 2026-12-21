@@ -1,0 +1,72 @@
+{% extends "reports/_finance_base.html" %}
+{% comment %}
+  Payouts Report. View: reports.finance.payouts_report
+  Context: rows (HandymanPayout), status_choices, selected_status, selected_status_label, handymen ([{pk, name}]),
+  selected_handyman, selected_handyman_label, paid_out, labour, materials, payout_count, waiting_count.
+  Dates filter on the date the payout was paid.
+{% endcomment %}
+
+{% block subtitle %}Money paid to handymen for their jobs: labour and materials, and whether they confirmed it.{% endblock %}
+
+{% block print_meta %}
+<div><dt>Handyman</dt><dd>{{ selected_handyman_label }}</dd></div>
+<div><dt>Status</dt><dd>{{ selected_status_label }}</dd></div>
+<div><dt>Paid</dt><dd>{{ date_label }}</dd></div>
+{% endblock %}
+
+{% block filter_class %} is-four{% endblock %}
+{% block filters %}
+<label class="rp-field"><span>Paid from</span><input class="in" type="date" name="start_date" value="{{ start_date }}"></label>
+<label class="rp-field"><span>Paid to</span><input class="in" type="date" name="end_date" value="{{ end_date }}"></label>
+<label class="rp-field"><span>Handyman</span>
+  <select class="in" name="handyman">
+    <option value="">All handymen</option>
+    {% for h in handymen %}<option value="{{ h.pk }}"{% if selected_handyman == h.pk %} selected{% endif %}>{{ h.name }}</option>{% endfor %}
+  </select>
+</label>
+<label class="rp-field"><span>Status</span>
+  <select class="in" name="status">
+    <option value="">All statuses</option>
+    {% for value, label in status_choices %}<option value="{{ value }}"{% if selected_status == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+  </select>
+</label>
+{% endblock %}
+
+{% block stats %}
+<div class="card rp-stat is-net"><p>Paid out (MUR)</p><strong>{{ paid_out|floatformat:"2g" }}</strong></div>
+<div class="card rp-stat is-assigned"><p>Labour (MUR)</p><strong>{{ labour|floatformat:"2g" }}</strong></div>
+<div class="card rp-stat is-completed"><p>Materials (MUR)</p><strong>{{ materials|floatformat:"2g" }}</strong></div>
+<div class="card rp-stat"><p>Payouts</p><strong>{{ payout_count }}</strong></div>
+<div class="card rp-stat is-in_progress"><p>Waiting for confirmation</p><strong>{{ waiting_count }}</strong></div>
+{% endblock %}
+
+{% block table_title %}Payouts{% endblock %}
+{% block table_meta %}{{ selected_handyman_label }} &middot; {{ selected_status_label }} &middot; {{ date_label }}{% endblock %}
+
+{% block thead %}
+<th scope="col">Payout</th>
+<th scope="col">Paid</th>
+<th scope="col">Handyman</th>
+<th scope="col">Service request</th>
+<th scope="col" class="n">Labour (MUR)</th>
+<th scope="col" class="n">Materials (MUR)</th>
+<th scope="col" class="n">Total (MUR)</th>
+<th scope="col">Status</th>
+{% endblock %}
+
+{% block rows %}
+{% for payout in rows %}
+<tr{% if payout.off_page %} class="is-off"{% endif %}>
+  <td data-label="Payout"><span class="rp-id">{{ payout.number }}</span><span class="rp-sub">{{ payout.reference|default:"No bank reference" }}</span></td>
+  <td data-label="Paid">{{ payout.date_paid|date:"d M Y" }}</td>
+  <td data-label="Handyman">{% firstof payout.handyman.get_full_name payout.handyman.username %}</td>
+  <td data-label="Service request">{{ payout.job.service_request.reference|default:"-" }}</td>
+  <td data-label="Labour (MUR)" class="n">{{ payout.labour_amount|floatformat:"2g" }}</td>
+  <td data-label="Materials (MUR)" class="n">{{ payout.materials_amount|floatformat:"2g" }}</td>
+  <td data-label="Total (MUR)" class="n is-strong">{{ payout.amount|floatformat:"2g" }}</td>
+  <td data-label="Status"><span class="rp-pill payout-{{ payout.status }}">{% if payout.status == 'confirmed' %}Confirmed{% else %}Waiting for confirmation{% endif %}</span></td>
+</tr>
+{% empty %}
+<tr><td colspan="8" class="rp-empty">No payouts for these filters.</td></tr>
+{% endfor %}
+{% endblock %}

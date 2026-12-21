@@ -85,7 +85,7 @@
     <a class="btn o s" href="{% url 'payments:material_quotation_list' %}">Clear Filters</a>
   </form>
 
-  <table class="tb lq-table">
+  <table class="tb lq-table has-archive">
     <thead>
       <tr>
         <th scope="col">Quote</th>
@@ -109,7 +109,7 @@
         <td data-label="Material quote"><span class="lq-amt">MUR {% if q.is_service %}{{ q.materials_amount|floatformat:"2g" }}{% else %}{{ q.total_amount|floatformat:"2g" }}{% endif %}</span>{% if q.is_service %}<span class="lq-sub">In the service quote</span>{% endif %}{% if q.status == 'accepted' %}<span class="lq-sub">{% if q.is_paid %}Paid{% else %}Unpaid{% endif %}</span>{% endif %}</td>
         <td data-label="Updated">{% firstof q.responded_at|date:"d M Y" q.created_at|date:"d M Y" %}</td>
         <td data-label="Status"><span class="b lq-{% if st == 'paid' %}accepted{% elif st == 'unpaid' %}ready{% elif st == 'draft' %}handyman{% else %}{{ st }}{% endif %}">{% if st == 'draft' %}Draft{% elif st == 'pending' %}Awaiting customer{% elif st == 'revision' %}{% if q.status == 'revised' %}Revised, not sent{% else %}Changes requested{% endif %}{% elif st == 'paid' %}Paid{% elif st == 'unpaid' %}Accepted{% elif st == 'rejected' %}Declined{% else %}Cancelled{% endif %}</span></td>
-        <td data-label=""><a class="btn o s" href="{% url 'payments:quotation_detail_admin' q.pk %}?from=materials">View<span class="sr-only"> quotation {{ q.pk }}</span></a></td>
+        <td data-label=""><a class="btn o s" href="{% url 'payments:quotation_detail_admin' q.pk %}?from=materials">View<span class="sr-only"> quotation {{ q.pk }}</span></a>{% load archive_tags %}{% archive_button 'quotations' q stay=True %}</td>
       </tr>
       {% endwith %}
       {% endfor %}

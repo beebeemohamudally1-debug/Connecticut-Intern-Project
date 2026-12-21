@@ -15,6 +15,7 @@ from django.views.decorators.http import require_POST
 
 from accounts.models import User
 from accounts.paging import paginate
+from archive.services import in_lists
 from bookings.models import Appointment, ServiceRequest
 from dashboard.permissions import role_required
 from jobs.models import Job
@@ -28,13 +29,10 @@ from bookings.handymen import handyman_choices, other_handymen
 from bookings.models import ServiceRequestAssignment as Offer
 from django.conf import settings
 from bookings.services import can_choose_another, respond_to_appointment, send_request
+from bookings.services import can_choose_another, send_request
+from bookings.stages import CUSTOMER_STAGE_CHOICES, customer_stage, with_records as stage_records
 
 # ---------------------------------------------------------------- helpers
-_STATUS = {
-    'requested': ('Awaiting quote', 'warn'), 'submitted': ('Waiting for handyman', 'warn'),
-    'reviewing': ('Under review', 'info'), 'assigned': ('Matching a professional', 'info'),
-    'booked': ('Scheduled', 'info'), 'completed': ('Completed', 'ok'), 'cancelled': ('Cancelled', 'bad'),
-}
 _APPT = {'pending': ('Pending', 'warn'), 'confirmed': ('Scheduled', 'info'),
          'cancelled': ('Cancelled', 'bad'), 'completed': ('Completed', 'ok')}
 _SLOT = {'morning': 'Morning · 09–12', 'afternoon': 'Afternoon · 13–17'}
@@ -51,22 +49,15 @@ def _shown_quote(sr):
             .exclude(status='replaced', sent_at__isnull=True).order_by('-created_at').first())
 
 
-def _progress(sr, offer):
-    """Status label and tone, from the request and the handyman's answer."""
-    if sr.status in ('booked', 'completed', 'cancelled') or offer is None:
-        return _STATUS.get(sr.status, (sr.get_status_display(), 'info'))
-    if offer.status == Offer.STATUS_ACCEPTED:
-        q = _shown_quote(sr)
-        if q and q.status == 'sent':
-            return 'Quotation ready', 'warn'
-        if q and q.status == 'accepted':
-            return 'Quotation accepted', 'ok'
-        return 'Handyman accepted', 'ok'
-    if offer.status == Offer.STATUS_REJECTED:
-        return 'Declined · choose another', 'bad'
-    if offer.status == Offer.STATUS_SENT:
-        return 'Waiting for handyman', 'warn'
-    return _STATUS.get(sr.status, (sr.get_status_display(), 'info'))
+# Request stage tone (bookings/stages.py) -> the customer portal's badge tone
+_STAGE_TONE = {'ok': 'ok', 'bad': 'bad', 'wait': 'warn', 'info': 'info'}
+
+
+def _progress(sr, offer=None):
+    """Stage label and tone (bookings/stages.py, the same stages the admin and handyman see).
+    offer is not needed any more; it stays so the existing calls keep working."""
+    stage = customer_stage(sr)
+    return stage.short, _STAGE_TONE[stage.tone]
 
 
 def _title(req):
@@ -100,7 +91,7 @@ def _row(req):
         next_label, next_url = 'View job', reverse('jobs:detail', args=[job.pk])
     else:
         next_label, next_url = 'View request', reverse('customer_portal:request_submitted', args=[req.pk])
-    return {'reference': req.reference, 'service': _title(req), 'title': _title(req), 'requested_at': _fmt(req.created_at),
+    return {'record': req, 'reference': req.reference, 'service': _title(req), 'title': _title(req), 'requested_at': _fmt(req.created_at),
             'status_label': label, 'status_tone': tone, 'next_label': next_label, 'next_url': next_url, 'url': next_url,
             'quote_label': f'{q.number} · {q.get_status_display()}' if q else ('Being prepared' if preparing else 'Not issued'),
             'amount': f'MUR {q.total_amount:,.0f}' if q and q.status == 'accepted' else ''}
@@ -118,6 +109,7 @@ def _appt_row(a):
         label, tone = 'Waiting for your answer', 'warn'
     return {'pk': a.pk, 'can_respond': waiting, 'respond_url': reverse('customer_portal:appointment_respond', args=[a.pk]),
             'reference': a.reference, 'service': _title(req), 'title': _title(req), 'date': a.appointment_date.strftime('%a, %b %d'),
+    return {'record': a, 'reference': f'AP-{a.pk}', 'service': _title(req), 'title': _title(req), 'date': a.appointment_date.strftime('%a, %b %d'),
             'session': _SLOT.get(a.time_slot, a.get_time_slot_display()), 'address': req.service_address,
             'provider_name': a.handyman.get_full_name() or a.handyman.username, 'provider_initials': _initials(a.handyman), 'note': (a.notes or '').strip(),
 
@@ -150,18 +142,18 @@ def _kind(n):
 # ---------------------------------------------------------------- requests
 @role_required('customer')
 def requests_list(request):
-    qs = ServiceRequest.objects.filter(customer=request.user)
+    qs = in_lists(ServiceRequest.objects.filter(customer=request.user), 'requests', request.user)     # the others: the Archive page
     q = request.GET.get('q', '').strip()
-    status = request.GET.get('status', '')
+    status = request.GET.get('status', '')                 # a request stage (bookings/stages.py)
     if q:
         qs = qs.filter(Q(reference__icontains=q) | Q(service_category__icontains=q) | Q(problem_description__icontains=q))
+    rows = list(stage_records(qs.order_by('-created_at', '-pk')))     # every stage record loaded in one go
     if status:
-        qs = qs.filter(status=status)
-    pager = paginate(request, qs.order_by('-created_at', '-pk'), noun='request', order='Newest first')
+        rows = [r for r in rows if customer_stage(r).key == status]
+    pager = paginate(request, rows, noun='request', order='Newest first')
     return render(request, 'customer/requests.html', {
         'requests': [_row(r) for r in pager.rows], 'pager': pager, 'f': request.GET, 'filtered': bool(q or status),
-        'status_choices': [('requested', 'Awaiting quote'), ('submitted', 'Waiting for handyman'), ('reviewing', 'Declined · choose another'), ('assigned', 'Handyman accepted'),
-                           ('booked', 'Scheduled'), ('completed', 'Completed'), ('cancelled', 'Cancelled')]})
+        'status_choices': CUSTOMER_STAGE_CHOICES})
 
 
 @role_required('customer')
@@ -256,7 +248,7 @@ def request_submitted(request, pk):
     others = ServiceRequest.objects.filter(customer=request.user).exclude(pk=sr.pk)[:5]
     region = request.user.region.name if request.user.region else ''
     return render(request, 'customer/request_submitted.html', {
-        'req': req, 'requests': [_row(r) for r in others],
+        'req': req, 'record': sr, 'requests': [_row(r) for r in others],
         'heading': _heading(sr, offer),
         'banner': _banner(sr, offer, name, choose, request.GET.get('sent') == '1'),
         'steps': _steps(sr, offer, name, submitted),
@@ -347,7 +339,8 @@ def _steps(sr, offer, name, submitted):
 def appointments(request):
     """Visits to come first (the next one on top), then past and cancelled ones (the latest on top)."""
     upcoming = Q(appointment_date__gte=timezone.localdate(), status__in=['pending', 'confirmed'])
-    qs = Appointment.objects.filter(service_request__customer=request.user).select_related('service_request', 'handyman')
+    qs = in_lists(Appointment.objects.filter(service_request__customer=request.user).select_related('service_request', 'handyman'),
+                  'appointments', request.user)
     show = request.GET.get('show')
     if show == 'upcoming':
         qs = qs.filter(upcoming)

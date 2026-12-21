@@ -42,6 +42,7 @@ urlpatterns = [
     path('services/', include('services.urls')),
     path('customer/', include('customer_portal.urls')),
     path('helpdesk/', include('helpdesk.urls')),
+    path('archive/', include('archive.urls')),
 ]
 
 

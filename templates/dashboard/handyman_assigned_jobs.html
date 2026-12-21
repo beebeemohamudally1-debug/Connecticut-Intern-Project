@@ -3,16 +3,17 @@
 {% comment %}
   Assigned Jobs: requests this handyman accepted that are not started yet (no job, or job "assigned").
   View: dashboard.views.assigned_jobs, data from dashboard/handyman_work.py.
-  Buttons: labour estimate (payments:estimate_submit / estimate_resubmit), materials (payments pages),
+  Buttons: Service Quotation (payments:estimate_submit / handyman_quotation_detail / handyman_quotation_revise),
+  materials (payments pages). Requests started the earlier way keep the labour estimate (estimate_resubmit).
   Start job = clock in (jobs:clock_in, which moves the job to In progress), all returning here or to Job In Progress.
 {% endcomment %}
 {% block title %}Assigned Jobs | HandyConnect{% endblock %}
 {% block page %}assigned-jobs{% endblock %}
 {% block crumbs %} &rsaquo; Assigned Jobs{% endblock %}
-{% block extra_head %}<link rel="stylesheet" href="{% static 'dashboard/css/handyman_work.css' %}">{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'dashboard/css/handyman_work.css' %}?v=3">{% endblock %}
 {% block content %}
 <h1 class="page-title">Assigned Jobs</h1>
-<p class="page-sub">Jobs you accepted: send your estimate, sort out the materials, then start the work on the booked day.</p>
+<p class="page-sub">Jobs you accepted: send your quotation, sort out the materials, then start the work on the booked day.</p>
 {% include "payments/_messages.html" %}
 
 {% if works %}
@@ -37,7 +38,8 @@
                 <span class="ref">{{ w.ref }}{% if w.job and w.sr %} &middot; {{ w.sr.reference }}{% endif %}</span>
                 <h2 id="jd-title">{{ w.title }}</h2>
             </div>
-            {% with st=w.stage %}<span class="pill {{ st.1 }}">{{ st.0 }}</span>{% endwith %}
+            <div class="jd-stage">{% with st=w.stage %}<span class="pill {{ st.1 }}">{{ st.0 }}</span>{% endwith %}
+                {% if w.step_hint %}<small>{{ w.step_hint }}</small>{% endif %}</div>
         </div>
         <dl class="facts">
             <div><dt>Customer</dt><dd>{{ w.customer_name }}{% if w.sr.contact_phone %} &middot; {{ w.sr.contact_phone }}{% endif %}</dd></div>
@@ -49,7 +51,28 @@
         <p class="desc">{% if w.job %}{{ w.job.description }}{% else %}{{ w.sr.problem_description }}{% endif %}</p>
         {% if w.sr %}{% with photos=w.sr.attachments.all %}{% if photos %}<div class="sec">{% include "bookings/_request_photos.html" %}</div>{% endif %}{% endwith %}{% endif %}
 
-        {% if w.can_use_payments %}
+        {% if w.can_use_payments and not w.uses_old_estimate and not w.job or w.service_quotation %}
+        <section class="sec" aria-labelledby="quo-h">
+            <h3 id="quo-h">Quotation</h3>
+            {% with q=w.service_quotation %}
+            {% if q %}
+            <div class="mat">
+                <div class="mat-top"><b>MUR {{ q.total_amount|floatformat:"2g" }}</b>{% include "payments/_handyman_quote_pill.html" %}</div>
+                <p>Version {{ q.revision_number }} &middot; labour, materials and processing fee.</p>
+                {% if q.status == 'revision_requested' and q.customer_note %}<p><strong>Customer:</strong> {{ q.customer_note }}</p>{% endif %}
+                {% if q.status == 'returned' and q.admin_note %}<p><strong>Admin:</strong> {{ q.admin_note }}</p>{% endif %}
+            </div>
+            {% else %}
+            <p class="muted small">Price the work and any materials you will buy in one quotation. It goes to the customer, unless the admin has to check it first.</p>
+            {% endif %}
+            <div class="btns">
+                {% if w.can_create_quotation %}<a class="btn" href="{% url 'payments:estimate_submit' w.sr.pk %}">Create quotation</a>{% endif %}
+                {% if w.can_revise_quotation %}<a class="btn" href="{% url 'payments:handyman_quotation_revise' q.pk %}">Edit and resend</a>{% endif %}
+                {% if q %}<a class="btn-o" href="{% url 'payments:handyman_quotation_detail' q.pk %}">View quotation</a>{% endif %}
+            </div>
+            {% endwith %}
+        </section>
+        {% elif w.uses_old_estimate and w.can_use_payments %}
         <section class="sec" aria-labelledby="est-h">
             <h3 id="est-h">Labour estimate</h3>
             {% if w.estimate %}
@@ -57,13 +80,13 @@
                 <div class="mat-top"><b>MUR {{ w.estimate.amount }}</b><span class="pill {{ w.estimate.status }}">{{ w.estimate.get_status_display }}</span></div>
                 {% if w.estimate.breakdown %}<p>{{ w.estimate.breakdown }}</p>{% endif %}
                 {% if w.estimate.admin_note %}<p><strong>Admin:</strong> {{ w.estimate.admin_note }}</p>{% endif %}
+                {% if w.estimate.status == 'rejected' %}<p class="muted small">A rejected estimate cannot be sent again from here. If you think it should be looked at again, contact the admin.</p>{% endif %}
                 {% if w.labour_quotation %}<p>Customer quotation: MUR {{ w.labour_quotation.total_amount }} &middot; {{ w.labour_quotation.get_status_display }}</p>{% endif %}
             </div>
             {% else %}
-            <p class="muted small">Send what you will charge for the work. The processing fee is added to labour automatically before the customer sees it.</p>
+            <p class="muted small">This request was started with the earlier estimate process and is finished that way.</p>
             {% endif %}
             <div class="btns">
-                {% if w.can_send_estimate %}<a class="btn" href="{{ w.estimate_url }}?next={{ request.get_full_path|urlencode }}">{% if w.estimate %}Send a new estimate{% else %}Send labour estimate{% endif %}</a>{% endif %}
                 {% if w.can_revise_estimate %}<a class="btn" href="{% url 'payments:estimate_resubmit' w.estimate.pk %}?next={{ request.get_full_path|urlencode }}">Revise estimate</a>{% endif %}
             </div>
         </section>
@@ -97,10 +120,11 @@
             <h3 id="start-h">Start the job</h3>
             {% if w.materials_waiting %}<div class="notice"><strong>Materials are not approved yet</strong><p>Do not buy materials before the customer approves them. You can still start work that needs no new materials.</p></div>{% endif %}
             <p class="muted small">Clock in when you arrive on site. Your arrival time is saved and the job moves to Job In Progress.</p>
-            <form method="post" action="{% url 'jobs:clock_in' w.job.pk %}" class="btns">
+            <form method="post" action="{% url 'jobs:clock_in' w.job.pk %}" class="btns" data-capture-location>
                 {% csrf_token %}
                 <input type="hidden" name="next" value="{% url 'dashboard:job_in_progress' %}?job={{ w.key }}">
                 <button class="btn" type="submit">I'm on site: clock in</button>
+                <p class="muted small" data-location-status role="status" aria-live="polite" style="margin:6px 0 0"></p>
             </form>
         </section>
         {% else %}
@@ -109,6 +133,7 @@
     </section>
     {% endwith %}
 </div>
+<script src="{% static 'jobs/js/geolocation.js' %}" defer></script>
 {% else %}
 <section class="card"><p class="empty">No assigned jobs. Accepted requests appear here. <a href="{% url 'dashboard:job_requests' %}">See job requests</a></p></section>
 {% endif %}

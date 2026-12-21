@@ -84,6 +84,7 @@ class HandymanProfile(models.Model):
     services = models.ManyToManyField('services.Service', blank=True, related_name='handymen')
     skills = models.ManyToManyField('services.Skill', blank=True, related_name='handymen')
     service_areas = models.ManyToManyField('services.ServiceArea', blank=True, related_name='handymen')
+    brn_number = models.CharField('BRN number', max_length=20, blank=True)   # business registration number
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -105,6 +106,25 @@ class HandymanProfile(models.Model):
     def clean(self):
         if self.user_id and self.user.role != User.ROLE_HANDYMAN:
             raise ValidationError({'user': 'The selected user is not a handyman.'})
+        # Editing one profile in Django admin follows the same rule as Registration Verification. A handyman who is
+        # already active (approved before the BRN was asked for) can still be edited.
+        if self.status == self.STATUS_ACTIVE:
+            was_active = self.pk and HandymanProfile.objects.filter(pk=self.pk, status=self.STATUS_ACTIVE).exists()
+            missing = [] if was_active else self.missing_requirements()
+            if missing:
+                labels = ', '.join(label for _, label in missing)
+                raise ValidationError({'status': f'Cannot approve yet. Missing: {labels}.'})
+
+    def requirements(self):
+        """What is needed before approval: [(name, label, is it there?), ...]: the ID card photo, the BRN document
+        and the BRN number. The names are also the field names of the forms."""
+        uploaded = set(self.documents.values_list('kind', flat=True)) if self.pk else set()
+        labels = dict(ProviderDocument.KIND_CHOICES)
+        rows = [(kind, labels[kind], kind in uploaded) for kind in ProviderDocument.REQUIRED_KINDS]
+        return rows + [('brn_number', 'BRN number', bool(self.brn_number))]
+
+    def missing_requirements(self):
+        return [(name, label) for name, label, there in self.requirements() if not there]
         
 class EmailVerification(models.Model):
     """One-time email codes for registration and password reset. Only a hash is stored."""
@@ -122,16 +142,25 @@ class EmailVerification(models.Model):
         indexes = [models.Index(fields=['email', 'purpose', 'created_at'])]
         
 class ProviderDocument(models.Model):
-    """An ID photo or certificate uploaded by a handyman. Private: only administrators may view."""
+    """An ID photo, BRN document or certificate uploaded by a handyman. Private: only administrators may view."""
     KIND_ID = 'id_photo'
+    KIND_BRN = 'brn'
     KIND_CERTIFICATE = 'certificate'
-    KIND_CHOICES = [(KIND_ID, 'ID card photo'), (KIND_CERTIFICATE, 'Certificate')]
+    KIND_CHOICES = [(KIND_ID, 'ID card photo'), (KIND_BRN, 'BRN document'), (KIND_CERTIFICATE, 'Certificate')]
+    REQUIRED_KINDS = (KIND_ID, KIND_BRN)   # an administrator cannot approve a handyman without these
 
     profile = models.ForeignKey(HandymanProfile, on_delete=models.CASCADE, related_name='documents')
     kind = models.CharField(max_length=12, choices=KIND_CHOICES)
     file = models.FileField(upload_to='handyman_documents/%Y/%m/')
     original_name = models.CharField(max_length=255)
     uploaded_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            # One ID card photo and one BRN document each, also when two are sent at the same moment
+            models.UniqueConstraint(fields=['profile', 'kind'], condition=models.Q(kind__in=['id_photo', 'brn']),
+                                    name='one_required_document_per_kind'),
+        ]
 
     def __str__(self):
         return f'{self.profile} - {self.get_kind_display()}'
