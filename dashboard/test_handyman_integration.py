@@ -142,6 +142,9 @@ class MaterialInstructionTests(higher_cost_tests.HigherCostBase):
         html = self.client.get(reverse('dashboard:assigned_jobs')).content.decode()
         return html[html.index('aria-labelledby="mat-'):]
 
+    def materials_step(self):
+        return self.client.get(reverse('dashboard:assigned_jobs')).context['current'].materials_step
+
     def upload_url(self):
         return reverse('payments:receipt_upload', args=[self.purchase.pk])
 
@@ -178,8 +181,11 @@ class MaterialInstructionTests(higher_cost_tests.HigherCostBase):
         page = self.materials()
         self.assertIn('invoice for the extra materials', page)
         self.assertNotIn(self.upload_url(), page)
+        self.assertEqual(self.materials_step(), 1)         # 'Customer approves and pays' is not done: the extra is unpaid
         self.pay(self.req.invoices.get(invoice_type='additional'))
-        self.assertIn(self.upload_url(), self.materials())
+        page = self.materials()
+        self.assertIn(self.upload_url(), page)
+        self.assertEqual(self.materials_step(), 3)
 
     def test_after_the_receipts_are_in_nothing_says_buy_or_offers_a_higher_cost(self):
         self.pay(self.req.invoices.get(invoice_type='job'))
@@ -194,7 +200,7 @@ class MaterialInstructionTests(higher_cost_tests.HigherCostBase):
         self.assertNotIn(self.upload_url(), page)
 
     def test_steps_follow_the_stage(self):
-        self.assertEqual(self.client.get(reverse('dashboard:assigned_jobs')).context['current'].materials_step, 2)
+        self.assertEqual(self.client.get(reverse('dashboard:assigned_jobs')).context['current'].materials_step, 1)     # not paid
         self.pay(self.req.invoices.get(invoice_type='job'))
         self.assertEqual(self.client.get(reverse('dashboard:assigned_jobs')).context['current'].materials_step, 3)
         receipt = self.upload('900')

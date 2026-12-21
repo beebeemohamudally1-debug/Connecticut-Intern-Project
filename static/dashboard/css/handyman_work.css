@@ -14,6 +14,9 @@
 /* job detail */
 .jd-head{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap;margin-bottom:14px}
 .jd-head h2{font-size:20px;margin:2px 0 4px}
+/* Request stage pill, with what the handyman does next under it */
+.jd-stage{display:flex;flex-direction:column;align-items:flex-end;gap:4px;text-align:right}
+.jd-stage small{font-size:12.5px;color:var(--muted)}
 .facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px 18px;margin:0 0 4px}
 .facts dt{font-size:11px;color:var(--muted);margin-bottom:2px}
 .facts dd{margin:0;font-size:13px;font-weight:600}
@@ -74,6 +77,6 @@ a.btn,a.btn-o{text-decoration:none}
 
 @media (max-width:1023px){.wk{grid-template-columns:1fr}.wk-form .two{grid-template-columns:1fr}}
 /* Long status labels (e.g. 'Quotation being checked by the admin') wrap inside their card instead of overflowing */
-.wk-item .pill,.jd-head .pill,.mat-top .pill{white-space:normal;max-width:100%;overflow-wrap:anywhere;line-height:1.35;border-radius:14px;text-align:left}
+.wk-item .pill,.jd-head .pill,.mat-top .pill{white-space:normal;max-width:100%;overflow-wrap:break-word;line-height:1.35;border-radius:14px;text-align:left}
 .wk-item,.wk>.card{min-width:0}
-.jd-head>div{min-width:0}.jd-head .pill{flex:0 1 auto;max-width:55%}
+.jd-head>div{min-width:0}.jd-head>.jd-stage{flex:0 1 auto;max-width:55%}   /* the limit is on the block, so the pill wraps between words */

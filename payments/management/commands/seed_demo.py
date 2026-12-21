@@ -330,6 +330,33 @@ class Command(BaseCommand):
         self.appointments(admin, handymen)
         self.old_records(admin, customers, handymen)
         self.service_requests(admin, customers, handymen)
+        self.request_dates()
+
+    def request_dates(self):
+        """Put each demo request's saved dates in a possible order for its timeline. Everything is created within the
+        same second, and the offer's sent_at is set automatically after responded_at was worked out, so the
+        handyman seemed to answer before the request was sent; work done days ago came before the request itself."""
+        for req in ServiceRequest.objects.filter(customer__username__startswith='demo_'):
+            for answer in req.handyman_responses.exclude(responded_at=None):
+                answer.responded_at = max(answer.responded_at, answer.sent_at)
+                answer.save(update_fields=['responded_at'])
+            # Requests whose work already started: everything before the work moves to the days before it
+            started = [log.arrived_at for job in req.jobs.all() for log in job.time_logs.all()]
+            started += [job.completed_at for job in req.jobs.all() if job.completed_at]
+            if not started or min(started) > req.created_at:
+                continue
+            back = timezone.now() - min(started) + timedelta(days=1)
+            ServiceRequest.objects.filter(pk=req.pk).update(created_at=req.created_at - back)
+            invoices = Invoice.objects.filter(request=req)
+            for rows, fields in ((req.handyman_responses, ('sent_at', 'responded_at')),
+                                 (req.quotations, ('sent_at', 'responded_at')),
+                                 (invoices, ('issued_at',)),
+                                 (InvoicePayment.objects.filter(invoice__in=invoices), ('cleared_at',)),
+                                 (req.appointments, ('confirmed_at',))):
+                for row in rows.all():
+                    changed = {f: getattr(row, f) - back for f in fields if getattr(row, f)}
+                    if changed:
+                        type(row).objects.filter(pk=row.pk).update(**changed)
 
     def service_requests(self, admin, customers, handymen):
         """Manage Service Requests: requests in every stage (new, forwarded, rejected, cancelled)."""
@@ -500,9 +527,10 @@ class Command(BaseCommand):
                 invoice = Invoice.issue_job(admin, req, today)
                 invoice.record_payment(admin, amount=invoice.total_amount, date_received=today - timedelta(days=days),
                                        method='bank_transfer', reference=f'DEMO-{invoice.number}', clear=True)
-                Quotation.objects.filter(pk=quote.pk).update(created_at=when - timedelta(days=8))
-                Invoice.objects.filter(pk=invoice.pk).update(issued_at=when - timedelta(days=3))
-                InvoicePayment.objects.filter(invoice=invoice).update(cleared_at=when)
+                Quotation.objects.filter(pk=quote.pk).update(created_at=when - timedelta(days=8), sent_at=when - timedelta(days=8),
+                                                                 responded_at=when - timedelta(days=7))
+                Invoice.objects.filter(pk=invoice.pk).update(issued_at=when - timedelta(days=6))
+                InvoicePayment.objects.filter(invoice=invoice).update(cleared_at=when - timedelta(days=5))
                 job = Job.objects.create(customer=customer, handyman=handyman, service_request=req, service_name=service,
                                          description=f'Demo job: {service}.', address='12 Royal Road, Port Louis',
                                          status=Job.COMPLETED, completed_at=when, scheduled_start=when - timedelta(hours=3))
@@ -514,6 +542,7 @@ class Command(BaseCommand):
                     labour_amount=Decimal(labour), amount=Decimal(labour), date_paid=today - timedelta(days=days),
                     method='bank_transfer', recorded_by=admin, status='confirmed' if confirmed else 'paid',
                     confirmed_at=when if confirmed else None)
+                HandymanPayout.objects.filter(job=job).update(recorded_at=when)
                 if story == 'complaint':
                     complaint = Complaint.objects.create(
                         submitted_by=customer, against=handyman, job=job, subject=f'Late arrival for the {service.lower()}',

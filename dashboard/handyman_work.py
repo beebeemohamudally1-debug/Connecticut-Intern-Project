@@ -15,6 +15,10 @@ from bookings.models import Appointment, ServiceRequest, ServiceRequestAssignmen
 from jobs.models import Job
 from payments import quotations as service_quotes
 from payments.models import LabourEstimate, MaterialPurchaseRequest, Quotation
+from bookings.stages import stage_of
+
+# Request stage tone -> .pill class (handyman_theme.css)
+_PILL = {'ok': 'completed', 'bad': 'rejected', 'wait': 'pending', 'info': 'in_progress'}
 
 
 # ------------------------------------------------------------------ materials
@@ -144,15 +148,17 @@ class Work:
 
     @property
     def materials_step(self):
-        """How far the materials are: 1 request or quotation sent, 2 customer approved, 3 allowed to buy, 4 receipts in."""
+        """How far the materials are: 1 request or quotation sent, 3 approved and paid so the handyman can buy
+        (this also marks step 2, "Customer approves and pays"), 4 receipts in. While any payment or answer is still
+        due, including for extra materials, it stays at 1."""
+        if self.on_hold and self.job.waiting_on != 'material_confirmation':
+            return 1                    # Site Duty: additional materials not answered, not paid or not decided yet
         step = 1
         for p in self.purchases:
             if p.receipts or p.bought:
                 return 4
             if p.can_upload_receipt:
-                step = max(step, 3)
-            elif p.quotation is not None and p.quotation.status == Quotation.ACCEPTED:
-                step = max(step, 2)
+                step = 3
         return step
 
     @property
@@ -264,6 +270,31 @@ class Work:
     # ---- where it stands, for the Assigned Jobs list
     @property
     def stage(self):
+        """(label, pill class): the request stage (bookings/stages.py), the same one the admin and customer see.
+        A job without a service request keeps the step below."""
+        if self.sr is None:
+            return self.step
+        stage = self.request_stage
+        return stage.short, _PILL[stage.tone]
+
+    @property
+    def request_stage(self):
+        if not hasattr(self, '_request_stage'):
+            self._request_stage = stage_of(self.sr) if self.sr is not None else None
+        return self._request_stage
+
+    @property
+    def step_hint(self):
+        """The next-step text under the stage, only while the request waits on the handyman."""
+        stage = self.request_stage
+        if stage is None or 'Handyman' not in stage.waiting_on:
+            return ''
+        label = self.step[0]
+        return '' if label == stage.short else label
+
+    @property
+    def step(self):
+        """(label, pill class): what this handyman does next, shown under the stage."""
         e, job = self.estimate, self.job
         q = self.labour_quotation if self.uses_old_estimate else self.service_quotation
         if job and job.status == Job.ON_HOLD:
