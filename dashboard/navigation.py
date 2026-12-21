@@ -60,6 +60,7 @@ PARENTS = {
     'complaints:create': _COMPLAINTS,
     'helpdesk:new': _HELP,
     'helpdesk:detail': _HELP,
+    'archive:detail': ('archive:list', 'Archive'),
 }
 
 # Pages that are only a form. Nobody is sent back to one: after sending it, Back skips it.

@@ -79,7 +79,7 @@
     <a class="btn o s" href="{% url 'accounts_admin:appointments' %}">Clear Filters</a>
   </form>
 
-  <table class="tb lq-table">
+  <table class="tb lq-table has-archive">
     <thead>
       <tr>
         <th scope="col">Appointment</th>
@@ -100,7 +100,7 @@
         <td data-label="Handyman">{{ r.handyman }}</td>
         <td data-label="Date &amp; Time"><span class="lq-amt">{{ r.date|date:"d M Y" }}</span><span class="lq-sub">{{ r.slot }}</span></td>
         <td data-label="Status"><span class="b lq-{% if r.status == 'pending' %}review{% elif r.status == 'confirmed' %}pending{% elif r.status == 'completed' %}accepted{% else %}cancelled{% endif %}">{{ r.status_label }}</span>{% if r.overdue %}<span class="lq-sub ap-late">Date passed</span>{% endif %}</td>
-        <td data-label=""><a class="btn o s" href="{{ r.url }}">View</a></td>
+        <td data-label=""><a class="btn o s" href="{{ r.url }}">View</a>{% load archive_tags %}{% archive_button 'appointments' r.record stay=True %}</td>
       </tr>
       {% endfor %}
     </tbody>

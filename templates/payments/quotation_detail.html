@@ -92,8 +92,26 @@
   <div class="cp-stack">
     <section class="cp-panel" aria-labelledby="cp-q-h">
       <div><h2 id="cp-q-h">Quotation {{ quotation.request.reference }}{% if quotation.revision_number > 1 %} · Revision {{ quotation.revision_number }}{% endif %}</h2>{% if prepared_by %}<p class="cp-small" style="margin-top:4px">Prepared by {{ prepared_by }} · HandyConnect service team</p>{% endif %}</div>
-      <div class="cp-panel-row"><h3>{% if quotation.is_extra and quotation.on_site %}Additional materials{% elif quotation.is_extra %}New material prices{% else %}{{ quotation.request.service|default:"Included work" }}{% endif %}</h3>
-        {% if quotation.is_final %}{% include "customer/_badge.html" with tone=status_tone label="For your information" %}{% elif quotation.is_extra and quotation.status == 'sent' %}{% include "customer/_badge.html" with tone="warn" label="Waiting for your answer" %}{% else %}{% include "customer/_badge.html" with tone=status_tone|default:"warn" label=quotation.get_status_display %}{% endif %}</div>
+      <div class="cp-panel-row">
+        <h3>
+          {% if quotation.is_extra and quotation.on_site %}
+            Additional materials
+          {% elif quotation.is_extra %}
+            New material prices
+          {% else %}
+            {{ quotation.request.service|default:"Included work" }}
+          {% endif %}
+        </h3>
+        {% if quotation.is_final %}
+          {% include "customer/_badge.html" with tone=status_tone label="For your information" %}
+        {% elif quotation.is_extra and quotation.status == 'sent' %}
+          {% include "customer/_badge.html" with tone="warn" label="Waiting for your answer" %}
+        {% else %}
+          {% include "customer/_badge.html" with tone=status_tone|default:"warn" label=quotation.get_status_display %}
+        {% endif %}
+        {% load archive_tags %}
+        {% archive_button 'quotations' quotation %}
+      </div>
       {% if not quotation.is_service and not quotation.is_final and not quotation.is_extra %}<p class="cp-text-muted">{{ quotation.work_description|linebreaksbr }}</p>{% endif %}
       {% if quotation.handyman_note %}<p class="cp-small"><strong>{% if quotation.is_extra and quotation.on_site %}Reason for additional materials:{% elif quotation.is_extra %}Why it costs more:{% else %}Note from your handyman:{% endif %}</strong> {{ quotation.handyman_note|linebreaksbr }}</p>{% endif %}
       {% if quotation.is_extra and quotation.on_site %}

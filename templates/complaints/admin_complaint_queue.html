@@ -27,6 +27,7 @@
 {% block crumb %}Complaints{% endblock %}
 
 {% block content %}
+{% include "archive/_toast.html" %}
 <link rel="stylesheet" href="{% static 'complaints/css/admin_complaint_queue.css' %}?v=3">
 
 <div class="bar">
@@ -97,7 +98,7 @@
     <a class="btn o s" href="{% url 'accounts_admin:complaints' %}">Clear Filters</a>
   </form>
 
-  <table class="tb cq-table">
+  <table class="tb cq-table has-archive">
     <thead>
       <tr>
         <th scope="col">Complaint</th>
@@ -118,6 +119,7 @@
         <td data-label="Status"><span class="b cq-{{ c.status }}">{{ c.status_label }}</span></td>
         <td data-label="">
           <a class="btn o s" href="{{ c.url|default:'#' }}">View case<span class="sr-only"> {{ c.reference }}</span></a>
+          {% load archive_tags %}{% archive_button 'complaints' c.record stay=True %}
         </td>
       </tr>
       {% endfor %}

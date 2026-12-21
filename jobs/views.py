@@ -9,6 +9,7 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
 from accounts.paging import paginate
+from archive.services import in_lists, is_archived
 from .forms import (
     CompletionForm,
     EvidenceForm,
@@ -38,7 +39,7 @@ def jobs_for(user):
 @role_required(*ALL_ROLES)
 def job_list(request):
     role = get_role(request.user)
-    jobs = jobs_for(request.user)
+    jobs = in_lists(jobs_for(request.user), 'jobs', request.user).select_related('service_request')      # the others: the Archive page
     q = request.GET.get('q', '').strip()
     status = request.GET.get('status', '')
     handyman = request.GET.get('handyman', '')
@@ -460,6 +461,9 @@ def _back(request, pk):
 def flag_job(request, pk):
     """Flag, or clear the flag on, a suspicious submission (FR-A-6.6)."""
     job = get_object_or_404(Job, pk=pk)
+    if is_archived('jobs', job, request.user):
+        messages.error(request, 'This job is in your archive. Unarchive it first to change it.')
+        return _back(request, pk)
     if job.is_flagged:
         job.is_flagged, job.flag_reason = False, ''
         job.flagged_by, job.flagged_at = None, None

@@ -2,6 +2,7 @@ from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_http_methods
+from archive.services import in_lists
 from jobs.permissions import get_role, role_required
 from .forms import TicketForm, ReplyForm
 from .models import Ticket
@@ -12,7 +13,7 @@ def visible_tickets(user, *, include_archived=False):
     qs = Ticket.objects.select_related('opened_by')
 
     if not include_archived:
-        qs = qs.filter(archived_at__isnull=True)
+        qs = in_lists(qs, 'tickets', user)
 
     if get_role(user) == 'admin':
         return qs

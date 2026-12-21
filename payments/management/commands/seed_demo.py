@@ -328,6 +328,7 @@ class Command(BaseCommand):
         self.complaints(admin, review_jobs)
         self.work_progress(admin, customers, handymen, report_jobs)
         self.appointments(admin, handymen)
+        self.old_records(admin, customers, handymen)
         self.service_requests(admin, customers, handymen)
 
     def service_requests(self, admin, customers, handymen):
@@ -455,6 +456,84 @@ class Command(BaseCommand):
                 invoice = Invoice.issue_inspection(admin, ServiceRequest.objects.get(pk=self.ids[key]['request']),
                                                    today, 'Site visit to check the work before the quotation.')
                 invoice.record_payment(admin, amount=invoice.total_amount, date_received=today, method='bank_transfer', clear=True)
+    def old_records(self, admin, customers, handymen):
+        """For the Archive pages. Requests finished about two months ago: the website archives them on the first
+        signed-in visit, except the one whose payout was never confirmed. The last one finished 10 days ago, so it
+        stays in the lists and can be archived with the button."""
+        from archive.models import ArchiveSchedule
+        from payments.models import DocumentCounter
+        from payments.payouts import HandymanPayout
+        A, today = Appointment, timezone.localdate()
+        rows = [  # service, customer, handyman, labour, days since it finished, what happened
+            ('Garden tap replacement', 0, 0, '1300', 75, 'done'),
+            ('Wardrobe door repair', 1, 1, '1650', 71, 'done'),
+            ('Hallway painting', 2, 1, '5200', 66, 'complaint'),
+            ('Water pump check', 0, 0, '1900', 62, 'complaint'),
+            ('Balcony light fitting', 3, 1, '1250', 58, 'done'),
+            ('Washing machine connection', 0, 0, '1100', 55, 'cancelled'),
+            ('Garage shelf fitting', 0, 1, '1450', 52, 'payout not confirmed'),
+            ('Kitchen shelf fitting', 0, 0, '1500', 10, 'complaint'),
+        ]
+        for service, c, h, labour, days, story in rows:
+            customer, handyman = customers[c], handymen[h]
+            when, cancelled = timezone.now() - timedelta(days=days), story == 'cancelled'
+            req = ServiceRequest.objects.create(
+                customer=customer, service_category=service, problem_description=f'Demo request: {service}.',
+                service_address='12 Royal Road, Port Louis', contact_name=customer.get_full_name(),
+                contact_phone='5 123 4567', preferred_date=today - timedelta(days=days), preferred_slot='morning',
+                status='cancelled' if cancelled else 'assigned')
+            assignment = ServiceRequestAssignment.objects.create(
+                service_request=req, handyman=handyman, status='accepted', sent_by=admin,
+                responded_at=when - timedelta(days=9))
+            ServiceRequestAssignment.objects.filter(pk=assignment.pk).update(sent_at=when - timedelta(days=10))
+            visit = A.objects.create(
+                service_request=req, handyman=handyman, appointment_type=A.TYPE_SERVICE,
+                appointment_date=today - timedelta(days=days), time_slot='morning',
+                status=A.STATUS_CANCELLED if cancelled else A.STATUS_COMPLETED,
+                cancellation_reason='The customer moved house.' if cancelled else '', customer_response=A.CUSTOMER_ACCEPTED,
+                confirmed_by=admin, confirmed_at=when - timedelta(days=4))
+            A.objects.filter(pk=visit.pk).update(created_at=when - timedelta(days=5), updated_at=when)
+            if not cancelled:
+                quote = submit_service_quotation(handyman, req, work_to_do=f'{service}: do the work, test it and clean up',
+                                                 parts_or_areas='Home', labour_amount=labour, materials=[])
+                quote.accept(customer)
+                invoice = Invoice.issue_job(admin, req, today)
+                invoice.record_payment(admin, amount=invoice.total_amount, date_received=today - timedelta(days=days),
+                                       method='bank_transfer', reference=f'DEMO-{invoice.number}', clear=True)
+                Quotation.objects.filter(pk=quote.pk).update(created_at=when - timedelta(days=8))
+                Invoice.objects.filter(pk=invoice.pk).update(issued_at=when - timedelta(days=3))
+                InvoicePayment.objects.filter(invoice=invoice).update(cleared_at=when)
+                job = Job.objects.create(customer=customer, handyman=handyman, service_request=req, service_name=service,
+                                         description=f'Demo job: {service}.', address='12 Royal Road, Port Louis',
+                                         status=Job.COMPLETED, completed_at=when, scheduled_start=when - timedelta(hours=3))
+                Job.objects.filter(pk=job.pk).update(created_at=when - timedelta(days=4))
+                TimeLog.objects.create(job=job, arrived_at=when - timedelta(hours=2), clocked_out_at=when)
+                confirmed = story != 'payout not confirmed'
+                HandymanPayout.objects.create(
+                    number=DocumentCounter.next_number('PAY'), job=job, handyman=handyman, invoice=invoice,
+                    labour_amount=Decimal(labour), amount=Decimal(labour), date_paid=today - timedelta(days=days),
+                    method='bank_transfer', recorded_by=admin, status='confirmed' if confirmed else 'paid',
+                    confirmed_at=when if confirmed else None)
+                if story == 'complaint':
+                    complaint = Complaint.objects.create(
+                        submitted_by=customer, against=handyman, job=job, subject=f'Late arrival for the {service.lower()}',
+                        category='late', description='The handyman arrived two hours after the agreed time.',
+                        status=Complaint.RESOLVED, outcome='The handyman apologised and the customer was satisfied.')
+                    ComplaintMessage.objects.create(complaint=complaint, author=admin, recipient=customer, kind='enquiry',
+                                                    body='Thank you for telling us. We spoke to the handyman.')
+                    Complaint.objects.filter(pk=complaint.pk).update(created_at=when, resolved_at=when + timedelta(days=2))
+            ServiceRequest.objects.filter(pk=req.pk).update(
+                status='cancelled' if cancelled else 'completed', created_at=when - timedelta(days=12), updated_at=when)
+        for user, subject, days in [(customers[0], 'How do I change my phone number?', 64),
+                                    (handymen[0], 'Where can I see my statements?', 59),
+                                    (customers[0], 'Can I change my visit time?', 6)]:
+            when = timezone.now() - timedelta(days=days)
+            ticket = Ticket.objects.create(opened_by=user, subject=subject, status=Ticket.CLOSED, closed_by=admin, closed_at=when)
+            TicketMessage.objects.create(ticket=ticket, author=user, body=subject)
+            TicketMessage.objects.create(ticket=ticket, author=admin, from_admin=True, body='You can do this from your profile page.')
+            Ticket.objects.filter(pk=ticket.pk).update(created_at=when - timedelta(days=1), updated_at=when)
+        ArchiveSchedule.objects.all().delete()          # so the next visit to the website starts the archive
+
     def subscriptions(self, admin, handymen):
         """Handyman subscriptions: Marcus paid monthly (listed), Alex lapsed a few days ago (cannot take new
         requests until he pays). Jean (suspended) and Amir (pending approval) have none."""
@@ -829,6 +908,7 @@ class Command(BaseCommand):
         out(f'  Manage users:      {BASE}/admin-portal/users/')
         out(f'  Appointments:      {BASE}/admin-portal/appointments/')
         out(f'  Service requests:  {BASE}/bookings/admin/requests/')
+        out(f'  Archive:           {BASE}/archive/   (the first signed-in visit archives the old demo records)')
         late = Job.objects.filter(customer__username__startswith='demo_', is_flagged=False,
                                   description='Kitchen pipe repair and replacement').first()
         if late:

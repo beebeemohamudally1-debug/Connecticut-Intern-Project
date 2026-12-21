@@ -43,6 +43,7 @@
 <section class="card sr-head">
   <h2>{{ page.ref }} &bull; {{ page.service }}</h2>
   <span class="b sr-st is-{{ page.state }}">{{ page.label }}</span>
+  {% load archive_tags %}{% archive_button 'requests' record %}
 </section>
 
 <div class="sr-grid">
