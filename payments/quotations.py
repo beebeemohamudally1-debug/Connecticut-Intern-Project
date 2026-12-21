@@ -30,33 +30,50 @@ Quotation checks: before a Service Quotation (or a new version) reaches the cust
 customer. The administrator approves it (sent to the customer) or returns it to the handyman with a
 reason; the handyman fixes it and sends it again, and the checks run again.
     price            total outside the price range the admin set for the service (Manage Services)
+    missing hours    no estimated hours were given
+    hours and price  labour divided by the hours is outside the hourly rate range on the admin Settings page
+    materials        only when the Settings page says an administrator confirms who provides the materials
     high amount      total above the quotation hold amount on the admin Settings page (none when it is empty)
     missing details  work to be done, or parts or areas, is empty
     too short        the work to be done has fewer than QUOTATION_MIN_WORDS words (settings.py, default 5)
     does not match   the description shares no word with the service, its category or their keywords
+
+Declined or expired: the customer has until valid_until to answer (sent date + the days on the Settings page).
+Declining, or no answer by then (python manage.py expire_quotations, every day), releases the handyman and
+reopens the request, so the customer can choose another handyman under the same reference.
+
+Materials the customer supplies: when the customer said they provide the materials, the handyman lists what is
+needed (CustomerMaterial). After approving the quotation, the customer adds a photo of each item.
 This module must not import payments.views."""
 import re
+import uuid
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import Exists, OuterRef
 from django.urls import reverse
 from django.utils import timezone
 
-from bookings.models import ServiceRequestAssignment
+from bookings.attachments import check_photo
+from bookings.models import ServiceRequest, ServiceRequestAssignment
 from notifications.services import notify_admins, notify_user
 from services.models import Service, ServiceCategory
 from site_settings.values import current as current_settings
 from .material_navigation import material_request_url
 from . import auto_invoice
 from .cancellation import cancel_unpaid_invoices
-from .models import (LabourEstimate, MaterialPurchaseRequest, MaterialReceipt, Quotation, QuotationLine,
+from .models import (CustomerMaterial, LabourEstimate, MaterialPurchaseRequest, MaterialReceipt, Quotation, QuotationLine,
                      processing_fee_percent)
 
 CENT = Decimal('0.01')
 LIVE = [Quotation.DRAFT, Quotation.SENT, Quotation.REVISION_REQUESTED, Quotation.REVISED, Quotation.ACCEPTED,
         Quotation.HELD, Quotation.RETURNED]
+# The default for estimated_hours: a caller that does not know about hours, so they are not checked. The
+# website always passes the field: empty (None) means the handyman left it out, which holds the quotation.
+HOURS_NOT_ASKED = object()
+MAX_HOURS = Decimal('999.99')
 
 
 def _money(value, label):
@@ -91,6 +108,36 @@ def clean_materials(rows):
         lines.append({'description': description, 'quantity': qty, 'unit_price': price,
                       'total': (qty * price).quantize(CENT, ROUND_HALF_UP)})
     return lines
+
+
+def clean_hours(value):
+    """The estimated hours as a number, or None when they were left empty."""
+    if value is HOURS_NOT_ASKED or value is None or str(value).strip() == '':
+        return None
+    hours = _money(value, 'the estimated hours')
+    if not hours.is_finite() or not 0 < hours <= MAX_HOURS:
+        raise ValidationError("The estimated hours must be more than 0 and less than 1,000.")
+    return hours
+
+
+def clean_customer_materials(rows, service_request):
+    """The items the customer must supply, from the form. Empty rows are skipped.
+    Each row: description, quantity (a whole number)."""
+    items = []
+    for number, row in enumerate(rows, start=1):
+        description, quantity = (row.get('description') or '').strip(), str(row.get('quantity') or '').strip()
+        if not description and not quantity:
+            continue
+        if not description:
+            raise ValidationError(f"Customer item {number}: describe the item.")
+        if len(description) > 200:
+            raise ValidationError(f"Customer item {number}: keep the description under 200 characters.")
+        if not re.fullmatch(r'[0-9]{1,5}', quantity) or int(quantity) < 1:
+            raise ValidationError(f"Customer item {number}: the quantity must be a whole number of at least 1.")
+        items.append({'description': description, 'quantity': int(quantity)})
+    if items and service_request.materials_provider == ServiceRequest.MATERIALS_HANDYMAN:
+        raise ValidationError("You provide the materials for this request, so list them under Materials.")
+    return items
 
 
 def fee_for(labour_amount, percent=None):
@@ -137,7 +184,7 @@ def _validate(work_to_do, parts_or_areas, labour_amount):
 
 
 def _build(service_request, handyman, *, work_to_do, parts_or_areas, labour, materials, note, previous=None,
-           service=None):
+           service=None, hours=HOURS_NOT_ASKED, customer_materials=()):
     """Create the estimate, the quotation and its lines, then check it: sent, or held for the administrator."""
     estimate = LabourEstimate.objects.create(
         request=service_request, handyman=handyman, amount=labour, breakdown=work_to_do.strip(),
@@ -150,6 +197,7 @@ def _build(service_request, handyman, *, work_to_do, parts_or_areas, labour, mat
         work_description=work_to_do.strip(), created_by=handyman, handyman_note=(note or '').strip(),
         labour_amount=labour, fee_percent=percent, fee_amount=fee, materials_amount=materials_total,
         total_amount=labour + fee + materials_total, previous=previous, service=service,
+        estimated_hours=clean_hours(hours),
         revision_number=previous.revision_number + 1 if previous else 1)
     quotation.full_clean()
     quotation.save()
@@ -165,8 +213,10 @@ def _build(service_request, handyman, *, work_to_do, parts_or_areas, labour, mat
     QuotationLine.objects.create(quotation=quotation, line_type=QuotationLine.FEE, position=position + 1,
                                  description=f"Processing fee ({percent.normalize():f}% of labour)",
                                  quantity=1, unit_price=fee, total=fee)
+    CustomerMaterial.objects.bulk_create([
+        CustomerMaterial(quotation=quotation, position=n, **item) for n, item in enumerate(customer_materials, start=1)])
     _sync_purchase(quotation, handyman, materials)
-    reasons = check_quotation(quotation, work_to_do, parts_or_areas)
+    reasons = check_quotation(quotation, work_to_do, parts_or_areas, hours_asked=hours is not HOURS_NOT_ASKED)
     if reasons:
         quotation.status, quotation.hold_reasons = Quotation.HELD, '\n'.join(reasons)
         quotation.save(update_fields=['status', 'hold_reasons'])
@@ -195,7 +245,8 @@ def _sync_purchase(quotation, handyman, materials):
 
 
 def submit_service_quotation(handyman, service_request, *, work_to_do, parts_or_areas, labour_amount,
-                             materials=(), note='', service=None):
+                             materials=(), note='', service=None, estimated_hours=HOURS_NOT_ASKED,
+                             customer_materials=()):
     """The handyman sends a new Service Quotation. It goes straight to the customer unless a check holds it."""
     if getattr(handyman, 'role', None) != 'handyman':
         raise ValidationError("Only a handyman can send a quotation.")
@@ -205,15 +256,18 @@ def submit_service_quotation(handyman, service_request, *, work_to_do, parts_or_
     labour = _validate(work_to_do, parts_or_areas, labour_amount)
     materials = clean_materials(materials)
     service = _clean_service(service, service_request)
+    customer_materials = clean_customer_materials(customer_materials, service_request)
     with transaction.atomic():
         quotation = _build(service_request, handyman, work_to_do=work_to_do, parts_or_areas=parts_or_areas,
-                           labour=labour, materials=materials, note=note, service=service)
+                           labour=labour, materials=materials, note=note, service=service, hours=estimated_hours,
+                           customer_materials=customer_materials)
     _after_check(quotation)
     return quotation
 
 
 def revise_service_quotation(handyman, quotation, *, work_to_do, parts_or_areas, labour_amount,
-                             materials=(), note='', service=None):
+                             materials=(), note='', service=None, estimated_hours=HOURS_NOT_ASKED,
+                             customer_materials=()):
     """The handyman sends a new version: after the customer asked for changes, or after the administrator
     returned a held quotation. The new version is checked again."""
     if not quotation.is_service:
@@ -226,11 +280,13 @@ def revise_service_quotation(handyman, quotation, *, work_to_do, parts_or_areas,
     labour = _validate(work_to_do, parts_or_areas, labour_amount)
     materials = clean_materials(materials)
     service = _clean_service(service, quotation.request)
+    customer_materials = clean_customer_materials(customer_materials, quotation.request)
     with transaction.atomic():
         quotation.status = Quotation.REPLACED
         quotation.save(update_fields=['status'])
         new = _build(quotation.request, handyman, work_to_do=work_to_do, parts_or_areas=parts_or_areas,
-                     labour=labour, materials=materials, note=note, previous=quotation, service=service)
+                     labour=labour, materials=materials, note=note, previous=quotation, service=service,
+                     hours=estimated_hours, customer_materials=customer_materials)
     _after_check(new)
     return new
 
@@ -297,9 +353,21 @@ def _match_words(quotation):
     return _words(' '.join(text))
 
 
-def check_quotation(quotation, work_to_do, parts_or_areas):
-    """The quotation checks. Returns the failed checks in plain words; empty means it can be sent."""
+def _range_text(low, high, each=''):
+    if low is not None and high is not None:
+        return f"MUR {low:,.2f} to {high:,.2f}{each}"
+    return f"at least MUR {low:,.2f}{each}" if low is not None else f"up to MUR {high:,.2f}{each}"
+
+
+def _outside(value, low, high):
+    return (low is not None and value < low) or (high is not None and value > high)
+
+
+def check_quotation(quotation, work_to_do, parts_or_areas, *, hours_asked=True):
+    """The quotation checks. Returns the failed checks in plain words; empty means it can be sent.
+    hours_asked=False: the quotation was not made on the website form, so missing hours are not a failure."""
     reasons = []
+    site = current_settings()
     if not (work_to_do or '').strip() or not (parts_or_areas or '').strip():
         reasons.append("Missing details: the work to be done or the parts or areas involved are empty.")
     count = len(re.findall(r'\w+', work_to_do or ''))
@@ -309,12 +377,21 @@ def check_quotation(quotation, work_to_do, parts_or_areas):
     svc = quotation.service
     if svc is not None and (svc.price_min is not None or svc.price_max is not None):
         low, high, total = svc.price_min, svc.price_max, quotation.total_amount
-        if (low is not None and total < low) or (high is not None and total > high):
-            shown = (f"MUR {low:,.2f} to {high:,.2f}" if low is not None and high is not None
-                     else f"at least MUR {low:,.2f}" if low is not None else f"up to MUR {high:,.2f}")
+        if _outside(total, low, high):
             reasons.append(f"Price: the total MUR {total:,.2f} is outside the usual range for {svc.name} "
-                           f"({shown}).")
-    hold = current_settings().quotation_hold_amount
+                           f"({_range_text(low, high)}).")
+    # Compared without rounding; the text shows the rate rounded to cents
+    if quotation.estimated_hours is None:
+        if hours_asked:
+            reasons.append("Missing hours: the handyman did not say how many hours the work takes.")
+    elif _outside(quotation.labour_amount / quotation.estimated_hours, site.hourly_rate_min, site.hourly_rate_max):
+        reasons.append(f"Hours and price: MUR {quotation.labour_amount:,.2f} for {quotation.hours_text} "
+                       f"is MUR {quotation.hourly_rate:,.2f} an hour, outside the usual rate "
+                       f"({_range_text(site.hourly_rate_min, site.hourly_rate_max, ' an hour')}).")
+    if needs_provider_confirmation(quotation.request, site):
+        said = quotation.request.get_materials_provider_display() or 'no answer on the request'
+        reasons.append(f"Materials: confirm who provides the materials (customer's answer: {said}).")
+    hold = site.quotation_hold_amount
     if hold is not None and quotation.total_amount > hold:
         reasons.append(f"High amount: the total MUR {quotation.total_amount:,.2f} is above MUR {hold:,.2f}, "
                        "so an administrator checks it first.")
@@ -337,9 +414,45 @@ def _after_check(quotation):
                   url=reverse('payments:quotation_detail_admin', args=[quotation.pk]))
 
 
+def needs_provider_confirmation(service_request, site=None):
+    """True when the Settings page asks an administrator to confirm who provides the materials, and nobody has
+    done it for this request yet."""
+    site = site or current_settings()
+    return site.confirm_materials_provider and service_request.materials_confirmed_at is None
+
+
+def confirm_materials_provider(admin, quotation, provider):
+    """The administrator confirms, or corrects, who provides the materials while the quotation is held.
+    A correction is told to the customer and the handyman. Returns True when the answer changed."""
+    _check_admin_decision(admin, quotation)
+    if provider not in dict(ServiceRequest.MATERIALS_CHOICES):
+        raise ValidationError("Choose who provides the materials.")
+    sr = quotation.request
+    changed = sr.materials_provider != provider
+    sr.materials_provider = provider
+    sr.materials_confirmed_by, sr.materials_confirmed_at = admin, timezone.now()
+    with transaction.atomic():
+        sr.save(update_fields=['materials_provider', 'materials_confirmed_by', 'materials_confirmed_at', 'updated_at'])
+        if changed:
+            text = (f"The administrator confirmed who provides the materials for {sr.reference}: "
+                    + ("the customer provides them." if provider == ServiceRequest.MATERIALS_CUSTOMER
+                       else "the handyman buys them and the customer repays the cost."))
+            notify_user(sr.customer, 'quotation', f"Materials for {sr.reference}", text,
+                        url=reverse('customer_portal:request_submitted', args=[sr.pk]))
+            notify_user(quotation.handyman, 'quotation', f"Materials for {sr.reference}", text,
+                        url=reverse('payments:handyman_quotation_detail', args=[quotation.pk]))
+    return changed
+
+
 def approve_held(admin, quotation):
     """The administrator approves a held quotation: it is sent to the customer."""
     _check_admin_decision(admin, quotation)
+    if needs_provider_confirmation(quotation.request):
+        raise ValidationError("Confirm who provides the materials first.")
+    if (quotation.request.materials_provider == ServiceRequest.MATERIALS_HANDYMAN
+            and quotation.customer_materials.exists()):
+        raise ValidationError("The handyman provides the materials, but this quotation lists items for the customer to "
+                              "supply. Return it to the handyman to correct.")
     with transaction.atomic():
         quotation.checked_by, quotation.checked_at = admin, timezone.now()
         quotation.send()
@@ -395,6 +508,122 @@ def material_lines_for_form(quotation):
     """The material lines of a quotation as rows for the handyman form."""
     return [{'description': l.description, 'quantity': f"{l.quantity.normalize():f}", 'unit_price': l.unit_price}
             for l in quotation.lines.filter(line_type=QuotationLine.MATERIAL)]
+
+
+def customer_materials_for_form(quotation):
+    """The items the customer supplies, as rows for the handyman form."""
+    return [{'description': m.description, 'quantity': m.quantity} for m in quotation.customer_materials.all()]
+
+
+# ------------------------------------------------------------- declined or expired
+def _reopen_request(quotation):
+    """After a decline or expiry: release the handyman, so the customer can choose another one. The material
+    record kept in step with the quotation goes too (nothing was bought), so it is not mixed up with the next
+    handyman's. Returns True when the request was reopened."""
+    from bookings.services import release_handyman
+    if quotation.handyman is None or not release_handyman(quotation.request, quotation.handyman):
+        return False
+    purchase = MaterialPurchaseRequest.objects.filter(quotation=quotation).first()
+    if purchase is not None and not purchase.receipts.exists():
+        purchase.delete()
+    return True
+
+
+def decline_service_quotation(customer, quotation):
+    """The customer declines a Service Quotation: the request reopens for another handyman (spec 11.5)."""
+    if not quotation.is_service:
+        raise ValidationError("Only a Service Quotation can be declined here.")
+    with transaction.atomic():
+        quotation.decline(customer)
+        if _reopen_request(quotation):
+            sr = quotation.request
+            notify_admins('quotation', f"Quotation declined for {sr.reference}",
+                          f"The customer declined quotation {quotation.number} and can now choose another handyman.",
+                          url=reverse('bookings:admin_request_detail', args=[sr.pk]))
+    return quotation
+
+
+def expire_quotation(quotation, today=None):
+    """Expire one sent Service Quotation that is past its validity date, then do the same as a decline. Safe to
+    call twice: the second call, or one after the customer answered, changes nothing and returns False."""
+    today = today or timezone.localdate()
+    with transaction.atomic():
+        expired = Quotation.objects.filter(pk=quotation.pk, quotation_type=Quotation.SERVICE, status=Quotation.SENT,
+                                           valid_until__lt=today).update(status=Quotation.EXPIRED)
+        if not expired:
+            return False
+        quotation.refresh_from_db()
+        reopened = _reopen_request(quotation)
+        sr, ref = quotation.request, quotation.request.reference
+        until = f"{quotation.valid_until:%d/%m/%Y}"
+        notify_user(sr.customer, 'quotation', f"Quotation expired for {ref}",
+                    f"Quotation {quotation.number} was valid until {until}."
+                    + (" You can choose another handyman for the same request." if reopened else ""),
+                    url=reverse('customer_portal:request_submitted', args=[sr.pk]))
+        notify_user(quotation.handyman, 'quotation', f"Quotation expired for {ref}",
+                    f"The customer did not answer your quotation for {ref} by {until}. No further action is needed.",
+                    url=reverse('payments:handyman_quotation_detail', args=[quotation.pk]))
+        notify_admins('quotation', f"Quotation expired for {ref}",
+                      f"The customer did not answer quotation {quotation.number} by {until}.",
+                      url=reverse('payments:quotation_detail_admin', args=[quotation.pk]))
+    return True
+
+
+def expire_quotations(today=None):
+    """Expire every unanswered Service Quotation past its validity date. Returns the ones expired now."""
+    today = today or timezone.localdate()
+    due = (Quotation.objects.filter(quotation_type=Quotation.SERVICE, status=Quotation.SENT, valid_until__lt=today)
+           .exclude(request__status__in=[ServiceRequest.STATUS_CANCELLED, ServiceRequest.STATUS_COMPLETED])
+           .select_related('request', 'request__customer', 'labour_estimate__handyman').order_by('pk'))
+    return [q for q in due if expire_quotation(q, today)]
+
+
+def reopen_stuck_requests():
+    """Requests whose Service Quotation was declined before declining reopened them: reopen them now."""
+    live = Quotation.objects.filter(request=OuterRef('request'), quotation_type=Quotation.SERVICE, status__in=LIVE)
+    declined = (Quotation.objects.filter(~Exists(live), quotation_type=Quotation.SERVICE, status=Quotation.DECLINED,
+                                         request__status=ServiceRequest.STATUS_ASSIGNED)
+                .select_related('request', 'labour_estimate__handyman').order_by('pk'))
+    return [q.request for q in declined if _reopen_request(q)]
+
+
+# ------------------------------------------------------------- materials the customer supplies
+def photo_issue(quotation):
+    """Why the customer cannot add a photo of their materials now, or '' when they can."""
+    if quotation.status != Quotation.ACCEPTED:
+        return "Approve the quotation first, then add the photos."
+    if quotation.request.status in (ServiceRequest.STATUS_CANCELLED, ServiceRequest.STATUS_COMPLETED):
+        return "This request is closed."
+    return ""
+
+
+def save_material_photo(customer, item, photo):
+    """The customer adds, or replaces, the photo of one item they supply. The handyman is told once every item
+    has a photo."""
+    quotation = item.quotation
+    if quotation.request.customer_id != customer.pk:
+        raise ValidationError("Only the customer who made the request can add photos.")
+    issue = photo_issue(quotation)
+    if issue:
+        raise ValidationError(issue)
+    if not photo:
+        raise ValidationError("Choose a photo.")
+    error, extension = check_photo(photo)
+    if error:
+        raise ValidationError(error)
+    old, storage = item.photo.name, item.photo.storage
+    photo.name = uuid.uuid4().hex + extension            # never trust the uploaded name
+    with transaction.atomic():
+        item.photo, item.photo_at = photo, timezone.now()
+        item.save(update_fields=['photo', 'photo_at'])
+        if old:
+            transaction.on_commit(lambda: storage.delete(old))
+        elif not quotation.customer_materials.filter(photo='').exists():
+            ref = quotation.request.reference
+            notify_user(quotation.handyman, 'quotation', f"Customer's materials ready for {ref}",
+                        f"The customer added a photo of every item they supply for {ref}. Check them before the job.",
+                        url=reverse('payments:handyman_quotation_detail', args=[quotation.pk]))
+    return item
 
 
 # ------------------------------------------------------------- higher material cost

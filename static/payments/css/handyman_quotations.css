@@ -68,3 +68,11 @@
 .hq-reasons{margin:6px 0 0;padding-left:18px;font-size:13px}
 .hq-reasons li{margin:2px 0}
 .hq-warn{margin-top:6px;padding:8px 10px;border-radius:8px;background:#fdf0d8;color:#7a4a00}
+/* Estimated hours and the items the customer supplies */
+.hq-help{margin:4px 0 12px}
+.hq-supplies td:nth-child(3){width:44px}
+.hq-items{list-style:none;margin:0;padding:0}
+.hq-items li{display:flex;align-items:center;gap:14px;padding:10px 0;border-top:1px solid var(--line)}
+.hq-items li:first-child{border-top:0}
+.hq-items li>span:first-child{flex:1;min-width:0;overflow-wrap:anywhere}
+.hq-items img{display:block;width:72px;height:72px;object-fit:cover;border-radius:8px;border:1px solid var(--line)}

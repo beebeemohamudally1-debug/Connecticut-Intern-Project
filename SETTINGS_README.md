@@ -13,7 +13,7 @@ Whatever is saved there is used across the whole website and on every PDF, so no
 |---|---|---|
 | **Company** | Company name, address, phone, email, support hours | Next to the logo on every page, browser tab titles, copyright lines, PDF footer, Contact page |
 | **Logo and PDFs** | Logo (PNG or JPG, up to 2 MB), BRN, VAT number | Logo on every page and PDF; BRN and VAT in every PDF footer. A preview shows the PDF header and footer before saving |
-| **Payments** | Bank name, account number, processing fee %, inspection fee, quotation hold amount | Payment instructions on new invoices, fee on new quotations, new inspection invoices, quotation checks |
+| **Payments** | Bank name, account number, processing fee %, inspection fee, quotation hold amount, quotation validity (days), lowest and highest hourly rate, who confirms the materials | Payment instructions on new invoices, fee on new quotations, new inspection invoices, quotation checks |
 
 Every field is optional. An empty box shows the value in use in grey, and that value keeps being used (the old value from `config/settings.py`, for example a 15% fee or "BRN: Not configured").
 
@@ -25,6 +25,9 @@ Everything is changed **on the website**: open Settings, type the new details, c
 - **Old documents:** PDFs are drawn when they are opened, so a new logo, BRN or VAT also shows on older PDFs. The fee %, inspection fee and bank details only apply to **new** quotations and invoices; ones already issued keep their amounts and payment instructions.
 - **Inspection fee:** must be more than 0. A MUR 0.00 invoice could never be marked paid, so the inspection could not be confirmed; free inspections would need their own flow.
 - **Quotation hold amount:** a Service Quotation with a total above it waits for admin approval ("High amount") before the customer sees it. Leave it empty for no limit.
+- **Quotation valid for (days):** a quotation the customer has not answered expires after this many days (14 while the box is empty, `QUOTATION_VALID_DAYS` in `config/settings.py`). Changing it applies to quotations sent afterwards. Expiry needs `python manage.py expire_quotations` to run every day.
+- **Lowest and highest hourly rate:** the labour amount divided by the estimated hours must be in this range, or the quotation waits for admin approval ("Hours and price"). Empty boxes mean no limit.
+- **An administrator confirms who provides the materials:** off by default, so the customer's answer stands. When it is on, every quotation waits until an administrator confirms the answer, once per request.
 
 ## Test details (demo only)
 

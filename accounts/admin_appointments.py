@@ -49,7 +49,7 @@ def _payment_checks(sr):
     The labour quotation must be accepted and paid; a material quotation, if there is one,
     must be accepted and paid too.
     """
-    quotes = list(sr.quotations.exclude(status__in=[Quotation.CANCELLED, Quotation.DECLINED])
+    quotes = list(sr.quotations.exclude(status__in=[Quotation.CANCELLED, Quotation.DECLINED, Quotation.EXPIRED])
                   .select_related('payment').order_by('-created_at')) if sr else []
     labour = next((q for q in quotes if q.quotation_type == Quotation.LABOUR), None)
     material = next((q for q in quotes if q.quotation_type == Quotation.MATERIAL), None)

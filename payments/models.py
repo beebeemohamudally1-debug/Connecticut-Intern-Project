@@ -161,6 +161,7 @@ class Quotation(models.Model):
     REPLACED = 'replaced'          # an earlier version of a Service Quotation, kept for history
     HELD = 'held'                  # a quotation check failed: waits for the administrator (not sent yet)
     RETURNED = 'returned'          # the administrator sent a held quotation back to the handyman to fix
+    EXPIRED = 'expired'            # the customer did not answer a Service Quotation by valid_until
     STATUS_CHOICES = [
         (DRAFT, 'Draft'),
         (SENT, 'Sent to customer'),
@@ -172,6 +173,7 @@ class Quotation(models.Model):
         (REPLACED, 'Replaced by a newer version'),
         (HELD, 'Held for the admin to check'),
         (RETURNED, 'Returned to the handyman'),
+        (EXPIRED, 'Expired'),
     ]
     LABOUR, MATERIAL, SERVICE, FINAL, EXTRA = 'labour', 'material', 'service', 'final', 'extra'
     TYPE_CHOICES = [(LABOUR, 'Labour'), (MATERIAL, 'Material'), (SERVICE, 'Service quotation'),
@@ -213,6 +215,11 @@ class Quotation(models.Model):
                                    related_name='quotations_checked')
     checked_at = models.DateTimeField(null=True, blank=True)
     admin_note = models.TextField(blank=True)          # why the administrator returned it
+    # Service Quotations: how long the work takes, compared with the labour amount (check_quotation)
+    estimated_hours = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True,
+                                          validators=[MinValueValidator(Decimal('0.01'))])
+    # The last day the customer can accept it, set when it is sent. Empty: no limit (older quotations)
+    valid_until = models.DateField(null=True, blank=True)
 
     class Meta:
         constraints = [
@@ -273,7 +280,30 @@ class Quotation(models.Model):
             self.revision_number += 1
         self.status = self.SENT
         self.sent_at = timezone.now()
+        if self.is_service:
+            from site_settings.values import current
+            self.valid_until = timezone.localdate() + timedelta(days=current().quotation_valid_days)
         self.save()
+
+    @property
+    def past_validity(self):
+        """True when the customer can no longer accept it, even if expire_quotations has not run yet."""
+        return self.status == self.SENT and self.valid_until is not None and self.valid_until < timezone.localdate()
+
+    @property
+    def hours_text(self):
+        """'1 hour', '2.5 hours', or '' when no hours were given."""
+        if not self.estimated_hours:
+            return ''
+        number = f'{self.estimated_hours:.2f}'.rstrip('0').rstrip('.')
+        return f"{number} hour{'' if number == '1' else 's'}"
+
+    @property
+    def hourly_rate(self):
+        """Labour (without the fee) per estimated hour, or None when no hours were given."""
+        if not self.estimated_hours:
+            return None
+        return (self.labour_amount / self.estimated_hours).quantize(Decimal('0.01'))
 
     @property
     def is_service(self):
@@ -330,7 +360,7 @@ class Quotation(models.Model):
         _require_role(by, 'admin', "Only an administrator can cancel a quotation.")
         if self.is_paid:
             raise ValidationError("A paid quotation cannot be cancelled.")
-        if self.status in (self.CANCELLED, self.DECLINED):
+        if self.status in (self.CANCELLED, self.DECLINED, self.EXPIRED):
             raise ValidationError("This quotation is already closed.")
         self.status = self.CANCELLED
         self.save()
@@ -354,6 +384,8 @@ class Quotation(models.Model):
             raise ValidationError("Only a sent quotation can be answered.")
         if by != self.request.customer:
             raise ValidationError("Only the customer who made the request can respond.")
+        if self.past_validity and new_status != self.DECLINED:
+            raise ValidationError(f"This quotation was valid until {self.valid_until:%d/%m/%Y} and has expired.")
         self.status = new_status
         if note:
             self.customer_note = note
@@ -426,6 +458,25 @@ class QuotationLine(models.Model):
 
     def __str__(self):
         return f"{self.get_line_type_display()}: {self.description[:40]} - MUR {self.total}"
+
+
+class CustomerMaterial(models.Model):
+    """One item the customer must supply for the job, listed by the handyman on the Service Quotation. After
+    approving the quotation the customer adds a photo as proof that they have it."""
+
+    quotation = models.ForeignKey(Quotation, on_delete=models.CASCADE, related_name='customer_materials')
+    description = models.CharField(max_length=200)
+    quantity = models.PositiveIntegerField(default=1, validators=[MinValueValidator(1)])
+    position = models.PositiveSmallIntegerField(default=0)
+    # Private: opened only through payments.views.customer_material_photo
+    photo = models.ImageField(upload_to='customer_material_photos/%Y/%m/', blank=True)
+    photo_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['position', 'id']
+
+    def __str__(self):
+        return f"{self.quantity} x {self.description}"
 
 
 def request_payment_state(service_request):

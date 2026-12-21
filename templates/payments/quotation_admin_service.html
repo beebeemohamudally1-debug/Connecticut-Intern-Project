@@ -14,6 +14,9 @@
   here. Approve and Send, or Return to Handyman with a reason, post to payments:quotation_check. Returned:
   q.admin_note says why; the handyman sends a new version, which is checked again.
   Older labour and material quotations still use quotation_admin_detail.html.
+  confirm_provider: the quotation is held and the Settings page asks an administrator to confirm who provides the
+  materials; the form posts provider (provider_choices) to payments:quotation_confirm_provider.
+  customer_materials: the items the customer supplies, with their photos.
   from_materials: opened from Material Quotations (?from=materials), so the breadcrumb, the sidebar and the back
   link show Material Quotations (the materials are lines of this quotation); otherwise Service Quotations.
 {% endcomment %}
@@ -40,7 +43,7 @@
   <div class="qd-top-actions">
     {% if q.status != 'draft' %}<a class="btn o" href="{% url 'payments:quotation_pdf' q.pk %}">View / save PDF</a>{% endif %}
     {% if q.status == 'accepted' %}<a class="btn o qs-main" href="{% url 'accounts_admin:payment_status' q.request.pk %}">View Payment Status</a>{% endif %}
-    {% if q.status != 'cancelled' and q.status != 'declined' and q.status != 'replaced' and not q.is_paid %}<button class="btn o" type="button" data-open="modal-cancel">Cancel</button>{% endif %}
+    {% if q.status != 'cancelled' and q.status != 'declined' and q.status != 'expired' and q.status != 'replaced' and not q.is_paid %}<button class="btn o" type="button" data-open="modal-cancel">Cancel</button>{% endif %}
   </div>
 </div>
 
@@ -50,6 +53,19 @@
     <h2 id="qs-check-t">Held for your check</h2>
     <p class="mut">The customer has not seen this quotation yet. A check failed:</p>
     <ul class="qs-reasons">{% for r in q.hold_reason_list %}<li>{{ r }}</li>{% endfor %}</ul>
+    {% if confirm_provider %}
+    <form class="qs-provider" method="post" action="{% url 'payments:quotation_confirm_provider' q.pk %}">{% csrf_token %}
+      <label class="qs-label" for="qs-provider">Who provides the materials?</label>
+      <div class="qs-provider-row">
+        <select class="in" id="qs-provider" name="provider" required>
+          {% if not q.request.materials_provider %}<option value="">Choose</option>{% endif %}
+          {% for value, label in provider_choices %}<option value="{{ value }}"{% if value == q.request.materials_provider %} selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+        <button class="btn o" type="submit">{% if q.request.materials_confirmed_at %}Change{% else %}Confirm{% endif %}</button>
+      </div>
+      <p class="mut qs-small">{% if q.request.materials_confirmed_at %}Confirmed{% if q.request.materials_confirmed_by %} by {% firstof q.request.materials_confirmed_by.get_full_name q.request.materials_confirmed_by.username %}{% endif %} on {{ q.request.materials_confirmed_at|date:"d M Y" }}.{% else %}Confirm this before you approve the quotation.{% endif %}</p>
+    </form>
+    {% endif %}
   </div>
   <div class="qs-check-btns">
     <form method="post" action="{% url 'payments:quotation_check' q.pk %}">{% csrf_token %}
@@ -91,6 +107,7 @@
     </table>
     <div class="qd-sum">
       <div class="qd-row"><span>Labour (handyman)</span><strong>MUR {{ q.labour_amount|floatformat:"2g" }}</strong></div>
+      <div class="qd-row"><span>Estimated time</span><strong>{% if q.estimated_hours %}{{ q.hours_text }} (MUR {{ q.hourly_rate|floatformat:"2g" }} an hour){% else %}Not given{% endif %}</strong></div>
       <div class="qd-row"><span>Processing fee{% if q.fee_percent %} ({{ q.fee_percent|floatformat:"-2" }}% of labour){% endif %}</span><strong>MUR {{ q.fee_amount|floatformat:"2g" }}</strong></div>
       <div class="qd-row"><span>Materials (at cost)</span><strong>{% if q.materials_amount %}MUR {{ q.materials_amount|floatformat:"2g" }}{% else %}None{% endif %}</strong></div>
       <div class="qd-total"><span>Customer total</span><strong>MUR {{ q.total_amount|floatformat:"2g" }}</strong></div>
@@ -112,6 +129,8 @@
       <dl class="qd-resp">
         <div><dt>Status</dt><dd>{% if q.status == 'held' %}Not sent yet (held for your check){% elif q.status == 'returned' %}Not sent (returned to the handyman){% elif q.status == 'sent' %}Awaiting response{% elif q.status == 'revision_requested' %}Asked for changes{% elif q.status == 'replaced' %}Replaced by a newer version{% else %}{{ q.get_status_display }}{% endif %}</dd></div>
         <div><dt>Sent on</dt><dd>{{ q.sent_at|date:"d M Y"|default:"-" }}</dd></div>
+        {% if q.valid_until %}<div><dt>Valid until</dt><dd>{{ q.valid_until|date:"d M Y" }}</dd></div>{% endif %}
+        <div><dt>Materials from</dt><dd>{% if q.request.materials_provider == 'customer' %}Customer{% elif q.request.materials_provider == 'handyman' %}Handyman{% else %}Not stated{% endif %}</dd></div>
         {% if q.checked_by and q.status != 'returned' %}<div><dt>Checked by</dt><dd>{% firstof q.checked_by.get_full_name q.checked_by.username %}, {{ q.checked_at|date:"d M Y" }}</dd></div>{% endif %}
         <div><dt>Answered on</dt><dd>{{ q.responded_at|date:"d M Y"|default:"-" }}</dd></div>
         <div><dt>Payment</dt><dd>{% if q.is_paid %}Paid {{ q.payment.date_received|date:"d M Y" }}{% elif q.status == 'accepted' %}Not paid yet{% else %}-{% endif %}</dd></div>
@@ -123,6 +142,19 @@
     </section>
   </div>
 </div>
+
+{% if customer_materials %}
+<section class="card qd-activity">
+  <h2>The customer supplies</h2>
+  <p class="mut qs-small">Listed by the handyman, not in the total. The customer adds a photo of each item after approving the quotation.</p>
+  <ul class="qs-items">
+    {% for item in customer_materials %}
+    <li><span>{{ item.quantity }} x {{ item.description }}</span>
+      {% if item.photo %}<a href="{% url 'payments:customer_material_photo' item.pk %}" target="_blank" rel="noopener"><img src="{% url 'payments:customer_material_photo' item.pk %}?v={{ item.photo_at|date:'U' }}" alt="Photo of {{ item.description }}" loading="lazy"></a>{% else %}<span class="mut">No photo yet</span>{% endif %}</li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
 
 {% if higher_costs %}
 <section class="card qd-activity" id="higher-cost">

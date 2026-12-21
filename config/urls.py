@@ -45,7 +45,8 @@ urlpatterns = [
 ]
 
 
-PRIVATE_MEDIA_FOLDERS = {'handyman_documents', 'handyman_photos', 'service_request_photos'}
+PRIVATE_MEDIA_FOLDERS = {'handyman_documents', 'handyman_photos', 'service_request_photos',
+                         'customer_material_photos'}
 
 
 def public_media(request, path):

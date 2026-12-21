@@ -32,6 +32,8 @@ def quotation_status(q, *, checks=True):
         return 'paid' if q.is_paid else 'unpaid'
     if q.status == Quotation.DECLINED:
         return 'rejected'
+    if q.status == Quotation.EXPIRED:
+        return 'expired'
     return 'cancelled'
 
 
@@ -58,7 +60,7 @@ def purchase_stage(p):
         return 'handyman'
     if p.status == 'rejected':
         return 'rejected'
-    if not q or q.status in (Quotation.DECLINED, Quotation.CANCELLED):
+    if not q or q.status in (Quotation.DECLINED, Quotation.CANCELLED, Quotation.EXPIRED):
         return 'declined'
     if q.status != Quotation.ACCEPTED:
         return 'customer'

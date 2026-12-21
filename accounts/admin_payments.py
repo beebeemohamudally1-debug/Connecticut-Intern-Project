@@ -33,6 +33,7 @@ QUOTE_LABEL = {
     Quotation.DRAFT: 'Draft', Quotation.SENT: 'Awaiting customer', Quotation.REVISION_REQUESTED: 'Changes requested',
     Quotation.REVISED: 'Revised, not sent', Quotation.ACCEPTED: 'Accepted', Quotation.DECLINED: 'Declined',
     Quotation.CANCELLED: 'Cancelled', Quotation.REPLACED: 'Replaced',
+    Quotation.EXPIRED: 'Expired',
 }
 
 

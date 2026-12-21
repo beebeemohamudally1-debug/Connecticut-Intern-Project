@@ -49,6 +49,11 @@ class ServiceQuotationForm(StyledMixin, forms.Form):
                                      widget=forms.Textarea(attrs={'rows': 2}))
     labour_amount = forms.DecimalField(label='Labour (MUR)', max_digits=10, decimal_places=2,
                                        min_value=Decimal('0.01'))
+    # Not required here: a quotation without hours is saved, but held for the administrator (check_quotation)
+    estimated_hours = forms.DecimalField(
+        label='Estimated hours', required=False, max_digits=5, decimal_places=2, min_value=Decimal('0.01'),
+        help_text='How long the work takes. Without it, the administrator checks the quotation first.',
+        widget=forms.NumberInput(attrs={'step': '0.25', 'min': '0.25', 'placeholder': 'e.g. 2.5'}))
     note = forms.CharField(label='Note to the customer (optional)', required=False, max_length=1000,
                            widget=forms.Textarea(attrs={'rows': 2}))
 

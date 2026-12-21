@@ -28,7 +28,7 @@ def _require_admin(user):
 def service_payment_readiness(service_request):
     """Require paid labour, accepted and paid material quotations, and no unpaid extra-materials invoice."""
     quotes = list(service_request.quotations.exclude(
-        status__in=[Quotation.CANCELLED, Quotation.DECLINED, Quotation.REPLACED]
+        status__in=[Quotation.CANCELLED, Quotation.DECLINED, Quotation.REPLACED, Quotation.EXPIRED]
     ).select_related('payment').order_by('-created_at'))
     # A Service Quotation holds labour and materials together, so it counts as the labour quotation
     labour = next((q for q in quotes if q.quotation_type in (Quotation.SERVICE, Quotation.LABOUR)), None)
@@ -93,19 +93,37 @@ def send_request(service_request, customer_url=''):
 
 
 def can_choose_another(service_request):
-    """True when the customer may pick someone else: the last handyman declined, or has not
-    answered within HANDYMAN_RESPONSE_HOURS."""
+    """True when the customer may pick someone else: the last handyman declined, has not answered within
+    HANDYMAN_RESPONSE_HOURS, or was released because their quotation was declined or expired."""
     if service_request.status in (ServiceRequest.STATUS_CANCELLED, ServiceRequest.STATUS_COMPLETED,
                                   ServiceRequest.STATUS_BOOKED):
         return False
     latest = service_request.handyman_responses.order_by('-sent_at', '-pk').first()
     if latest is None:
         return False
-    if latest.status == ServiceRequestAssignment.STATUS_REJECTED:
+    if latest.status in (ServiceRequestAssignment.STATUS_REJECTED, ServiceRequestAssignment.STATUS_RELEASED):
         return True
     if latest.status != ServiceRequestAssignment.STATUS_SENT:
         return False
     return latest.sent_at <= timezone.now() - timedelta(hours=settings.HANDYMAN_RESPONSE_HOURS)
+
+
+@transaction.atomic
+def release_handyman(service_request, handyman):
+    """The customer declined this handyman's Service Quotation, or it expired: end their part and reopen the
+    request, so the customer can choose another handyman under the same reference (spec 11.5, "Close or reopen
+    request"). Returns True when the request was reopened."""
+    sr = ServiceRequest.objects.select_for_update().get(pk=service_request.pk)
+    if sr.status in (ServiceRequest.STATUS_CANCELLED, ServiceRequest.STATUS_COMPLETED, ServiceRequest.STATUS_BOOKED):
+        return False
+    released = ServiceRequestAssignment.objects.filter(
+        service_request=sr, handyman=handyman, status=ServiceRequestAssignment.STATUS_ACCEPTED,
+    ).update(status=ServiceRequestAssignment.STATUS_RELEASED)
+    if not released:
+        return False
+    sr.status = service_request.status = ServiceRequest.STATUS_REVIEWING
+    sr.save(update_fields=['status', 'updated_at'])
+    return True
 
 
 @transaction.atomic
@@ -472,7 +490,8 @@ def request_inspection(service_request, handyman, reason):
     if sr.status != ServiceRequest.STATUS_ASSIGNED or not sr.handyman_responses.filter(
             handyman=handyman, status=ServiceRequestAssignment.STATUS_ACCEPTED).exists():
         raise ValidationError('You can request an inspection only for a request you accepted and have not booked.')
-    if Quotation.objects.filter(request=sr).exists():
+    # A declined or expired quotation belongs to an earlier handyman, who was released
+    if Quotation.objects.filter(request=sr).exclude(status__in=[Quotation.DECLINED, Quotation.EXPIRED]).exists():
         raise ValidationError('A quotation already exists for this request.')
     if sr.inspection_requests.filter(handyman=handyman).exists():
         raise ValidationError('You already requested an inspection for this request.')

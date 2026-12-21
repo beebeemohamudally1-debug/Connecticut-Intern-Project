@@ -57,6 +57,10 @@ class ServiceRequest(models.Model):
     materials_provider = models.CharField(max_length=10, choices=MATERIALS_CHOICES, blank=True)
 
 
+    # Set when an administrator confirms who provides the materials (optional step, see the Settings page)
+    materials_confirmed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    materials_confirmed_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -90,11 +94,13 @@ class ServiceRequestAssignment(models.Model):
     STATUS_ACCEPTED = 'accepted'
     STATUS_REJECTED = 'rejected'
     STATUS_WITHDRAWN = 'withdrawn'
+    STATUS_RELEASED = 'released'      # accepted, then the customer declined the quotation or it expired
     STATUS_CHOICES = [
         (STATUS_SENT, 'Sent'),
         (STATUS_ACCEPTED, 'Accepted'),
         (STATUS_REJECTED, 'Rejected'),
         (STATUS_WITHDRAWN, 'Withdrawn'),
+        (STATUS_RELEASED, 'Closed: quotation not accepted'),
     ]
 
     service_request = models.ForeignKey(

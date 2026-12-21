@@ -138,6 +138,15 @@ class Work:
                 'then upload each receipt.')
 
     @property
+    def customer_items(self):
+        """The items the customer supplies, listed on the Service Quotation."""
+        return list(self.service_quotation.customer_materials.all()) if self.service_quotation else []
+
+    @property
+    def customer_photos(self):
+        return sum(1 for item in self.customer_items if item.photo)
+
+    @property
     def materials_step(self):
         """How far the materials are: 1 request or quotation sent, 2 customer approved, 3 allowed to buy, 4 receipts in."""
         step = 1
@@ -167,7 +176,7 @@ class Work:
         q = self.service_quotation
         if q is None and self.job:
             return False            # booked without a quotation: materials still go by request
-        if q is None or q.status in (Quotation.DECLINED, Quotation.CANCELLED):
+        if q is None or q.status in (Quotation.DECLINED, Quotation.CANCELLED, Quotation.EXPIRED):
             return self.provider != ServiceRequest.MATERIALS_CUSTOMER
         return q.materials_amount > 0
 
@@ -231,6 +240,7 @@ class Work:
                 Quotation.RETURNED: ('Quotation returned: edit and resend', 'revision_requested'),
                 Quotation.REVISION_REQUESTED: ('Customer asked for changes', 'revision_requested'),
                 Quotation.DECLINED: ('Quotation declined', 'rejected'),
+                Quotation.EXPIRED: ('Quotation expired', 'rejected'),
                 Quotation.CANCELLED: ('Quotation cancelled', 'rejected'),
             }.get(q.status, (q.get_status_display(), 'pending'))
         if e is None:
@@ -286,7 +296,8 @@ def work_for(user, statuses=None):
                     .exclude(status=Quotation.CANCELLED).order_by('-created_at'), lambda q: q.request_id)
     service = _group(Quotation.objects.filter(request_id__in=ids, quotation_type=Quotation.SERVICE,
                                               labour_estimate__handyman=user)
-                     .exclude(status=Quotation.REPLACED).order_by('-created_at', '-pk'), lambda q: q.request_id)
+                     .exclude(status=Quotation.REPLACED).prefetch_related('customer_materials')
+                     .order_by('-created_at', '-pk'), lambda q: q.request_id)
     appointments = _group(Appointment.objects.filter(handyman=user, service_request_id__in=ids,
                                                      appointment_type=Appointment.TYPE_SERVICE)
                           .exclude(status=Appointment.STATUS_CANCELLED).order_by('-created_at'),

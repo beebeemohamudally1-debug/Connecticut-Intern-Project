@@ -82,6 +82,7 @@
         <option value="unpaid"{% if filters.status == 'unpaid' %} selected{% endif %}>Accepted, unpaid</option>
         <option value="paid"{% if filters.status == 'paid' %} selected{% endif %}>Paid</option>
         <option value="rejected"{% if filters.status == 'rejected' %} selected{% endif %}>Declined</option>
+        <option value="expired"{% if filters.status == 'expired' %} selected{% endif %}>Expired</option>
         <option value="cancelled"{% if filters.status == 'cancelled' %} selected{% endif %}>Cancelled</option>
       </select>
     </label>
@@ -111,7 +112,7 @@
         <td data-label="Service">{% if q.service %}{{ q.service.name }}{% else %}{{ q.request.service_category|default:"-" }}{% endif %}</td>
         <td data-label="Total"><span class="lq-amt">MUR {{ q.total_amount|floatformat:"2g" }}</span>{% if q.status == 'accepted' %}<span class="lq-sub">{% if q.is_paid %}Paid{% else %}Unpaid{% endif %}</span>{% endif %}</td>
         <td data-label="Updated">{% firstof q.responded_at|date:"d M Y" q.created_at|date:"d M Y" %}</td>
-        <td data-label="Status"><span class="b lq-{% if st == 'paid' %}accepted{% elif st == 'unpaid' %}ready{% elif st == 'draft' %}handyman{% elif st == 'held' %}review{% elif st == 'returned' %}revision{% else %}{{ st }}{% endif %}">{% if st == 'held' %}Held{% elif st == 'returned' %}Returned{% elif st == 'draft' %}Draft{% elif st == 'pending' %}Awaiting customer{% elif st == 'revision' %}{% if q.status == 'revised' %}Revised, not sent{% else %}Changes requested{% endif %}{% elif st == 'paid' %}Paid{% elif st == 'unpaid' %}Accepted{% elif st == 'rejected' %}Declined{% else %}Cancelled{% endif %}</span></td>
+        <td data-label="Status"><span class="b lq-{% if st == 'paid' %}accepted{% elif st == 'unpaid' %}ready{% elif st == 'draft' %}handyman{% elif st == 'held' %}review{% elif st == 'returned' %}revision{% elif st == 'expired' %}rejected{% else %}{{ st }}{% endif %}">{% if st == 'held' %}Held{% elif st == 'returned' %}Returned{% elif st == 'draft' %}Draft{% elif st == 'pending' %}Awaiting customer{% elif st == 'revision' %}{% if q.status == 'revised' %}Revised, not sent{% else %}Changes requested{% endif %}{% elif st == 'paid' %}Paid{% elif st == 'unpaid' %}Accepted{% elif st == 'rejected' %}Declined{% elif st == 'expired' %}Expired{% else %}Cancelled{% endif %}</span></td>
         <td data-label=""><a class="btn o s" href="{% url 'payments:quotation_detail_admin' q.pk %}">View<span class="sr-only"> quotation {{ q.pk }}</span></a></td>
       </tr>
       {% endwith %}
