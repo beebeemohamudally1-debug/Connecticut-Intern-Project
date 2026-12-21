@@ -13,6 +13,7 @@ from django.views.decorators.http import require_http_methods, require_POST
 
 from accounts.models import HandymanProfile, User
 from accounts.paging import filter_by_age, filter_rows, paginate
+from archive.services import in_lists, is_archived
 from dashboard.permissions import role_required
 from jobs.models import Job
 from notifications.services import notify_admins
@@ -154,12 +155,13 @@ def _requests():
 def admin_requests(request):
     """Request History - list page: every request, newest first, with its stage (bookings/stages.py)."""
     rows = []
-    for sr in stages.with_records(_requests()):          # every stage record loaded in one go
+    # Every stage record is loaded in one go; the archived requests are on the Archive page
+    for sr in stages.with_records(in_lists(_requests(), 'requests', request.user)):
         latest = _latest(sr)
         chosen, sample = _chosen(sr, latest)
         stage = stage_of(sr)
         rows.append({
-            'ref': sr.reference, 'customer': _name(sr.customer), 'service': sr.service_category or 'Service request',
+            'record': sr, 'ref': sr.reference, 'customer': _name(sr.customer), 'service': sr.service_category or 'Service request',
             'handyman': _name(chosen), 'handyman_id': str(chosen.pk) if chosen and not sample else '', 'sample': sample,
             'stage': stage.key, 'stage_label': stage.label, 'stage_short': stage.short, 'tone': stage.tone,
             'waiting': stage.waiting_on,
@@ -181,7 +183,7 @@ def admin_requests(request):
                      order='Newest first')
     return render(request, 'bookings/admin_service_requests.html',
                   {'page': {'rows': pager.rows, 'stats': stats, 'services': services, 'handymen': handymen,
-                            'stages': stages.STAGE_CHOICES},
+                            'stages': [c for c in stages.STAGE_CHOICES if c[0] != stages.ARCHIVED]},
                    'pager': pager, 'any_rows': bool(rows)})
 
 
@@ -201,6 +203,7 @@ def admin_request_detail(request, pk):
     }
     appointment = sr.appointments.exclude(status=Appointment.STATUS_CANCELLED).order_by('-appointment_date').first()
     job = Job.objects.filter(service_request=sr).first()
+    sr.is_archived = is_archived('requests', sr, request.user)          # each portal has its own archive
     page = {
         'stage': stage_of(sr), 'timeline': timeline_of(sr),
         'photos': sr.attachments.all(),
@@ -238,7 +241,7 @@ def admin_request_detail(request, pk):
         'show_response': request.GET.get('response') == '1' and state in ('accepted', 'rejected'),
         'list_url': reverse('bookings:admin_requests'),
     }
-    return render(request, 'bookings/admin_service_request_detail.html', {'page': page})
+    return render(request, 'bookings/admin_service_request_detail.html', {'page': page, 'record': sr})
 
 
 @require_POST
@@ -520,9 +523,9 @@ def my_appointments(request):
         return redirect('dashboard:assigned_jobs')   # appointment notifications link here for both sides
     if request.user.role != 'customer':
         raise PermissionDenied
-    appointments = Appointment.objects.filter(
+    appointments = in_lists(Appointment.objects.filter(
         service_request__customer=request.user,
-    ).select_related('service_request', 'handyman').order_by('-created_at', '-pk')
+    ), 'appointments', request.user).select_related('service_request', 'handyman').order_by('-created_at', '-pk')
     pager = paginate(request, appointments, noun='appointment', order='Newest first')
     return render(request, 'bookings/my_appointments.html', {'appointments': pager.rows, 'pager': pager})
 

@@ -12,9 +12,26 @@ from jobs.models import Job, TimeLog
 from payments.completion import JobCompletion
 from payments.models import Invoice, LabourEstimate, Quotation
 from payments.payouts import HandymanPayout
+from payments.quotations import (answer_higher_cost, approve_held, confirm_customer_materials, resolve_declined_materials,
+                                 return_held)
+from payments.test_final_material_quotation import image
+from payments import test_site_duty
 from payments.test_payouts import PayoutBase
 
 TODAY = timezone.localdate()
+
+
+class SiteDutyBase(test_site_duty.HigherCostBase):
+    """A paid quotation with materials and a job in progress, as in payments/test_site_duty.py."""
+    def setUp(self):
+        super().setUp()
+        self.pay(Invoice.issue_job_if_ready(self.req) or self.req.invoices.get(invoice_type=Invoice.JOB))
+        self.purchase.refresh_from_db()
+        self.job = Job.objects.create(service_request=self.req, customer=self.customer, handyman=self.handyman,
+                                      service_name='Plumbing', description='Leak', address='1 Main St',
+                                      status=Job.IN_PROGRESS)
+
+    send_on_site = test_site_duty.SiteDutyTests.send_on_site
 
 
 class StageBase(PayoutBase):
@@ -366,27 +383,22 @@ class ReviewFixTests(StageBase):
         self.assertTrue(any(t.startswith('Help Centre ticket') for t in texts))     # the admin still sees them
 
     def test_the_job_on_hold_status_holds_the_work(self):
-        from unittest.mock import patch
         sr, job = self.booked_job()
-        with patch.object(Job, 'ON_HOLD', 'on_hold', create=True):          # the Site Duty status
-            Job.objects.filter(pk=job.pk).update(status='on_hold')
-            stage = self.stage(sr)
-            self.assertEqual((stage.key, stage.note), (stages.ON_HOLD, 'The job is on hold.'))
-            job.refresh_from_db()
-            job.hold_reason = 'Additional materials waiting for the customer.'
-            self.assertEqual(stages._hold_reason(job), 'Additional materials waiting for the customer.')
-            Job.objects.filter(pk=job.pk).update(status=Job.IN_PROGRESS)
-            self.assertEqual(self.stage(sr).key, stages.IN_PROGRESS)
+        Job.objects.filter(pk=job.pk).update(status=Job.ON_HOLD)
+        stage = self.stage(sr)
+        self.assertEqual((stage.key, stage.note, stage.waiting_on), (stages.ON_HOLD, 'The job is on hold.', 'Admin'))
+        Job.objects.filter(pk=job.pk).update(hold_reason='Wrong connector on site.')
+        self.assertEqual(self.stage(sr).note, 'Wrong connector on site.')
+        Job.objects.filter(pk=job.pk).update(status=Job.IN_PROGRESS)
+        self.assertEqual(self.stage(sr).key, stages.IN_PROGRESS)
 
     def test_closing_a_ticket_does_not_release_a_hold(self):
-        from unittest.mock import patch
         from helpdesk.models import Ticket
         sr, job = self.booked_job()
         ticket = Ticket.objects.create(opened_by=self.customer, category='job', subject='Materials', job=job)
-        with patch.object(Job, 'ON_HOLD', 'on_hold', create=True):
-            Job.objects.filter(pk=job.pk).update(status='on_hold')
-            Ticket.objects.filter(pk=ticket.pk).update(status=Ticket.CLOSED)
-            self.assertEqual(self.stage(sr).key, stages.ON_HOLD)
+        Job.objects.filter(pk=job.pk).update(status=Job.ON_HOLD)
+        Ticket.objects.filter(pk=ticket.pk).update(status=Ticket.CLOSED)
+        self.assertEqual(self.stage(sr).key, stages.ON_HOLD)
         sr2, job2 = self.booked_job_on(TODAY + timedelta(days=20))
         quote = sr2.quotations.get(quotation_type=Quotation.SERVICE)
         self.quotation(sr2, Quotation.SENT, kind=Quotation.EXTRA, extra_for=quote)       # extra materials waiting
@@ -576,3 +588,198 @@ class TimelineHistoryTests(StageBase):
         texts = [e['text'] for e in stages.timeline_of(job.service_request)]
         self.assertTrue(any(t.startswith('Complaint ') and t.endswith('opened') for t in texts))
         self.assertIn('Refund of MUR 50.00 sent', texts)
+
+
+class WaitingOnTests(StageBase):
+    """Who an unpaid request waits on: the administrator issues the invoice before the customer can pay."""
+
+    def waiting(self, sr):
+        stage = self.stage(sr)
+        return stage.key, stage.waiting_on
+
+    def test_no_invoice_yet_waits_on_the_admin(self):
+        sr = self.request('assigned', 'accepted')
+        self.quotation(sr, Quotation.ACCEPTED)
+        self.assertEqual(self.waiting(sr), (stages.AWAITING_PAYMENT, 'Admin'))
+        self.assertIn('invoice has not been issued', self.stage(sr).note)
+        invoice = Invoice.issue_job(self.admin, sr, TODAY + timedelta(days=5))
+        self.assertEqual(self.waiting(sr), (stages.AWAITING_PAYMENT, 'Customer'))
+        invoice.record_payment(self.admin, amount=Decimal('100.00'), date_received=TODAY, clear=True)
+        self.assertEqual(self.waiting(sr), (stages.AWAITING_PAYMENT, 'Customer'))        # the rest is due
+
+    def test_cancelled_invoice_waits_on_the_admin_again(self):
+        sr = self.request('assigned', 'accepted')
+        self.quotation(sr, Quotation.ACCEPTED)
+        invoice = Invoice.issue_job(self.admin, sr, TODAY + timedelta(days=5))
+        Invoice.objects.filter(pk=invoice.pk).update(status=Invoice.CANCELLED)
+        self.assertEqual(self.waiting(sr), (stages.AWAITING_PAYMENT, 'Admin'))
+
+    def extra_invoice(self, sr):
+        quote = sr.quotations.get(quotation_type=Quotation.SERVICE)
+        extra = self.quotation(sr, Quotation.ACCEPTED, kind=Quotation.EXTRA, extra_for=quote)
+        return Invoice.issue_additional(self.admin, extra, TODAY + timedelta(days=5))
+
+    def test_an_extra_materials_invoice_does_not_replace_the_main_one(self):
+        sr = self.request('assigned', 'accepted')
+        self.quotation(sr, Quotation.ACCEPTED)
+        self.extra_invoice(sr)
+        self.assertEqual(self.waiting(sr), (stages.AWAITING_PAYMENT, 'Admin'))
+        Invoice.issue_job(self.admin, sr, TODAY + timedelta(days=5))
+        self.assertEqual(self.waiting(sr), (stages.AWAITING_PAYMENT, 'Customer'))
+
+    def test_main_invoice_paid_and_extra_unpaid_waits_on_the_customer(self):
+        sr, _ = self.paid_request()
+        invoice = self.extra_invoice(sr)
+        self.assertEqual(self.waiting(sr), (stages.AWAITING_PAYMENT, 'Customer'))
+        self.appointment(sr)
+        self.job(sr, Job.IN_PROGRESS)
+        self.assertEqual(self.waiting(sr), (stages.ON_HOLD, 'Customer'))
+        invoice.record_payment(self.admin, amount=invoice.total_amount, date_received=TODAY)      # not checked yet
+        self.assertEqual(self.waiting(sr), (stages.ON_HOLD, 'Admin'))
+
+    def test_higher_cost_waits_on_whoever_acts_next(self):
+        sr, _ = self.paid_request()
+        quote = sr.quotations.get(quotation_type=Quotation.SERVICE)
+        extra = self.quotation(sr, Quotation.REVISION_REQUESTED, kind=Quotation.EXTRA, extra_for=quote)
+        self.assertEqual(self.waiting(sr), (stages.QUOTATION_SENT, 'Handyman'))
+        self.appointment(sr)
+        self.job(sr, Job.IN_PROGRESS)
+        for status, who in ((Quotation.REVISION_REQUESTED, 'Handyman'), (Quotation.SENT, 'Customer'),
+                            (Quotation.HELD, 'Admin')):
+            Quotation.objects.filter(pk=extra.pk).update(status=status)
+            self.assertEqual(self.waiting(sr), (stages.ON_HOLD, who))
+
+
+class TimelineDateTests(StageBase):
+    def texts(self, sr):
+        return [e['text'] for e in stages.timeline_of(sr) if e['text'].startswith('Service ')]
+
+    def test_earlier_dates_stay_after_rescheduling(self):
+        from bookings import services
+        self.admin.is_staff = True
+        self.admin.save()
+        sr, _ = self.paid_request()
+        ServiceRequest.objects.filter(pk=sr.pk).update(service_address='1 Main St', problem_description='Leak')
+        d1, d2, d3 = (TODAY + timedelta(days=n) for n in (3, 8, 12))
+        visit = services.create_appointment_proposal(service_request=sr, handyman=self.handyman, day=d1, slot='morning',
+                                                     notes='', appointment_type=Appointment.TYPE_SERVICE, actor=self.admin)
+        services.respond_to_appointment(visit, self.customer, True)
+        services.confirm_appointment(visit, self.admin)
+        services.propose_reschedule(visit, day=d2, slot='afternoon', notes=f'Not {d1:%Y-%m-%d} morning', actor=self.admin)
+        services.respond_to_appointment(visit, self.customer, False)
+        services.propose_reschedule(visit, day=d3, slot='morning', notes='', actor=self.admin)
+        services.respond_to_appointment(visit, self.customer, True)
+        services.confirm_appointment(visit, self.admin)
+        f = '%d %b %Y'
+        self.assertEqual(self.texts(sr), [
+            f'Service date proposed for {d1:{f}}', 'Service date accepted by the customer', f'Service booked for {d1:{f}}',
+            f'Service moved to {d2:{f}}', 'Service date declined by the customer',
+            f'Service moved to {d3:{f}}', 'Service date accepted by the customer', f'Service booked for {d3:{f}}'])
+
+    def test_older_events_without_a_saved_date(self):
+        from bookings.models import AppointmentEvent as Event
+        sr, _ = self.paid_request()
+        visit = self.appointment(sr, status=Appointment.STATUS_PENDING, appointment_date=date(2026, 12, 5))
+        for kind, detail in ((Event.CONFIRMED, ''), (Event.RESCHEDULED, '2026-12-01 morning -> 2026-12-05 afternoon.'),
+                             (Event.CONFIRMED, '2026-99-99 morning')):
+            Event.objects.create(appointment=visit, event_type=kind, detail=detail)
+        self.assertEqual(self.texts(sr), ['Service booked for 01 Dec 2026', 'Service moved to 05 Dec 2026',
+                                          'Service booked for 05 Dec 2026'])
+
+
+class DemoTimelineTests(StageBase):
+    def test_demo_requests_have_a_possible_order(self):
+        from io import StringIO
+        from django.core.management import call_command
+        call_command('seed_demo', stdout=StringIO())
+        for sr in ServiceRequest.objects.filter(customer__username__startswith='demo_'):
+            texts = [e['text'] for e in stages.timeline_of(sr)]
+            self.assertTrue(texts[0].endswith('submitted'), (sr.reference, texts))
+            for i, text in enumerate(texts):
+                if text.startswith(('Accepted by', 'Declined by')):
+                    self.assertTrue(any(t.startswith('Sent to') for t in texts[:i]), (sr.reference, texts))
+
+
+class ArchivedStageTests(StageBase):
+    def test_archived_only_for_the_portal_that_archived_it(self):
+        from django.urls import reverse
+        from archive.services import archive
+        self.admin.is_staff = True
+        self.admin.save()
+        sr = self.request('cancelled')
+        details, history = reverse('bookings:admin_request_detail', args=[sr.pk]), reverse('bookings:admin_requests')
+        self.client.force_login(self.admin)
+        self.assertEqual(self.client.get(details).context['page']['stage'].key, stages.CANCELLED)
+        archive('requests', sr, self.customer)
+        self.assertEqual(self.client.get(details).context['page']['stage'].key, stages.CANCELLED)
+        self.assertEqual(len(self.client.get(history).context['page']['rows']), 1)
+        archive('requests', sr, self.admin)
+        self.assertEqual(self.client.get(details).context['page']['stage'].key, stages.ARCHIVED)
+        page = self.client.get(history).context['page']
+        self.assertEqual(page['rows'], [])                                       # on the Archive page instead
+        self.assertNotIn(stages.ARCHIVED, dict(page['stages']))
+
+
+class SiteDutyStageTests(SiteDutyBase):
+    """The stage during a Site Duty hold, through the real steps of payments/quotations.py."""
+
+    def check(self, key, who, step=None):
+        from dashboard.handyman_work import work_for
+        sr = ServiceRequest.objects.get(pk=self.req.pk)
+        stage = stages.stage_of(sr)
+        self.assertEqual((stage.key, stage.waiting_on), (key, who))
+        if step:
+            work = next(w for w in work_for(self.handyman) if w.sr.pk == sr.pk)
+            self.assertEqual((work.stage[0], work.materials_step), (stage.short, step))
+        return stage
+
+    def ready(self):
+        extra = self.send_on_site()
+        if extra.status == Quotation.HELD:
+            self.check(stages.ON_HOLD, 'Admin', 1)
+            approve_held(self.admin, extra)
+        extra.refresh_from_db()
+        return extra
+
+    def test_paid_by_the_customer(self):
+        self.check(stages.IN_PROGRESS, 'Handyman', 3)
+        extra = self.ready()
+        self.assertIn('existing connector is damaged', self.check(stages.ON_HOLD, 'Customer', 1).note)
+        answer_higher_cost(self.customer, extra, 'accept')
+        self.check(stages.ON_HOLD, 'Customer', 1)
+        invoice = Invoice.objects.get(material_quotation=extra)
+        payment = invoice.record_payment(self.admin, amount=invoice.total_amount, date_received=TODAY)
+        self.check(stages.ON_HOLD, 'Admin', 1)                                   # a transfer to check
+        invoice.confirm_payment(self.admin, amount=payment.amount, date_received=TODAY, reference=payment.reference,
+                                submission=payment)
+        self.check(stages.IN_PROGRESS, 'Handyman', 3)
+        texts = [e['text'] for e in stages.timeline_of(self.req)]
+        self.assertTrue(any(t.startswith('Additional materials ') and t.endswith('accepted') for t in texts), texts)
+
+    def test_receipts_already_in_when_more_materials_are_needed(self):
+        self.upload('800')
+        self.check(stages.IN_PROGRESS, 'Handyman', 4)
+        self.ready()
+        self.check(stages.ON_HOLD, 'Customer', 1)
+
+    def test_customer_supplies_the_materials(self):
+        extra = self.ready()
+        answer_higher_cost(self.customer, extra, 'self_supply', photos=[image()])
+        self.check(stages.ON_HOLD, 'Handyman')
+        confirm_customer_materials(self.handyman, extra)
+        self.check(stages.IN_PROGRESS, 'Handyman')
+
+    def test_customer_declines_the_materials(self):
+        extra = self.ready()
+        answer_higher_cost(self.customer, extra, 'decline', note='Go on without it.')
+        self.check(stages.ON_HOLD, 'Admin', 1)
+        resolve_declined_materials(self.admin, self.job, 'Go on with less work.')
+        self.check(stages.IN_PROGRESS, 'Handyman')
+
+    def test_quotation_returned_to_the_handyman(self):
+        extra = self.send_on_site()
+        Quotation.objects.filter(pk=extra.pk).update(status=Quotation.HELD)
+        Job.objects.filter(pk=self.job.pk).update(waiting_on='quotation_review')
+        extra.refresh_from_db()
+        return_held(self.admin, extra, 'Check the price.')
+        self.check(stages.ON_HOLD, 'Handyman', 1)

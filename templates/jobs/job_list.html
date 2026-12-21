@@ -19,7 +19,7 @@
   {% endif %}
   <button class="btn s">Filter</button>
 </form>
-<div class="card"><table class="tb"><thead><tr>
+<div class="card"><table class="tb has-archive"><thead><tr>
   <th>Job</th><th>Service</th>{% if role != 'customer' %}<th>Customer</th>{% endif %}{% if role != 'handyman' %}<th>Handyman</th>{% endif %}<th>Due</th><th>Status</th><th></th>
 </tr></thead><tbody>
 {% for j in jobs %}<tr>
@@ -30,7 +30,7 @@
   <td><span class="b {{ j.badge }}">{{ j.get_status_display }}</span>
     {% if j.is_delayed %}<span class="b re">Delayed</span>{% endif %}
     {% if j.is_flagged and role == 'admin' %}<span class="b re">Flagged</span>{% endif %}</td>
-  <td><a class="btn s o" href="{% url 'jobs:detail' j.pk %}">Open</a></td>
+  <td><a class="btn s o" href="{% url 'jobs:detail' j.pk %}">Open</a>{% load archive_tags %}{% archive_button 'jobs' j stay=True %}</td>
 </tr>{% empty %}<tr><td colspan="7" class="mut">No jobs found.</td></tr>{% endfor %}
 </tbody></table>
 {% include "accounts/_pager.html" %}</div>

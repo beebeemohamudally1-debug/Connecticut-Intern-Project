@@ -50,6 +50,7 @@
   <div class="sr-head-right">
     <span class="b sr-st tone-{{ page.stage.tone }}" title="Stage {{ page.stage.number }}: {{ page.stage.label }}">{{ page.stage.short }}</span>
     <button class="btn soft-blue s" type="button" data-open="modal-timeline">View Timeline</button>
+    {% load archive_tags %}{% archive_button 'requests' record %}
   </div>
 </section>
 

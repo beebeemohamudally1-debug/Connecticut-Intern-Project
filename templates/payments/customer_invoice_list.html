@@ -2,7 +2,6 @@
 {% block title %}Customer · My invoices | HandyConnect{% endblock %}
 {% block page %}invoices{% endblock %}
 {% block content %}
-{% include "payments/_messages.html" %}
 <div class="bar"><div><div class="lab">Your account</div><h1>My invoices</h1><p class="sub">Invoices, inspection fees and one receipt for each confirmed payment.</p></div></div>
 <div class="card">
   {% for invoice in invoices %}
@@ -13,6 +12,7 @@
       <span class="b{% if invoice.status == 'issued' %} ye{% endif %}">{{ invoice.status_label }}</span>
       {% if invoice.status == 'issued' and invoice.payment_state == 'partial' %}<span class="mut">· MUR {{ invoice.balance|floatformat:"2g" }} left</span>{% endif %}
       {% for receipt in invoice.receipts.all %}<a href="{% url 'payments:receipt_detail' receipt.pk %}">Receipt {{ forloop.revcounter }}</a>{% endfor %}
+      {% load archive_tags %}{% archive_button 'invoices' invoice stay=True %}
     </span>
   </div>
   {% empty %}

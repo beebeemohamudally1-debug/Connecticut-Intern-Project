@@ -206,6 +206,39 @@ class Quotation(models.Model):
                                   related_name='extra_costs')       # EXTRA: the Service Quotation it raises
     # Quotation checks (Service Quotations): the service the handyman priced, why it was held, and the
     # administrator's decision
+    on_site = models.BooleanField(default=False)
+    on_site_report = models.TextField(blank=True)
+
+    SUPPLY_CHOICES = [
+        ('', 'Awaiting decision'),
+        ('pay', 'Approve and pay'),
+        ('self_supply', 'Supply materials myself'),
+        ('decline', 'Decline additional materials'),
+    ]
+
+    supply_decision = models.CharField(
+        max_length=20,
+        choices=SUPPLY_CHOICES,
+        blank=True,
+        default='',
+    )
+    materials_confirmed_at = models.DateTimeField(
+        null=True,
+        blank=True,
+    )
+
+    hold_resolved_at = models.DateTimeField(
+        null=True,
+        blank=True,
+    )
+
+    hold_resolved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name='resolved_material_holds',
+    )
     service = models.ForeignKey('services.Service', null=True, blank=True, on_delete=models.SET_NULL,
                                 related_name='quotations')
     hold_reasons = models.TextField(blank=True)        # one failed check per line
@@ -216,16 +249,27 @@ class Quotation(models.Model):
 
     class Meta:
         constraints = [
-            # One live quotation per request, per type (labour and material can both exist)
             models.UniqueConstraint(
                 fields=['request', 'quotation_type'],
-                condition=Q(status__in=['draft', 'sent', 'revision_requested', 'revised', 'accepted',
-                                        'held', 'returned']),
+                condition=Q(
+                    status__in=[
+                        'draft', 'sent', 'revision_requested',
+                        'revised', 'accepted', 'held', 'returned'
+                    ]
+                ) & ~Q(quotation_type='extra'),
                 name='one_live_quotation_per_request_and_type',
             ),
-            # Two quotations can never get the same number. A new version keeps its parent's number but always
-            # has a higher revision number, so the pair (number, revision) is unique. Stops a clash when two
-            # quotations are saved at the same moment, and still works when `previous` is cleared (seed_demo --reset).
+            models.UniqueConstraint(
+                fields=['request', 'quotation_type'],
+                condition=Q(
+                    quotation_type='extra',
+                    status__in=[
+                        'draft', 'sent', 'revision_requested',
+                        'revised', 'held', 'returned'
+                    ]
+                ),
+                name='one_pending_extra_quotation_per_request',
+            ),
             models.UniqueConstraint(
                 fields=['number', 'revision_number'],
                 condition=~Q(number=''),
@@ -326,12 +370,64 @@ class Quotation(models.Model):
         self.status = self.REVISED
         self.save()
 
+    @transaction.atomic
     def cancel(self, by):
-        _require_role(by, 'admin', "Only an administrator can cancel a quotation.")
+        _require_role(
+            by, 'admin',
+            "Only an administrator can cancel a quotation."
+        )
+
         if self.is_paid:
-            raise ValidationError("A paid quotation cannot be cancelled.")
+            raise ValidationError(
+                "A paid quotation cannot be cancelled."
+            )
+
         if self.status in (self.CANCELLED, self.DECLINED):
-            raise ValidationError("This quotation is already closed.")
+            raise ValidationError(
+                "This quotation is already closed."
+            )
+
+        if self.is_extra and self.on_site:
+            from jobs.models import Job
+
+            if self.status == self.REPLACED:
+                raise ValidationError("An earlier version cannot be cancelled.")
+            if self.material_invoices.filter(status=Invoice.PAID).exists():
+                raise ValidationError("A paid additional quotation cannot be cancelled.")
+            if self.materials_confirmed_at or self.hold_resolved_at:
+                raise ValidationError("This additional material decision is already resolved.")
+            if self.extra_for.extra_costs.exclude(status=self.REPLACED).filter(pk__gt=self.pk).exists():
+                raise ValidationError("Only the latest additional material quotation can be cancelled.")
+
+            invoices = Invoice.objects.filter(
+                material_quotation=self,
+                invoice_type=Invoice.ADDITIONAL,
+                status=Invoice.ISSUED,
+            )
+
+            for invoice in invoices:
+                invoice.cancel(by)
+
+            Job.objects.filter(
+                service_request=self.request,
+                handyman=self.handyman,
+                status=Job.ON_HOLD,
+                waiting_on__in=[
+                    'quotation_review',
+                    'quotation_correction',
+                    'customer_decision',
+                    'additional_payment',
+                    'material_confirmation',
+                ],
+            ).update(
+                waiting_on='admin_decision',
+                hold_reason=(
+                    'The additional material quotation was cancelled. '
+                    'Administrator instructions are required before '
+                    'work can resume.'
+                ),
+            )
+
         self.status = self.CANCELLED
         self.save()
 
@@ -376,6 +472,8 @@ class Quotation(models.Model):
                        .exclude(status=Invoice.CANCELLED).first())
             if invoice is not None:
                 return invoice.status == Invoice.PAID
+            if self.on_site:
+                return False
             return self.extra_for_id is not None and self.extra_for.is_paid
         return hasattr(self, 'payment')
 
@@ -527,6 +625,7 @@ class MaterialPurchaseRequest(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     # Service Quotation: when the handyman said every receipt is uploaded (then only replacements)
     receipts_done_at = models.DateTimeField(null=True, blank=True)
+    no_materials_purchased = models.BooleanField(default=False)
 
     class Meta:
         ordering = ['-created_at']
@@ -535,20 +634,38 @@ class MaterialPurchaseRequest(models.Model):
         return f"Material request {self.pk}"
 
     @property
+    def unreplaced_receipt_ids(self):
+        """Identify outstanding rejections using the same chronological replacement rule.
+
+        Each later upload satisfies the oldest outstanding rejection. Explicitly
+        closed receipts never create a replacement requirement.
+        """
+        events = []
+        for receipt in self.receipts.all():
+            events.append((receipt.created_at, 0, receipt.pk))
+            if receipt.status == MaterialReceipt.REJECTED and receipt.replacement_required:
+                events.append((receipt.reviewed_at or receipt.created_at, 1, receipt.pk))
+        needed = []
+        for _, event, pk in sorted(events):
+            if event == 1:
+                needed.append(pk)
+            elif needed:
+                needed.pop(0)
+        return set(needed)
+
+    @property
     def replacements_needed(self):
-        """Receipts rejected after the handyman finished uploading, not yet replaced by a new upload."""
-        if not self.receipts_done_at:
-            return 0
-        receipts = list(self.receipts.all())
-        rejected = sum(1 for r in receipts if r.status == MaterialReceipt.REJECTED
-                       and r.reviewed_at and r.reviewed_at >= self.receipts_done_at)
-        uploaded_after = sum(1 for r in receipts if r.created_at > self.receipts_done_at)
-        return max(rejected - uploaded_after, 0)
+        """Rejected receipts not yet replaced, including rejections before completion."""
+        return len(self.unreplaced_receipt_ids) if self.receipts_done_at else 0
 
     @property
     def upload_issue(self):
         """Why a receipt cannot be uploaded now. Empty text means it can."""
         quotation = self.quotation
+        if self.request.status == 'cancelled':
+            return "This request has been cancelled. Receipts cannot be uploaded."
+        if self.estimated_cost <= 0:
+            return "There are no approved material expenses to record."
         if quotation is None or quotation.status != Quotation.ACCEPTED:
             return "Receipts can be uploaded only after the customer accepts the quotation."
         if getattr(quotation, 'final_material', None) is not None:
@@ -562,8 +679,28 @@ class MaterialPurchaseRequest(models.Model):
             return "The customer has not paid the invoice yet. Buy the materials once the payment is confirmed."
         if self.receipts_done_at and not self.replacements_needed:
             return "You said every receipt is uploaded. You can only replace a rejected receipt."
-        if quotation.extra_costs.filter(status__in=[Quotation.SENT, Quotation.REVISION_REQUESTED]).exists():
-            return "The customer has not answered the higher material cost yet. Buy nothing until they do."
+        if quotation.extra_costs.filter(
+            status__in=[
+                Quotation.DRAFT,
+                Quotation.SENT,
+                Quotation.REVISION_REQUESTED,
+                Quotation.REVISED,
+                Quotation.HELD,
+                Quotation.RETURNED,
+            ]
+        ).exists():
+            return "The customer has not answered the additional material quotation. Buy nothing until they do."
+
+        if quotation.extra_costs.filter(
+            on_site=True,
+            status=Quotation.ACCEPTED,
+            supply_decision='pay',
+        ).exclude(
+            material_invoices__invoice_type=Invoice.ADDITIONAL,
+            material_invoices__status=Invoice.PAID,
+        ).exists():
+            return "Wait until the additional material payment is confirmed."
+
         return ""
 
     def _check(self, by):
@@ -666,6 +803,7 @@ class MaterialReceipt(models.Model):
     admin_note = models.TextField(blank=True)
     reviewed_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='receipts_reviewed')
     reviewed_at = models.DateTimeField(null=True, blank=True)
+    replacement_required = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -697,6 +835,33 @@ class MaterialReceipt(models.Model):
 
     def reject(self, by, note):
         self._review(by, self.REJECTED, note)
+
+    def close_without_replacement(self, by, note):
+        """Keep a rejected receipt excluded from payment, without requiring another upload."""
+        _require_role(by, 'admin', "Only an administrator can close a rejected receipt.")
+        note = (note or '').strip()
+        if not note:
+            raise ValidationError("Explain why a replacement receipt is not needed.")
+        with transaction.atomic():
+            receipt = type(self).objects.select_for_update().get(pk=self.pk)
+            if receipt.status != self.REJECTED or not receipt.replacement_required:
+                raise ValidationError("Only an unresolved rejected receipt can be closed.")
+            purchase = receipt.purchase_request
+            quotation = purchase.quotation
+            if quotation is None or not quotation.is_service:
+                raise ValidationError("This action is only for Service Quotation receipts.")
+            if getattr(quotation, 'final_material', None) is not None:
+                raise ValidationError("The final material quotation has already been sent.")
+            if receipt.pk not in purchase.unreplaced_receipt_ids:
+                raise ValidationError("This rejected receipt has already been replaced.")
+            if not purchase.receipts.filter(status=self.APPROVED).exists():
+                raise ValidationError("At least one approved receipt is required before closing a rejected receipt without replacement.")
+            receipt.replacement_required = False
+            receipt.admin_note = (receipt.admin_note + "\n" if receipt.admin_note else '') + (
+                f"No replacement required ({by.get_username()}, {timezone.localdate():%d/%m/%Y}): {note}"
+            )
+            receipt.save(update_fields=['replacement_required', 'admin_note'])
+            self.refresh_from_db()
 
 
 # ================================================= invoices, receipts, numbering
@@ -819,16 +984,27 @@ class Invoice(models.Model):
     class Meta:
         ordering = ['-issued_at']
         constraints = [
-            # One live (issued or paid) invoice per request and type. A cancelled one can be replaced.
             models.UniqueConstraint(
                 fields=['request', 'invoice_type'],
-                condition=Q(status__in=['issued', 'paid']),
+                condition=Q(
+                    status__in=['issued', 'paid']
+                ) & ~Q(invoice_type='additional'),
                 name='one_live_invoice_per_request_and_type',
             ),
-            # A subscription has at most one unpaid invoice at a time.
+            models.UniqueConstraint(
+                fields=['material_quotation'],
+                condition=Q(
+                    invoice_type='additional',
+                    status__in=['issued', 'paid']
+                ),
+                name='one_live_invoice_per_extra_quotation',
+            ),
             models.UniqueConstraint(
                 fields=['subscription'],
-                condition=Q(invoice_type='subscription', status='issued'),
+                condition=Q(
+                    invoice_type='subscription',
+                    status='issued'
+                ),
                 name='one_open_invoice_per_subscription',
             ),
         ]
@@ -885,9 +1061,24 @@ class Invoice(models.Model):
             raise ValidationError("The request is cancelled.")
         if due_date < timezone.localdate():
             raise ValidationError("The payment deadline cannot be in the past.")
-        if cls.objects.filter(request=service_request, invoice_type=invoice_type,
-                              status__in=[cls.ISSUED, cls.PAID]).exists():
-            raise ValidationError("An invoice of this type already exists for this request.")
+        existing = cls.objects.filter(
+            request=service_request,
+            invoice_type=invoice_type,
+            status__in=[cls.ISSUED, cls.PAID],
+        )
+
+        if invoice_type == cls.ADDITIONAL:
+            extra = fields.get('material_quotation')
+            if extra is None:
+                raise ValidationError(
+                    "An additional invoice requires a material quotation."
+                )
+            existing = existing.filter(material_quotation=extra)
+
+        if existing.exists():
+            raise ValidationError(
+                "An invoice of this type already exists for this quotation or request."
+            )
         with transaction.atomic():
             invoice = cls(request=service_request, invoice_type=invoice_type, due_date=due_date, issued_by=by, **fields)
             invoice.number = DocumentCounter.next_number(cls.PREFIXES[invoice_type])
@@ -1121,20 +1312,74 @@ class Invoice(models.Model):
             # Keep the existing payment ledger in step: one Payment per quotation, written once, when
             # the invoice is paid in full
             for quotation in (self.labour_quotation, self.material_quotation):
-                if quotation is None or quotation.is_final:     # final: paid with its Service Quotation
+                if quotation is None or quotation.is_final:
                     continue
                 if quotation.is_paid:
                     raise ValidationError("A quotation on this invoice has already been paid.")
-                Payment(quotation=quotation, amount=quotation.amount_due, date_received=payment.date_received,
-                        method=payment.method, reference=payment.reference, recorded_by=by).save()
+                Payment(
+                    quotation=quotation,
+                    amount=quotation.amount_due,
+                    date_received=payment.date_received,
+                    method=payment.method,
+                    reference=payment.reference,
+                    recorded_by=by,
+                ).save()
+
         if self.invoice_type == self.SUBSCRIPTION:
             # Paying extends the handyman's listing: the receipt shows the period that is now covered
-            self.period_start, self.period_end = self.subscription.activate_after_payment(self.subscription_plan or None)
+            self.period_start, self.period_end = self.subscription.activate_after_payment(
+                self.subscription_plan or None
+            )
             self.save(update_fields=['period_start', 'period_end'])
+
         self.status = self.PAID
         self.save(update_fields=['status'])
+
         # A transfer the customer reported but nobody confirmed is not needed once the invoice is paid in full
-        self.payments.filter(status=InvoicePayment.PENDING).update(status=InvoicePayment.CLOSED)
+        self.payments.filter(
+            status=InvoicePayment.PENDING
+        ).update(
+            status=InvoicePayment.CLOSED
+        )
+
+        if self.invoice_type == self.ADDITIONAL:
+            extra = self.material_quotation
+
+            if (
+                extra is not None
+                and extra.on_site
+                and extra.supply_decision == 'pay'
+                and extra.status == Quotation.ACCEPTED
+            ):
+                from jobs.models import Job
+
+                # Reopen receipt uploads for the newly paid materials.
+                # Existing receipts are preserved.
+                MaterialPurchaseRequest.objects.filter(
+                    quotation=extra.extra_for,
+                    handyman=extra.handyman,
+                ).update(
+                    receipts_done_at=None,
+                    no_materials_purchased=False,
+                )
+
+                other_unpaid = Invoice.objects.filter(
+                    request_id=self.request_id,
+                    invoice_type=self.ADDITIONAL,
+                    status=self.ISSUED,
+                ).exists()
+
+                if not other_unpaid:
+                    Job.objects.filter(
+                        service_request_id=self.request_id,
+                        handyman=extra.handyman,
+                        status=Job.ON_HOLD,
+                        waiting_on='additional_payment',
+                    ).update(
+                        status=Job.IN_PROGRESS,
+                        hold_reason='',
+                        waiting_on='',
+                    )
 
     def record_refund(self, by, *, amount, kind, reason, note='', payment=None):
         """Record a refund (money sent back) or a credit (kept for the customer's next payment), against this
@@ -1171,15 +1416,55 @@ class Invoice(models.Model):
             return Refund.objects.create(invoice=invoice, payment=payment, kind=kind, reason=reason,
                                          amount=amount, note=(note or '').strip(), created_by=by)
 
+    @transaction.atomic
     def cancel(self, by):
-        _require_role(by, 'admin', "Only an administrator can cancel an invoice.")
+        _require_role(
+            by, 'admin',
+            "Only an administrator can cancel an invoice."
+        )
+
         if self.status != self.ISSUED:
-            raise ValidationError("Only an invoice that is awaiting payment can be cancelled.")
+            raise ValidationError(
+                "Only an invoice that is awaiting payment "
+                "can be cancelled."
+            )
+
         if self.cleared_payments.exists():
-            raise ValidationError("Money has already been confirmed on this invoice, so it cannot be cancelled. "
-                                  "Handle the paid amount as a refund or credit first.")
+            raise ValidationError(
+                "Money has already been confirmed on this invoice, "
+                "so it cannot be cancelled. Handle the paid amount "
+                "as a refund or credit first."
+            )
+
         self.status = self.CANCELLED
         self.save(update_fields=['status'])
+
+        extra = self.material_quotation
+
+        if (
+            self.invoice_type == self.ADDITIONAL
+            and extra is not None
+            and extra.is_extra
+            and extra.on_site
+        ):
+            from jobs.models import Job
+
+            extra.status = Quotation.CANCELLED
+            extra.save(update_fields=['status'])
+
+            Job.objects.filter(
+                service_request=extra.request,
+                handyman=extra.handyman,
+                status=Job.ON_HOLD,
+                waiting_on='additional_payment',
+            ).update(
+                waiting_on='admin_decision',
+                hold_reason=(
+                    'The additional material invoice was cancelled. '
+                    'Administrator instructions are required before '
+                    'work can resume.'
+                ),
+            )
 
 
 class InvoicePayment(models.Model):
@@ -1351,3 +1636,24 @@ class Penalty(models.Model):
             raise ValidationError('This penalty is already paid.')
         self.status, self.paid_at = self.PAID, timezone.now()
         self.save(update_fields=['status', 'paid_at'])
+
+class AdditionalMaterialEvidence(models.Model):
+    quotation = models.ForeignKey(
+        Quotation,
+        on_delete=models.PROTECT,
+        related_name='on_site_evidence',
+    )
+
+    image = models.ImageField(
+        upload_to='additional_material_evidence/%Y/%m/',
+    )
+
+    uploaded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+    )
+
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f'Additional material evidence #{self.pk}'

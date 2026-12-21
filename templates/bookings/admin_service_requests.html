@@ -24,6 +24,7 @@
 {% block crumb %}Request History{% endblock %}
 
 {% block content %}
+{% include "archive/_toast.html" %}
 <link rel="stylesheet" href="{% static 'payments/css/admin_labour_quotations.css' %}?v=3">
 <link rel="stylesheet" href="{% static 'bookings/css/admin_service_requests.css' %}?v=4">
 
@@ -98,7 +99,7 @@
     <a class="btn o s" href="{% url 'bookings:admin_requests' %}">Clear Filters</a>
   </form>
 
-  <table class="tb lq-table sr-table">
+  <table class="tb lq-table sr-table has-archive">
     <thead>
       <tr>
         <th scope="col">Request ID</th>
@@ -119,7 +120,7 @@
         <td data-label="Handyman selected">{% if r.handyman %}{{ r.handyman }}{% if r.sample %} <span class="sr-sample" title="Sample: the backend does not store the customer's choice yet">Sample</span>{% endif %}{% else %}<span class="mut">Not chosen</span>{% endif %}</td>
         <td data-label="Received">{{ r.created_label }}</td>
         <td data-label="Stage"><span class="b sr-st tone-{{ r.tone }}" title="{{ r.stage_label }}">{{ r.stage_short }}</span>{% if r.waiting != 'Nobody' %}<span class="sr-stage">Waiting on {{ r.waiting|lower }}</span>{% endif %}</td>
-        <td data-label=""><a class="btn o s" href="{{ r.url }}">View</a></td>
+        <td data-label=""><a class="btn o s" href="{{ r.url }}">View</a>{% load archive_tags %}{% archive_button 'requests' r.record stay=True %}</td>
       </tr>
       {% endfor %}
     </tbody>

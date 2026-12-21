@@ -37,6 +37,26 @@ Notes:
 - The ids change after `--reset`, so use the printed links or open the pages from the lists.
 - Only for local testing. Every demo user starts with `demo_`, and nothing else in the database is changed. The command is in `payments/management/commands/seed_demo.py`.
 
+## Archive
+
+Finished records leave the normal lists and move to the **Archive** page of each portal (`/archive/`). Nothing is deleted, and Reports still count them. Each portal has its own archive: archiving in one never changes the other two. The administrators share one.
+
+- **Automatic:** every 30 days the website archives the records that finished more than 30 days ago. Nothing has to be scheduled: the first signed-in visit after the 30 days starts it. The very first visit after installing it does the first run. At most 500 records are archived in one visit, the next visits do the rest.
+- **By hand:** the Archive button on every finished record, in the lists and on its own page: requests, jobs, appointments, quotations, paid invoices, complaints and tickets. Unarchive puts it back, and the automatic archive then leaves it alone.
+- A completed job or request can only be archived after the customer confirmed the job (or the website confirmed it when the time was over), and after a reported problem is settled.
+- A record that becomes open again goes back to the lists. Most changes do this at once. The others are found by a check that runs once an hour, when somebody opens a page.
+- When a request is archived, its jobs, appointments, quotations and paid invoices go with it. They can also be archived on their own. Unarchiving the request brings back what went with it, not what was archived by hand before.
+- A quotation can be archived when it is declined or cancelled, or when its request is finished. An accepted one stays while the job is going on. Its materials leave the materials lists with it, unless a receipt still has to be checked or replaced.
+- A record with something still open is refused, with the reason. If something opens again later (a complaint, a refund, an invoice), the record goes back to the lists of the people it concerns.
+- Settings in `config/settings.py`: `ARCHIVE_AFTER_DAYS` (how old), `ARCHIVE_EVERY_DAYS` (how often), `ARCHIVE_AUTOMATIC` (on or off), `ARCHIVE_BATCH` (how many in one visit).
+
+To run it now, for testing:
+
+```
+python manage.py archive_records --dry-run    # only shows what would happen
+python manage.py archive_records
+```
+
 ## Pages
 All URLs are in `accounts/admin_urls.py` (namespace `accounts_admin`, under `/admin-portal/`).
 
@@ -80,7 +100,7 @@ The full list of names is in the comment at the top of each template. The connec
 - **Daily Work Reports** – `page`: reference, service, customer, job_url, handymen, reports (report_date, updated_at, handyman, details, percent, photos, url).
 - **Work Evidence** – `page`: reference, title, back_url, back_label, report_date, updated_at, handyman, status, photos (caption, filename, url), notes, notes_title, is_flagged, flag_reason, flag_url, next_url.
 
-- **Request History list** – `page.rows` (ref, customer, service, handyman, stage, stage_label, stage_short, tone, waiting, created, url), `page.stats` (all, admin, hold, done), `page.services`, `page.handymen` and `page.stages`.
+- **Request History list** – `page.rows` (ref, customer, service, handyman, stage, stage_label, stage_short, tone, waiting, created, url), `page.stats` (all, admin, hold, closed), `page.services`, `page.handymen` and `page.stages`.
 - **Service Request Details** – `page`: the request fields, the chosen `handyman`, `response` (label, tone, details, answered on), `quotation_step` (accepted only) and the appointment / job links.
 - **Appointments list** – `page.appointments` (ref, type, customer, handyman, date, slot, status, url) and the type counts.
 - **Appointment Calendar** – `page.view` (`month`, `week` or `day`), the days with their `events`, and the previous / next links.
@@ -331,7 +351,7 @@ Built from the low-fi (FR-A-4) and high-fi (screens 15 to 20), in the `bookings`
   - Estimate: **Review Estimate** / **View Estimate** (opens that estimate's pop-up, `#est-<id>`). Rejected: wait for a new estimate or forward the request to another handyman.
   - Estimate approved: **Prepare Quotation**. Then **View Quotation** with what to do next (draft: send it; sent: waiting for the customer; changes asked; declined).
   - Quotation accepted: **Check Payment Status** until it is paid, then **Schedule Service**, then **View Appointment**.
-- **Request stages** (spec "Request stages") come from `bookings/stages.py`: `stage_of(request)` works out the stage (Submitted, Handyman declined / choosing another, Assigned, Inspection, Quoting, Quotation held, Quotation sent, Awaiting payment, Ready to schedule, Booked, In progress, On hold, Completed, Awaiting payout, Closed, Archived, Cancelled) and who it waits on, from the records the request already has. Nothing is saved, so it always matches what happened. The list shows the stage with "Waiting on …" and filters by stage, service, handyman and date; the details page shows the stage with its reason and a **View Timeline** pop-up (`timeline_of`). The customer (`customer_stage`: a held quotation shows as Quoting) and handyman pages use the same stages. On hold = the job's own On hold status (Site Duty, with its reason), an open complaint, a problem reported at completion, or extra materials waiting. An open Help Centre ticket does not put a job on hold by itself (the administrator decides); tickets show in the timeline. A transfer waiting for a check makes Awaiting payment wait on the admin; a cancelled request with checked money not refunded waits on the admin with the amount to refund. The list loads every stage record in one go (`with_records`), and the Handyman filter uses ids. Archived comes with the monthly archive.
+- **Request stages** (spec "Request stages") come from `bookings/stages.py`: `stage_of(request)` works out the stage (Submitted, Handyman declined / choosing another, Assigned, Inspection, Quoting, Quotation held, Quotation sent, Awaiting payment, Ready to schedule, Booked, In progress, On hold, Completed, Awaiting payout, Closed, Archived, Cancelled) and who it waits on, from the records the request already has. Nothing is saved, so it always matches what happened. The list shows the stage with "Waiting on …" and filters by stage, service, handyman and date; the details page shows the stage with its reason and a **View Timeline** pop-up (`timeline_of`). The customer (`customer_stage`: a held quotation shows as Quoting) and handyman pages use the same stages. On hold = the job's own On hold status (Site Duty, with its reason), an open complaint, a problem reported at completion, or extra materials waiting. An open Help Centre ticket does not put a job on hold by itself (the administrator decides); tickets show in the timeline. A transfer waiting for a check makes Awaiting payment wait on the admin, and so does a job invoice that has not been issued yet; a cancelled request with checked money not refunded waits on the admin with the amount to refund. The list loads every stage record in one go (`with_records`), and the Handyman filter uses ids. Archived shows on the details page once the request is in the admin archive (each portal has its own archive; archived requests are not in this list). During a Site Duty hold the stage waits on whoever acts next (`Job.waiting_on`).
 - A handyman acceptance advances to estimates/quotations. A rejection notifies the admin; the admin can notify the customer, who may then choose another active handyman.
 - The admin page's status is derived from the persisted request and latest handyman assignment. Booked, completed, and cancelled states come from the request.
 - Service category remains free text. Preferred time uses Morning/Afternoon. Request attachments are stored (`ServiceRequestAttachment`) and shown under attachments on service request details.

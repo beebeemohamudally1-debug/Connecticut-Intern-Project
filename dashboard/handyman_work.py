@@ -60,7 +60,8 @@ class Purchase:
 
     @property
     def bought(self):
-        """A Service Quotation's materials have been bought: receipts uploaded, marked done, or the final quotation sent."""
+        """Check whether a higher cost or on-site additional
+        material quotation can be submitted."""
         q = self.quotation
         return bool(q is not None and q.is_service and q.status == Quotation.ACCEPTED
                     and (self.receipts or self.obj.receipts_done_at or getattr(q, 'final_material', None) is not None))
@@ -93,7 +94,11 @@ class Purchase:
 
     @property
     def needs_receipt(self):
-        return self.can_upload_receipt and not self.receipts
+        return (
+            self.obj.estimated_cost > 0
+            and self.can_upload_receipt
+            and not self.receipts
+        )
 
     @property
     def spent(self):
@@ -143,15 +148,17 @@ class Work:
 
     @property
     def materials_step(self):
-        """How far the materials are: 1 request or quotation sent, 2 customer approved, 3 allowed to buy, 4 receipts in."""
+        """How far the materials are: 1 request or quotation sent, 3 approved and paid so the handyman can buy
+        (this also marks step 2, "Customer approves and pays"), 4 receipts in. While any payment or answer is still
+        due, including for extra materials, it stays at 1."""
+        if self.on_hold and self.job.waiting_on != 'material_confirmation':
+            return 1                    # Site Duty: additional materials not answered, not paid or not decided yet
         step = 1
         for p in self.purchases:
             if p.receipts or p.bought:
                 return 4
             if p.can_upload_receipt:
-                step = max(step, 3)
-            elif p.quotation is not None and p.quotation.status == Quotation.ACCEPTED:
-                step = max(step, 2)
+                step = 3
         return step
 
     @property
@@ -174,7 +181,59 @@ class Work:
         if q is None or q.status in (Quotation.DECLINED, Quotation.CANCELLED):
             return self.provider != ServiceRequest.MATERIALS_CUSTOMER
         return q.materials_amount > 0
+    
+    @property
+    def on_hold(self):
+        return bool(
+            self.job and self.job.status == Job.ON_HOLD
+        )
 
+    @property
+    def hold_reason(self):
+        return self.job.hold_reason if self.on_hold else ''
+
+    @property
+    def hold_waiting_label(self):
+        if not self.on_hold:
+            return ''
+
+        return {
+            'quotation_review': 'Waiting for administrator review',
+            'quotation_correction': 'Quotation needs correction',
+            'customer_decision': 'Waiting for customer decision',
+            'additional_payment': 'Waiting for payment confirmation',
+            'material_confirmation': 'Waiting for material confirmation',
+            'admin_decision': 'Waiting for administrator decision',
+        }.get(self.job.waiting_on, 'Waiting for resolution')
+
+    @property
+    def can_request_on_site_materials(self):
+        q = self.service_quotation
+
+        return bool(
+            self.job
+            and self.job.status == Job.IN_PROGRESS
+            and q is not None
+            and q.status == Quotation.ACCEPTED
+            and getattr(q, 'final_material', None) is None
+            and (
+                not self.purchases
+                or any(
+                    p.can_send_higher_cost
+                    for p in self.purchases
+                )
+            )
+        )
+
+    @property
+    def can_declare_no_materials_purchased(self):
+        return bool(
+            self.job
+            and self.job.status == Job.IN_PROGRESS
+            and self.receipts_missing
+            and not any(p.receipts for p in self.purchases)
+        )
+    
     # ---- links
     @property
     def key(self):
@@ -238,6 +297,8 @@ class Work:
         """(label, pill class): what this handyman does next, shown under the stage."""
         e, job = self.estimate, self.job
         q = self.labour_quotation if self.uses_old_estimate else self.service_quotation
+        if job and job.status == Job.ON_HOLD:
+            return 'On hold', 'pending'
         if job and job.status == Job.IN_PROGRESS:
             return 'In progress', 'in_progress'
         if job and job.status == Job.COMPLETED:

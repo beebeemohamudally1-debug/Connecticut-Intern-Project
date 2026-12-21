@@ -33,6 +33,7 @@
     <h1>{{ page.subject }}</h1>
     <p class="sub">{{ page.reference }} &middot; Job {{ page.job }}</p>
   </div>
+  {% load archive_tags %}{% archive_button 'complaints' record %}
   <a class="btn o s" href="{{ page.queue_url|default:'#' }}">&larr; Back to queue</a>
 </div>
 

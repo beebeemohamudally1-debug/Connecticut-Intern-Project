@@ -17,7 +17,9 @@ to date.
 Everything below reads the records through `.all()`, so a request loaded with with_records() needs no more
 queries, and a single request loads each kind of record once.
 """
+import re
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal
 
 from django.db.models import Prefetch
@@ -61,7 +63,8 @@ STAGES = {
     CANCELLED: (17, 'Cancelled', 'Nobody'),
 }
 STAGE_CHOICES = [(key, label) for key, (_, label, _) in STAGES.items()]
-CUSTOMER_STAGE_CHOICES = [(key, label) for key, label in STAGE_CHOICES if key != QUOTATION_HELD]
+CUSTOMER_STAGE_CHOICES = [(key, label) for key, label in STAGE_CHOICES
+                          if key not in (QUOTATION_HELD, ARCHIVED)]     # archived requests are not in the lists
 
 @dataclass(frozen=True)
 class Stage:
@@ -166,6 +169,14 @@ class _Records:
         from payments.models import InvoicePayment
         return any(p.status == InvoicePayment.PENDING for i in self.live_invoices() for p in i.payments.all())
 
+    def invoice_missing(self):
+        """An accepted quotation is not paid and no job invoice asks for the money: the administrator must issue
+        one before the customer can pay. (An unpaid extra-materials invoice does not replace the job invoice.)"""
+        from payments.models import Invoice, Quotation
+        unpaid = any(q.status == Quotation.ACCEPTED and q.quotation_type != Quotation.EXTRA
+                     and getattr(q, 'payment', None) is None for q in self.quotations)
+        return unpaid and not any(i.invoice_type == Invoice.JOB and i.status == Invoice.ISSUED for i in self.invoices)
+
     def refund_owed(self):
         """Checked money on the request that has not been refunded yet (recorded refunds not sent count too)."""
         from payments.models import InvoicePayment, Refund
@@ -179,8 +190,19 @@ class _Records:
 
 
 # ------------------------------------------------------------------ stage
-def _hold_reason(job):
-    """Why the work is on hold, or ''.
+# Job.waiting_on, set by Site Duty (payments/quotations.py) -> (who it waits on, what for)
+_HOLDS = {
+    'quotation_review': ('Admin', 'The additional materials are waiting for a check.'),
+    'quotation_correction': ('Handyman', 'The additional material quotation needs a correction.'),
+    'customer_decision': ('Customer', 'The customer decides about the additional materials.'),
+    'additional_payment': ('Customer', 'The additional materials are waiting for payment.'),
+    'material_confirmation': ('Handyman', 'The handyman checks the materials the customer supplied.'),
+    'admin_decision': ('Admin', 'The administrator decides how the work continues.'),
+}
+
+
+def _job_hold(rec, job):
+    """(reason, who it waits on) when the work is on hold, or None.
     - The job's own On hold status (Site Duty: e.g. additional materials waiting), with its reason. It is only
       released by the job going back to In progress, so nothing else here can release it.
     - An open complaint (the formal dispute).
@@ -188,20 +210,30 @@ def _hold_reason(job):
     administrator's decision (agreed with the Help Centre developer). Tickets show in the timeline."""
     from complaints.models import Complaint
     from jobs.models import Job
-    on_hold = getattr(Job, 'ON_HOLD', None)          # the Site Duty status; older code has no such status
-    if on_hold and job.status == on_hold:
-        return (getattr(job, 'hold_reason', '') or '').strip() or 'The job is on hold.'
+    if job.status == Job.ON_HOLD:
+        who, what = _HOLDS.get(job.waiting_on, ('Admin', ''))
+        if job.waiting_on == 'additional_payment':
+            who = _extra_materials_waiting(rec) or 'Admin'       # Admin: a transfer to check, or no invoice yet
+        return ' '.join(filter(None, [what, job.hold_reason.strip()])) or 'The job is on hold.', who
     if any(c.status != Complaint.RESOLVED for c in job.complaints.all()):
-        return 'A complaint is open on the job.'
-    return ''
+        return 'A complaint is open on the job.', 'Admin'
+    return None
 
 
 def _extra_materials_waiting(rec):
-    """A higher material cost or extra materials not answered or not paid yet."""
-    from payments.models import Invoice, Quotation
-    return (any(q.quotation_type == Quotation.EXTRA
-                and q.status in (Quotation.SENT, Quotation.REVISION_REQUESTED, Quotation.HELD) for q in rec.quotations)
-            or any(i.invoice_type == Invoice.ADDITIONAL and i.status == Invoice.ISSUED for i in rec.invoices))
+    """Who a higher material cost or extra materials wait on (not answered or not paid yet), or ''."""
+    from payments.models import Invoice, InvoicePayment, Quotation
+    statuses = {q.status for q in rec.quotations if q.quotation_type == Quotation.EXTRA}
+    if Quotation.HELD in statuses:
+        return 'Admin'
+    if statuses & {Quotation.REVISION_REQUESTED, Quotation.RETURNED}:
+        return 'Handyman'
+    if Quotation.SENT in statuses:
+        return 'Customer'
+    unpaid = [i for i in rec.invoices if i.invoice_type == Invoice.ADDITIONAL and i.status == Invoice.ISSUED]
+    if any(p.status == InvoicePayment.PENDING for i in unpaid for p in i.payments.all()):
+        return 'Admin'                                          # a transfer to check
+    return 'Customer' if unpaid else ''
 
 
 def _job_stage(rec, job):
@@ -215,9 +247,9 @@ def _job_stage(rec, job):
     payout = getattr(job, 'payout', None)
     if payout is not None and payout.status == HandymanPayout.CONFIRMED:
         return make(CLOSED)
-    hold = _hold_reason(job)
+    hold = _job_hold(rec, job)
     if hold:
-        return make(ON_HOLD, hold)
+        return make(ON_HOLD, *hold)
     if job.status == Job.COMPLETED:
         completion = getattr(job, 'completion', None)
         if completion is not None and completion.status == JobCompletion.PROBLEM:
@@ -229,8 +261,9 @@ def _job_stage(rec, job):
                 return make(AWAITING_PAYOUT)
             return make(COMPLETED, 'Waiting for the administrator to review the job.', 'Admin')
         return make(COMPLETED, 'Waiting for the customer to confirm the work.')
-    if _extra_materials_waiting(rec):
-        return make(ON_HOLD, 'Extra materials are waiting for an answer or payment.', 'Customer')
+    waiting = _extra_materials_waiting(rec)
+    if waiting:
+        return make(ON_HOLD, 'Extra materials are waiting for an answer or payment.', waiting)
     if job.status == Job.IN_PROGRESS:
         return make(IN_PROGRESS)
     # A job that has not started counts as Booked only once the service appointment is confirmed
@@ -259,14 +292,20 @@ def _quotation_stage(rec, quote):
 
     if quote.status == Quotation.ACCEPTED:
         extras = rec.extras_for(quote)
-        if any(x.status in (Quotation.SENT, Quotation.REVISION_REQUESTED) for x in extras):
+        if any(x.status == Quotation.REVISION_REQUESTED for x in extras):
+            return make(QUOTATION_SENT, 'The customer asked for changes to the higher material cost.', 'Handyman')
+        if any(x.status == Quotation.SENT for x in extras):
             return make(QUOTATION_SENT, 'The materials cost more than quoted; waiting for the customer.')
         if any(x.status == Quotation.HELD for x in extras):
             return make(QUOTATION_HELD, 'The higher material cost was held by a check.')
+        if any(x.status == Quotation.RETURNED for x in extras):
+            return make(QUOTATION_HELD, 'The higher material cost was returned to the handyman.', 'Handyman')
         payment = rec.payment_state()
         if payment != 'paid':
             if rec.payment_to_check():
                 return make(AWAITING_PAYMENT, 'A payment is waiting to be checked.', 'Admin')
+            if rec.invoice_missing():
+                return make(AWAITING_PAYMENT, 'The invoice has not been issued yet.', 'Admin')
             return make(AWAITING_PAYMENT, 'Part of the payment is still due.' if payment == 'partial' else '')
         return _schedule_stage(rec)
     if quote.status == Quotation.HELD:
@@ -288,15 +327,14 @@ def stage_of(sr):
     from payments.models import LabourEstimate, Quotation
     from .models import Appointment, ServiceRequest, ServiceRequestAssignment
 
+    if getattr(sr, 'is_archived', False):       # set by the page: in the archive of the person looking (archive app)
+        return make(ARCHIVED)
     rec = _Records(sr)
     if sr.status == ServiceRequest.STATUS_CANCELLED:
         owed = rec.refund_owed()
         if owed > 0:
             return make(CANCELLED, f'Refund to send: MUR {owed:,.2f}.', 'Admin')
         return make(CANCELLED)
-    if getattr(sr, 'is_archived', False):                      # set by the monthly archive (later task)
-        return make(ARCHIVED)
-
     live_jobs = [j for j in rec.jobs if j.status != Job.CANCELLED]
     if live_jobs:
         stage = _job_stage(rec, live_jobs[-1])
@@ -353,6 +391,35 @@ def _name(user):
     return (user.get_full_name() or user.username) if user else 'the handyman'
 
 
+_EVENT_DAY = re.compile(r'^(?:(\d{4}-\d{2}-\d{2}) \w+ -> )?(\d{4}-\d{2}-\d{2}) ')
+
+
+def _visit_days(visit, logged):
+    """[(event, the visit's date at that moment)]. The appointment keeps only its latest date, so the earlier ones
+    come from the text saved with each event: "2026-12-01 morning" when proposed and
+    "2026-12-01 morning -> 2026-12-05 afternoon. notes" when moved (bookings/services.py)."""
+    from .models import AppointmentEvent
+
+    def days(event):
+        """(date before, date after) saved on a proposal or a move, else (None, None)."""
+        found = None
+        if event.event_type in (AppointmentEvent.CREATED, AppointmentEvent.RESCHEDULED):
+            found = _EVENT_DAY.match(f'{event.detail} ')
+        try:
+            return tuple(date.fromisoformat(d) if d else None for d in found.groups()) if found else (None, None)
+        except ValueError:
+            return None, None
+
+    saved = [days(event) for event in logged]
+    # Before the first saved date: the date the first move started from, else the appointment's own date
+    day = next((before or after for before, after in saved if before or after), visit.appointment_date)
+    out = []
+    for event, (_, after) in zip(logged, saved):
+        day = after or day
+        out.append((event, day))
+    return out
+
+
 def timeline_of(sr):
     """What happened to the request, oldest first: [{when (aware datetime), text}]. Each line comes from a date
     saved on its record (sent, answered, confirmed...), so later status changes do not remove earlier events."""
@@ -373,7 +440,8 @@ def timeline_of(sr):
         events.append((ask.created_at, 'Inspection requested by the handyman'))
     replaced_by = {q.previous_id for q in rec.quotations if q.previous_id}
     for quote in rec.quotations:
-        name = 'Higher material cost' if quote.quotation_type == Quotation.EXTRA else 'Quotation'
+        name = ('Quotation' if quote.quotation_type != Quotation.EXTRA else
+                'Additional materials' if quote.on_site else 'Higher material cost')
         if quote.sent_at:
             events.append((quote.sent_at, f'{name} {quote.number} sent'))
         if not quote.responded_at:
@@ -404,10 +472,10 @@ def timeline_of(sr):
     for visit in rec.appointments:
         kind = 'Inspection' if visit.appointment_type == Appointment.TYPE_INSPECTION else 'Service'
         logged = list(visit.events.all())
-        for event in logged:
+        for event, day in _visit_days(visit, logged):
             text = labels.get(event.event_type)
             if text:
-                events.append((event.created_at, f'{kind} {text.format(date=f"{visit.appointment_date:%d %b %Y}")}'))
+                events.append((event.created_at, f'{kind} {text.format(date=f"{day:%d %b %Y}")}'))
         if not any(e.event_type == AppointmentEvent.CONFIRMED for e in logged) and visit.confirmed_at:
             events.append((visit.confirmed_at, f'{kind} booked for {visit.appointment_date:%d %b %Y}'))
     for job in rec.jobs:

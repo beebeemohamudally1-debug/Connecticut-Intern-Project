@@ -11,6 +11,7 @@ https://docs.djangoproject.com/en/6.1/ref/settings/
 """
 
 import os
+import sys
 from pathlib import Path
 from decimal import Decimal
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -70,6 +71,7 @@ INSTALLED_APPS = [
     'reviews',
     'customer_portal',
     'site_settings',
+    'archive',
 ]
 
 AUTHENTICATION_BACKENDS = [
@@ -87,7 +89,8 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
-    'payments.middleware.SubscriptionOnboardingMiddleware'
+    'payments.middleware.SubscriptionOnboardingMiddleware',
+    'archive.middleware.AutomaticArchiveMiddleware',
 ]
 
 ROOT_URLCONF = 'config.urls'
@@ -219,3 +222,9 @@ HANDYMAN_RESPONSE_HOURS = 24
 # Material purchase requests up to this amount (MUR) go straight to the customer for approval;
 # larger ones are held for the administrator first (payments.models.material_review_limit).
 MATERIAL_REVIEW_LIMIT = '10000.00'
+
+# Archive: every ARCHIVE_EVERY_DAYS the website moves records finished more than ARCHIVE_AFTER_DAYS ago to the Archive pages
+ARCHIVE_AFTER_DAYS = 30
+ARCHIVE_EVERY_DAYS = 30
+ARCHIVE_BATCH = 500             # the most records one visit archives; the next visits do the rest
+ARCHIVE_AUTOMATIC = 'test' not in sys.argv      # the tests start it themselves

@@ -7,6 +7,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
 from accounts.paging import paginate
+from archive.services import in_lists
 from dashboard.pagination import paginate as handyman_paginate
 
 from .models import Invoice, Receipt
@@ -90,7 +91,8 @@ def subscription_extend(request, handyman_id):
 def my_subscription(request):
     sub = HandymanSubscription.objects.filter(handyman=request.user).first()
     invoice = sub.open_invoice if sub else None
-    receipts = (Receipt.objects.filter(invoice__subscription=sub).select_related('invoice', 'payment')
+    shown = in_lists(Invoice.objects.filter(subscription=sub), 'invoices', request.user)      # the others: the Archive page
+    receipts = (Receipt.objects.filter(invoice__subscription=sub, invoice__in=shown.values('pk')).select_related('invoice', 'payment')
                 if sub else Receipt.objects.none())
     receipt_pages = handyman_paginate(request, receipts.order_by('-issued_at', '-pk'), parameter='receipts_page',
                                       anchor='receipts')

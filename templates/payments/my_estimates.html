@@ -54,6 +54,7 @@
           <td class="hq-act">
             {% if q.status == 'revision_requested' or q.status == 'returned' %}<a class="btn s" href="{% url 'payments:handyman_quotation_revise' q.pk %}">Edit and Resend</a>{% endif %}
             <a class="btn-o s" href="{% url 'payments:handyman_quotation_detail' q.pk %}">View</a>
+            {% load archive_tags %}{% archive_button 'quotations' q stay=True %}
           </td>
         </tr>
       {% empty %}

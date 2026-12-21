@@ -77,6 +77,6 @@ a.btn,a.btn-o{text-decoration:none}
 
 @media (max-width:1023px){.wk{grid-template-columns:1fr}.wk-form .two{grid-template-columns:1fr}}
 /* Long status labels (e.g. 'Quotation being checked by the admin') wrap inside their card instead of overflowing */
-.wk-item .pill,.jd-head .pill,.mat-top .pill{white-space:normal;max-width:100%;overflow-wrap:anywhere;line-height:1.35;border-radius:14px;text-align:left}
+.wk-item .pill,.jd-head .pill,.mat-top .pill{white-space:normal;max-width:100%;overflow-wrap:break-word;line-height:1.35;border-radius:14px;text-align:left}
 .wk-item,.wk>.card{min-width:0}
-.jd-head>div{min-width:0}.jd-head .pill{flex:0 1 auto;max-width:55%}
+.jd-head>div{min-width:0}.jd-head>.jd-stage{flex:0 1 auto;max-width:55%}   /* the limit is on the block, so the pill wraps between words */
