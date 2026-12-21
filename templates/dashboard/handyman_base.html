@@ -46,6 +46,7 @@
     <link rel="stylesheet" href="{% static 'dashboard/css/handyman_pagination.css' %}">
     {% block extra_head %}{% endblock %}
     <link rel="stylesheet" href="{% static 'css/notification_dropdown.css' %}">
+    <link rel="stylesheet" href="{% static 'archive/css/archive.css' %}?v=3">
 </head>
 <body data-page="{% block page %}{% endblock %}" data-uid="{{ hc_uid|default:'guest' }}">
 {% with url_name=request.resolver_match.url_name %}

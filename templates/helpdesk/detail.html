@@ -404,8 +404,10 @@
         <span class="hc-status {{ ticket.status }}">
             {{ ticket.status_label }}
         </span>
+        {% load archive_tags %}{% archive_button 'tickets' ticket %}
 
     </header>
+    {% if request.user.role != 'customer' %}{% include "archive/_toast.html" %}{% endif %}
     {% if ticket.archived_at %}
         <div class="hc-closed" style="margin-bottom: 22px;">
             This ticket has been archived.

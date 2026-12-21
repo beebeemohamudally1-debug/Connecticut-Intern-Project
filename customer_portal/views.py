@@ -15,6 +15,7 @@ from django.views.decorators.http import require_POST
 
 from accounts.models import User
 from accounts.paging import paginate
+from archive.services import in_lists
 from bookings.models import Appointment, ServiceRequest
 from dashboard.permissions import role_required
 from jobs.models import Job
@@ -100,7 +101,7 @@ def _row(req):
         next_label, next_url = 'View job', reverse('jobs:detail', args=[job.pk])
     else:
         next_label, next_url = 'View request', reverse('customer_portal:request_submitted', args=[req.pk])
-    return {'reference': req.reference, 'service': _title(req), 'title': _title(req), 'requested_at': _fmt(req.created_at),
+    return {'record': req, 'reference': req.reference, 'service': _title(req), 'title': _title(req), 'requested_at': _fmt(req.created_at),
             'status_label': label, 'status_tone': tone, 'next_label': next_label, 'next_url': next_url, 'url': next_url,
             'quote_label': f'{q.number} · {q.get_status_display()}' if q else ('Being prepared' if preparing else 'Not issued'),
             'amount': f'MUR {q.total_amount:,.0f}' if q and q.status == 'accepted' else ''}
@@ -110,7 +111,7 @@ def _appt_row(a):
     label, tone = _APPT.get(a.status, (a.get_status_display(), 'info'))
     req = a.service_request
     job = req.jobs.first()
-    return {'reference': f'AP-{a.pk}', 'service': _title(req), 'title': _title(req), 'date': a.appointment_date.strftime('%a, %b %d'),
+    return {'record': a, 'reference': f'AP-{a.pk}', 'service': _title(req), 'title': _title(req), 'date': a.appointment_date.strftime('%a, %b %d'),
             'session': _SLOT.get(a.time_slot, a.get_time_slot_display()), 'address': req.service_address,
             'provider_name': a.handyman.get_full_name() or a.handyman.username, 'provider_initials': _initials(a.handyman),
             'status_label': label, 'status_tone': tone, 'status': a.status,
@@ -141,7 +142,7 @@ def _kind(n):
 # ---------------------------------------------------------------- requests
 @role_required('customer')
 def requests_list(request):
-    qs = ServiceRequest.objects.filter(customer=request.user)
+    qs = in_lists(ServiceRequest.objects.filter(customer=request.user), 'requests', request.user)     # the others: the Archive page
     q = request.GET.get('q', '').strip()
     status = request.GET.get('status', '')
     if q:
@@ -247,7 +248,7 @@ def request_submitted(request, pk):
     others = ServiceRequest.objects.filter(customer=request.user).exclude(pk=sr.pk)[:5]
     region = request.user.region.name if request.user.region else ''
     return render(request, 'customer/request_submitted.html', {
-        'req': req, 'requests': [_row(r) for r in others],
+        'req': req, 'record': sr, 'requests': [_row(r) for r in others],
         'heading': _heading(sr, offer),
         'banner': _banner(sr, offer, name, choose, request.GET.get('sent') == '1'),
         'steps': _steps(sr, offer, name, submitted),
@@ -338,7 +339,8 @@ def _steps(sr, offer, name, submitted):
 def appointments(request):
     """Visits to come first (the next one on top), then past and cancelled ones (the latest on top)."""
     upcoming = Q(appointment_date__gte=timezone.localdate(), status__in=['pending', 'confirmed'])
-    qs = Appointment.objects.filter(service_request__customer=request.user).select_related('service_request', 'handyman')
+    qs = in_lists(Appointment.objects.filter(service_request__customer=request.user).select_related('service_request', 'handyman'),
+                  'appointments', request.user)
     show = request.GET.get('show')
     if show == 'upcoming':
         qs = qs.filter(upcoming)

@@ -11,6 +11,7 @@ from django.views.decorators.http import require_POST
 from jobs.permissions import base_template_for, get_role, role_required
 from jobs.views import jobs_for
 from accounts.paging import paginate
+from archive.services import in_lists, is_archived
 from dashboard.pagination import paginate_complaints
 from .forms import ComplaintForm, EnquiryForm, ReplyForm, ResolutionForm
 from .models import Complaint, ComplaintEvidence, ComplaintLog, ComplaintMessage
@@ -43,7 +44,7 @@ def _errors(form):
 @role_required(*ALL_ROLES)
 def complaint_list(request):
     role = get_role(request.user)
-    items = complaints_for(request.user)
+    items = in_lists(complaints_for(request.user), 'complaints', request.user)       # the others: the Archive page
     status = request.GET.get('status', '')
     q = request.GET.get('q', '').strip()
     by = request.GET.get('by', '')
@@ -334,6 +335,9 @@ def evidence_file(request, pk):
 @role_required('admin')
 def complaint_internal_note(request, pk):
     complaint = get_object_or_404(Complaint, pk=pk)
+    if is_archived('complaints', complaint, request.user):
+        messages.error(request, 'This complaint is in your archive. Unarchive it first to change it.')
+        return _back(request, pk)
     complaint.internal_notes = request.POST.get('internal_notes', '').strip()[:5000]
     complaint.save(update_fields=['internal_notes', 'updated_at'])
     messages.success(request, 'Internal notes saved.')

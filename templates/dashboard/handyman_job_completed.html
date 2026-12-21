@@ -38,7 +38,8 @@
                 <h2 id="jd-title">{{ w.title }}</h2>
                 <p class="muted small" style="margin:0">{{ w.customer_name }} &middot; {{ w.address }}</p>
             </div>
-            <span class="pill completed">Completed {{ w.job.completed_at|date:"j M Y" }}</span>
+            <div class="btns" style="margin:0;align-items:center"><span class="pill completed">Completed {{ w.job.completed_at|date:"j M Y" }}</span>
+            {% load archive_tags %}{% archive_button 'jobs' w.job %}</div>
         </div>
         {% if w.job.is_flagged %}<div class="notice"><strong>The administrator flagged this job</strong><p>{{ w.job.flag_reason }}</p></div>{% endif %}
         <dl class="facts">
