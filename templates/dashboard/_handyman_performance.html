@@ -1,0 +1,32 @@
+<section class="card hm-performance" id="performance" aria-labelledby="performance-h">
+    <div class="hm-performance-head">
+        <div>
+            <h2 id="performance-h">My performance</h2>
+            <p class="muted small">{{ performance.start_date|date:"j M Y" }} &ndash; {{ performance.end_date|date:"j M Y" }}</p>
+        </div>
+        <nav class="hm-performance-period" aria-label="Performance period">
+            <a href="{{ period_links.week }}"{% if performance.period == 'week' %} aria-current="page"{% endif %}>This week</a>
+            <a href="{{ period_links.month }}"{% if performance.period == 'month' %} aria-current="page"{% endif %}>This month</a>
+        </nav>
+    </div>
+    <dl class="hm-performance-grid">
+        {% for label, value, detail in performance.cards %}
+        <div class="hm-performance-metric">
+            <dt>{{ label }}</dt>
+            <dd>{{ value }}</dd>
+            <dd class="hm-performance-detail">{{ detail }}</dd>
+        </div>
+        {% endfor %}
+    </dl>
+    <details class="hm-performance-method">
+        <summary>How these figures are calculated</summary>
+        <ul>
+            <li>Weeks start on Monday. Completed jobs use the date marked completed; time on site adds finished visits, not time between visits.</li>
+            <li>Arrival is measured on the booked date, by noon for morning slots or 17:00 for afternoon slots. Jobs without a recorded arrival and cancelled jobs are excluded.</li>
+            <li>Request metrics use offers sent in the selected period. Unanswered offers count in the response rate; withdrawn offers do not. Acceptance is measured among answered offers.</li>
+            <li>Cancellation rate includes all cancelled jobs scheduled so far in the period, regardless of who caused the cancellation. It is not a measure of handyman fault.</li>
+            <li>Ratings include approved reviews submitted in the period. Upheld complaints include only explicitly resolved refund or rework outcomes.</li>
+            <li>Archived records still count. A dash means there is not enough recorded data to calculate the measure.</li>
+        </ul>
+    </details>
+</section>

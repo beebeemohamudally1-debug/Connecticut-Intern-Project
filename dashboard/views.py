@@ -115,11 +115,12 @@ def handyman_dashboard(request):
     from jobs.models import Job
     from payments.payouts import handyman_earnings
     from .handyman_work import work_for
+    from .performance import performance_for
 
     works = work_for(request.user)
     new_requests = (ServiceRequestAssignment.objects
                     .filter(handyman=request.user, status=ServiceRequestAssignment.STATUS_SENT)
-                    .select_related('service_request').order_by('-sent_at'))
+                    .select_related('service_request').order_by('-sent_at', '-pk'))
     today = timezone.localdate()
     active = [w for w in works if not w.job or w.job.is_open]
     in_progress = [
@@ -129,8 +130,7 @@ def handyman_dashboard(request):
             Job.ON_HOLD,
         )
     ]
-    done_month = [w for w in works if w.job and w.job.status == Job.COMPLETED and w.job.completed_at
-                  and timezone.localtime(w.job.completed_at).date().replace(day=1) == today.replace(day=1)]
+    performance = performance_for(request.user, request.GET.get('period', 'week'))
     # What needs the handyman now, most urgent first
     todo = []
     for a in new_requests:
@@ -155,15 +155,40 @@ def handyman_dashboard(request):
         if w.job and w.job.status == Job.ASSIGNED and w.job.scheduled_start and timezone.localtime(w.job.scheduled_start).date() <= today:
             todo.append(('Start the job today', f'{w.ref} · {w.address}', reverse('dashboard:assigned_jobs') + f'?job={w.key}'))
     upcoming = sorted([w for w in works if w.job and w.job.status == Job.ASSIGNED and w.job.scheduled_start],
-                      key=lambda w: w.job.scheduled_start)
+                      key=lambda w: (w.job.scheduled_start, w.job.pk))
+    materials = sorted(
+        [(w, p) for w in works if not w.job or w.job.is_open for p in w.purchases],
+        key=lambda pair: (pair[1].obj.created_at, pair[1].obj.pk),
+        reverse=True,
+    )
+    recent = Notification.objects.filter(recipient=request.user).order_by('-created_at', '-pk')
+
+    # Each dashboard list has its own page; links preserve the period and other lists'
+    # page numbers. Use the shared handyman page size (five) and paginator.
+    lists = {}
+    for name, records, anchor in (
+        ('todo', todo, 'todo-h'),
+        ('upcoming', upcoming, 'next-h'),
+        ('materials', materials, 'mat-h'),
+        ('recent', recent, 'note-h'),
+    ):
+        paging = paginate(request, records, parameter=f'{name}_page', anchor=anchor)
+        lists[name] = list(paging['page'].object_list)
+        lists[f'{name}_pagination'] = paging
+
+    period_links = {}
+    for period in ('week', 'month'):
+        params = request.GET.copy()
+        params['period'] = period
+        period_links[period] = f'?{params.urlencode()}#performance'
+
     return render(request, 'dashboard/handyman_dashboard.html', {
         'stats': {'new': new_requests.count(), 'active': len(active), 'in_progress': len(in_progress),
-                  'done_month': len(done_month)},
-        'todo': todo[:8],
-        'upcoming': upcoming[:4],
-        'materials': [(w, p) for w in works if not w.job or w.job.is_open for p in w.purchases][-6:],
+                  'done_month': performance.completed_month},
+        'performance': performance,
+        'period_links': period_links,
         'earnings': handyman_earnings(request.user),
-        'recent': Notification.objects.filter(recipient=request.user).order_by('-created_at')[:5],
+        **lists,
     })
 
 

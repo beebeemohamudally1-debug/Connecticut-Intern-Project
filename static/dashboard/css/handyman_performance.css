@@ -1,0 +1,22 @@
+/* Performance card: keep the shared handyman palette and wrap on mobile. */
+.hm-performance-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+.hm-performance-head h2{margin:0 0 4px}
+.hm-performance-head p{margin:0}
+.hm-performance-period{display:flex;gap:4px;flex-wrap:wrap;background:var(--tag);border-radius:9px;padding:4px}
+.hm-performance-period a{padding:7px 12px;border-radius:6px;font-size:12px;font-weight:600;color:var(--muted)}
+.hm-performance-period a[aria-current="page"]{background:var(--card);color:var(--ink);box-shadow:0 1px 3px rgba(20,48,77,.13)}
+.hm-performance-period a:hover{color:var(--orange-dark)}
+.hm-performance-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin:0}
+.hm-performance-metric{min-width:0;padding:13px 14px;border:1px solid var(--line);border-radius:9px;background:var(--card)}
+.hm-performance-metric dt{font-size:12px;color:var(--muted);font-weight:600}
+.hm-performance-metric dd{margin:5px 0 0;font-size:21px;font-weight:700;line-height:1.2;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.hm-performance-metric .hm-performance-detail{font-size:11px;font-weight:400;color:var(--muted);line-height:1.4;margin-top:6px}
+.hm-performance-method{font-size:12px;color:var(--muted);margin-top:14px}
+.hm-performance-method summary{cursor:pointer;width:fit-content;color:var(--ink);font-weight:600}
+.hm-performance-method ul{margin:10px 0 0;padding-left:19px}
+.hm-performance-method li+li{margin-top:5px}
+/* Five columns for wide dashboards; fewer when the content area narrows. */
+@media(max-width:1279px){.hm-performance-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:900px){.hm-performance-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:480px){.hm-performance-grid{grid-template-columns:1fr}}
+@media(max-width:560px){.hm-performance{padding:16px}.hm-performance-period{width:100%}.hm-performance-period a{flex:1;text-align:center}}
