@@ -226,4 +226,5 @@ MATERIAL_REVIEW_LIMIT = '10000.00'
 # Archive: every ARCHIVE_EVERY_DAYS the website moves records finished more than ARCHIVE_AFTER_DAYS ago to the Archive pages
 ARCHIVE_AFTER_DAYS = 30
 ARCHIVE_EVERY_DAYS = 30
+ARCHIVE_BATCH = 500             # the most records one visit archives; the next visits do the rest
 ARCHIVE_AUTOMATIC = 'test' not in sys.argv      # the tests start it themselves

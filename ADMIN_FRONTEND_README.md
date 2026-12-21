@@ -41,12 +41,14 @@ Notes:
 
 Finished records leave the normal lists and move to the **Archive** page of each portal (`/archive/`). Nothing is deleted, and Reports still count them. Each portal has its own archive: archiving in one never changes the other two. The administrators share one.
 
-- **Automatic:** every 30 days the website archives the records that finished more than 30 days ago. Nothing has to be scheduled: the first signed-in visit after the 30 days starts it. The very first visit after installing it does the first run.
+- **Automatic:** every 30 days the website archives the records that finished more than 30 days ago. Nothing has to be scheduled: the first signed-in visit after the 30 days starts it. The very first visit after installing it does the first run. At most 500 records are archived in one visit, the next visits do the rest.
 - **By hand:** the Archive button on every finished record, in the lists and on its own page: requests, jobs, appointments, quotations, paid invoices, complaints and tickets. Unarchive puts it back, and the automatic archive then leaves it alone.
-- When a request is archived, its jobs, appointments, quotations and paid invoices go with it. They can also be archived on their own.
+- A completed job or request can only be archived after the customer confirmed the job (or the website confirmed it when the time was over), and after a reported problem is settled.
+- A record that becomes open again goes back to the lists. Most changes do this at once. The others are found by a check that runs once an hour, when somebody opens a page.
+- When a request is archived, its jobs, appointments, quotations and paid invoices go with it. They can also be archived on their own. Unarchiving the request brings back what went with it, not what was archived by hand before.
 - A quotation can be archived when it is declined or cancelled, or when its request is finished. An accepted one stays while the job is going on. Its materials leave the materials lists with it, unless a receipt still has to be checked or replaced.
 - A record with something still open is refused, with the reason. If something opens again later (a complaint, a refund, an invoice), the record goes back to the lists of the people it concerns.
-- Settings in `config/settings.py`: `ARCHIVE_AFTER_DAYS` (how old), `ARCHIVE_EVERY_DAYS` (how often), `ARCHIVE_AUTOMATIC` (on or off).
+- Settings in `config/settings.py`: `ARCHIVE_AFTER_DAYS` (how old), `ARCHIVE_EVERY_DAYS` (how often), `ARCHIVE_AUTOMATIC` (on or off), `ARCHIVE_BATCH` (how many in one visit).
 
 To run it now, for testing:
 

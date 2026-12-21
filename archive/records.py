@@ -8,6 +8,7 @@ from django.utils import timezone
 from bookings.models import ServiceRequestAssignment
 from complaints.models import Complaint
 from complaints.views import _visible_messages
+from helpdesk.models import Ticket
 from payments.models import Invoice, InvoicePayment, Quotation
 
 from .services import APPOINTMENTS, COMPLAINTS, INVOICES, JOBS, QUOTATIONS, REQUESTS, TICKETS, holder, in_archive
@@ -159,6 +160,14 @@ def _materials(purchase, role):
     return lines
 
 
+def _tickets(tickets, user, role):
+    """The Help Centre tickets about a job: all of them for the administrator, and only their own for the others."""
+    if role != 'admin':
+        tickets = tickets.filter(opened_by=user)
+    return [{'name': f'Ticket {t.reference}', 'info': f'{t.subject}, {t.status_label.lower()}',
+             'url': _related(TICKETS, t, user, role)} for t in tickets.select_related('opened_by', 'job').order_by('pk')]
+
+
 def _request(sr, user, role):
     facts = [('Service', sr.service_category or 'Service request'), ('Status', sr.get_status_display())]
     if role != 'customer':
@@ -210,6 +219,7 @@ def _request(sr, user, role):
     for c in complaints:
         lines.append({'name': f'Complaint {c.reference}', 'info': f'{c.subject}, {c.get_status_display().lower()}',
                       'url': _related(COMPLAINTS, c, user, role)})
+    lines += _tickets(Ticket.objects.filter(job__service_request=sr), user, role)
     return {'heading': sr.reference, 'title': sr.service_category or 'Service request', 'facts': facts,
             'text_title': 'What was asked', 'text': sr.problem_description, 'lines_title': 'What happened', 'lines': lines}
 
@@ -242,6 +252,7 @@ def _job(j, user, role):
         complaints = complaints.filter(Q(submitted_by=user) | Q(against=user))
     lines = [{'name': f'Complaint {c.reference}', 'info': f'{c.subject}, {c.get_status_display().lower()}',
               'url': _related(COMPLAINTS, c, user, role)} for c in complaints]
+    lines += _tickets(Ticket.objects.filter(job=j), user, role)
     return {'heading': j.reference, 'title': j.service_name, 'facts': facts, 'text_title': 'The work', 'text': j.description,
             'lines_title': 'What happened', 'lines': lines}
 

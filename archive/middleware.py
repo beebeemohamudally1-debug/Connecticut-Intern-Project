@@ -1,7 +1,7 @@
 """The website archives old records by itself every 30 days.
 
 A website only does something when somebody opens a page, so the first signed-in visit after the 30 days starts it.
-Between two runs this costs one small query per hour."""
+Once an hour it also looks for archived records that are open again without having sent a signal (restore_reopened)."""
 import logging
 from datetime import timedelta
 

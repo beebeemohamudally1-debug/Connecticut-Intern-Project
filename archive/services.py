@@ -21,12 +21,12 @@ Two ways:
 Both refuse a record that still needs something from that person (see blocker).
 """
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone as tz
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Case, Exists, F, Max, OuterRef, Q, Subquery, When
+from django.db.models import Case, Exists, F, Max, OuterRef, Q, Subquery, Value, When
 from django.db.models.functions import Coalesce, Greatest
 from django.utils import timezone
 
@@ -35,6 +35,7 @@ from complaints.models import Complaint
 from helpdesk.models import Ticket
 from jobs.models import Job
 from jobs.permissions import get_role
+from payments.completion import JobCompletion
 from payments.models import Invoice, InvoicePayment, MaterialReceipt, Quotation, Refund
 from payments.payouts import HandymanPayout
 
@@ -50,6 +51,15 @@ KINDS = (REQUESTS, APPOINTMENTS, QUOTATIONS, INVOICES, COMPLAINTS, TICKETS, JOBS
 REQUEST_FIELD = {APPOINTMENTS: 'service_request_id', INVOICES: 'request_id', JOBS: 'service_request_id',
                  QUOTATIONS: 'request_id'}
 FINISHED = (ServiceRequest.STATUS_COMPLETED, ServiceRequest.STATUS_CANCELLED)
+# Whose record it is, for each portal. A handyman's requests are in _handyman_requests().
+OWNERS = {
+    'customer': {REQUESTS: ['customer'], APPOINTMENTS: ['service_request__customer'], JOBS: ['customer'],
+                 QUOTATIONS: ['request__customer'], INVOICES: ['request__customer'],
+                 COMPLAINTS: ['submitted_by', 'against'], TICKETS: ['opened_by']},
+    'handyman': {APPOINTMENTS: ['handyman'], JOBS: ['handyman'], QUOTATIONS: ['labour_estimate__handyman'],
+                 INVOICES: ['subscription__handyman'],      # only his own subscription invoices, never the customer's
+                 COMPLAINTS: ['submitted_by', 'against'], TICKETS: ['opened_by']},
+}
 
 
 def archive_after_days():
@@ -67,52 +77,49 @@ def entries(user, role, kind=None):
 
 
 # ------------------------------------------------------------------ whose records
-def own(kind, user, role):
-    """Every record of one kind that belongs to this person, archived or not."""
+def _all(kind, role):
+    """Every record of one kind that this portal can show, for all its users."""
     if kind == REQUESTS:
-        rows = ServiceRequest.objects.select_related('customer')
-        if role == 'customer':
-            rows = rows.filter(customer=user)
-        elif role == 'handyman':        # the requests he accepted or worked on, not the ones he declined
-            rows = rows.filter(
-                Q(pk__in=ServiceRequestAssignment.objects.filter(
-                    handyman=user, status=ServiceRequestAssignment.STATUS_ACCEPTED).values('service_request'))
-                | Q(pk__in=Job.objects.filter(handyman=user, service_request__isnull=False).values('service_request')))
-    elif kind == APPOINTMENTS:
-        rows = Appointment.objects.select_related('service_request', 'service_request__customer', 'handyman')
-        if role == 'customer':
-            rows = rows.filter(service_request__customer=user)
-        elif role == 'handyman':
-            rows = rows.filter(handyman=user)
-    elif kind == JOBS:
-        rows = Job.objects.select_related('service_request', 'customer', 'handyman')
-        if role != 'admin':
-            rows = rows.filter(**{role: user})
-    elif kind == QUOTATIONS:        # the same ones as in this person's quotation lists
+        return ServiceRequest.objects.select_related('customer')
+    if kind == APPOINTMENTS:
+        return Appointment.objects.select_related('service_request', 'service_request__customer', 'handyman')
+    if kind == JOBS:
+        return Job.objects.select_related('service_request', 'customer', 'handyman')
+    if kind == QUOTATIONS:          # the same ones as in the quotation lists of the portal
         rows = (Quotation.objects.exclude(status=Quotation.REPLACED)
                 .select_related('request', 'request__customer', 'labour_estimate__handyman'))
         if role == 'admin':
-            rows = rows.filter(quotation_type__in=[Quotation.SERVICE, Quotation.LABOUR, Quotation.MATERIAL])
-        elif role == 'customer':    # not the ones that were never sent to him
-            rows = rows.filter(request__customer=user).exclude(
-                status__in=[Quotation.DRAFT, Quotation.HELD, Quotation.RETURNED])
-        else:
-            rows = rows.filter(quotation_type=Quotation.SERVICE, labour_estimate__handyman=user)
-    elif kind == COMPLAINTS:
-        rows = Complaint.objects.select_related('submitted_by', 'against', 'job')
-        if role != 'admin':
-            rows = rows.filter(Q(submitted_by=user) | Q(against=user))
-    elif kind == TICKETS:
-        rows = Ticket.objects.select_related('opened_by', 'job')
-        if role != 'admin':
-            rows = rows.filter(opened_by=user)
-    else:
-        rows = Invoice.objects.select_related('request', 'request__customer', 'subscription', 'subscription__handyman')
-        if role == 'customer':
-            rows = rows.filter(request__customer=user)
-        elif role == 'handyman':        # only his own subscription invoices, never the customer's
-            rows = rows.filter(subscription__handyman=user)
-    return rows
+            return rows.filter(quotation_type__in=[Quotation.SERVICE, Quotation.LABOUR, Quotation.MATERIAL])
+        if role == 'customer':      # not the ones that were never sent to him
+            return rows.exclude(status__in=[Quotation.DRAFT, Quotation.HELD, Quotation.RETURNED])
+        return rows.filter(quotation_type=Quotation.SERVICE)
+    if kind == COMPLAINTS:
+        return Complaint.objects.select_related('submitted_by', 'against', 'job')
+    if kind == TICKETS:
+        return Ticket.objects.select_related('opened_by', 'job')
+    return Invoice.objects.select_related('request', 'request__customer', 'subscription', 'subscription__handyman')
+
+
+def _handyman_requests(user):
+    """The requests he accepted or worked on, not the ones he declined."""
+    return (Q(pk__in=ServiceRequestAssignment.objects.filter(
+                handyman=user, status=ServiceRequestAssignment.STATUS_ACCEPTED).values('service_request'))
+            | Q(pk__in=Job.objects.filter(handyman=user, service_request__isnull=False).values('service_request')))
+
+
+def own(kind, user, role):
+    """Every record of one kind that belongs to this person, archived or not."""
+    rows = _all(kind, role)
+    if role == 'admin':
+        return rows
+    if role == 'handyman' and kind == REQUESTS:
+        return rows.filter(_handyman_requests(user))
+    if role not in OWNERS:          # no portal, for example the role admin without staff access: no archive
+        return rows.none()
+    mine = Q()
+    for field in OWNERS[role][kind]:
+        mine |= Q(**{field: user})
+    return rows.filter(mine)
 
 
 # ------------------------------------------------------------------ in the lists, or on the Archive page
@@ -158,14 +165,28 @@ def is_archived(kind, record, user):
 
 
 # ------------------------------------------------------------------ what cannot be archived yet
+def _not_confirmed(role, **job):
+    """The customer still has to confirm that the job is complete, or reported a problem that is not settled. A job
+    without a completion record is older than this step and counts as confirmed (payments/completion.py)."""
+    who = 'you have' if role == 'customer' else 'the customer has'
+    return [
+        (f'{who} not confirmed that the job is complete', Exists(JobCompletion.objects.filter(
+            status=JobCompletion.WAITING, **job))),
+        ('a problem reported on the job is not settled', Exists(JobCompletion.objects.filter(
+            status=JobCompletion.PROBLEM, **job))),
+    ]
+
+
 def _open_work(user, role):
-    """[(why, condition on ServiceRequest)]: each one means something is still open for this person.
+    """[(why, condition on ServiceRequest)]: each one means something is still open for this person. `user` can also
+    be an OuterRef, so that one query checks the requests of all the customers.
     A customer is never told about the payout, and a handyman never about the customer's payments."""
     this = OuterRef('pk')
     mine = {'handyman': user} if role == 'handyman' else {}
     involved = Q() if role == 'admin' else Q(submitted_by=user) | Q(against=user)
     opened = {} if role == 'admin' else {'opened_by': user}
     rows = [
+        *_not_confirmed(role, job__service_request=this, **{f'job__{k}': v for k, v in mine.items()}),
         ('a job is still open', Exists(Job.objects.filter(service_request=this, status__in=Job.OPEN_STATUSES, **mine))),
         ('an appointment is still open', Exists(Appointment.objects.filter(
             service_request=this, status__in=[Appointment.STATUS_PENDING, Appointment.STATUS_CONFIRMED], **mine))),
@@ -199,6 +220,7 @@ def _open_job(user, role):
     involved = Q() if role == 'admin' else Q(submitted_by=user) | Q(against=user)
     opened = {} if role == 'admin' else {'opened_by': user}
     rows = [
+        *_not_confirmed(role, job=OuterRef('pk')),
         ('a complaint is still open', Exists(Complaint.objects.filter(involved, job=OuterRef('pk')).exclude(status=Complaint.RESOLVED))),
         ('a Help Centre ticket is still open', Exists(Ticket.objects.filter(job=OuterRef('pk'), **opened)
                                                       .exclude(status=Ticket.CLOSED))),
@@ -224,22 +246,38 @@ _OPEN_INVOICE = [
 ]
 
 
+def _finished(kind):
+    """The records of one kind that are finished, as a condition."""
+    if kind == REQUESTS:
+        return Q(status__in=FINISHED)
+    if kind == COMPLAINTS:
+        return Q(status=Complaint.RESOLVED)
+    if kind == TICKETS:
+        return Q(status=Ticket.CLOSED)
+    if kind == APPOINTMENTS:
+        return Q(status__in=[Appointment.STATUS_COMPLETED, Appointment.STATUS_CANCELLED])
+    if kind == QUOTATIONS:          # an accepted one is needed until the work is over
+        return Q(status__in=[Quotation.DECLINED, Quotation.CANCELLED]) | Q(request__status__in=FINISHED)
+    if kind == JOBS:
+        return Q(status__in=[Job.COMPLETED, Job.CANCELLED])
+    return Q(status=Invoice.PAID)
+
+
 def finished(kind, user, role):
     """The person's records of one kind that are finished: the ones with an Archive button."""
-    rows = own(kind, user, role)
+    return own(kind, user, role).filter(_finished(kind))
+
+
+def is_finished(kind, record):
+    """The same rule as finished(), for one record that the page has already loaded: it needs no query."""
     if kind == REQUESTS:
-        return rows.filter(status__in=FINISHED)
-    if kind == COMPLAINTS:
-        return rows.filter(status=Complaint.RESOLVED)
-    if kind == TICKETS:
-        return rows.filter(status=Ticket.CLOSED)
-    if kind == APPOINTMENTS:
-        return rows.filter(status__in=[Appointment.STATUS_COMPLETED, Appointment.STATUS_CANCELLED])
-    if kind == QUOTATIONS:          # an accepted one is needed until the work is over
-        return rows.filter(Q(status__in=[Quotation.DECLINED, Quotation.CANCELLED]) | Q(request__status__in=FINISHED))
-    if kind == JOBS:
-        return rows.filter(status__in=[Job.COMPLETED, Job.CANCELLED])
-    return rows.filter(status=Invoice.PAID)
+        return record.status in FINISHED
+    if kind == QUOTATIONS:
+        return record.status != Quotation.REPLACED and (
+            record.status in (Quotation.DECLINED, Quotation.CANCELLED) or record.request.status in FINISHED)
+    return record.status in {
+        APPOINTMENTS: (Appointment.STATUS_COMPLETED, Appointment.STATUS_CANCELLED), JOBS: (Job.COMPLETED, Job.CANCELLED),
+        COMPLAINTS: (Complaint.RESOLVED,), TICKETS: (Ticket.CLOSED,), INVOICES: (Invoice.PAID,)}[kind]
 
 
 def _conditions(kind, user, role):
@@ -280,11 +318,23 @@ def holder(kind, record, user, role):
 
 
 def unarchive(kind, record, user):
-    """The Unarchive button: back in this person's own lists. The automatic archive then leaves it alone."""
+    """The Unarchive button: back in this person's own lists. The automatic archive then leaves it alone.
+    Returns the (kind, pk) that came back: a record that was archived with its request brings the whole request back.
+
+    With a request come the records that went with it, the ones the automatic archive took earlier, and the one that
+    was clicked. A record that the person archived alone, with the button, stays archived: that was a separate choice."""
     role = get_role(user)
+    target, pk = holder(kind, record, user, role)
     with transaction.atomic():
-        if not entries(user, role, kind).filter(object_id=record.pk).update(archived_at=None, automatic=False):
-            ArchiveEntry.objects.create(user=None if role == 'admin' else user, kind=kind, object_id=record.pk)
+        if not entries(user, role, target).filter(object_id=pk).update(archived_at=None, automatic=False):
+            ArchiveEntry.objects.create(user=None if role == 'admin' else user, kind=target, object_id=pk)
+        if target == REQUESTS:
+            for related, field in REQUEST_FIELD.items():
+                entries(user, role, related).filter(
+                    automatic=True, object_id__in=own(related, user, role).filter(**{field: pk}).values('pk')).delete()
+            if target != kind:
+                entries(user, role, kind).filter(object_id=record.pk).delete()
+    return target, pk
 
 
 def reference(record):
@@ -306,117 +356,171 @@ def recheck(kind, object_id):
     return back
 
 
+def restore_reopened():
+    """The same check for the whole archive at once. archive/signals.py does it at the moment of a change; this finds
+    the changes that send no signal (a queryset update, the database itself). The website runs it every hour."""
+    back = 0
+    for role, kind, user, owner in _groups():
+        reopened = ~_finished(kind)
+        for _, condition in _conditions(kind, _owner(user, owner), role):
+            reopened |= Q(condition)
+        mine = ArchiveEntry.objects.filter(kind=kind, object_id=OuterRef('pk'), archived_at__isnull=False)
+        mine = mine.filter(user=_owner(user, owner)) if user or owner else mine.filter(user__isnull=True)
+        found = _owned(kind, role, user, owner).filter(Exists(mine)).filter(reopened)
+        if owner:
+            found = found.values_list('pk', owner)
+        else:
+            found = [(pk, user.pk if user else None) for pk in found.values_list('pk', flat=True)]
+        for pk, person in found:
+            back += ArchiveEntry.objects.filter(kind=kind, object_id=pk, user=person, archived_at__isnull=False).delete()[0]
+    return back
+
+
+# ------------------------------------------------------------------ all the people of a portal at once
+def _groups(finished_only=False):
+    """(role, kind, user, owner) for every query of a run. The administrators and the customers need one query for each
+    kind, however many customers there are. Only the requests of the handymen are checked one handyman at a time."""
+    for role in ('admin', 'customer', 'handyman'):
+        for kind in KINDS:
+            if role == 'admin':
+                yield role, kind, None, None
+            elif role == 'handyman' and kind == REQUESTS:
+                for handyman in _handymen(finished_only):
+                    yield role, kind, handyman, None
+            else:
+                for owner in OWNERS[role][kind]:
+                    yield role, kind, None, owner
+
+
+def _handymen(finished_only):
+    """The handymen with a finished request that is not in their archive, or with any request in it."""
+    from django.contrib.auth import get_user_model
+    people = get_user_model().objects.filter(role='handyman', is_staff=False)
+    if not finished_only:
+        return people.filter(Exists(ArchiveEntry.objects.filter(user=OuterRef('pk'), kind=REQUESTS, archived_at__isnull=False)))
+    entry = ArchiveEntry.objects.filter(user=OuterRef('handyman'), kind=REQUESTS, object_id=OuterRef('service_request'))
+    accepted = ServiceRequestAssignment.objects.filter(
+        status=ServiceRequestAssignment.STATUS_ACCEPTED, service_request__status__in=FINISHED).filter(~Exists(entry))
+    worked = Job.objects.filter(service_request__status__in=FINISHED).filter(~Exists(entry))
+    return people.filter(Q(pk__in=accepted.values('handyman')) | Q(pk__in=worked.values('handyman'))).order_by('pk')
+
+
+def _owned(kind, role, user, owner):
+    """The records of one group of _groups()."""
+    if user:
+        return own(kind, user, role)
+    rows = _all(kind, role)
+    return rows.filter(**{f'{owner}__role': role, f'{owner}__is_staff': False}) if owner else rows
+
+
+def _owner(user, owner):
+    return user or (OuterRef(owner) if owner else None)
+
+
 # ------------------------------------------------------------------ automatic, every 30 days
-def _last_change(kind, rows, user, role):
-    """The rows with `finished_on`: the last thing that happened on each one. A request has no finish date of its own."""
+OLD = datetime(1970, 1, 1, tzinfo=tz.utc)
+
+
+def _last(model, field, **link):
+    """The latest `field` of the records linked to the row, or a very old date."""
+    group = next(iter(link))
+    rows = model.objects.filter(**link).order_by().values(group).annotate(last=Max(field)).values('last')[:1]
+    return Coalesce(Subquery(rows), Value(OLD))
+
+
+def _with_finished_on(kind, rows, role):
+    """Add `finished_on`: when the last thing happened on each record."""
     if kind == COMPLAINTS:
         return rows.annotate(finished_on=Coalesce('resolved_at', 'updated_at'))
     if kind == TICKETS:
         return rows.annotate(finished_on=Coalesce('closed_at', 'updated_at'))
     if kind == INVOICES:
-        return rows.annotate(finished_on=Coalesce(Max('payments__cleared_at'), 'issued_at'))
-    if kind == JOBS:
-        return rows.annotate(finished_on=Coalesce('completed_at', 'created_at'))
+        paid = _last(InvoicePayment, 'cleared_at', invoice=OuterRef('pk'))
+        return rows.annotate(last_paid=paid).annotate(finished_on=Case(When(last_paid=OLD, then=F('issued_at')), default=F('last_paid')))
+    if kind == JOBS:        # a cancelled job has no date of its own: updated_at is set when it is cancelled
+        return rows.annotate(finished_on=Case(
+            When(status=Job.COMPLETED, completed_at__isnull=False, then=F('completed_at')), default=F('updated_at')))
     if kind == QUOTATIONS:          # only an answer has a date of its own, so the others also wait for the request
         return rows.annotate(finished_on=Case(
             When(status=Quotation.DECLINED, responded_at__isnull=False, then=F('responded_at')),
             default=Greatest('created_at', 'request__updated_at')))
-    return rows.annotate(finished_on=F('updated_at'))       # appointments
-
-
-def _request_finished_on(sr, role):
-    dates = [sr.jobs.aggregate(d=Max('completed_at'))['d'], sr.jobs.aggregate(d=Max('complaints__resolved_at'))['d']]
+    if kind == APPOINTMENTS:
+        return rows.annotate(finished_on=F('updated_at'))
+    this = OuterRef('pk')           # a request has no finish date of its own
+    dates = [_last(Job, 'completed_at', service_request=this), _last(Complaint, 'resolved_at', job__service_request=this),
+             _last(JobCompletion, 'responded_at', job__service_request=this)]
     if role != 'customer':
-        dates.append(sr.jobs.aggregate(d=Max('payout__confirmed_at'))['d'])
+        dates.append(_last(HandymanPayout, 'confirmed_at', job__service_request=this))
     if role != 'handyman':
-        dates += [sr.invoices.aggregate(d=Max('payments__cleared_at'))['d'],
-                  sr.invoices.aggregate(d=Max('refunds__completed_at'))['d']]
-    if sr.status == ServiceRequest.STATUS_CANCELLED or not any(dates):
-        dates.append(sr.updated_at)
-    return max(d for d in dates if d)
+        dates += [_last(InvoicePayment, 'cleared_at', invoice__request=this), _last(Refund, 'completed_at', invoice__request=this)]
+    return rows.annotate(last=Greatest(*dates)).annotate(finished_on=Case(
+        When(Q(status=ServiceRequest.STATUS_CANCELLED) | Q(last=OLD), then=Greatest('last', 'updated_at')), default=F('last')))
 
 
-def _archive_for(user, role, now, cutoff):
-    """Archive everything old and finished for one person (or the administrators).
-    Returns ({kind: count}, [(reference, why it stays)])."""
-    counts, kept = {}, []
-    for kind in KINDS:
-        waiting = finished(kind, user, role).exclude(pk__in=entries(user, role, kind).values('object_id'))
-        if kind == TICKETS:
-            waiting = waiting.filter(archived_at__isnull=True)
-        if kind in (APPOINTMENTS, QUOTATIONS, INVOICES):        # gone with the request, or unarchived with it
-            waiting = waiting.exclude(**{f'{REQUEST_FIELD[kind]}__in': entries(user, role, REQUESTS).values('object_id')})
-        if kind == JOBS:                            # the others go with their request
-            waiting = waiting.filter(service_request__isnull=True)
-        if kind == REQUESTS and role == 'admin':
-            for why, condition in _conditions(kind, user, role):
-                kept += [(sr.reference, why) for sr in waiting.filter(condition) if sr.reference not in dict(kept)]
-        for _, condition in _conditions(kind, user, role):
-            waiting = waiting.exclude(condition)
-        if kind == REQUESTS:
-            ready = [sr.pk for sr in waiting if _request_finished_on(sr, role) < cutoff]
-        else:
-            ready = list(_last_change(kind, waiting, user, role).filter(finished_on__lt=cutoff).values_list('pk', flat=True))
-        ArchiveEntry.objects.bulk_create([
-            ArchiveEntry(user=user, kind=kind, object_id=pk, archived_at=now, automatic=True) for pk in ready])
-        counts[kind] = len(ready)
-    return counts, kept
+def _archive_group(role, kind, user, owner, now, cutoff, limit=None, explain=False):
+    """Archive everything old and finished of one group. Returns (how many, [(reference, why it stays)])."""
+    def entry(entry_kind, field):
+        rows = ArchiveEntry.objects.filter(kind=entry_kind, object_id=OuterRef(field))
+        return Exists(rows.filter(user=_owner(user, owner)) if user or owner else rows.filter(user__isnull=True))
+
+    waiting = _owned(kind, role, user, owner).filter(_finished(kind)).exclude(entry(kind, 'pk'))
+    if kind == TICKETS:
+        waiting = waiting.filter(archived_at__isnull=True)
+    if kind in REQUEST_FIELD:       # gone with the request, or unarchived with it
+        waiting = waiting.exclude(entry(REQUESTS, REQUEST_FIELD[kind]))
+    if kind == JOBS:                # like its button: once the request is finished too, they go together
+        waiting = waiting.exclude(service_request__isnull=False, service_request__status__in=FINISHED)
+    conditions = _conditions(kind, _owner(user, owner), role)
+    kept = {}
+    if explain:
+        for why, condition in conditions:
+            for record in waiting.filter(condition):
+                kept.setdefault(reference(record), why)
+    for _, condition in conditions:
+        waiting = waiting.exclude(condition)
+    ready = _with_finished_on(kind, waiting, role).filter(finished_on__lt=cutoff).order_by('pk')
+    if owner:
+        ready = list(ready.values_list('pk', owner)[:limit])
+    else:
+        ready = [(pk, user.pk if user else None) for pk in ready.values_list('pk', flat=True)[:limit]]
+    ArchiveEntry.objects.bulk_create([
+        ArchiveEntry(user_id=person, kind=kind, object_id=pk, archived_at=now, automatic=True) for pk, person in ready], batch_size=500)
+    return len(ready), list(kept.items())
 
 
-def _people():
-    """The customers and handymen who have something finished."""
-    from django.contrib.auth import get_user_model
-    done = ServiceRequest.objects.filter(status__in=FINISHED)
-    resolved = Complaint.objects.filter(status=Complaint.RESOLVED)
-    visits = Appointment.objects.filter(status__in=[Appointment.STATUS_COMPLETED, Appointment.STATUS_CANCELLED])
-    jobs = Job.objects.filter(service_request__isnull=True, status__in=[Job.COMPLETED, Job.CANCELLED])
-    quotations = Quotation.objects.filter(Q(status__in=[Quotation.DECLINED, Quotation.CANCELLED]) | Q(request__status__in=FINISHED))
-    return get_user_model().objects.filter(
-        Q(pk__in=done.values('customer'))
-        | Q(pk__in=Job.objects.filter(service_request__in=done).values('handyman'))
-        | Q(pk__in=ServiceRequestAssignment.objects.filter(
-            service_request__in=done, status=ServiceRequestAssignment.STATUS_ACCEPTED).values('handyman'))
-        | Q(pk__in=resolved.values('submitted_by')) | Q(pk__in=resolved.values('against'))
-        | Q(pk__in=Ticket.objects.filter(status=Ticket.CLOSED).values('opened_by'))
-        | Q(pk__in=Invoice.objects.filter(status=Invoice.PAID, subscription__isnull=False).values('subscription__handyman'))
-        | Q(pk__in=Invoice.objects.filter(status=Invoice.PAID, request__isnull=False).values('request__customer'))
-        | Q(pk__in=visits.values('service_request__customer')) | Q(pk__in=visits.values('handyman'))
-        | Q(pk__in=quotations.values('request__customer')) | Q(pk__in=quotations.values('labour_estimate__handyman'))
-        | Q(pk__in=jobs.values('customer')) | Q(pk__in=jobs.values('handyman'))
-    ).order_by('pk')
-
-
-def run_archive(*, days=None, dry_run=False):
+def run_archive(*, days=None, dry_run=False, limit=None):
     """Archive every finished record older than `days`, in the three portals. Safe to run again: it changes nothing.
 
-    Returns {'admin', 'customer', 'handyman': {kind: count}, 'kept': [(reference, why)], 'back': n, 'failed': n}.
+    Returns {'admin', 'customer', 'handyman': {kind: count}, 'kept': [(reference, why)], 'back': n, 'failed': n, 'more': bool}.
+    `limit` is the most records to archive in this run; 'more' then says that there may be others.
     A dry run does the same work and then undoes it, so its numbers are exact."""
     days = archive_after_days() if days is None else days
     if not isinstance(days, int) or isinstance(days, bool) or days < 1:
         raise ValidationError('The archive age must be a whole number of days, 1 or more.')
     result = {role: dict.fromkeys(KINDS, 0) for role in ('admin', 'customer', 'handyman')}
-    result.update(kept=[], back=0, failed=0)
+    result.update(kept=[], back=0, failed=0, more=False)
     with transaction.atomic():
         now = timezone.now()
         ArchiveSchedule.load()
         ArchiveSchedule.objects.filter(pk=1).update(last_run_at=now, next_run_at=now + timedelta(days=archive_every_days()))
-        # Normally archive/signals.py does this at once. Here it also covers changes that send no signal.
-        for kind, pk in set(ArchiveEntry.objects.filter(archived_at__isnull=False).values_list('kind', 'object_id')):
-            result['back'] += recheck(kind, pk)
-        for user in [None, *_people()]:
-            role = get_role(user) if user else 'admin'
-            if role not in result or (user and role == 'admin'):
-                continue
+        result['back'] = restore_reopened()
+        left = limit
+        for role, kind, user, owner in _groups(finished_only=True):
+            if left is not None and left <= 0:
+                result['more'] = True
+                break
             try:
                 with transaction.atomic():
-                    counts, kept = _archive_for(user, role, now, now - timedelta(days=days))
+                    count, kept = _archive_group(role, kind, user, owner, now, now - timedelta(days=days), left,
+                                                 explain=limit is None and role == 'admin' and kind == REQUESTS)
             except Exception:
-                logger.exception('The archive failed for %s', user or 'the administrators')
+                logger.exception('The archive failed for the %s of the %s portal', kind, role)
                 result['failed'] += 1
                 continue
-            for kind, count in counts.items():
-                result[role][kind] += count
+            result[role][kind] += count
             result['kept'] += kept
+            left = None if left is None else left - count
+        result['more'] = result['more'] or left is not None and left <= 0
         if dry_run:
             transaction.set_rollback(True)
     return result
@@ -424,14 +528,19 @@ def run_archive(*, days=None, dry_run=False):
 
 def run_if_due():
     """Run the archive when 30 days have passed. Called by the website itself (archive/middleware.py).
-    Returns when it is due next. Only one visitor starts it, and a failed run is tried again the next day."""
+    Returns when it is due next. Only one visitor starts it, and a failed run is tried again the next day.
+    A visit archives at most ARCHIVE_BATCH records, so the page never waits long; the next visits do the rest."""
     schedule = ArchiveSchedule.load()
     now = timezone.now()
     if schedule.next_run_at > now:
+        restore_reopened()
         return schedule.next_run_at
     tomorrow = now + timedelta(days=1)
     if not ArchiveSchedule.objects.filter(pk=1, next_run_at__lte=now).update(next_run_at=tomorrow):
         return tomorrow                 # somebody else's visit has just started it
-    if run_archive()['failed']:
+    result = run_archive(limit=getattr(settings, 'ARCHIVE_BATCH', 500))
+    if result['failed']:
         ArchiveSchedule.objects.filter(pk=1).update(next_run_at=tomorrow)
+    elif result['more']:
+        ArchiveSchedule.objects.filter(pk=1).update(next_run_at=now)
     return ArchiveSchedule.objects.get(pk=1).next_run_at

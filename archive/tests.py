@@ -4,9 +4,10 @@ from io import StringIO
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
-from django.core.exceptions import ValidationError
 from django.core.management import CommandError, call_command
-from django.test import TestCase, override_settings
+from django.db import connection
+from django.test import RequestFactory, TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
@@ -14,12 +15,14 @@ from bookings.models import Appointment, ServiceRequest, ServiceRequestAssignmen
 from complaints.models import Complaint, ComplaintMessage
 from helpdesk.models import Ticket
 from jobs.models import Job
+from payments.completion import JobCompletion
 from payments.models import DocumentCounter, Invoice, InvoicePayment, LabourEstimate, MaterialPurchaseRequest, MaterialReceipt, Quotation, Refund
 from payments.payouts import HandymanPayout
 
 from . import services
 from .models import ArchiveEntry, ArchiveSchedule
 from .services import run_archive, run_if_due
+from .templatetags.archive_tags import archive_button
 
 User = get_user_model()
 LIST = '/archive/'
@@ -256,18 +259,18 @@ class CommandTests(Base):
             with self.assertRaises(CommandError):
                 self.run_command('--days', days)
 
-    def failing_for(self, person):
-        real = services._archive_for
+    def failing_for(self, portal):
+        real = services._archive_group
 
-        def fails(user, *args):
-            if user == person:
+        def fails(role, *args, **kwargs):
+            if role == portal:
                 raise RuntimeError('broken')
-            return real(user, *args)
-        return patch.object(services, '_archive_for', fails)
+            return real(role, *args, **kwargs)
+        return patch.object(services, '_archive_group', fails)
 
     def test_one_failure_does_not_stop_the_others(self):
         sr = self.finished()
-        with self.failing_for(self.customer), self.assertLogs('archive.services', 'ERROR'), self.assertRaises(CommandError):
+        with self.failing_for('customer'), self.assertLogs('archive.services', 'ERROR'), self.assertRaises(CommandError):
             self.run_command()
         self.assertEqual(self.where(sr), ['admin', 'handyman'])
 
@@ -295,7 +298,7 @@ class AutomaticTests(Base):
 
     def test_a_failed_run_is_tried_again_the_next_day(self):
         self.finished()
-        with patch.object(services, '_archive_for', side_effect=RuntimeError), self.assertLogs('archive.services', 'ERROR'):
+        with patch.object(services, '_archive_group', side_effect=RuntimeError), self.assertLogs('archive.services', 'ERROR'):
             run_if_due()
         self.assertLess(ArchiveSchedule.load().next_run_at, timezone.now() + timedelta(days=2))
 
@@ -499,6 +502,32 @@ class ButtonTests(Base):
         self.client.force_login(user)
         return self.client.get(reverse('archive:detail', args=['quotations', quotation.pk]))
 
+    def test_the_buttons_of_a_list_need_no_extra_queries(self):
+        for days in range(1, 4):
+            sr = self.finished(days=days)
+            self.complaint(sr)
+            self.quotation(sr, 'accepted')
+        context = {'request': RequestFactory().get('/')}
+        context['request'].user = self.admin
+        for kind in ('requests', 'appointments', 'jobs', 'quotations', 'invoices', 'complaints'):
+            rows = list(services.in_lists(services.own(kind, self.admin, 'admin'), kind, self.admin))
+            with self.subTest(kind), self.assertNumQueries(0):
+                self.assertEqual([archive_button(context, kind, row, stay=True)['shown'] for row in rows], [True] * 3)
+
+    def test_both_ways_to_ask_if_a_record_is_finished_agree(self):
+        requests = [self.finished(days=1, status=status) for status in ('completed', 'cancelled', 'booked')]
+        for status in dict(Quotation.STATUS_CHOICES):       # a request has one live quotation at most
+            if status != 'replaced':
+                self.quotation(self.finished(days=1), status)
+                self.quotation(self.finished(days=1, status='booked'), status)
+        self.complaint(requests[0])
+        self.complaint(requests[0], Complaint.PENDING)
+        self.invoice(requests[0], timezone.now(), Invoice.ISSUED, Invoice.ADDITIONAL)
+        for kind in services.KINDS:
+            done = set(services.finished(kind, self.admin, 'admin').values_list('pk', flat=True))
+            for record in services.own(kind, self.admin, 'admin'):
+                self.assertEqual(services.is_finished(kind, record), record.pk in done, (kind, record.status))
+
     def test_a_button_in_a_list_keeps_the_person_in_the_list(self):
         visit = self.finished(days=1).appointments.get()
         self.client.force_login(self.customer)
@@ -621,6 +650,220 @@ class BackToTheListsTests(Base):
         self.press(self.admin, 'archive', 'complaints', case)
         case.delete()
         self.assertEqual(ArchiveEntry.objects.count(), 0)
+
+
+class ReviewTests(Base):
+    """The corrections asked for in the review."""
+    def completion(self, sr, status=JobCompletion.WAITING, **extra):
+        return JobCompletion.objects.create(job=sr.jobs.get(), status=status, deadline=timezone.now(), **extra)
+
+    def old(self, model, pk, **values):
+        model.objects.filter(pk=pk).update(**values)
+
+    def test_an_administrator_without_staff_access_can_still_open_the_payment_pages(self):
+        plain = User.objects.create_user('plainadmin', password='x', role='admin')      # no archive, but no crash
+        sr = self.finished()
+        run_archive()
+        self.client.force_login(plain)
+        self.assertEqual(self.client.get(reverse('payments:admin_materials')).status_code, 200)
+        self.assertEqual(self.press(plain, 'archive', 'requests', sr).status_code, 403)
+
+    # ---- the customer's confirmation
+    def test_nothing_is_archived_before_the_customer_confirms_the_job(self):
+        sr = self.finished()
+        completion = self.completion(sr)
+        run_archive()
+        self.assertEqual(self.where(sr), [])
+        for user, why in ((self.admin, 'the customer has not confirmed that the job is complete'),
+                          (self.handyman, 'the customer has not confirmed that the job is complete'),
+                          (self.customer, 'you have not confirmed that the job is complete')):
+            self.assertContains(self.press(user, 'archive', 'requests', sr), why)
+            self.assertContains(self.press(user, 'archive', 'jobs', sr.jobs.get()), why)
+        completion.confirm(self.customer)
+        for user in (self.admin, self.customer, self.handyman):
+            self.press(user, 'archive', 'requests', sr)
+        self.assertEqual(self.where(sr), ALL)
+
+    def test_a_reported_problem_keeps_it_until_it_is_settled(self):
+        sr = self.finished()
+        completion = self.completion(sr, JobCompletion.PROBLEM)
+        for user in (self.admin, self.customer, self.handyman):
+            self.assertContains(self.press(user, 'archive', 'requests', sr), 'a problem reported on the job is not settled')
+        completion.settle_problem()
+        run_archive()
+        self.assertEqual(self.where(sr), ALL)
+
+    def test_a_job_alone_also_waits_for_the_confirmation(self):
+        job = Job.objects.create(customer=self.customer, handyman=self.handyman, service_name='x', status=Job.COMPLETED,
+                                 completed_at=timezone.now() - timedelta(days=60))
+        completion = JobCompletion.objects.create(job=job, deadline=timezone.now())
+        run_archive()
+        self.assertEqual(self.where(job), [])
+        completion.confirm(self.customer)
+        run_archive()
+        self.assertEqual(self.where(job), ALL)
+
+    def test_the_30_days_count_from_the_confirmation(self):
+        sr = self.finished(days=60)
+        completion = self.completion(sr, JobCompletion.CONFIRMED, responded_at=timezone.now() - timedelta(days=5))
+        run_archive()
+        self.assertEqual(self.where(sr), [])
+        self.old(JobCompletion, completion.pk, responded_at=timezone.now() - timedelta(days=40))
+        run_archive()
+        self.assertEqual(self.where(sr), ALL)
+
+    # ---- back to the lists
+    def test_completion_and_payout_changes_bring_it_back_at_once(self):
+        sr = self.finished()
+        completion = self.completion(sr, JobCompletion.CONFIRMED, responded_at=timezone.now() - timedelta(days=50))
+        payout = HandymanPayout.objects.get(job__service_request=sr)
+        run_archive()
+        self.assertEqual(self.where(sr), ALL)
+        payout.status = HandymanPayout.PAID
+        payout.save()
+        self.assertEqual(self.where(sr), ['customer'])
+        completion.status = JobCompletion.PROBLEM
+        completion.save()
+        self.assertEqual(self.where(sr), [])
+
+    def test_a_deleted_payout_brings_it_back(self):
+        sr = self.finished()
+        run_archive()
+        HandymanPayout.objects.get(job__service_request=sr).delete()
+        self.assertEqual(self.where(sr), ['customer'])
+
+    def test_updates_without_a_signal_are_found(self):
+        cases = {
+            'payout': (lambda sr: HandymanPayout.objects.filter(job__service_request=sr).update(status='paid'), ['customer']),
+            'completion': (lambda sr: JobCompletion.objects.filter(job__service_request=sr).update(status='waiting'), []),
+            'request': (lambda sr: ServiceRequest.objects.filter(pk=sr.pk).update(status='booked'), []),
+            'invoice': (lambda sr: sr.invoices.update(status=Invoice.ISSUED), ['handyman']),
+            'complaint': (lambda sr: Complaint.objects.filter(job__service_request=sr).update(status='in_progress'), []),
+        }
+        for name, (change, left) in cases.items():
+            with self.subTest(name):
+                sr, same = self.finished(), self.finished()
+                self.completion(sr, JobCompletion.CONFIRMED, responded_at=timezone.now() - timedelta(days=50))
+                self.complaint(sr)
+                run_archive()
+                change(sr)
+                services.restore_reopened()
+                self.assertEqual(self.where(sr), left)
+                self.assertEqual(self.where(same), ALL)
+
+    def test_both_ways_of_restoring_agree(self):
+        changes = [lambda sr: HandymanPayout.objects.filter(job__service_request=sr).update(status='paid'),
+                   lambda sr: sr.invoices.update(status=Invoice.ISSUED), lambda sr: None]
+        pairs = [(self.finished(), self.finished(), change) for change in changes]
+        run_archive()
+        for one, two, change in pairs:
+            change(one)
+            change(two)
+            services.recheck('requests', one.pk)
+        services.restore_reopened()
+        for one, two, _ in pairs:
+            self.assertEqual(self.where(one), self.where(two))
+
+    @override_settings(ARCHIVE_AUTOMATIC=True)
+    def test_the_website_finds_them_between_two_runs(self):
+        sr = self.finished()
+        run_if_due()
+        HandymanPayout.objects.update(status='paid')
+        self.client.force_login(self.customer)
+        self.client.get(LIST)
+        self.assertEqual(self.where(sr), ['customer'])
+
+    # ---- the age of a cancelled job
+    def test_a_cancelled_job_counts_from_the_day_it_was_cancelled(self):
+        def job(created, cancelled):
+            job = Job.objects.create(customer=self.customer, handyman=self.handyman, service_name='x', status=Job.CANCELLED)
+            self.old(Job, job.pk, created_at=timezone.now() - timedelta(days=created), updated_at=timezone.now() - timedelta(days=cancelled))
+            return job
+        recent, old = job(created=90, cancelled=2), job(created=90, cancelled=40)
+        run_archive()
+        self.assertEqual([self.where(recent), self.where(old)], [[], ALL])
+
+    # ---- the order of the page
+    def test_the_latest_archived_comes_first_also_on_the_same_day(self):
+        sr = self.finished(days=1)
+        visit, invoice = sr.appointments.get(), sr.invoices.get()
+        noon = timezone.localtime().replace(hour=12, minute=0, second=0, microsecond=0)
+        for minutes, (kind, record) in enumerate((('requests', self.finished(days=1, status='cancelled')), ('appointments', visit), ('invoices', invoice))):
+            self.press(self.admin, 'archive', kind, record)
+            ArchiveEntry.objects.filter(kind=kind).update(archived_at=noon + timedelta(minutes=minutes))
+        self.client.force_login(self.admin)
+        kinds = [r['kind'] for r in self.client.get(LIST).context['rows']]
+        self.assertEqual(kinds[:2], ['invoices', 'appointments'])
+        self.assertIn(kinds[2], ('requests', 'appointments'))
+
+    # ---- by hand and automatic follow the same rule
+    def test_a_finished_job_of_an_open_request_is_also_archived_automatically(self):
+        sr, unconfirmed = self.finished(), self.finished(confirmed=False)
+        ServiceRequest.objects.update(status='booked')
+        run_archive()
+        self.assertEqual([self.where(sr.jobs.get()), self.where(unconfirmed.jobs.get()), self.where(sr)], [ALL, ['customer'], []])
+
+    def test_a_job_of_a_finished_request_takes_the_request_with_it(self):
+        sr = self.finished(days=1)
+        self.press(self.handyman, 'archive', 'jobs', sr.jobs.get())
+        self.assertEqual([self.where(sr), self.where(sr.jobs.get())], [['handyman']] * 2)
+        self.assertEqual(list(ArchiveEntry.objects.values_list('kind', flat=True)), ['requests'])
+
+    # ---- unarchiving a request with records that were archived before it
+    def test_unarchive_with_records_that_were_archived_earlier(self):
+        sr = self.finished(days=1)
+        visit, invoice, quotation = sr.appointments.get(), sr.invoices.get(), self.quotation(sr, 'accepted')
+        self.press(self.customer, 'archive', 'appointments', visit)                 # by hand: a choice of its own
+        ArchiveEntry.objects.create(user=self.customer, kind='quotations', object_id=quotation.pk,
+                                    archived_at=timezone.now(), automatic=True)     # by an earlier automatic run
+        self.press(self.customer, 'archive', 'requests', sr)
+        self.press(self.customer, 'unarchive', 'requests', sr)
+        self.assertEqual([self.where(r) for r in (sr, quotation, invoice, visit)], [[], [], [], ['customer']])
+
+    def test_the_record_that_was_clicked_always_comes_back(self):
+        sr = self.finished(days=1)
+        visit = sr.appointments.get()
+        self.press(self.customer, 'archive', 'appointments', visit)
+        self.press(self.customer, 'archive', 'requests', sr)
+        self.press(self.customer, 'unarchive', 'appointments', visit)
+        self.assertEqual([self.where(visit), self.where(sr)], [[], []])
+
+    # ---- a large database
+    def test_the_run_needs_the_same_queries_for_any_number_of_customers(self):
+        ArchiveSchedule.load()
+
+        def count():
+            with CaptureQueriesContext(connection) as queries:
+                run_archive()
+            return len(queries)
+        for n in range(2):
+            self.finished(customer=User.objects.create_user(username=f'c{n}', email=f'c{n}@example.com', password='x', role='customer'))
+        few = count()
+        ArchiveEntry.objects.all().delete()
+        for n in range(2, 12):
+            self.finished(customer=User.objects.create_user(username=f'c{n}', email=f'c{n}@example.com', password='x', role='customer'))
+        self.assertEqual(count(), few)
+
+    @override_settings(ARCHIVE_BATCH=4)
+    def test_one_visit_archives_a_limited_number_and_the_next_ones_do_the_rest(self):
+        requests = [self.finished() for _ in range(4)]
+        run_if_due()
+        self.assertEqual(ArchiveEntry.objects.count(), 4)
+        self.assertLessEqual(ArchiveSchedule.load().next_run_at, timezone.now())
+        for _ in range(4):
+            run_if_due()
+        self.assertEqual([self.where(sr) for sr in requests], [ALL] * 4)
+        self.assertGreater(ArchiveSchedule.load().next_run_at, timezone.now() + timedelta(days=29))
+
+    # ---- tickets in the archived request
+    def test_tickets_are_in_the_request_only_for_the_person_who_opened_them(self):
+        sr = self.finished(days=1)
+        theirs, his = (Ticket.objects.create(opened_by=user, subject=subject, job=sr.jobs.get(), status=Ticket.CLOSED, closed_at=timezone.now())
+                       for user, subject in ((self.customer, 'CUSTOMER TICKET'), (self.handyman, 'HANDYMAN TICKET')))
+        for user, sees in ((self.admin, (True, True)), (self.customer, (True, False)), (self.handyman, (False, True))):
+            self.press(user, 'archive', 'requests', sr)
+            html = self.client.get(reverse('archive:detail', args=['requests', sr.pk])).content.decode()
+            self.assertEqual((theirs.subject in html, his.subject in html), sees, user.role)
 
 
 class PageTests(Base):

@@ -39,7 +39,7 @@ def jobs_for(user):
 @role_required(*ALL_ROLES)
 def job_list(request):
     role = get_role(request.user)
-    jobs = in_lists(jobs_for(request.user), 'jobs', request.user)      # the others: the Archive page
+    jobs = in_lists(jobs_for(request.user), 'jobs', request.user).select_related('service_request')      # the others: the Archive page
     q = request.GET.get('q', '').strip()
     status = request.GET.get('status', '')
     handyman = request.GET.get('handyman', '')

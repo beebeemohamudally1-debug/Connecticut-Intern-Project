@@ -9,7 +9,6 @@ from django.db.models.functions import TruncMonth
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
-from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST, require_safe
 
@@ -52,9 +51,9 @@ def archive_list(request):
         if text:
             rows = records.search(key, rows, text, role)
         keys += [(archived, key, pk) for pk, archived in rows.order_by().values_list('pk', 'filed_at')]
-    # The latest run first; inside one run the requests come first, newest first
+    # The latest first, to the second. Records of the same run have the same time: the requests come first, newest first
     place = {key: n for n, key in enumerate(records.KIND_NAMES)}
-    keys.sort(key=lambda k: (-timezone.localtime(k[0]).toordinal(), place[k[1]], -k[2]))
+    keys.sort(key=lambda k: (-k[0].timestamp(), place[k[1]], -k[2]))
     page = Paginator([(key, pk) for _, key, pk in keys], PAGE_SIZE).get_page(request.GET.get('page'))
     query = request.GET.copy()
     query.pop('page', None)
@@ -129,6 +128,8 @@ def _own_record(kind, pk, user, role):
 def archive_record(request, kind, pk):
     user, role = request.user, get_role(request.user)
     record = _own_record(kind, pk, user, role)
+    if kind == services.JOBS and record.service_request_id and record.service_request.status in services.FINISHED:
+        kind, record = services.REQUESTS, record.service_request        # they are archived together
     try:
         services.archive(kind, record, user)
     except ValidationError as error:
@@ -137,7 +138,7 @@ def archive_record(request, kind, pk):
     messages.success(request, f'{services.reference(record)} was archived. Only your portal changed.')
     if request.POST.get('stay') and _came_from(request):        # a button in a list: stay in the list
         return redirect(_came_from(request))
-    return redirect('archive:detail', kind, pk)
+    return redirect('archive:detail', kind, record.pk)
 
 
 @role_required(*ALL_ROLES)
@@ -146,9 +147,8 @@ def unarchive_record(request, kind, pk):
     user, role = request.user, get_role(request.user)
     record = _own_record(kind, pk, user, role)
     if services.is_archived(kind, record, user):
-        target, target_pk = services.holder(kind, record, user, role)
-        if target != kind:              # it was archived with its request
+        target, target_pk = services.unarchive(kind, record, user)
+        if target != kind:              # it was archived with its request, so the whole request came back
             kind, record = target, _own_record(target, target_pk, user, role)
-        services.unarchive(kind, record, user)
         messages.success(request, f'{services.reference(record)} is back in your lists.')
     return redirect(_normal_page(kind, record, user, role))

@@ -6,7 +6,10 @@ from bookings.models import Appointment, ServiceRequest
 from complaints.models import Complaint
 from helpdesk.models import Ticket
 from jobs.models import Job
+from payments.completion import JobCompletion
 from payments.models import Invoice, InvoicePayment, Quotation, Refund
+
+from payments.payouts import HandymanPayout
 
 from .models import ArchiveEntry
 from .services import APPOINTMENTS, COMPLAINTS, INVOICES, JOBS, QUOTATIONS, REQUESTS, TICKETS, recheck
@@ -31,6 +34,8 @@ def saved(sender, instance, raw=False, **kwargs):
         recheck(REQUESTS, instance.pk)
     elif sender is Job:
         _job(instance)
+    elif sender in (JobCompletion, HandymanPayout):
+        _job(instance.job)
     elif sender is Appointment:
         recheck(APPOINTMENTS, instance.pk)
         recheck(REQUESTS, instance.service_request_id)
@@ -50,13 +55,19 @@ def saved(sender, instance, raw=False, **kwargs):
 
 
 def deleted(sender, instance, **kwargs):
+    if sender is HandymanPayout:            # the job has to be paid out again
+        job = Job.objects.filter(pk=instance.job_id).first()
+        if job:
+            _job(job)
+        return
     kind = {ServiceRequest: REQUESTS, Appointment: APPOINTMENTS, Job: JOBS, Complaint: COMPLAINTS, Ticket: TICKETS,
             Quotation: QUOTATIONS, Invoice: INVOICES}.get(sender)
     if kind:
         ArchiveEntry.objects.filter(kind=kind, object_id=instance.pk).delete()
 
 
-for model in (ServiceRequest, Job, Appointment, Quotation, Complaint, Ticket, Invoice, InvoicePayment, Refund):
+for model in (ServiceRequest, Job, Appointment, Quotation, Complaint, Ticket, Invoice, InvoicePayment, Refund,
+              JobCompletion, HandymanPayout):
     post_save.connect(saved, sender=model, dispatch_uid='archive_saved')
-for model in (ServiceRequest, Appointment, Job, Quotation, Complaint, Ticket, Invoice):
+for model in (ServiceRequest, Appointment, Job, Quotation, Complaint, Ticket, Invoice, HandymanPayout):
     post_delete.connect(deleted, sender=model, dispatch_uid='archive_deleted')
