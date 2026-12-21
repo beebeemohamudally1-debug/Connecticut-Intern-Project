@@ -404,6 +404,78 @@ class SiteDutyTests(HigherCostBase):
         refund = Refund.objects.get(invoice=self.invoice, reason=Refund.UNUSED_MATERIALS)
         self.assertEqual(refund.amount, Decimal('100'))
 
+    def test_only_rejected_receipt_cannot_be_closed_without_replacement(self):
+        receipt = self.upload('800')
+        receipt.reject(self.admin, 'Please upload a clearer receipt.')
+        completion = self.complete_work()
+        completion.confirm(self.customer)
+        self.purchase.receipts_done_at = timezone.now()
+        self.purchase.save(update_fields=['receipts_done_at'])
+
+        self.client.force_login(self.admin)
+        page = self.client.get(reverse('accounts_admin:payment_status', args=[self.req.pk]))
+        self.assertNotContains(page, '>No replacement needed</button>')
+        with self.assertRaisesMessage(ValidationError, 'At least one approved receipt'):
+            receipt.close_without_replacement(self.admin, 'No replacement.')
+        # A crafted POST must be rejected as well as hiding the button.
+        self.client.post(reverse('payments:receipt_action', args=[receipt.pk]), {
+            'action': 'close_rejected', 'note': 'No replacement.',
+        })
+        receipt.refresh_from_db()
+        self.assertTrue(receipt.replacement_required)
+        self.assertEqual(receipt.admin_note, 'Please upload a clearer receipt.')
+        self.assertEqual(self.purchase.replacements_needed, 1)
+        self.assertEqual(self.purchase.upload_issue, '')
+
+        replacement = self.upload('800')
+        replacement.approve(self.admin)
+        self.assertEqual(self.purchase.replacements_needed, 0)
+        completion.review(self.admin)
+        self.assertTrue(completion.is_reviewed)
+        self.assertEqual(Quotation.objects.get(
+            based_on=self.q, quotation_type=Quotation.FINAL,
+        ).materials_amount, Decimal('800'))
+
+    def test_only_outstanding_rejection_can_be_closed(self):
+        approved = self.upload('400')
+        first = self.upload('400')
+        second = self.upload('400')
+        approved.approve(self.admin)
+        first.reject(self.admin, 'Please replace this receipt.')
+        second.reject(self.admin, 'Duplicate receipt.')
+        completion = self.complete_work()
+        completion.confirm(self.customer)
+        self.purchase.receipts_done_at = timezone.now()
+        self.purchase.save(update_fields=['receipts_done_at'])
+
+        # An upload replaces the oldest outstanding rejection, not every one.
+        replacement = self.upload('400')
+        self.assertEqual(self.purchase.unreplaced_receipt_ids, {second.pk})
+        self.assertEqual(self.purchase.replacements_needed, 1)
+        self.client.force_login(self.admin)
+        page = self.client.get(reverse('accounts_admin:payment_status', args=[self.req.pk]))
+        self.assertContains(page, '>No replacement needed</button>', count=1)
+        self.assertContains(page, 'data-open="modal-close-rejected" data-receipt="' +
+                            reverse('payments:receipt_action', args=[second.pk]) + '"')
+        with self.assertRaisesMessage(ValidationError, 'already been replaced'):
+            first.close_without_replacement(self.admin, 'No replacement needed.')
+        self.client.post(reverse('payments:receipt_action', args=[first.pk]), {
+            'action': 'close_rejected', 'note': 'No replacement.',
+        })
+        first.refresh_from_db()
+        self.assertTrue(first.replacement_required)
+        self.assertEqual(self.purchase.unreplaced_receipt_ids, {second.pk})
+
+        second.close_without_replacement(self.admin, 'Confirmed duplicate.')
+        self.assertEqual(self.purchase.replacements_needed, 0)
+        self.assertIsNone(send_final_if_ready(self.purchase))
+        replacement.approve(self.admin)
+        completion.review(self.admin)
+        self.assertTrue(completion.is_reviewed)
+        self.assertEqual(Quotation.objects.get(
+            based_on=self.q, quotation_type=Quotation.FINAL,
+        ).materials_amount, Decimal('800'))
+
     def test_extra_invoice_refund_reduces_payout_ceiling(self):
         from .payouts import ceiling
         extra = self.customer_ready_extra()

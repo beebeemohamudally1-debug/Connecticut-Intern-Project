@@ -634,22 +634,29 @@ class MaterialPurchaseRequest(models.Model):
         return f"Material request {self.pk}"
 
     @property
-    def replacements_needed(self):
-        """Rejected receipts not yet replaced, including rejections before completion."""
-        if not self.receipts_done_at:
-            return 0
+    def unreplaced_receipt_ids(self):
+        """Identify outstanding rejections using the same chronological replacement rule.
+
+        Each later upload satisfies the oldest outstanding rejection. Explicitly
+        closed receipts never create a replacement requirement.
+        """
         events = []
         for receipt in self.receipts.all():
             events.append((receipt.created_at, 0, receipt.pk))
             if receipt.status == MaterialReceipt.REJECTED and receipt.replacement_required:
                 events.append((receipt.reviewed_at or receipt.created_at, 1, receipt.pk))
-        needed = 0
-        for _, event, _ in sorted(events):
+        needed = []
+        for _, event, pk in sorted(events):
             if event == 1:
-                needed += 1
+                needed.append(pk)
             elif needed:
-                needed -= 1
-        return needed
+                needed.pop(0)
+        return set(needed)
+
+    @property
+    def replacements_needed(self):
+        """Rejected receipts not yet replaced, including rejections before completion."""
+        return len(self.unreplaced_receipt_ids) if self.receipts_done_at else 0
 
     @property
     def upload_issue(self):
@@ -839,11 +846,16 @@ class MaterialReceipt(models.Model):
             receipt = type(self).objects.select_for_update().get(pk=self.pk)
             if receipt.status != self.REJECTED or not receipt.replacement_required:
                 raise ValidationError("Only an unresolved rejected receipt can be closed.")
-            quotation = receipt.purchase_request.quotation
+            purchase = receipt.purchase_request
+            quotation = purchase.quotation
             if quotation is None or not quotation.is_service:
                 raise ValidationError("This action is only for Service Quotation receipts.")
             if getattr(quotation, 'final_material', None) is not None:
                 raise ValidationError("The final material quotation has already been sent.")
+            if receipt.pk not in purchase.unreplaced_receipt_ids:
+                raise ValidationError("This rejected receipt has already been replaced.")
+            if not purchase.receipts.filter(status=self.APPROVED).exists():
+                raise ValidationError("At least one approved receipt is required before closing a rejected receipt without replacement.")
             receipt.replacement_required = False
             receipt.admin_note = (receipt.admin_note + "\n" if receipt.admin_note else '') + (
                 f"No replacement required ({by.get_username()}, {timezone.localdate():%d/%m/%Y}): {note}"
