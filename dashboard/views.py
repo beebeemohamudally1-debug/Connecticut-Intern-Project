@@ -131,8 +131,17 @@ def handyman_dashboard(request):
         )
     ]
     performance = performance_for(request.user, request.GET.get('period', 'week'))
-    # What needs the handyman now, most urgent first
-    todo = []
+    # Put jobs due today first, then overdue assigned jobs, ahead of the
+    # remaining tasks. Sort before paginating so urgent jobs are not hidden.
+    upcoming = sorted([w for w in works if w.job and w.job.status == Job.ASSIGNED and w.job.scheduled_start],
+                      key=lambda w: (w.job.scheduled_start, w.job.pk))
+    due = [w for w in upcoming if timezone.localtime(w.job.scheduled_start).date() <= today]
+    due.sort(key=lambda w: timezone.localtime(w.job.scheduled_start).date() != today)
+    todo = [
+        ('Start the job today', f'{w.ref} · {w.address}',
+         reverse('dashboard:assigned_jobs') + f'?job={w.key}')
+        for w in due
+    ]
     for a in new_requests:
         todo.append(('New request to answer', f'{a.service_request.reference} · {a.service_request.service_category or "Service request"}',
                      reverse('dashboard:job_requests')))
@@ -152,10 +161,6 @@ def handyman_dashboard(request):
         for p in w.receipts_missing:
             todo.append(('Upload the receipt for approved materials', f'{w.ref} · MUR {p.obj.estimated_cost}',
                          reverse('payments:receipt_upload', args=[p.obj.pk])))
-        if w.job and w.job.status == Job.ASSIGNED and w.job.scheduled_start and timezone.localtime(w.job.scheduled_start).date() <= today:
-            todo.append(('Start the job today', f'{w.ref} · {w.address}', reverse('dashboard:assigned_jobs') + f'?job={w.key}'))
-    upcoming = sorted([w for w in works if w.job and w.job.status == Job.ASSIGNED and w.job.scheduled_start],
-                      key=lambda w: (w.job.scheduled_start, w.job.pk))
     materials = sorted(
         [(w, p) for w in works if not w.job or w.job.is_open for p in w.purchases],
         key=lambda pair: (pair[1].obj.created_at, pair[1].obj.pk),

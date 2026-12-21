@@ -6,10 +6,10 @@ fault, missing timestamps, or a combined ranking score from incomplete data.
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 
-from django.db.models import Avg, Count, Min, Prefetch, Q
+from django.db.models import Avg, Count, F, Min, OuterRef, Prefetch, Q, Subquery
 from django.utils import timezone
 
-from bookings.models import ServiceRequestAssignment
+from bookings.models import Appointment, AppointmentEvent, ServiceRequestAssignment
 from complaints.models import Complaint
 from jobs.models import Job, TimeLog
 from reviews.models import Review
@@ -84,7 +84,7 @@ class Performance:
             ('Completed in one visit', self.single_visit.label,
              f'{self.single_visit.ratio} completed jobs with full visit records'),
             ('Job cancellation rate', self.cancellations.label,
-             f'{self.cancellations.ratio} booked jobs cancelled (all causes)'),
+             f'{self.cancellations.ratio} booked jobs cancelled (reschedules excluded)'),
             ('Upheld complaints', str(self.upheld_complaints),
              'Resolved refund or rework cases against you'),
         )
@@ -92,6 +92,41 @@ class Performance:
 
 def _midnight(day):
     return timezone.make_aware(datetime.combine(day, time.min), timezone.get_current_timezone())
+
+
+def _superseded_by_reschedule(booked, now):
+    """Identify cancelled bookings replaced by a reschedule, using appointment history.
+
+    The scheduling service cancels the old Job and writes a RESCHEDULED event
+    on the service appointment. A subsequent confirmation creates another Job.
+    The first lifecycle event after the old job was created distinguishes a
+    reschedule from an actual cancellation, even across reporting periods or
+    while the new slot is awaiting confirmation. Do not associate a later
+    appointment's event with an earlier job.
+    """
+    later_jobs = Job.objects.filter(
+        service_request_id=OuterRef('service_request_id'),
+        handyman_id=OuterRef('handyman_id'),
+        created_at__gt=OuterRef('created_at'), created_at__lte=now,
+    ).order_by('created_at', 'pk')
+    events = AppointmentEvent.objects.filter(
+        appointment__service_request_id=OuterRef('service_request_id'),
+        appointment__handyman_id=OuterRef('handyman_id'),
+        appointment__appointment_type=Appointment.TYPE_SERVICE,
+        created_at__gte=OuterRef('created_at'), created_at__lte=now,
+        event_type__in=(AppointmentEvent.RESCHEDULED, AppointmentEvent.CANCELLED,
+                        AppointmentEvent.COMPLETED, AppointmentEvent.CREATED),
+    ).order_by('created_at', 'pk')
+    return set(booked.filter(
+        status=Job.CANCELLED, service_request__isnull=False,
+    ).annotate(
+        first_booking_event=Subquery(events.values('event_type')[:1]),
+        first_booking_event_at=Subquery(events.values('created_at')[:1]),
+        next_job_at=Subquery(later_jobs.values('created_at')[:1]),
+    ).filter(
+        Q(next_job_at__isnull=True) | Q(first_booking_event_at__lt=F('next_job_at')),
+        first_booking_event=AppointmentEvent.RESCHEDULED,
+    ).values_list('pk', flat=True))
 
 
 def performance_for(handyman, period='week', *, as_of=None):
@@ -140,13 +175,15 @@ def performance_for(handyman, period='week', *, as_of=None):
 
     # Booking services store the start of the morning/afternoon slot on the
     # job. The customer-facing slot ends are noon and 17:00 respectively.
-    # Early arrival on the booked date is on time; no recorded arrival is
-    # unmeasured, not late. Cancelled jobs do not enter the punctuality sample.
-    booked = jobs.filter(scheduled_start__gte=start, scheduled_start__lte=now).annotate(
-        first_arrival=Min('time_logs__arrived_at', filter=Q(time_logs__arrived_at__lte=now))
-    )
+    # Arrival at or before the slot end is on time, including earlier dates.
+    # No recorded arrival is unmeasured, not late. Cancelled jobs do not enter
+    # the punctuality sample. Rescheduled jobs are not real cancellations.
+    booked = jobs.filter(scheduled_start__gte=start, scheduled_start__lte=now)
+    rescheduled_ids = _superseded_by_reschedule(booked, now)
     booked_count = cancelled_count = measured_arrivals = punctual = 0
-    for job in booked:
+    for job in booked.exclude(pk__in=rescheduled_ids).annotate(
+        first_arrival=Min('time_logs__arrived_at', filter=Q(time_logs__arrived_at__lte=now))
+    ):
         booked_count += 1
         if job.status == Job.CANCELLED:
             cancelled_count += 1
@@ -157,7 +194,7 @@ def performance_for(handyman, period='week', *, as_of=None):
         arrived = timezone.localtime(job.first_arrival)
         slot_end = time(12) if planned.time() < time(12) else time(17)
         measured_arrivals += 1
-        punctual += arrived.date() == planned.date() and arrived.time() <= slot_end
+        punctual += (arrived.date(), arrived.time()) <= (planned.date(), slot_end)
 
     offers = ServiceRequestAssignment.objects.filter(
         handyman=handyman, sent_at__gte=start, sent_at__lte=now,

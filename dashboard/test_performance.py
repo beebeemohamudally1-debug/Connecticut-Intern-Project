@@ -1,5 +1,5 @@
 """Section 6.8: real, period-scoped performance metrics without ranking changes."""
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from django.contrib.auth import get_user_model
@@ -8,7 +8,9 @@ from django.urls import reverse
 from django.utils import timezone
 
 from archive.models import ArchiveEntry
-from bookings.models import ServiceRequest, ServiceRequestAssignment as Offer
+from bookings.models import Appointment, ServiceRequest, ServiceRequestAssignment as Offer
+from bookings.services import (cancel_appointment, confirm_appointment, create_appointment_proposal,
+                               propose_reschedule, respond_to_appointment)
 from complaints.models import Complaint
 from jobs.models import Job, TimeLog
 from reviews.models import Review
@@ -125,6 +127,8 @@ class PerformanceTests(TestCase):
         self.assertEqual(result.single_visit.label, '50%')
 
     def test_arrival_uses_first_visit_and_local_booked_slot_end(self):
+        day_early = self.job(status=Job.IN_PROGRESS, scheduled=dt(22, 8))
+        self.visit(day_early, dt(21, 17), dt(21, 18))
         morning = self.job(status=Job.IN_PROGRESS, scheduled=dt(21, 8))
         self.visit(morning, dt(21, 12), dt(21, 13))
         self.visit(morning, dt(22, 14), None)
@@ -141,8 +145,83 @@ class PerformanceTests(TestCase):
         foreign = self.job(handyman=self.other, scheduled=dt(22, 8))
         self.visit(foreign, dt(22, 9), dt(22, 10))
         result = self.measures()
-        self.assertEqual(result.punctuality, Rate(2, 4))
-        self.assertEqual(result.cancellations, Rate(1, 6))
+        self.assertEqual(result.punctuality, Rate(3, 5))
+        self.assertEqual(result.cancellations, Rate(1, 7))
+
+    def _paid_request(self):
+        from decimal import Decimal
+        from payments.models import Payment, Quotation
+
+        sr = ServiceRequest.objects.create(customer=self.customer, status=ServiceRequest.STATUS_ASSIGNED,
+                                           service_address='Test address')
+        Offer.objects.create(service_request=sr, handyman=self.handyman, status=Offer.STATUS_ACCEPTED)
+        quote = Quotation.objects.create(request=sr, quotation_type=Quotation.LABOUR,
+                                        work_description='Labour', total_amount=Decimal('100.00'),
+                                        status=Quotation.ACCEPTED, created_by=self.admin)
+        Payment.objects.create(quotation=quote, amount=quote.total_amount,
+                               date_received=timezone.localdate(), method='bank_transfer',
+                               recorded_by=self.admin)
+        return sr
+
+    def _book(self, sr, day):
+        appointment = create_appointment_proposal(
+            service_request=sr, handyman=self.handyman, appointment_type=Appointment.TYPE_SERVICE,
+            day=day, slot=ServiceRequest.SLOT_MORNING, notes='', actor=self.admin,
+        )
+        respond_to_appointment(appointment, self.customer, True)
+        return confirm_appointment(appointment, self.admin)
+
+    def _reschedule(self, appointment, day, *, confirm=True):
+        appointment = propose_reschedule(appointment, day=day, slot=ServiceRequest.SLOT_AFTERNOON,
+                                         notes='New slot', actor=self.admin)
+        if confirm:
+            respond_to_appointment(appointment, self.customer, True)
+            appointment = confirm_appointment(appointment, self.admin)
+        return appointment
+
+    def _next_month(self):
+        # Exercise the real scheduling service (which refuses dates in the past)
+        # while keeping all the test appointments within one calendar month.
+        return (timezone.localdate().replace(day=1) + timedelta(days=32)).replace(day=1)
+
+    def test_rescheduled_jobs_do_not_count_as_cancelled_even_after_multiple_moves(self):
+        with timezone.override(MU):
+            sr = self._paid_request()
+            day = self._next_month()
+            appointment = self._book(sr, day)
+            first = Job.objects.get(service_request=sr)
+            appointment = self._reschedule(appointment, day + timedelta(days=1))
+            appointment = self._reschedule(appointment, day + timedelta(days=2))
+            first.refresh_from_db()
+            self.assertEqual(first.status, Job.CANCELLED)
+            last = Job.objects.get(service_request=sr, status=Job.ASSIGNED)
+            end = datetime.combine(day + timedelta(days=2), time(18), tzinfo=MU)
+            Job.objects.filter(pk=last.pk).update(status=Job.COMPLETED, completed_at=end)
+            self.assertEqual(Job.objects.filter(service_request=sr, status=Job.CANCELLED).count(), 2)
+            result = self.measures('month', now=end)
+            self.assertEqual(result.completed, 1)
+            self.assertEqual(result.cancellations, Rate(0, 1))
+
+    def test_pending_reschedule_does_not_count_old_booking(self):
+        with timezone.override(MU):
+            sr = self._paid_request()
+            day = self._next_month()
+            appointment = self._book(sr, day)
+            self._reschedule(appointment, day + timedelta(days=1), confirm=False)
+            result = self.measures('month', now=datetime.combine(day, time(18), tzinfo=MU))
+            self.assertEqual(result.cancellations, Rate(0, 0))
+
+    def test_genuine_cancellation_then_rebooking_and_reschedule_still_counts_cancellation(self):
+        with timezone.override(MU):
+            sr = self._paid_request()
+            day = self._next_month()
+            appointment = self._book(sr, day)
+            cancel_appointment(appointment, self.admin, 'Customer cancelled')
+            # Booking again is not proof that the earlier cancellation was a reschedule.
+            new_appointment = self._book(sr, day + timedelta(days=1))
+            self._reschedule(new_appointment, day + timedelta(days=2))
+            result = self.measures('month', now=datetime.combine(day + timedelta(days=2), time(18), tzinfo=MU))
+            self.assertEqual(result.cancellations, Rate(1, 2))
 
     def test_offer_metrics_and_timestamp_validation(self):
         self.offer(Offer.STATUS_ACCEPTED, dt(21, 9), dt(21, 10))
@@ -318,6 +397,30 @@ class DashboardPaginationTests(TestCase):
         self.assertEqual(response.context['upcoming_pagination']['page'].number, 3)
         self.assertEqual(len(response.context['upcoming']), 2)
         self.assertEqual(len(response.context['materials']), 2)
+
+    def test_todays_jobs_are_first_before_pagination(self):
+        with timezone.override(MU):
+            today = timezone.localdate()
+            jobs = list(Job.objects.filter(handyman=self.handyman).order_by('pk')[:2])
+            Job.objects.filter(pk=jobs[0].pk).update(
+                scheduled_start=datetime.combine(today, time(13), tzinfo=MU))
+            Job.objects.filter(pk=jobs[1].pk).update(
+                scheduled_start=datetime.combine(today - timedelta(days=1), time(8), tzinfo=MU))
+            for _ in range(6):
+                sr = ServiceRequest.objects.create(customer=self.customer, status=ServiceRequest.STATUS_ASSIGNED)
+                Offer.objects.create(service_request=sr, handyman=self.handyman, status=Offer.STATUS_ACCEPTED)
+            response = self.client.get(self.url)
+            self.assertEqual(response.status_code, 200)
+            todo = response.context['todo']
+            self.assertEqual(len(todo), 5)
+            self.assertEqual([row[0] for row in todo[:2]], ['Start the job today', 'Start the job today'])
+            self.assertIn(jobs[0].reference, todo[0][1])
+            self.assertIn(jobs[1].reference, todo[1][1])
+            self.assertEqual(todo[2][0], 'New request to answer')
+            page = self.client.get(self.url, {'todo_page': 2})
+            self.assertNotIn('Start the job today', [row[0] for row in page.context['todo']])
+            all_rows = response.context['todo_pagination']['page'].paginator.object_list
+            self.assertEqual(sum(row[0] == 'Send your quotation' for row in all_rows), 6)
 
     def test_empty_dashboard_has_no_page_navigation(self):
         self.client.force_login(self.other)
