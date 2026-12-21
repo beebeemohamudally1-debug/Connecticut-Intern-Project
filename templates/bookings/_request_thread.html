@@ -1,0 +1,51 @@
+{% comment %}
+  The question-and-reply thread of one request (spec 1.8), included with {% request_thread record %}
+  (bookings/templatetags/thread_tags.py). The handyman asks, the customer replies, the administrator reads.
+  Each handyman offered the request has a thread of their own. Posts go to bookings:thread_post.
+{% endcomment %}
+{% if threads %}
+<style>
+  .rt-scope{margin:18px 0;font-size:14px;line-height:1.45}
+  .rt-scope h3{margin:0 0 4px;font-size:16px}
+  .rt-scope .rt-sub{margin:0 0 12px;color:#667}
+  .rt-box{border:1px solid #d9dde3;border-radius:10px;padding:12px 14px;margin:0 0 14px;background:#fff}
+  .rt-box h4{margin:0 0 8px;font-size:14px}
+  .rt-list{list-style:none;margin:0 0 10px;padding:0;max-height:320px;overflow:auto}
+  .rt-msg{margin:0 0 8px;padding:8px 10px;border-radius:8px;background:#f2f4f7;max-width:92%}
+  .rt-msg.rt-mine{background:#e8f1ff;margin-left:auto}
+  .rt-meta{display:block;font-size:12px;color:#667;margin-bottom:2px}
+  .rt-body{margin:0;white-space:pre-wrap;word-wrap:break-word}
+  .rt-empty,.rt-note{color:#667;margin:0 0 8px}
+  .rt-form textarea{width:100%;box-sizing:border-box;min-height:70px;padding:8px;border:1px solid #c5cad3;border-radius:8px;font:inherit}
+  .rt-form button{margin-top:6px;padding:8px 16px;border:0;border-radius:8px;background:#1d4ed8;color:#fff;font:inherit;cursor:pointer}
+</style>
+<section class="rt-scope" id="thread{% if viewer.role == 'handyman' %}-{{ sr.pk }}{% endif %}" aria-labelledby="rt-h-{{ sr.pk }}" data-hook="request-thread">
+  <h3 id="rt-h-{{ sr.pk }}">Questions and replies</h3>
+  <p class="rt-sub">{% if viewer.role == 'handyman' %}Ask the customer for more information about {{ sr.reference }}. They reply here.{% elif viewer.role == 'customer' %}Your handyman can ask you for more information here. Reply on this page.{% else %}Read only. The customer and each handyman write here.{% endif %}</p>
+  {% for t in threads %}
+  <div class="rt-box" data-hook="thread-box">
+    <h4>{% if viewer.role == 'handyman' %}You and the customer{% else %}{{ t.handyman.get_full_name|default:t.handyman.username }}{% endif %}</h4>
+    {% if t.messages %}
+    <ul class="rt-list">
+      {% for m in t.messages %}
+      <li class="rt-msg{% if m.author_id == viewer.pk %} rt-mine{% endif %}">
+        <span class="rt-meta">{% if m.author_id == viewer.pk %}You{% elif m.author_id == sr.customer_id %}{{ m.author.get_full_name|default:m.author.username }} (customer){% else %}{{ m.author.get_full_name|default:m.author.username }} (handyman){% endif %} &middot; {{ m.created_at|date:"d M Y, H:i" }}</span>
+        <p class="rt-body">{{ m.body }}</p>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="rt-empty">No messages yet.</p>{% endif %}
+    {% if t.can_write %}
+    <form class="rt-form" method="post" action="{% url 'bookings:thread_post' sr.pk %}">
+      {% csrf_token %}
+      <input type="hidden" name="next" value="{{ next }}">
+      {% if viewer.role == 'customer' %}<input type="hidden" name="handyman" value="{{ t.handyman.pk }}">{% endif %}
+      <label class="rt-label" for="rt-{{ sr.pk }}-{{ t.handyman.pk }}">{% if viewer.role == 'handyman' %}Your question{% else %}Your reply{% endif %}</label>
+      <textarea id="rt-{{ sr.pk }}-{{ t.handyman.pk }}" name="body" maxlength="{{ max_length }}" required></textarea>
+      <button type="submit">Send</button>
+    </form>
+    {% elif t.reason %}<p class="rt-note">{{ t.reason }}</p>{% endif %}
+  </div>
+  {% endfor %}
+</section>
+{% endif %}

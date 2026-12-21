@@ -115,6 +115,7 @@ def handyman_dashboard(request):
     from jobs.models import Job
     from payments.payouts import handyman_earnings
     from .handyman_work import work_for
+    from .performance import performance_for
 
     works = work_for(request.user)
     new_requests = (ServiceRequestAssignment.objects
@@ -159,6 +160,7 @@ def handyman_dashboard(request):
     return render(request, 'dashboard/handyman_dashboard.html', {
         'stats': {'new': new_requests.count(), 'active': len(active), 'in_progress': len(in_progress),
                   'done_month': len(done_month)},
+        'performance': performance_for(request.user),
         'todo': todo[:8],
         'upcoming': upcoming[:4],
         'materials': [(w, p) for w in works if not w.job or w.job.is_open for p in w.purchases][-6:],

@@ -1,5 +1,5 @@
 {% extends "dashboard/handyman_base.html" %}
-{% load static %}
+{% load static %}{% load thread_tags %}
 {% comment %}
   Job Requests: the requests sent to this handyman (bookings.ServiceRequestAssignment).
   View: dashboard.views.job_requests. Accept / Decline post to bookings:handyman_respond with next = this page.
@@ -43,6 +43,7 @@
                 <button class="btn danger" type="submit" name="action" value="reject">Decline</button>
             </div>
         </form>
+        {% request_thread sr %}
     </article>
     {% endwith %}{% empty %}
     <p class="empty">No new requests. You will get a notification when a customer chooses you.</p>
@@ -81,6 +82,7 @@
                 {% endif %}
             {% endif %}</td>
         </tr>
+        {% if a.status == "accepted" %}<tr class="rt-row"><td colspan="5">{% request_thread a.service_request %}</td></tr>{% endif %}
         {% endfor %}
         </tbody>
     </table></div>

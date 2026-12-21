@@ -1,5 +1,5 @@
 {% extends "base_admin.html" %}
-{% load static %}
+{% load static %}{% load thread_tags %}
 {% comment %}
   Service Request Details (FR-A-4, spec "Request History"). View: bookings.views.admin_request_detail (admin only).
 
@@ -95,6 +95,8 @@
 </section>
 {% endif %}
 
+
+{% request_thread record %}
 
 <section class="card sr-next">
   <div>

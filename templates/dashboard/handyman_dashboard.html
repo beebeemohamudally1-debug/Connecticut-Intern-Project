@@ -20,6 +20,16 @@
     <a class="stat" href="{% url 'dashboard:job_completed' %}" style="color:inherit;text-decoration:none"><span>Completed this month</span><strong>{{ stats.done_month }}</strong><small>Submitted as done</small></a>
 </div>
 
+<section class="card" aria-labelledby="perf-h" data-hook="performance" style="margin-bottom:18px">
+    <h2 id="perf-h">Your performance</h2>
+    <div class="stats">
+        <div class="stat"><span>Jobs this week</span><strong>{{ performance.jobs_this_week }}</strong><small>{{ performance.completed_this_week }} completed</small></div>
+        <div class="stat"><span>Average rating</span><strong>{% if performance.average_rating is not None %}{{ performance.average_rating }} / 5{% else %}&ndash;{% endif %}</strong><small>{% if performance.rating_count %}From {{ performance.rating_count }} approved review{{ performance.rating_count|pluralize }}{% else %}No ratings yet{% endif %}</small></div>
+        <div class="stat"><span>Response rate</span><strong>{% if performance.response_rate is not None %}{{ performance.response_rate }}%{% else %}&ndash;{% endif %}</strong><small>{% if performance.offered %}Answered {{ performance.answered }} of {{ performance.offered }}{% if performance.response_time %} &middot; usually within {{ performance.response_time }}{% endif %}{% else %}No requests yet{% endif %}</small></div>
+        <div class="stat"><span>Average completion time</span><strong>{% if performance.completion_time %}{{ performance.completion_time }}{% else %}&ndash;{% endif %}</strong><small>{% if performance.completion_count %}Time on site, {{ performance.completion_count }} job{{ performance.completion_count|pluralize }}{% else %}No recorded time yet{% endif %}</small></div>
+    </div>
+</section>
+
 <div class="grid2">
     <div class="stack">
         <section class="card" aria-labelledby="todo-h">
