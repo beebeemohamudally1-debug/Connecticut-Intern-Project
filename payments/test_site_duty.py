@@ -2,11 +2,12 @@ from decimal import Decimal
 
 from django.core.exceptions import ValidationError
 from django.utils import timezone
+from django.urls import reverse
 
 from jobs.models import Job
 
 from .completion import JobCompletion
-from .models import Invoice, Quotation, Refund
+from .models import Invoice, MaterialReceipt, Quotation, Refund
 from .quotations import (
     answer_higher_cost,
     final_waiting_for,
@@ -361,6 +362,47 @@ class SiteDutyTests(HigherCostBase):
         self.assertTrue(self.purchase.upload_issue)
         replacement.approve(self.admin)
         self.assertEqual(send_final_if_ready(self.purchase).total_amount, Decimal('800'))
+
+    def test_duplicate_receipt_can_be_closed_without_replacement(self):
+        valid = self.upload('800')
+        duplicate = self.upload('800')
+        valid.approve(self.admin)
+        duplicate.reject(self.admin, 'Duplicate of the valid receipt.')
+        completion = self.complete_work()
+        completion.confirm(self.customer)
+        self.purchase.receipts_done_at = timezone.now()
+        self.purchase.save(update_fields=['receipts_done_at'])
+        self.assertEqual(self.purchase.replacements_needed, 1)
+        with self.assertRaises(ValidationError):
+            completion.review(self.admin)
+        with self.assertRaises(ValidationError):
+            duplicate.close_without_replacement(self.handyman, 'Duplicate')
+        with self.assertRaises(ValidationError):
+            duplicate.close_without_replacement(self.admin, '  ')
+        with self.assertRaises(ValidationError):
+            valid.close_without_replacement(self.admin, 'Not rejected')
+
+        self.client.force_login(self.admin)
+        page = self.client.get(reverse('accounts_admin:payment_status', args=[self.req.pk]))
+        self.assertContains(page, 'No replacement needed')
+        response = self.client.post(reverse('payments:receipt_action', args=[duplicate.pk]), {
+            'action': 'close_rejected', 'note': 'Confirmed duplicate of the approved receipt.',
+        })
+        self.assertEqual(response.status_code, 302)
+        duplicate.refresh_from_db()
+        self.assertEqual(duplicate.status, MaterialReceipt.REJECTED)
+        self.assertFalse(duplicate.replacement_required)
+        self.assertIn('Confirmed duplicate', duplicate.admin_note)
+        self.assertIn('Duplicate of the valid receipt.', duplicate.admin_note)
+        self.purchase.refresh_from_db()
+        self.assertEqual(self.purchase.replacements_needed, 0)
+        completion.review(self.admin)
+        self.assertTrue(completion.is_reviewed)
+        final = Quotation.objects.get(based_on=self.q, quotation_type=Quotation.FINAL)
+        self.assertEqual(final.materials_amount, Decimal('800'))
+        self.assertEqual(final.total_amount, Decimal('800'))
+        refund = Refund.objects.get(invoice=self.invoice, reason=Refund.UNUSED_MATERIALS)
+        self.assertEqual(refund.amount, Decimal('100'))
 
     def test_extra_invoice_refund_reduces_payout_ceiling(self):
         from .payouts import ceiling

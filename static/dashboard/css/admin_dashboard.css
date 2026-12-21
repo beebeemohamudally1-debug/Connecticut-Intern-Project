@@ -502,3 +502,10 @@
   .pay-detail .tb td { height: 40px; }
   .pay-detail .tb .btn { padding-top: 5px; padding-bottom: 5px; }
 }
+
+/* Two separate job counts share the existing In Progress card (nine cards total). */
+.stat-job-counts{display:flex;align-items:center;gap:12px;flex:1;min-width:0;flex-wrap:wrap}
+.stat-job-counts>div{min-width:0}
+.stat-job-counts .stat-on-hold{border-left:1px solid var(--line);padding-left:12px}
+.stat-job-counts .stat-on-hold .stat-num{color:var(--orange)}
+@media(max-width:575px){.stat-job-counts{gap:10px}}

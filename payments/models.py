@@ -641,7 +641,7 @@ class MaterialPurchaseRequest(models.Model):
         events = []
         for receipt in self.receipts.all():
             events.append((receipt.created_at, 0, receipt.pk))
-            if receipt.status == MaterialReceipt.REJECTED:
+            if receipt.status == MaterialReceipt.REJECTED and receipt.replacement_required:
                 events.append((receipt.reviewed_at or receipt.created_at, 1, receipt.pk))
         needed = 0
         for _, event, _ in sorted(events):
@@ -796,6 +796,7 @@ class MaterialReceipt(models.Model):
     admin_note = models.TextField(blank=True)
     reviewed_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='receipts_reviewed')
     reviewed_at = models.DateTimeField(null=True, blank=True)
+    replacement_required = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -827,6 +828,28 @@ class MaterialReceipt(models.Model):
 
     def reject(self, by, note):
         self._review(by, self.REJECTED, note)
+
+    def close_without_replacement(self, by, note):
+        """Keep a rejected receipt excluded from payment, without requiring another upload."""
+        _require_role(by, 'admin', "Only an administrator can close a rejected receipt.")
+        note = (note or '').strip()
+        if not note:
+            raise ValidationError("Explain why a replacement receipt is not needed.")
+        with transaction.atomic():
+            receipt = type(self).objects.select_for_update().get(pk=self.pk)
+            if receipt.status != self.REJECTED or not receipt.replacement_required:
+                raise ValidationError("Only an unresolved rejected receipt can be closed.")
+            quotation = receipt.purchase_request.quotation
+            if quotation is None or not quotation.is_service:
+                raise ValidationError("This action is only for Service Quotation receipts.")
+            if getattr(quotation, 'final_material', None) is not None:
+                raise ValidationError("The final material quotation has already been sent.")
+            receipt.replacement_required = False
+            receipt.admin_note = (receipt.admin_note + "\n" if receipt.admin_note else '') + (
+                f"No replacement required ({by.get_username()}, {timezone.localdate():%d/%m/%Y}): {note}"
+            )
+            receipt.save(update_fields=['replacement_required', 'admin_note'])
+            self.refresh_from_db()
 
 
 # ================================================= invoices, receipts, numbering

@@ -563,6 +563,13 @@ def receipt_action(request, pk):
             'Receipt rejected.',
         )
 
+    elif action == 'close_rejected':
+        done = _run(
+            request,
+            lambda: receipt.close_without_replacement(request.user, note),
+            'Rejected receipt closed without a replacement.',
+        )
+
     else:
         done = False
 

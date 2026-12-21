@@ -251,6 +251,8 @@ def payment_status(request, request_id):
         'receipts': [{
             'id': r.pk, 'number': n, 'amount': _money(r.amount_spent), 'status': r.status, 'label': r.get_status_display(),
             'date': f'{r.created_at:%d %b %Y}', 'image': r.image.url if r.image else '', 'note': r.admin_note,
+            'can_close': bool(service and not final and r.status == MaterialReceipt.REJECTED and r.replacement_required),
+            'replacement_required': r.replacement_required,
         } for n, r in enumerate(receipts, 1)],
         'approved_total': _money(approved_total),
         'material_total': _money(mat_amount) if mat_quote and materials_used else '',

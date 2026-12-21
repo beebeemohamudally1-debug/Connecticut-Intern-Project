@@ -24,7 +24,7 @@
 
 {% block content %}
 <link rel="stylesheet" href="{% static 'payments/css/quotation_admin_detail.css' %}">
-<link rel="stylesheet" href="{% static 'payments/css/quotation_admin_service.css' %}">
+<link rel="stylesheet" href="{% static 'payments/css/quotation_admin_service.css' %}?v=2">
 
 {% with q=quotation customer=quotation.request.customer handyman=quotation.handyman %}
 {% if from_materials %}<a class="back" href="{% url 'payments:admin_materials' %}">&larr; Back to Material Quotations</a>{% else %}<a class="back" href="{% url 'payments:quotation_list' %}">&larr; Back to Service Quotations</a>{% endif %}
@@ -136,6 +136,7 @@
     MUR {{ approved_materials|floatformat:"2g" }}.
   </p>
 
+  <div class="qs-higher-table">
   <table class="qd-table qs-versions qs-higher">
     <thead>
       <tr>
@@ -179,11 +180,15 @@
         <td>{{ h.customer_note|default:"-" }}</td>
       </tr>
 
-      {% if h.on_site %}
-      <tr>
-        <td colspan="6">
-          <div class="qs-note">
-            <h3>On-site additional material request</h3>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+
+  {% for h in higher_costs %}
+    {% if h.on_site %}
+          <div class="qs-note qs-onsite">
+            <h3>On-site additional material request &middot; {{ h.number }}</h3>
 
             <p>
               <strong>Report:</strong>
@@ -292,13 +297,8 @@
               {% endif %}
             {% endif %}
           </div>
-        </td>
-      </tr>
-      {% endif %}
-
-      {% endfor %}
-    </tbody>
-  </table>
+    {% endif %}
+  {% endfor %}
 </section>
 {% endif %}
 
