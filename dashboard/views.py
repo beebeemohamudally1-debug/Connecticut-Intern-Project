@@ -252,6 +252,9 @@ def assigned_jobs(request):
     )
 
     context = paginate_work(request, works, anchor='assigned-jobs')
+    if context['current'] and context['current'].job:
+        from jobs.visits import visit_context
+        context.update(visit_context(context['current'].job))
 
     return render(
         request,
@@ -277,6 +280,8 @@ def job_in_progress(request):
     if current:
         extras = job_extras(current.job)
         ctx.update(extras)
+        from jobs.visits import visit_context
+        ctx.update(visit_context(current.job))
         ctx['report_form'] = ProgressReportForm(
             instance=extras['today_report']
         )
@@ -317,6 +322,8 @@ def job_completed(request):
 
     if current:
         ctx.update(job_extras(current.job))
+        from jobs.visits import visit_context
+        ctx.update(visit_context(current.job))
 
         from django.core.exceptions import ObjectDoesNotExist
 

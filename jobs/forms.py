@@ -1,6 +1,7 @@
 from django import forms
+from django.core.validators import FileExtensionValidator
 import math
-from .models import Job, ProgressReport, WorkEvidence
+from .models import Job, ProgressReport, WorkEvidence, validate_file_size
 from django.utils import timezone
 
 class InMixin:
@@ -107,3 +108,25 @@ class LocationForm(forms.Form):
             )
 
         return accuracy
+
+class AbsenceForm(InMixin, LocationForm):
+    """Required evidence for an unsuccessful visit."""
+    note = forms.CharField(label='What happened?', max_length=1000,
+                           widget=forms.Textarea(attrs={'rows': 3}))
+    photo = forms.ImageField(
+        label='Photo of the attempted visit (JPG or PNG, max 5 MB)',
+        validators=[FileExtensionValidator(['jpg', 'jpeg', 'png']),
+                    validate_file_size],
+        widget=forms.ClearableFileInput(attrs={'accept': 'image/jpeg,image/png'}),
+    )
+
+    def clean_photo(self):
+        photo = self.cleaned_data['photo']
+        if photo.image.format not in ('JPEG', 'PNG'):
+            raise forms.ValidationError('Upload a JPEG or PNG photograph.')
+        return photo
+
+
+class VisitReviewForm(InMixin, forms.Form):
+    note = forms.CharField(label='Review and instructions', max_length=1000,
+                           widget=forms.Textarea(attrs={'rows': 3}))

@@ -57,13 +57,21 @@ class HandymanPageTests(TestCase):
         job = self.make_job(Job.IN_PROGRESS)
         TimeLog.objects.create(job=job, arrived_at=job.created_at)
         response = self.page('job_in_progress')
-        self.assertContains(response, ' data-capture-location>', count=2)       # clock out and completion
+        self.assertContains(response, 'data-capture-location', count=2)  # clock out and completion
+        self.assertContains(response, 'data-location-action="clock_out"', count=1)
+        self.assertContains(response, 'data-location-action="complete"', count=1)
+        self.assertNotContains(response, 'data-location-action="absence"')
         self.assertContains(response, SCRIPT)
 
     def test_completion_needs_no_location_when_not_clocked_in(self):
         self.make_job(Job.IN_PROGRESS)
         response = self.page('job_in_progress')
-        self.assertContains(response, ' data-capture-location>', count=1)       # clock in only
+        # Clock-in and the new unsuccessful-visit form capture GPS, but
+        # completing a job when not clocked in must not require location.
+        self.assertContains(response, 'data-capture-location', count=2)
+        self.assertContains(response, 'data-location-action="clock_in"', count=1)
+        self.assertContains(response, 'data-location-action="absence"', count=1)
+        self.assertNotContains(response, 'data-location-action="complete"')
 
     def test_new_request_offers_one_quotation_and_no_separate_material_request(self):
         response = self.page('assigned_jobs')
