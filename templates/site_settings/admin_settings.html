@@ -132,6 +132,19 @@
       {% include "site_settings/_field.html" with f=form.processing_fee_percent type="number" step="0.01" min="0" max="50" ph=saved.processing_fee_percent help="Added to labour only, between 0 and 50." %}
       {% include "site_settings/_field.html" with f=form.inspection_fee type="number" step="0.01" min="0.01" ph=saved.inspection_fee help="Charged when an inspection visit is booked." %}
       {% include "site_settings/_field.html" with f=form.quotation_hold_amount type="number" step="0.01" min="0.01" ph="No limit" help="A quotation above this waits for admin approval. Empty: no limit." %}
+
+      <button class="st-tab" type="button" role="tab" id="tab-handymen" aria-controls="panel-handymen"
+            aria-selected="{% if tab == 'handymen' %}true{% else %}false{% endif %}"{% if tab != 'handymen' %} tabindex="-1"{% endif %} data-tab="handymen">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg>
+      Handymen</button>
+    </div>
+  </div>
+
+    {# ---------- Handymen ---------- #}
+  <div class="st-panel" role="tabpanel" id="panel-handymen" aria-labelledby="tab-handymen"{% if tab != 'handymen' %} hidden{% endif %}>
+    <p class="st-intro">Applies to new requests. Jobs a handyman already holds are not taken away.</p>
+    <div class="st-grid">
+      {% include "site_settings/_field.html" with f=form.handyman_job_limit type="number" min="1" max="100" ph="No limit" help="The most open jobs one handyman can hold. At the limit they are not offered to customers and cannot accept more. Empty: no limit." %}
     </div>
   </div>
 

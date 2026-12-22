@@ -37,6 +37,11 @@ class SiteSettings(models.Model):
         'Quotation hold amount (MUR)', max_digits=12, decimal_places=2, null=True, blank=True,
         validators=[MinValueValidator(Decimal('0.01'))])
 
+    # Handymen
+    handyman_job_limit = models.PositiveSmallIntegerField(
+        'Open jobs per handyman', null=True, blank=True,
+        validators=[MinValueValidator(1), MaxValueValidator(100)])
+    
     # Record
     updated_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,
                                    on_delete=models.SET_NULL, related_name='+')

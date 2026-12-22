@@ -13,6 +13,7 @@ TABS = {
     'documents': ['logo', 'remove_logo', 'brn', 'vat_number'],
     'payments': ['bank_name', 'account_number', 'processing_fee_percent', 'inspection_fee',
                  'quotation_hold_amount'],
+    'handymen': ['handyman_job_limit'],             
 }
 
 
@@ -21,7 +22,7 @@ class SiteSettingsForm(forms.ModelForm):
 
     class Meta:
         model = SiteSettings
-        fields = TABS['company'] + ['logo', 'brn', 'vat_number'] + TABS['payments']
+        fields = TABS['company'] + ['logo', 'brn', 'vat_number'] + TABS['payments'] + TABS['handymen']
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -58,6 +59,9 @@ class SiteSettingsForm(forms.ModelForm):
         return self._amount('quotation_hold_amount', Decimal('0.01'), None,
                             'Enter an amount above 0, or leave it empty for no limit.')
 
+    def clean_handyman_job_limit(self):
+        return self._amount('handyman_job_limit', 1, 100, 'Enter a number from 1 to 100, or leave it empty for no limit.')
+    
     def tab_with_error(self):
         for tab, names in TABS.items():
             if any(name in self.errors for name in names):
