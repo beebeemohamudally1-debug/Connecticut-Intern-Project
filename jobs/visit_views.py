@@ -13,7 +13,8 @@ from .forms import AbsenceForm, LocationForm, VisitReviewForm
 from .models import Job, VisitAttempt, VisitLocationIssue
 from .permissions import get_role, role_required
 from .views import _back
-from .visits import admin_url, can_attempt, customer_url, notify_visit, record_location_issue
+from .visits import (active_travel, admin_url, before_booked_date, can_attempt,
+                     customer_url, notify_visit, record_location_issue)
 
 
 def _locked_job(request, pk):
@@ -25,12 +26,15 @@ def _locked_job(request, pk):
 @transaction.atomic
 def on_my_way(request, pk):
     job = _locked_job(request, pk)
-    if not can_attempt(job):
+    now = timezone.now()
+    if before_booked_date(job, now):
+        messages.error(request, 'Travel updates are available from the booked date.')
+    elif not can_attempt(job, now):
         messages.error(request, 'A new visit is not available yet. Check the booking or outstanding review.')
-    elif job.visit_attempts.filter(status=VisitAttempt.TRAVELLING).exists():
+    elif active_travel(job, now):
         messages.info(request, 'You have already marked yourself on the way.')
     else:
-        VisitAttempt.objects.create(job=job, departed_at=timezone.now())
+        VisitAttempt.objects.create(job=job, departed_at=now)
         notify_visit(job, 'Handyman on the way',
                      f'Your handyman is on the way to {job.reference}.')
         messages.success(request, 'The customer and administrator have been notified.')
@@ -42,7 +46,7 @@ def on_my_way(request, pk):
 @transaction.atomic
 def cancel_travel(request, pk):
     job = _locked_job(request, pk)
-    travelling = job.visit_attempts.filter(status=VisitAttempt.TRAVELLING).first()
+    travelling = active_travel(job) if job.is_open else None
     if not job.is_open or travelling is None:
         messages.error(request, 'There is no active travel update to cancel.')
     else:
@@ -60,7 +64,11 @@ def cancel_travel(request, pk):
 @transaction.atomic
 def customer_absent(request, pk):
     job = _locked_job(request, pk)
-    if not can_attempt(job):
+    now = timezone.now()
+    if before_booked_date(job, now):
+        messages.error(request, 'Unsuccessful visits can only be reported from the booked date.')
+        return _back(request, pk)
+    if not can_attempt(job, now):
         messages.error(request, 'Report an unsuccessful visit before clocking in, and only when another visit is allowed.')
         return _back(request, pk)
 
@@ -72,9 +80,9 @@ def customer_absent(request, pk):
             str(error) for errors in form.errors.values() for error in errors))
         return _back(request, pk)
 
-    attempt = job.visit_attempts.filter(status=VisitAttempt.TRAVELLING).first() or VisitAttempt(job=job)
+    attempt = active_travel(job, now) or VisitAttempt(job=job)
     attempt.status = VisitAttempt.ABSENT
-    attempt.reported_at = timezone.now()
+    attempt.reported_at = now
     for field in ('note', 'photo', 'latitude', 'longitude', 'accuracy'):
         setattr(attempt, field, form.cleaned_data[field])
     attempt.save()

@@ -17,8 +17,8 @@ from .forms import (
     ProgressReportForm,
     LocationForm,
 )
-from .models import Job, ProgressReport, TimeLog, WorkEvidence, VisitAttempt, VisitLocationIssue
-from .visits import attach_arrival, pending_absence, record_location_issue, visit_context
+from .models import Job, ProgressReport, TimeLog, WorkEvidence, VisitLocationIssue
+from .visits import active_travel, attach_arrival, pending_absence, record_location_issue, visit_context
 from bookings.models import Appointment, AppointmentEvent, ServiceRequest
 from .permissions import base_template_for, get_role, role_required
 from .signals import job_completed
@@ -302,7 +302,7 @@ def complete_job(request, pk):
         if pending_absence(job):
             messages.error(request, 'Wait for the administrator to review the unsuccessful visit.')
             return _back(request, pk)
-        if job.visit_attempts.filter(status=VisitAttempt.TRAVELLING).exists():
+        if active_travel(job):
             messages.error(request, 'Clock in or cancel the travel update before completing the job.')
             return _back(request, pk)
 

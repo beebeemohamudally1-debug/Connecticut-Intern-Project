@@ -14,12 +14,12 @@
     percent        -> latest ProgressReport.percent_complete (0 if none yet,
                       100 once the job is completed)
     due            -> job.due_date             (a date, no time)
-    status         -> 'assigned' | 'in_progress' | 'on_hold' | 'completed' | 'delayed'
+    status         -> 'assigned' | 'in_progress' | 'on_hold' | 'completed' | 'delayed' | 'cancelled'
                       ('delayed' = job.is_delayed, not a stored status)
     status_label   -> text shown in the pill
     url            -> link to this job's progress details page
-  Connected: accounts/admin_views.py work_progress (every job except cancelled
-  ones, newest first). page.jobs is one page (pager: accounts/paging.py, 5 per page); the search (q) and
+  Connected: accounts/admin_views.py work_progress (open/listed jobs and cancelled
+  or archived jobs with pending visit reviews, newest first). page.jobs is one page (pager: accounts/paging.py, 5 per page); the search (q) and
   the service and status filters are done by the server (a get form sent by static/js/admin_filters.js).
 {% endcomment %}
 
@@ -68,6 +68,7 @@
         <option value="on_hold"{% if request.GET.status == 'on_hold' %} selected{% endif %}>On Hold</option>
         <option value="delayed"{% if request.GET.status == 'delayed' %} selected{% endif %}>Delayed</option>
         <option value="completed"{% if request.GET.status == 'completed' %} selected{% endif %}>Completed</option>
+        <option value="cancelled"{% if request.GET.status == 'cancelled' %} selected{% endif %}>Cancelled (visit review pending)</option>
       </select>
     </label>
     <a class="btn o s" href="{% url 'accounts_admin:work_progress' %}">Clear Filters</a>
@@ -103,6 +104,7 @@
         <td data-label="Status">
           <span class="b wp-{{ j.status }}">{{ j.status_label }}</span>
           {% if j.has_visit_review %}<span class="b ye">Visit review</span>{% endif %}
+          {% if j.visit_review_archived %}<span class="b ye">Unarchive to review</span>{% endif %}
           {% if j.has_location_warning %}<span class="b ye">Location warning</span>{% endif %}
         </td>
         <td data-label="Action">

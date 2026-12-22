@@ -1,8 +1,10 @@
 """On-site travel/absence and location-failure regression coverage."""
 import io
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -89,6 +91,7 @@ class VisitTests(TestCase):
         self.assertContains(page, 'is on site')
         self.login(self.admin)
         self.assertContains(self.admin_page(), 'On the way:')
+        self.assertContains(self.admin_page(), 'origin=-20.245678,57.654321&amp;destination=12%20Royal%20Road%20%26%20Lane')
 
     def test_multiple_visits_and_direct_clock_in_remain_supported(self):
         self.login(self.handyman)
@@ -152,6 +155,9 @@ class VisitTests(TestCase):
         self.assertContains(page, 'Awaiting review')
         self.assertContains(page, self.url('visit_photo', attempt.pk))
         self.assertContains(page, 'View attempt on map')
+        self.assertContains(page, 'Compare with job address on map')
+        self.assertContains(page, 'automatic distance warnings are unavailable')
+        self.assertContains(page, 'visit-admin-outline')
         overview = self.client.get(reverse('accounts_admin:work_progress'))
         self.assertContains(overview, 'Visit review')
         self.client.post(self.url('review_visit', attempt.pk), {'note': 'Access arranged; return tomorrow.'})
@@ -354,7 +360,14 @@ class VisitTests(TestCase):
         self.assertNotEqual(replacement.pk, self.job.pk)
         self.assertFalse(replacement.visit_attempts.exists())
         self.login(self.admin)
+        progress = reverse('accounts_admin:work_progress')
+        self.assertContains(self.client.get(progress), self.job.reference)
+        cancelled = self.client.get(progress, {'status': Job.CANCELLED})
+        self.assertContains(cancelled, self.job.reference)
+        self.assertContains(cancelled, 'Visit review')
+        self.assertNotContains(cancelled, replacement.reference)
         self.client.post(self.url('review_visit', attempt.pk), {'note': 'New appointment confirmed.'})
+        self.assertNotContains(self.client.get(progress), self.job.reference)
         attempt.refresh_from_db()
         self.assertFalse(attempt.pending_review)
         self.job.refresh_from_db()
@@ -362,4 +375,128 @@ class VisitTests(TestCase):
         self.assertFalse(self.job.time_logs.exists())
         self.login(self.handyman)
         self.client.post(self.url('on_my_way', replacement.pk))
+        self.assertFalse(replacement.visit_attempts.exists())
+        with patch('django.utils.timezone.now', return_value=replacement.scheduled_start):
+            self.client.post(self.url('on_my_way', replacement.pk))
         self.assertEqual(replacement.visit_attempts.get().status, VisitAttempt.TRAVELLING)
+
+    def test_visit_actions_start_on_booked_local_date_not_slot_time(self):
+        zone = ZoneInfo('Indian/Mauritius')
+        booked = datetime(2026, 12, 27, 13, 0, tzinfo=zone)
+        before = datetime(2026, 12, 26, 23, 59, tzinfo=zone)
+        start_of_day = datetime(2026, 12, 27, 0, 0, tzinfo=zone)
+        Job.objects.filter(pk=self.job.pk).update(scheduled_start=booked)
+        self.login(self.handyman)
+        with timezone.override(zone), patch('django.utils.timezone.now', return_value=before):
+            page = self.client.get(self.url('detail'))
+            self.assertNotContains(page, "I'm on my way")
+            self.assertNotContains(page, 'name="photo" accept="image/jpeg,image/png"')
+            self.assertContains(page, '27 Dec 2026 (the booked date)')
+            for status in (Job.ASSIGNED, Job.IN_PROGRESS):
+                Job.objects.filter(pk=self.job.pk).update(status=status)
+                self.client.post(self.url('on_my_way'))
+                self.report()
+                self.assertEqual(self.client.post(self.url('location_issue'), {
+                    'action': 'absence', 'reason': 'denied',
+                }).status_code, 409)
+            self.assertFalse(self.job.visit_attempts.exists())
+            self.assertFalse(self.job.location_issues.exists())
+            self.assertFalse(Notification.objects.filter(title__in=[
+                'Handyman on the way', 'Unsuccessful visit reported']).exists())
+        with timezone.override(zone), patch('django.utils.timezone.now', return_value=start_of_day):
+            self.client.post(self.url('on_my_way'))
+            self.report()
+        self.assertEqual(self.job.visit_attempts.get().status, VisitAttempt.ABSENT)
+
+    def test_expired_travel_is_not_current_and_new_departure_can_be_recorded(self):
+        zone = ZoneInfo('Indian/Mauritius')
+        day = datetime(2026, 12, 27, 23, 59, tzinfo=zone)
+        tomorrow = day + timedelta(minutes=1)
+        Job.objects.filter(pk=self.job.pk).update(scheduled_start=day)
+        self.login(self.handyman)
+        with timezone.override(zone), patch('django.utils.timezone.now', return_value=day):
+            self.client.post(self.url('on_my_way'))
+        old = self.job.visit_attempts.get()
+        with timezone.override(zone), patch('django.utils.timezone.now', return_value=tomorrow):
+            self.login(self.customer)
+            page = self.client.get(self.url('detail'))
+            self.assertNotContains(page, 'Your professional is on the way')
+            self.assertContains(page, 'Travel update expired')
+            old.refresh_from_db()
+            self.assertEqual(old.status, VisitAttempt.TRAVELLING)  # rendering is read-only
+            self.login(self.handyman)
+            self.assertContains(self.client.get(self.url('detail')), "I'm on my way")
+            self.client.post(self.url('on_my_way'))
+            old.refresh_from_db()
+            self.assertEqual(old.status, VisitAttempt.EXPIRED)
+            self.assertIsNone(old.withdrawn_at)
+            new = self.job.visit_attempts.get(status=VisitAttempt.TRAVELLING)
+            self.client.post(self.url('clock_in'), self.location())
+            new.refresh_from_db()
+            self.assertEqual(new.status, VisitAttempt.ARRIVED)
+            self.assertIsNotNone(new.time_log_id)
+        old.refresh_from_db()
+        self.assertIsNone(old.time_log_id)
+
+    def test_stale_departures_are_not_attached_to_direct_arrival_or_absence(self):
+        yesterday = timezone.now() - timedelta(days=1)
+        old = VisitAttempt.objects.create(job=self.job, departed_at=yesterday)
+        self.login(self.handyman)
+        self.client.post(self.url('clock_in'), self.location())
+        old.refresh_from_db()
+        self.assertEqual(old.status, VisitAttempt.EXPIRED)
+        self.assertIsNone(old.time_log_id)
+        self.client.post(self.url('clock_out'), self.location())
+        old2 = VisitAttempt.objects.create(job=self.job, departed_at=yesterday)
+        self.report()
+        old2.refresh_from_db()
+        self.assertEqual(old2.status, VisitAttempt.EXPIRED)
+        self.assertIsNone(self.job.visit_attempts.get(status=VisitAttempt.ABSENT).departed_at)
+        self.assertEqual(self.job.time_logs.count(), 1)
+
+    def test_legacy_premature_departure_is_not_shown_as_current(self):
+        Job.objects.filter(pk=self.job.pk).update(scheduled_start=timezone.now() + timedelta(days=3))
+        old = VisitAttempt.objects.create(job=self.job, departed_at=timezone.now())
+        self.login(self.customer)
+        page = self.client.get(self.url('detail'))
+        self.assertNotContains(page, 'Your professional is on the way')
+        self.assertContains(page, 'Travel update expired')
+        self.login(self.handyman)
+        self.client.post(self.url('cancel_travel'))
+        old.refresh_from_db()
+        self.assertEqual(old.status, VisitAttempt.EXPIRED)
+        self.assertEqual(Notification.objects.filter(title='Travel update cancelled').count(), 0)
+
+    def test_expired_travel_does_not_block_completion(self):
+        self.login(self.handyman)
+        self.client.post(self.url('clock_in'), self.location())
+        self.client.post(self.url('clock_out'), self.location())
+        old = VisitAttempt.objects.create(job=self.job, departed_at=timezone.now() - timedelta(days=1))
+        self.client.post(self.url('complete'), {'completion_notes': 'Finished.'})
+        old.refresh_from_db()
+        self.job.refresh_from_db()
+        self.assertEqual(old.status, VisitAttempt.EXPIRED)
+        self.assertEqual(self.job.status, Job.COMPLETED)
+
+    def test_archived_cancelled_pending_review_remains_discoverable(self):
+        from archive.models import ArchiveEntry
+        from archive.services import unarchive
+        self.login(self.handyman)
+        self.report()
+        attempt = self.job.visit_attempts.get()
+        Job.objects.filter(pk=self.job.pk).update(status=Job.CANCELLED)
+        ArchiveEntry.objects.create(kind=ArchiveEntry.JOBS, object_id=self.job.pk,
+                                    archived_at=timezone.now())
+        self.login(self.admin)
+        progress = reverse('accounts_admin:work_progress')
+        page = self.client.get(progress)
+        self.assertContains(page, self.job.reference)
+        self.assertContains(page, 'Unarchive to review')
+        self.assertContains(self.admin_page(), 'Unarchive this job')
+        self.client.post(self.url('review_visit', attempt.pk), {'note': 'Cancel.'})
+        attempt.refresh_from_db()
+        self.assertTrue(attempt.pending_review)
+        self.job.refresh_from_db()
+        unarchive(ArchiveEntry.JOBS, self.job, self.admin)
+        self.client.post(self.url('review_visit', attempt.pk), {'note': 'Cancel.'})
+        self.assertNotContains(self.client.get(progress), self.job.reference)

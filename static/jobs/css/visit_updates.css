@@ -19,3 +19,6 @@
 .visit-admin label,.visit-absence label{display:block;margin:12px 0 6px;font-size:13px;font-weight:600}
 .visit-admin textarea,.visit-absence textarea,.visit-absence input[type=file]{box-sizing:border-box;max-width:100%;width:100%;padding:9px;border:1px solid #bfc9d5;border-radius:8px;background:#fff;font:inherit;color:inherit}
 .visit-photo{max-width:100%;width:180px;height:120px;object-fit:cover;border:1px solid #e2e7ed;border-radius:8px}
+
+.visit-admin .visit-admin-outline{color:var(--orange,#F28C28);border-color:var(--orange,#F28C28);background:#fff}
+.visit-admin .visit-admin-outline:hover{background:#fff4df}

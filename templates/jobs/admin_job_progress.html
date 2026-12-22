@@ -312,6 +312,10 @@
 
     </div>
 
+    {% if record.address %}
+    <p>Job address: {{ record.address }} · <a class="jd-map-link" href="https://www.google.com/maps/search/?api=1&amp;query={{ record.address|urlencode }}" target="_blank" rel="noopener noreferrer">View address on map</a></p>
+    <p class="mut">The address is stored as text, not a verified coordinate. Compare the locations on a map; automatic distance warnings are unavailable. GPS accuracy is an estimate, not proof of attendance.</p>
+    {% endif %}
     <div class="jd-visit-list">
 
         {% for visit in job.visits %}
@@ -357,6 +361,9 @@
                            rel="noopener noreferrer">
                             View on map
                         </a>
+                        {% if record.address %}
+                        <a class="jd-map-link" href="https://www.google.com/maps/dir/?api=1&amp;origin={{ visit.clock_in_latitude|unlocalize }},{{ visit.clock_in_longitude|unlocalize }}&amp;destination={{ record.address|urlencode }}" target="_blank" rel="noopener noreferrer">Compare with job address on map</a>
+                        {% endif %}
 
                     {% else %}
 
@@ -402,6 +409,9 @@
                                rel="noopener noreferrer">
                                 View on map
                             </a>
+                            {% if record.address %}
+                            <a class="jd-map-link" href="https://www.google.com/maps/dir/?api=1&amp;origin={{ visit.clock_out_latitude|unlocalize }},{{ visit.clock_out_longitude|unlocalize }}&amp;destination={{ record.address|urlencode }}" target="_blank" rel="noopener noreferrer">Compare with job address on map</a>
+                            {% endif %}
 
                         {% else %}
 

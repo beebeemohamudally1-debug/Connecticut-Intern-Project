@@ -280,12 +280,13 @@ class WorkEvidence(models.Model):
 class VisitAttempt(models.Model):
     """A journey or unsuccessful attempt, separate from working time (spec 5.1, 8)."""
 
-    TRAVELLING, ARRIVED, ABSENT, WITHDRAWN = (
-        'travelling', 'arrived', 'absent', 'withdrawn',
+    TRAVELLING, ARRIVED, ABSENT, WITHDRAWN, EXPIRED = (
+        'travelling', 'arrived', 'absent', 'withdrawn', 'expired',
     )
     STATUS_CHOICES = [
         (TRAVELLING, 'On the way'), (ARRIVED, 'Arrived'),
         (ABSENT, 'Customer not at home'), (WITHDRAWN, 'Travel update cancelled'),
+        (EXPIRED, 'Travel update expired'),
     ]
 
     job = models.ForeignKey(Job, on_delete=models.CASCADE, related_name='visit_attempts')

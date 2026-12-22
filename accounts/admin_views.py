@@ -13,7 +13,7 @@ from django.utils import timezone
 
 from accounts.models import HandymanProfile
 from accounts.paging import filter_rows, paginate
-from archive.services import in_lists, is_archived
+from archive.services import in_lists, is_archived, with_filed_at
 from bookings.models import HandymanProfileRequest, ServiceRequest
 from complaints.models import Complaint, ComplaintMessage
 from dashboard.permissions import role_required
@@ -393,12 +393,14 @@ def _get_job(pk):
 
 @role_required('admin')
 def work_progress(request):
-    """Monitor Work Progress - Overview (every job except cancelled ones)."""
-    jobs = (in_lists(Job.objects.exclude(status=Job.CANCELLED), 'jobs', request.user)
+    """Keep pending visit reviews visible even if a booking was cancelled or archived."""
+    jobs = (with_filed_at(Job.objects.all(), 'jobs', request.user, 'admin')
             .select_related('customer', 'handyman', 'service_request').prefetch_related('reports')
             .annotate(has_visit_review=Exists(VisitAttempt.objects.filter(
                 job_id=OuterRef('pk'), status=VisitAttempt.ABSENT, reviewed_at__isnull=True)),
-                has_location_warning=Exists(VisitLocationIssue.objects.filter(job_id=OuterRef('pk')))))
+                has_location_warning=Exists(VisitLocationIssue.objects.filter(job_id=OuterRef('pk'))))
+            .filter(Q(has_visit_review=True)
+                    | (Q(filed_at__isnull=True) & ~Q(status=Job.CANCELLED))))
     rows = []
     for j in jobs:
         status, label = _job_state(j)
@@ -409,6 +411,7 @@ def work_progress(request):
             'percent': _job_percent(j, latest), 'due': j.due_date,
             'status': status, 'status_label': label, 'is_flagged': j.is_flagged,
             'has_visit_review': j.has_visit_review, 'has_location_warning': j.has_location_warning,
+            'visit_review_archived': j.has_visit_review and j.filed_at is not None,
             'url': reverse('accounts_admin:work_progress_job', args=[j.pk]),
         })
     services = sorted({r['service'] for r in rows})
