@@ -355,7 +355,10 @@ class Work:
         ask = self.sr.inspection_requests.filter(handyman=self.assignment.handyman).first()
         if ask is None:
             return ''
-        return 'Accepted, waiting for a date' if ask.status == ask.ACCEPTED else ask.get_status_display()
+        if ask.status == ask.ACCEPTED:
+            from payments.inspection_fee import fee_refunded
+            return 'Not needed (fee refunded)' if fee_refunded(self.sr) else 'Accepted, waiting for a date'
+        return ask.get_status_display()
 
     @property
     def inspection_first(self):

@@ -171,6 +171,7 @@ def handyman_dashboard(request):
 def job_requests(request):
     from bookings.models import Appointment, ServiceRequestAssignment, ServiceRequest
     from bookings.services import can_complete_inspection
+    from payments.inspection_fee import fee_refunded
 
     assignments = (
         ServiceRequestAssignment.objects
@@ -226,6 +227,7 @@ def job_requests(request):
                        and v.appointment_type == Appointment.TYPE_INSPECTION
                        and v.status != Appointment.STATUS_CANCELLED), key=lambda v: v.pk, default=None)
         a.visit_can_be_done = bool(a.visit and can_complete_inspection(a.visit))
+        a.fee_refunded = bool(a.inspection and a.inspection.status == 'accepted' and fee_refunded(sr))
         a.can_quote_now = sr.status == ServiceRequest.STATUS_ASSIGNED and not sr.quotations.all()
 
     return render(

@@ -19,7 +19,7 @@ from bookings.services import (
 )
 from dashboard.permissions import role_required
 from jobs.models import Job
-from payments.inspection_fee import covers_fee, live_invoice
+from payments.inspection_fee import covers_fee, fee_refunded, live_invoice
 from payments.models import Invoice, Quotation, inspection_fee
 
 from .admin_views import _initials, _person_name
@@ -290,7 +290,7 @@ def _eligible_requests(kind):
             out.append((sr, checks['ready']))
         else:
             ask = latest_inspection(sr)
-            if ask and ask.status == ask.ACCEPTED:      # asked for by the handyman and accepted by the customer
+            if ask and ask.status == ask.ACCEPTED and not fee_refunded(sr):   # asked for and accepted, fee not refunded
                 out.append((sr, True))
     return out
 
@@ -329,7 +329,9 @@ def appointment_schedule(request, kind):
     ask = latest_inspection(sr) if fee else None
     # Why this request cannot have an inspection now ('' = it can)
     not_ready = ''
-    if fee and not existing and not (ask and ask.status == ask.ACCEPTED):
+    if fee and not existing and ask and ask.status == ask.ACCEPTED and fee_refunded(sr):
+        not_ready = 'The inspection fee was refunded, so a new visit cannot be scheduled. The handyman can quote without a visit.'
+    elif fee and not existing and not (ask and ask.status == ask.ACCEPTED):
         not_ready = (
             'This request is closed.' if sr.status in ('cancelled', 'completed') else
             'The handyman has not asked for an inspection.' if ask is None else

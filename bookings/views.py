@@ -17,6 +17,7 @@ from archive.services import in_lists, is_archived
 from dashboard.permissions import role_required
 from jobs.models import Job
 from notifications.services import notify_admins
+from payments.inspection_fee import fee_refunded
 from payments.models import LabourEstimate, Quotation, request_payment_state
 from services.models import Service
 
@@ -135,6 +136,8 @@ def _quotation_step(sr):
         ask = latest_inspection(sr)
         if ask and ask.status == InspectionRequest.REQUESTED:
             return ('The handyman asked for an inspection. Waiting for the customer to accept or decline it.', '', '', 'Inspection')
+        if ask and ask.status == InspectionRequest.ACCEPTED and fee_refunded(sr):
+            return ('The inspection fee was refunded, so a new visit cannot be scheduled. The handyman can quote without a visit.', '', '', 'Awaiting estimate')
         if ask and ask.status == InspectionRequest.ACCEPTED:
             return ('The customer accepted the inspection. Schedule the visit; the fee invoice is issued by itself.',
                     'Schedule Inspection', reverse('accounts_admin:appointment_schedule', args=['inspection']) + f'?request={sr.pk}',

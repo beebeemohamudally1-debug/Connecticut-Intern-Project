@@ -321,6 +321,17 @@ def _quotation_stage(rec, quote):
     return make(QUOTING)                                                       # draft
 
 
+def _fee_refunded(rec):
+    """Same answer as payments.inspection_fee.fee_refunded, from the loaded records."""
+    from payments.models import Invoice, InvoicePayment, Refund
+    fee = next((i for i in rec.invoices if i.invoice_type == Invoice.INSPECTION and i.status == Invoice.PAID), None)
+    if fee is None:
+        return False
+    kept = (sum(p.amount for p in fee.payments.all() if p.status == InvoicePayment.CLEARED)
+            - sum(r.amount for r in fee.refunds.all() if r.status != Refund.CANCELLED))
+    return kept < fee.total_amount
+
+
 def _visit_stage(rec, visit):
     """Who acts next on a scheduled inspection visit."""
     from payments.models import Invoice, InvoicePayment, Refund
@@ -382,6 +393,8 @@ def stage_of(sr):
     ask = rec.inspection_asks[0] if rec.inspection_asks and not inspections else None      # newest first
     if ask and ask.status == InspectionRequest.REQUESTED:
         return make(INSPECTION, 'The handyman asked for an inspection; waiting for the customer to accept or decline.', 'Customer')
+    if ask and ask.status == InspectionRequest.ACCEPTED and _fee_refunded(rec):
+        return make(ASSIGNED, "The inspection fee was refunded; waiting for the handyman's quotation.")
     if ask and ask.status == InspectionRequest.ACCEPTED:
         return make(INSPECTION, 'The customer accepted the inspection; the administrator schedules it.')
 

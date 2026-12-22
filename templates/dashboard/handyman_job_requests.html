@@ -75,7 +75,7 @@
                 </form>
                 {% endif %}
                 {% elif a.inspection %}
-                <p class="muted small">Inspection: {{ a.inspection.get_status_display }}{% if a.inspection.status == 'accepted' %}. The administrator will schedule the visit.{% elif a.inspection.status == 'declined' and a.can_quote_now %}. You can still quote from the description and photos.{% endif %}</p>
+                <p class="muted small">Inspection: {{ a.inspection.get_status_display }}{% if a.fee_refunded %}. The fee was refunded, so there will be no visit.{% if a.can_quote_now %} You can quote from the description and photos.{% endif %}{% elif a.inspection.status == 'accepted' %}. The administrator will schedule the visit.{% elif a.inspection.status == 'declined' and a.can_quote_now %}. You can still quote from the description and photos.{% endif %}</p>
                 {% elif a.can_request_inspection %}
                 <details>
                     <summary>Request inspection</summary>

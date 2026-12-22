@@ -634,7 +634,15 @@ class ReviewFixTests(InspectionBase):
         pay_fee(self.req, self.admin, clear=False)
         cancel_appointment(self.visit, self.admin, 'Customer away')
         self.submit()
-        self.assertTrue(Notification.objects.filter(recipient=self.admin, title='Refund the inspection fee').exists())
+        note = Notification.objects.get(recipient=self.admin, title='Check the inspection fee transfer')
+        report = self.req.invoices.get().payments.get()
+        self.assertEqual(note.url, reverse('payments:invoice_record_payment', args=[report.invoice_id]) + f'?submission={report.pk}')
+        self.assertFalse(Notification.objects.filter(title='Refund the inspection fee').exists())
+        told = Notification.objects.get(recipient=self.customer, title='Inspection fee transfer').message
+        self.assertIn('once it is confirmed', told)
+        self.assertNotIn('will be refunded.', told.split('once it is confirmed')[0])
+        self.client.force_login(self.admin)
+        self.assertEqual(self.client.get(note.url).status_code, 200)
 
     def test_refunded_fee_needs_no_new_refund(self):
         respond_to_appointment(self.visit, self.customer, True)
@@ -682,3 +690,171 @@ class ReviewFixTests(InspectionBase):
         InspectionRequest.objects.update(fee=None)
         migration.fee_from_invoice(apps, None)
         self.assertEqual(str(InspectionRequest.objects.get().fee), '650.00')
+
+
+class RefundFollowUpTests(InspectionBase):
+    """Second review: the admin's refund link, and what the customer's invoice page says after a cancelled visit."""
+
+    def setUp(self):
+        super().setUp()
+        inspection = request_inspection(self.req, self.handyman, 'Pipe is behind the wall')
+        answer_inspection(inspection, self.customer, True)
+        self.visit = create_appointment_proposal(
+            service_request=self.req, handyman=self.handyman, appointment_type='inspection',
+            day=timezone.localdate() + timedelta(days=1), slot='morning', notes='', actor=self.admin)
+        respond_to_appointment(self.visit, self.customer, True)
+        self.invoice = pay_fee(self.req, self.admin)
+        self.page = reverse('payments:invoice_detail', args=[self.invoice.pk])
+
+    def says(self):
+        self.client.force_login(self.customer)
+        return self.client.get(self.page)
+
+    def refund(self, status='pending', amount=None):
+        return Refund.objects.create(invoice=self.invoice, kind=Refund.REFUND, reason=Refund.REASON_CHOICES[0][0],
+                                     amount=amount or self.invoice.total_amount, status=status)
+
+    def test_admin_link_opens_the_refund_page_and_customers_cannot(self):
+        cancel_appointment(self.visit, self.admin, 'Customer away')
+        self.submit()
+        note = Notification.objects.get(recipient=self.admin, title='Refund the inspection fee')
+        self.assertEqual(note.url, reverse('payments:refund_create', args=[self.invoice.pk]))
+        self.client.force_login(self.admin)
+        self.assertEqual(self.client.get(note.url).status_code, 200)
+        self.client.force_login(self.customer)
+        self.assertNotEqual(self.client.get(note.url).status_code, 200)
+        told = Notification.objects.get(recipient=self.customer, title='Inspection fee refund')
+        self.assertEqual(self.client.get(told.url).status_code, 200)
+
+    def test_page_while_the_visit_is_on(self):
+        self.assertContains(self.says(), 'The visit is confirmed once the date is agreed.')
+        confirm_appointment(self.visit, self.admin)
+        self.assertContains(self.says(), 'Paid. The visit is confirmed.')
+
+    def test_page_after_the_visit(self):
+        confirm_appointment(self.visit, self.admin)
+        Appointment.objects.filter(pk=self.visit.pk).update(appointment_date=timezone.localdate() - timedelta(days=1))
+        complete_inspection(self.visit, self.handyman)
+        self.assertContains(self.says(), 'Paid. The visit is done.')
+
+    def test_cancelled_visit_kept_for_a_new_one(self):
+        cancel_appointment(self.visit, self.admin, 'Customer away')
+        r = self.says()
+        self.assertContains(r, 'Your payment is kept for a new visit')
+        self.assertNotContains(r, 'The visit is confirmed')
+
+    def test_cancelled_visit_not_needed_then_refunded(self):
+        cancel_appointment(self.visit, self.admin, 'Customer away')
+        self.submit()
+        self.assertContains(self.says(), 'your payment will be refunded')
+        self.assertContains(self.says(), 'Refund due')
+        refund = self.refund()
+        self.assertContains(self.says(), 'Your refund is being processed.')
+        Refund.objects.filter(pk=refund.pk).update(status=Refund.COMPLETED)
+        self.assertContains(self.says(), 'Your payment was refunded.')
+
+    def test_partly_refunded(self):
+        cancel_appointment(self.visit, self.admin, 'Customer away')
+        self.refund(status='completed', amount=100)
+        self.assertContains(self.says(), 'Part of your payment was refunded.')
+
+    def test_cancelled_refund_does_not_count(self):
+        cancel_appointment(self.visit, self.admin, 'Customer away')
+        self.refund(status='cancelled')
+        self.assertContains(self.says(), 'Your payment is kept for a new visit')
+
+    def test_new_visit_reuses_the_payment(self):
+        cancel_appointment(self.visit, self.admin, 'Customer away')
+        visit = create_appointment_proposal(
+            service_request=self.req, handyman=self.handyman, appointment_type='inspection',
+            day=timezone.localdate() + timedelta(days=4), slot='morning', notes='', actor=self.admin)
+        self.assertEqual(visit.service_request_id, self.req.pk)
+        self.assertContains(self.says(), 'The visit is confirmed once the date is agreed.')
+
+
+class StuckStateTests(InspectionBase):
+    """Own check after the second review: refunded fee, cancelled visit with a reported transfer, old links."""
+
+    def setUp(self):
+        super().setUp()
+        inspection = request_inspection(self.req, self.handyman, 'Pipe is behind the wall')
+        answer_inspection(inspection, self.customer, True)
+        self.visit = create_appointment_proposal(
+            service_request=self.req, handyman=self.handyman, appointment_type='inspection',
+            day=timezone.localdate() + timedelta(days=2), slot='morning', notes='', actor=self.admin)
+        respond_to_appointment(self.visit, self.customer, True)
+
+    def refunded(self):
+        invoice = pay_fee(self.req, self.admin)
+        cancel_appointment(self.visit, self.admin, 'Customer away')
+        Refund.objects.create(invoice=invoice, kind=Refund.REFUND, reason=Refund.REASON_CHOICES[0][0],
+                              amount=invoice.total_amount, status=Refund.COMPLETED)
+        return invoice
+
+    def test_refunded_fee_is_not_offered_for_scheduling(self):
+        self.refunded()
+        self.client.force_login(self.admin)
+        page = self.client.get(reverse('bookings:admin_request_detail', args=[self.req.pk]))
+        self.assertNotContains(page, 'Schedule Inspection')
+        self.assertContains(page, 'The inspection fee was refunded')
+        url = reverse('accounts_admin:appointment_schedule', args=['inspection'])
+        self.assertEqual(self.client.get(url).context['page']['requests'], [])
+        self.assertContains(self.client.get(url, {'request': self.req.pk}), 'The inspection fee was refunded')
+        stage = stage_of(ServiceRequest.objects.get(pk=self.req.pk))
+        self.assertEqual((stage.key, stage.waiting_on), (ASSIGNED, 'Handyman'))
+
+    def test_refunded_fee_on_the_handyman_and_customer_pages(self):
+        self.refunded()
+        self.client.force_login(self.handyman)
+        self.assertContains(self.client.get(reverse('dashboard:job_requests')), 'The fee was refunded, so there will be no visit.')
+        self.assertEqual(self.client.get(reverse('dashboard:assigned_jobs')).context['current'].inspection_text,
+                         'Not needed (fee refunded)')
+        self.client.force_login(self.customer)
+        self.assertContains(self.client.get(reverse('customer_portal:request_submitted', args=[self.req.pk])),
+                            'The fee was refunded, so there will be no visit.')
+        self.submit()                                           # the handyman can still quote
+        self.assertTrue(self.req.quotations.exists())
+
+    def test_partly_refunded_fee_is_not_offered_either(self):
+        invoice = pay_fee(self.req, self.admin)
+        cancel_appointment(self.visit, self.admin, 'Customer away')
+        Refund.objects.create(invoice=invoice, kind=Refund.REFUND, reason=Refund.REASON_CHOICES[0][0], amount=100)
+        self.client.force_login(self.admin)
+        self.assertNotContains(self.client.get(reverse('bookings:admin_request_detail', args=[self.req.pk])),
+                               'Schedule Inspection')
+
+    def test_paid_fee_without_a_refund_can_still_be_scheduled(self):
+        pay_fee(self.req, self.admin)
+        cancel_appointment(self.visit, self.admin, 'Customer away')
+        self.client.force_login(self.admin)
+        self.assertContains(self.client.get(reverse('bookings:admin_request_detail', args=[self.req.pk])),
+                            'Schedule Inspection')
+
+    def test_cancelled_visit_with_a_reported_transfer(self):
+        pay_fee(self.req, self.admin, clear=False)
+        cancel_appointment(self.visit, self.admin, 'Customer away')
+        invoice = Invoice.objects.get(request=self.req)
+        self.client.force_login(self.customer)
+        url = reverse('payments:invoice_detail', args=[invoice.pk])
+        page = self.client.get(url)
+        self.assertContains(page, 'We are checking the transfer you reported')
+        self.assertNotContains(page, 'The visit is confirmed once')
+        self.assertIsNone(page.context['form'])
+        self.client.post(url, {'amount': '500', 'date_sent': timezone.localdate().isoformat(), 'reference': 'AGAIN'})
+        self.assertEqual(invoice.payments.count(), 1)               # no second report saved
+
+    def test_open_visit_still_takes_a_transfer_report(self):
+        invoice = Invoice.objects.get(request=self.req)
+        self.client.force_login(self.customer)
+        self.assertIsNotNone(self.client.get(reverse('payments:invoice_detail', args=[invoice.pk])).context['form'])
+
+    def test_old_link_to_a_cancelled_fee_goes_to_the_request(self):
+        cancel_appointment(self.visit, self.admin, 'Customer away')
+        note = Notification.objects.get(recipient=self.customer, title='Inspection fee ready to pay')
+        self.client.force_login(self.customer)
+        r = self.client.get(note.url, follow=True)
+        self.assertEqual(r.redirect_chain[-1][0], reverse('customer_portal:request_submitted', args=[self.req.pk]))
+        self.assertContains(r, 'was cancelled with its visit')
+        other = User.objects.create_user('c9', password='x', role='customer')
+        self.client.force_login(other)
+        self.assertEqual(self.client.get(note.url).status_code, 404)    # still only the customer's own

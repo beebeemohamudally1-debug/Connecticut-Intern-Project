@@ -1583,12 +1583,19 @@ def my_invoices(request):
 
 @role_required('customer')
 def invoice_detail(request, pk):
+    # An old link to a cancelled inspection fee (its visit was cancelled): back to the request, not a 404
+    cancelled = Invoice.objects.filter(pk=pk, request__customer=request.user, status=Invoice.CANCELLED,
+                                       invoice_type=Invoice.INSPECTION).first()
+    if cancelled:
+        messages.info(request, f'Invoice {cancelled.number} was cancelled with its visit, so there is nothing to pay.')
+        return redirect('customer_portal:request_submitted', pk=cancelled.request_id)
     invoice = get_object_or_404(
         Invoice.objects.exclude(status=Invoice.CANCELLED).select_related(
             'request', 'labour_quotation', 'material_quotation'),
         pk=pk, request__customer=request.user)          # customers only ever see their own
     form = None
-    if invoice.status == Invoice.ISSUED:
+    from .inspection_fee import has_open_visit                # a cancelled visit takes no more transfers
+    if invoice.status == Invoice.ISSUED and not (invoice.is_inspection and not has_open_visit(invoice.request)):
         # The customer may tell us about a transfer they made (reference and, optionally, proof)
         form = TransferReportForm(request.POST or None, request.FILES or None, invoice=invoice)
         if request.method == 'POST' and form.is_valid():
@@ -1611,8 +1618,13 @@ def invoice_detail(request, pk):
         messages.error(request, 'This invoice is not awaiting payment.')
         return redirect('payments:invoice_detail', pk=invoice.pk)
     template = 'payments/customer_inspection_fee.html' if invoice.is_inspection else 'payments/customer_invoice.html'
+    if invoice.is_inspection:
+        from .inspection_fee import customer_status      # the visit and any refund decide what the page says
+        badge, note = customer_status(invoice)
+    else:
+        badge = note = ''
     return render(request, template, {
-        'invoice': invoice, 'form': form, 'confirmed': invoice.confirmed_total, 'balance': invoice.balance,
+        'inspection_badge': badge, 'inspection_note': note, 'invoice': invoice, 'form': form, 'confirmed': invoice.confirmed_total, 'balance': invoice.balance,
         'cleared': invoice.cleared_payments.select_related('receipt'), 'pending': invoice.pending_payments,
         'proof_required': bool(getattr(settings, 'PAYMENT_PROOF_REQUIRED', False))})
 

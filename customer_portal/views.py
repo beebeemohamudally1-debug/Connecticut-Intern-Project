@@ -21,6 +21,7 @@ from dashboard.permissions import role_required
 from jobs.models import Job
 from notifications.models import Notification
 from payments.history import customer_payment_rows
+from payments.inspection_fee import fee_refunded
 from payments.models import Quotation, inspection_fee
 from services.models import ServiceArea, ServiceCategory
 from django.db import transaction
@@ -276,7 +277,8 @@ def _inspection(sr):
     visited = sr.appointments.filter(appointment_type=Appointment.TYPE_INSPECTION, status=Appointment.STATUS_COMPLETED).exists()
     tone, note = {
         ask.REQUESTED: ('warn', f'{name} needs to see the job before giving you a price.'),
-        ask.ACCEPTED: ('ok', 'You accepted this visit and its fee.' + (' The visit is done.' if visited else '')),
+        ask.ACCEPTED: ('ok', 'You accepted this visit and its fee.' + (' The visit is done.' if visited else
+                       ' The fee was refunded, so there will be no visit.' if fee_refunded(sr) else '')),
         ask.DECLINED: ('info', 'You declined this visit.' + (f' {name} can still send you a quotation without it.' if not _shown_quote(sr) else '')),
         ask.CLOSED: ('info', f'The visit is not needed any more: {name} can price the job without it.'),
     }[ask.status]
