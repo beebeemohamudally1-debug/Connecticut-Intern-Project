@@ -42,7 +42,7 @@
         </div>
         <dl class="facts">
             <div><dt>Customer</dt><dd>{{ w.customer_name }}{% if w.sr.contact_phone %} &middot; {{ w.sr.contact_phone }}{% endif %}</dd></div>
-            <div><dt>Address</dt><dd>{{ w.address|default:"Not given" }}</dd></div>
+            <div><dt>Address</dt><dd>{{ w.address|default:"Not given" }}<br>{% include "jobs/_directions.html" with url=w.directions_url for=w.ref %}</dd></div>
             <div><dt>{% if w.job.scheduled_start %}Booked for{% else %}Customer prefers{% endif %}</dt>
                 <dd>{% if w.job.scheduled_start %}{{ w.job.scheduled_start|date:"j M Y, H:i" }}{% elif w.appointment %}{{ w.appointment.appointment_date|date:"j M Y" }} &middot; {{ w.appointment.get_time_slot_display }}{% elif w.sr.preferred_date %}{{ w.sr.preferred_date|date:"j M Y" }}{% if w.sr.preferred_slot %} &middot; {{ w.sr.get_preferred_slot_display }}{% endif %}{% else %}Not set{% endif %}</dd></div>
             {% if w.job.due_date %}<div><dt>Due</dt><dd>{{ w.job.due_date|date:"j M Y" }}</dd></div>{% endif %}

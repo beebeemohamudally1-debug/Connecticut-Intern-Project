@@ -213,6 +213,9 @@ LOGIN_URL = 'accounts:login'
 # choose a new one, confirmed by a one-time code, on their first sign-in at /admin-portal/login.
 ADMIN_DEFAULT_PASSWORD = 'demo12345'
 
+# Optional map preview on the handyman's job page (jobs/directions.py). Empty = only the directions button
+GOOGLE_MAPS_EMBED_KEY = os.environ.get('GOOGLE_MAPS_EMBED_KEY', '').strip()
+
 # After this many hours without an answer, the customer may choose another handyman.
 HANDYMAN_RESPONSE_HOURS = 24
 

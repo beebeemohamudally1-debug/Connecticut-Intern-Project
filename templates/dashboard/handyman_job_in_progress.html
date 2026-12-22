@@ -37,6 +37,7 @@
                 <span class="ref">{{ w.ref }}{% if w.sr %} &middot; {{ w.sr.reference }}{% endif %}</span>
                 <h2 id="jd-title">{{ w.title }}</h2>
                 <p class="muted small" style="margin:0">{{ w.customer_name }} &middot; {{ w.address }}</p>
+                {% include "jobs/_directions.html" with url=w.directions_url for=w.ref %}
             </div>
             <div style="min-width:180px">
                 <span class="muted small">Progress {{ progress }}%</span>

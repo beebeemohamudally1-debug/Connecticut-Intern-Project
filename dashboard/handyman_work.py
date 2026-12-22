@@ -12,6 +12,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from bookings.models import Appointment, ServiceRequest, ServiceRequestAssignment
+from jobs.directions import directions_url
 from jobs.models import Job
 from payments import quotations as service_quotes
 from payments.models import LabourEstimate, MaterialPurchaseRequest, Quotation
@@ -194,6 +195,10 @@ class Work:
     @property
     def address(self):
         return (self.job.address if self.job else '') or (self.sr.service_address if self.sr else '')
+
+    @property
+    def directions_url(self):
+        return directions_url(self.address)
 
     @property
     def can_use_payments(self):

@@ -9,6 +9,7 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
 from accounts.paging import paginate
+from .directions import directions_url, map_preview_url
 from .forms import (
     CompletionForm,
     EvidenceForm,
@@ -78,6 +79,9 @@ def job_detail(request, pk):
         'complaints': job.complaints.all() if role == 'admin' else [],
     }
     if role == 'handyman' and job.is_open:
+        context['show_directions'] = True
+        context['directions_url'] = directions_url(job.address)
+        context['map_preview_url'] = map_preview_url(job.address)
         today = job.reports.filter(report_date=timezone.localdate()).first()
         context['report_form'] = ProgressReportForm(instance=today)
         context['evidence_form'] = EvidenceForm(job=job)
