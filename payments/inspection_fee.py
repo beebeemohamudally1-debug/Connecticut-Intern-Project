@@ -133,6 +133,21 @@ def refund_if_held(service_request):
     return True
 
 
+def money_summary(invoice):
+    """What the customer's Payment box shows once nothing is left to pay: paid, refunded, refund being processed and
+    a reported transfer still being checked. None while the fee is still to be paid for an open visit."""
+    from .models import Refund
+    if invoice.status == Invoice.ISSUED and has_open_visit(invoice.request):
+        return None
+    refunds = invoice.refunds.exclude(status=Refund.CANCELLED)
+    return {
+        'paid': invoice.confirmed_total,
+        'reported': sum(p.amount for p in invoice.payments.filter(status=InvoicePayment.PENDING)),
+        'refunded': sum(r.amount for r in refunds if r.status == Refund.COMPLETED),
+        'processing': sum(r.amount for r in refunds if r.status == Refund.PENDING),
+    }
+
+
 def customer_status(invoice):
     """(badge, sentence) for the customer's inspection fee page, from the visit and any refunds."""
     from bookings.models import Appointment, InspectionRequest
