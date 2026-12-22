@@ -177,6 +177,20 @@ class EdgeCaseTests(TestCase):
         self.assertEqual((self.count(self.customer), self.count(self.h1)), (2, 2))
         self.assertEqual(send_work_reminders(today=self.d3 - timedelta(days=1)), [])
 
+    def test_confirmed_appointment_with_a_cancelled_job_is_not_reminded(self):
+        appt, job = self.confirmed_job()
+        Job.objects.filter(pk=job.pk).update(status=Job.CANCELLED)       # appointment still says confirmed
+        self.assertEqual(send_work_reminders(), [])
+        self.assertEqual(Notification.objects.filter(title__startswith='Reminder').count(), 0)
+
+    def test_a_new_job_after_a_cancelled_one_is_reminded(self):
+        appt, job = self.confirmed_job()
+        Job.objects.filter(pk=job.pk).update(status=Job.CANCELLED)
+        Job.objects.create(service_request=self.sr, customer=self.customer, handyman=self.h1, service_name='Leak',
+                           description='Leak', address='1 Road', scheduled_start=job.scheduled_start,
+                           due_date=self.d1, status=Job.ASSIGNED)
+        self.assertEqual(len(send_work_reminders()), 1)
+
     def test_rescheduled_appointment_with_started_job_cannot_exist(self):
         appt, job = self.confirmed_job()
         Job.objects.filter(pk=job.pk).update(status=Job.IN_PROGRESS)

@@ -23,3 +23,5 @@
 .rt-form textarea{display:block;width:100%;max-width:100%;min-height:70px;padding:8px;border:1px solid #c5cad3;border-radius:8px;font:inherit;resize:vertical}
 .rt-form button{margin-top:6px;padding:10px 16px;min-height:40px;border:0;border-radius:8px;background:#1d4ed8;color:#fff;font:inherit;cursor:pointer}
 @media (max-width:480px){.rt-msg{max-width:100%}.rt-form button{width:100%}.rt-list{max-height:260px}}
+.rt-btn{display:inline-flex;align-items:center;gap:6px;padding:8px 14px;min-height:40px;border:1px solid #c5cad3;border-radius:8px;background:#fff;color:inherit;font:inherit;font-size:14px;text-decoration:none;max-width:100%}
+.rt-dot{width:8px;height:8px;border-radius:50%;background:#1d4ed8;display:inline-block}

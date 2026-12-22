@@ -8,6 +8,7 @@ so it is a plain setting, not a number fixed in code.
 
 Edge cases
     started job       a service appointment whose job is already started, finished or cancelled is not reminded
+                      (a confirmed appointment left behind by a cancelled job gets no reminder)
     rescheduled       the appointment goes back to pending (and its job is cancelled) until it is confirmed again, so
                       nothing is sent for the old date; the new date is reminded once it is confirmed
     reassigned        the handyman reminded is the one on the assigned job (else on the appointment); a new handyman
@@ -39,8 +40,9 @@ def days_before():
 
 
 def _latest_job(sr):
-    return Job.objects.filter(service_request=sr).exclude(status=Job.CANCELLED).select_related('handyman') \
-        .order_by('-created_at', '-pk').first()
+    """The request's current job: the newest one, cancelled or not (a rescheduled appointment gets a new job when
+    it is confirmed again, so the newest job is the one that counts)."""
+    return Job.objects.filter(service_request=sr).select_related('handyman').order_by('-created_at', '-pk').first()
 
 
 def work_on(day):
@@ -56,7 +58,7 @@ def work_on(day):
         if appt.appointment_type == Appointment.TYPE_SERVICE:
             job = _latest_job(sr)
             if job is not None and job.status != Job.ASSIGNED:
-                continue                                  # work already started or finished
+                continue                                  # work started, finished or cancelled: nothing to remind
             if job is not None:
                 handyman = job.handyman                   # the job follows a reassignment
         found.setdefault(sr.pk, {'request': sr, 'handyman': handyman, 'slot': appt.get_time_slot_display()})

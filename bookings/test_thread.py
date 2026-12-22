@@ -1,6 +1,6 @@
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.test import TestCase
+from django.test import TestCase, TransactionTestCase
 from django.urls import reverse
 
 from notifications.models import Notification
@@ -119,7 +119,7 @@ class RulesTests(ThreadBase):
         n = Notification.objects.get(recipient=self.customer)
         self.assertIn(f'?thread={self.h1.pk}#thread-{self.sr.pk}-{self.h1.pk}', n.url)
         thread.post_message(self.customer, self.sr, 'Answer', handyman=self.h1)
-        self.assertEqual(Notification.objects.filter(recipient=self.h1).count(), 1)
+        self.assertEqual(Notification.objects.get(recipient=self.h1).url, reverse('bookings:thread_page', args=[self.sr.pk]))
         self.assertEqual(Notification.objects.filter(recipient=self.admin).count(), 0)
 
 
@@ -173,7 +173,9 @@ class ViewTests(ThreadBase):
         self.client.post(reverse('bookings:handyman_respond', args=[self.a1.pk]), {'action': 'reject'})
         self.a1.refresh_from_db()
         self.assertEqual(self.a1.status, ServiceRequestAssignment.STATUS_REJECTED)
-        r = self.client.get(reverse('dashboard:job_requests'))
+        listing = self.client.get(reverse('dashboard:job_requests'))
+        self.assertContains(listing, reverse('bookings:thread_page', args=[self.sr.pk]))   # Messages action stays
+        r = self.client.get(reverse('bookings:thread_page', args=[self.sr.pk]))
         self.assertContains(r, 'Which floor?')
         self.assertContains(r, 'Second')
         self.assertContains(r, 'You have declined or left this request.')
@@ -183,7 +185,7 @@ class ViewTests(ThreadBase):
         page = self.client.get(reverse('customer_portal:request_submitted', args=[self.sr.pk]))
         self.assertContains(page, 'Which floor?')
 
-    def test_conversations_are_collapsible_and_open_when_waiting_or_targeted(self):
+    def test_conversations_are_collapsible_and_open_when_waiting(self):
         thread.post_message(self.h1, self.sr, 'Which floor?')
         self.client.force_login(self.customer)
         url = reverse('customer_portal:request_submitted', args=[self.sr.pk])
@@ -191,13 +193,12 @@ class ViewTests(ThreadBase):
         self.assertIn('<details class="rt-box"', page)
         box = page[page.index(f'id="thread-{self.sr.pk}-{self.h1.pk}"') - 40:][:120]
         self.assertIn(' open', box)                                   # waiting for the customer: open
-        self.client.force_login(self.h1)                              # the handyman asked last: not waiting, closed
-        page = self.client.get(reverse('dashboard:job_requests')).content.decode()
+        box = page[page.index(f'id="thread-{self.sr.pk}-{self.h2.pk}"') - 40:][:120]
+        self.assertNotIn(' open', box)                                # nothing from h2: closed
+        self.client.force_login(self.h1)                              # the handyman asked last: not waiting, but the
+        page = self.client.get(reverse('bookings:thread_page', args=[self.sr.pk])).content.decode()   # own page opens it
         box = page[page.index(f'id="thread-{self.sr.pk}-{self.h1.pk}"') - 40:][:120]
-        self.assertNotIn(' open', box)
-        page = self.client.get(reverse('dashboard:job_requests') + f'?request={self.sr.pk}&thread={self.h1.pk}').content.decode()
-        box = page[page.index(f'id="thread-{self.sr.pk}-{self.h1.pk}"') - 40:][:120]
-        self.assertIn(' open', box)                                   # targeted by the notification link
+        self.assertIn(' open', box)
 
     def test_error_shown_not_saved(self):
         self.client.force_login(self.h1)
@@ -209,46 +210,119 @@ class ViewTests(ThreadBase):
         self.client.force_login(self.customer)
         self.assertContains(self.client.get(reverse('customer_portal:request_submitted', args=[self.sr.pk])), 'Which floor?')
         self.client.force_login(self.h1)
-        self.assertContains(self.client.get(reverse('dashboard:job_requests')), 'Which floor?')
+        self.assertContains(self.client.get(reverse('bookings:thread_page', args=[self.sr.pk])), 'Which floor?')
         self.client.force_login(self.admin)
         r = self.client.get(reverse('bookings:admin_request_detail', args=[self.sr.pk]))
         self.assertContains(r, 'Which floor?')
         self.assertNotContains(r, 'name="body"')
 
 
-class DeepLinkTests(ThreadBase):
-    def test_notification_link_opens_the_right_page_of_the_handyman_list(self):
-        # Seven more requests offered after this one: the first request is on page 2 of 5-per-page "new" requests
-        for i in range(7):
+class MessagesActionTests(ThreadBase):
+    """A Messages action beside each request opens its conversation on a page of its own, outside the lists."""
+
+    def add_requests(self, n, status=ServiceRequestAssignment.STATUS_SENT):
+        for i in range(n):
             sr = ServiceRequest.objects.create(customer=self.customer, problem_description=f'Other {i}')
-            ServiceRequestAssignment.objects.create(service_request=sr, handyman=self.h1)
+            ServiceRequestAssignment.objects.create(service_request=sr, handyman=self.h1, status=status)
+
+    def test_lists_carry_a_messages_action_and_no_inline_thread(self):
+        thread.post_message(self.h1, self.sr, 'Which floor?')
+        thread.post_message(self.customer, self.sr, 'Second floor', handyman=self.h1)
+        self.client.force_login(self.h1)
+        page = self.client.get(reverse('dashboard:job_requests'))
+        self.assertContains(page, reverse('bookings:thread_page', args=[self.sr.pk]))
+        self.assertContains(page, 'Messages (2)')
+        self.assertNotContains(page, 'Which floor?')                  # the conversation is not repeated in the list
+        self.assertNotContains(page, 'rt-scope')
+
+    def test_action_on_answered_requests_too(self):
+        self.a1.status = ServiceRequestAssignment.STATUS_ACCEPTED
+        self.a1.save()
+        self.client.force_login(self.h1)
+        self.assertContains(self.client.get(reverse('dashboard:job_requests')),
+                            reverse('bookings:thread_page', args=[self.sr.pk]))
+
+    def test_notification_link_works_whatever_the_page(self):
+        self.add_requests(12)                                         # the request is far from page 1
         thread.post_message(self.h1, self.sr, 'Which floor?')
         thread.post_message(self.customer, self.sr, 'Second floor', handyman=self.h1)
         link = Notification.objects.filter(recipient=self.h1).latest('pk').url
         self.client.force_login(self.h1)
-        plain = self.client.get(reverse('dashboard:job_requests'))
-        self.assertNotContains(plain, 'Second floor')                # not on page 1
         page = self.client.get(link)
+        self.assertEqual(page.status_code, 200)
         self.assertContains(page, 'Second floor')
-        self.assertContains(page, f'id="thread-{self.sr.pk}-{self.h1.pk}"')
+        self.assertContains(page, 'Waiting for your reply')
 
-    def test_a_page_the_person_chose_wins(self):
-        for i in range(7):
-            sr = ServiceRequest.objects.create(customer=self.customer, problem_description=f'Other {i}')
-            ServiceRequestAssignment.objects.create(service_request=sr, handyman=self.h1)
-        thread.post_message(self.h1, self.sr, 'Which floor?')
-        self.client.force_login(self.h1)
-        url = reverse('dashboard:job_requests') + f'?request={self.sr.pk}&thread={self.h1.pk}&new_page=1'
-        self.assertNotContains(self.client.get(url), 'Which floor?')
+    def test_page_access(self):
+        url = reverse('bookings:thread_page', args=[self.sr.pk])
+        stranger = make_user('hand3', 'handyman')
+        self.client.force_login(stranger)
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.client.force_login(self.other)
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.client.force_login(self.customer)
+        self.assertRedirects(self.client.get(url), reverse('customer_portal:request_submitted', args=[self.sr.pk]) + f'#thread-req-{self.sr.pk}',
+                             fetch_redirect_response=False)
+        self.client.force_login(self.admin)
+        self.assertEqual(self.client.get(url).status_code, 302)
+        self.client.logout()
+        self.assertEqual(self.client.get(url).status_code, 302)       # to the login page
 
-    def test_answered_request_on_a_later_page(self):
-        for i in range(7):
-            sr = ServiceRequest.objects.create(customer=self.customer, problem_description=f'Other {i}')
-            ServiceRequestAssignment.objects.create(
-                service_request=sr, handyman=self.h1, status=ServiceRequestAssignment.STATUS_ACCEPTED)
-        self.a1.status = ServiceRequestAssignment.STATUS_ACCEPTED
-        self.a1.save()
-        thread.post_message(self.h1, self.sr, 'Which floor?')
+    def test_form_on_the_page_returns_to_the_page(self):
         self.client.force_login(self.h1)
-        r = self.client.get(reverse('dashboard:job_requests') + f'?request={self.sr.pk}&thread={self.h1.pk}')
-        self.assertContains(r, 'Which floor?')
+        url = reverse('bookings:thread_page', args=[self.sr.pk])
+        self.assertContains(self.client.get(url), f'name="next" value="{url}"')
+
+
+class SimultaneousSendTests(TransactionTestCase):
+    """Real concurrent sends, from separate database connections, released together. However the database
+    serialises them (row lock, or the single-writer lock on SQLite), no more than MAX_IN_A_ROW can get through."""
+
+    def setUp(self):
+        self.customer = make_user('cust', 'customer')
+        self.h1 = make_user('hand1', 'handyman')
+        self.sr = ServiceRequest.objects.create(customer=self.customer, problem_description='Leak')
+        ServiceRequestAssignment.objects.create(service_request=self.sr, handyman=self.h1)
+
+    def burst(self, count):
+        import threading
+        from django.db import OperationalError, connection
+        barrier, outcomes = threading.Barrier(count), []
+
+        def send(i):
+            try:
+                barrier.wait(timeout=10)
+                thread.post_message(self.h1, self.sr, f'question {i}')
+                outcomes.append('saved')
+            except ValidationError:
+                outcomes.append('refused')
+            except OperationalError:
+                outcomes.append('busy')                    # the database turned this one away: it was not saved
+            finally:
+                connection.close()
+
+        threads = [threading.Thread(target=send, args=(i,)) for i in range(count)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=30)
+        return outcomes
+
+    def test_a_burst_never_passes_the_limit(self):
+        for round_number in range(3):                       # a few rounds, so a lucky ordering cannot hide a gap
+            RequestMessage.objects.all().delete()
+            outcomes = self.burst(8)
+            saved = RequestMessage.objects.filter(handyman=self.h1, author=self.h1).count()
+            self.assertEqual(len(outcomes), 8)
+            # 'saved' is what the sender was told; a turned-away sender may still have saved before the notification
+            # step was refused, so the database is the truth and it is the limit that matters
+            self.assertLessEqual(saved, thread.MAX_IN_A_ROW, outcomes)
+            self.assertEqual(outcomes.count('saved') + outcomes.count('refused') + outcomes.count('busy'), 8)
+            self.assertGreaterEqual(outcomes.count('refused') + outcomes.count('busy'), 8 - thread.MAX_IN_A_ROW)
+
+    def test_burst_from_a_thread_that_already_has_two_in_a_row(self):
+        thread.post_message(self.h1, self.sr, 'one')
+        thread.post_message(self.h1, self.sr, 'two')
+        outcomes = self.burst(6)
+        self.assertEqual(len(outcomes), 6)
+        self.assertLessEqual(RequestMessage.objects.filter(author=self.h1).count(), thread.MAX_IN_A_ROW)

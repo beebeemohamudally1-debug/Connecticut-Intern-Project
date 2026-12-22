@@ -38,3 +38,21 @@ def thread_post(request, pk):
         target = reverse('customer_portal:request_submitted', args=[pk]) if role == 'customer' \
             else reverse('dashboard:job_requests')
     return redirect(target)
+
+
+@login_required
+def thread_page(request, pk):
+    """One request's conversation on its own page. For a handyman who was offered the request, whatever their answer;
+    the customer and the administrator are sent to the request page, where the thread sits."""
+    from .models import ServiceRequestAssignment
+    sr = get_object_or_404(ServiceRequest, pk=pk)
+    if request.user.role == 'handyman':
+        if not ServiceRequestAssignment.objects.filter(service_request=sr, handyman=request.user).exists():
+            raise PermissionDenied
+        from django.shortcuts import render
+        return render(request, 'bookings/thread_page.html', {'sr': sr})
+    if request.user.role == 'customer' and sr.customer_id == request.user.pk:
+        return redirect(reverse('customer_portal:request_submitted', args=[pk]) + '#thread-req-%d' % pk)
+    if request.user.role == 'admin' or request.user.is_superuser:
+        return redirect(reverse('bookings:admin_request_detail', args=[pk]) + '#thread-req-%d' % pk)
+    raise PermissionDenied

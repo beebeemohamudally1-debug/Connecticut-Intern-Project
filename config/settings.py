@@ -236,3 +236,7 @@ WORK_REMINDER_DAYS_BEFORE = 1
 # Performance measures: how many minutes after the start of the booked slot a handyman can clock in and still count
 # as on time (the spec gives no grace time, so it is a setting).
 ARRIVAL_GRACE_MINUTES = 15
+
+# Performance measures: the complaint outcomes that count as "upheld" against a handyman (the team still has to
+# confirm this definition against the spec). Values are the outcome_type of a resolved complaint.
+UPHELD_COMPLAINT_OUTCOMES = ('rework', 'refund')

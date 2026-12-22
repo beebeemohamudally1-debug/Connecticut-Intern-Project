@@ -1,21 +1,40 @@
 """A handyman's performance measures (spec 6.8 and the Handyman Portal spec), for a reporting period.
 
 Periods: this week (Monday to Sunday), last week, this month, last month. Every measure belongs to the period in
-which its event happened: a job counts in the period it was completed, a response in the period it was given, a
-review in the period it was written, a complaint in the period it was resolved.
+which its event happened (see each one below).
 
 Not available is not zero. A measure with nothing to measure comes back as None and the page shows "No data". A
-count (jobs completed, upheld complaints) is a real 0 when nothing happened.
+count (jobs completed, upheld complaints) is a real 0 when nothing happened. Records that cannot be used are never
+guessed at: they are left out of that measure and counted (the *_excluded numbers), and the page says how many and
+why, also when every record was left out.
 
-Invalid timestamps are left out of the averages (and counted, so the page can say so): a visit with no clock-out
-or one that ends before it starts, a response given before the request was sent.
-
-On time: the first visit of a job counts as on time when the handyman clocked in no later than the start of the
-booked slot plus settings.ARRIVAL_GRACE_MINUTES (default 15). Slots start at 08:00 (morning) and 13:00 (afternoon),
-as bookings.services sets the job's scheduled start. The spec gives no grace time, so it is a setting.
-
-Cancelled jobs: the job record does not say who cancelled, so the cancellation rate is the share of the handyman's
-jobs of the period that ended cancelled, whoever cancelled.
+Visits (time logs). A visit is valid when it has a clock-in and a clock-out that is not before it.
+  Jobs completed        completed jobs whose completion date is in the period.
+  Average time on site  the total of ALL visits of a completed job, averaged over the jobs. A job with any invalid
+                        visit has no trustworthy total (a partial total would understate it), so it is left out.
+  Completed in one visit  counted from the real number of visits recorded (valid or not): 1 visit is one visit,
+                        2 or more is not, whatever their timestamps. The one exception is a job whose single visit
+                        is invalid: that is left out, since it is not known whether the visit really happened once.
+  On-time arrival       the FIRST visit of the job, found over all its visits before the period is applied. The job
+                        counts in the period in which that first arrival happened. On time = clocked in no later
+                        than the booked slot start plus settings.ARRIVAL_GRACE_MINUTES (default 15). Slots start at
+                        08:00 and 13:00, as bookings.services sets the job's scheduled start. Jobs with no booked
+                        start are left out.
+Responses (request assignments).
+  Average response time sent to answered, over answers given in the period. Answers with no sent or answer time, or
+                        answered before they were sent, are left out of the average.
+  Acceptance rate       accepted / (accepted + declined) among answers given in the period. An answer with no
+                        answer time cannot be placed in a period and is left out.
+  Response rate         of the requests offered in the period (by their sent time, which is always recorded, and not
+                        withdrawn by the office), the share that has been answered, whether or not the answer time
+                        was recorded (so a missing answer time does not make an answered request look unanswered).
+Cancellation rate       of the jobs given to the handyman in the period (job created in the period), the share that
+                        is cancelled now. The denominator is every job given in the period, whatever became of it;
+                        a job cancelled later still counts against the period it was given in. The job record does
+                        not say who cancelled, so customer and office cancellations are included.
+Reviews                 approved reviews written in the period. Upheld complaints: complaints against the handyman
+                        resolved in the period with an outcome in settings.UPHELD_COMPLAINT_OUTCOMES (default rework
+                        and refund).
 
 Not here, on purpose: the combined ranking score. Which measures count, their weights and how new handymen rank
 are open team decisions (spec section 13), so nothing is combined or ranked."""
@@ -60,9 +79,18 @@ def _aware(day):
     return timezone.make_aware(datetime.combine(day, time.min))
 
 
+def _is_valid(visit):
+    return bool(visit.arrived_at and visit.clocked_out_at and visit.clocked_out_at >= visit.arrived_at)
+
+
 def valid_visits(job):
     """Finished visits with a sensible clock-in and clock-out (out is not before in)."""
-    return [v for v in job.time_logs.all() if v.clocked_out_at and v.arrived_at and v.clocked_out_at >= v.arrived_at]
+    return [v for v in job.time_logs.all() if _is_valid(v)]
+
+
+def upheld_outcomes():
+    value = getattr(settings, 'UPHELD_COMPLAINT_OUTCOMES', None)
+    return tuple(value) if value else (Complaint.REWORK, Complaint.REFUND)
 
 
 def performance_for(handyman, period='week', today=None):
@@ -70,39 +98,52 @@ def performance_for(handyman, period='week', today=None):
     start, end = _aware(first), _aware(after)
     jobs = Job.objects.filter(handyman=handyman)
 
-    # Jobs completed in the period, with their visits
+    # Jobs completed in the period, with every visit recorded for them
     completed = list(jobs.filter(status=Job.COMPLETED, completed_at__gte=start, completed_at__lt=end)
                      .prefetch_related('time_logs'))
-    totals, one_visit, with_visits, bad_visits = [], 0, 0, 0
+    totals, one_visit, one_visit_of = [], 0, 0
+    time_excluded = visit_excluded = 0
+    invalid_visits = 0
     for job in completed:
-        good = valid_visits(job)
-        bad_visits += len(job.time_logs.all()) - len(good)
-        if not good:
-            continue
-        with_visits += 1
-        totals.append(sum((v.clocked_out_at - v.arrived_at for v in good), timedelta()))
-        one_visit += len(good) == 1
+        logs = list(job.time_logs.all())
+        good = [v for v in logs if _is_valid(v)]
+        invalid_visits += len(logs) - len(good)
+        if len(good) == len(logs) and logs:
+            totals.append(sum((v.clocked_out_at - v.arrived_at for v in good), timedelta()))
+        else:
+            time_excluded += 1                              # no visits, or some invalid: no trustworthy total
+        if not logs or (len(logs) == 1 and not good):
+            visit_excluded += 1                             # nothing recorded, or one visit that cannot be trusted
+        else:
+            one_visit_of += 1
+            one_visit += len(logs) == 1
     avg_time = sum(totals, timedelta()) / len(totals) if totals else None
 
-    # On-time arrival: first visit of each job against the booked slot, for visits that happened in the period
-    on_time = late = 0
+    # On-time arrival: the first visit of each job, found over all of its visits, then placed in the period
     grace = timedelta(minutes=grace_minutes())
-    firsts = {}
-    for visit in (TimeLog.objects.filter(job__handyman=handyman, job__scheduled_start__isnull=False,
-                                         arrived_at__gte=start, arrived_at__lt=end)
-                  .select_related('job').order_by('arrived_at')):
-        firsts.setdefault(visit.job_id, visit)
-    for visit in firsts.values():
-        if visit.arrived_at <= visit.job.scheduled_start + grace:
+    on_time = late = arrival_excluded = 0
+    first_visits = {}
+    candidate_jobs = set(TimeLog.objects.filter(job__handyman=handyman, arrived_at__gte=start, arrived_at__lt=end)
+                         .values_list('job_id', flat=True))
+    for visit in (TimeLog.objects.filter(job_id__in=candidate_jobs, arrived_at__isnull=False)
+                  .select_related('job').order_by('arrived_at', 'pk')):
+        first_visits.setdefault(visit.job_id, visit)
+    for visit in first_visits.values():
+        if not (start <= visit.arrived_at < end):
+            continue                                        # the first visit was in another period
+        if visit.job.scheduled_start is None:
+            arrival_excluded += 1                           # no booked slot to compare with
+        elif visit.arrived_at <= visit.job.scheduled_start + grace:
             on_time += 1
         else:
             late += 1
     arrivals = on_time + late
 
     # Responses given in the period
-    answered = list(ServiceRequestAssignment.objects.filter(
-        handyman=handyman, responded_at__gte=start, responded_at__lt=end,
-        status__in=(ServiceRequestAssignment.STATUS_ACCEPTED, ServiceRequestAssignment.STATUS_REJECTED)))
+    answers = ServiceRequestAssignment.objects.filter(
+        handyman=handyman, status__in=(ServiceRequestAssignment.STATUS_ACCEPTED, ServiceRequestAssignment.STATUS_REJECTED))
+    answered = list(answers.filter(responded_at__gte=start, responded_at__lt=end))
+    untimed_answers = answers.filter(responded_at__isnull=True).count()     # answered, but when is not recorded
     accepted = sum(a.status == ServiceRequestAssignment.STATUS_ACCEPTED for a in answered)
     gaps = [a.responded_at - a.sent_at for a in answered if a.sent_at and a.responded_at >= a.sent_at]
     bad_gaps = len(answered) - len(gaps)
@@ -113,32 +154,35 @@ def performance_for(handyman, period='week', today=None):
     offered = offers.count()
     offers_answered = offers.exclude(status=ServiceRequestAssignment.STATUS_SENT).count()
 
-    # Cancellations among the jobs given to the handyman in the period
+    # Cancellation: jobs given in the period, and how many of them are cancelled now
     given = jobs.filter(created_at__gte=start, created_at__lt=end)
     given_n = given.count()
     cancelled_n = given.filter(status=Job.CANCELLED).count()
 
     reviews = Review.objects.filter(job__handyman=handyman, status=Review.APPROVED,
-                                    created_at__gte=start, created_at__lt=end).aggregate(avg=Avg('rating'))
-    review_n = Review.objects.filter(job__handyman=handyman, status=Review.APPROVED,
-                                     created_at__gte=start, created_at__lt=end).count()
+                                    created_at__gte=start, created_at__lt=end)
+    rating = reviews.aggregate(avg=Avg('rating'))['avg']
 
     upheld = Complaint.objects.filter(
         against=handyman, status=Complaint.RESOLVED, resolved_at__gte=start, resolved_at__lt=end,
-        outcome_type__in=(Complaint.REWORK, Complaint.REFUND)).count()
+        outcome_type__in=upheld_outcomes()).count()
 
     return {
         'period': period if period in dict(PERIODS) else 'week', 'label': label,
         'first': first, 'last': after - timedelta(days=1), 'periods': PERIODS,
         'completed': len(completed),
-        'avg_time': _label(avg_time), 'avg_time_jobs': len(totals), 'bad_visits': bad_visits,
-        'one_visit_pct': _pct(one_visit, with_visits), 'one_visit': one_visit, 'one_visit_of': with_visits,
+        'avg_time': _label(avg_time), 'avg_time_jobs': len(totals), 'time_excluded': time_excluded,
+        'invalid_visits': invalid_visits,
+        'one_visit_pct': _pct(one_visit, one_visit_of), 'one_visit': one_visit, 'one_visit_of': one_visit_of,
+        'visit_excluded': visit_excluded,
         'on_time_pct': _pct(on_time, arrivals), 'on_time': on_time, 'arrivals': arrivals, 'grace': grace_minutes(),
+        'arrival_excluded': arrival_excluded,
         'avg_response': _label(avg_gap), 'response_n': len(gaps), 'bad_gaps': bad_gaps,
         'response_rate': _pct(offers_answered, offered), 'offered': offered, 'offers_answered': offers_answered,
         'acceptance_rate': _pct(accepted, len(answered)), 'accepted': accepted, 'answered': len(answered),
+        'untimed_answers': untimed_answers,
         'cancellation_rate': _pct(cancelled_n, given_n), 'cancelled': cancelled_n, 'jobs_given': given_n,
-        'average_rating': round(reviews['avg'], 1) if reviews['avg'] is not None else None, 'review_count': review_n,
+        'average_rating': round(rating, 1) if rating is not None else None, 'review_count': reviews.count(),
         'upheld_complaints': upheld,
     }
 

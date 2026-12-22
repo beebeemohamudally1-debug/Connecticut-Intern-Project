@@ -78,22 +78,54 @@ class CompletedAndTimeTests(Base):
         p = performance_for(self.h, 'week', self.today)
         self.assertEqual((p['avg_time'], p['avg_time_jobs']), ('3 h 00 min', 2))     # (2 + 4) / 2
 
-    def test_invalid_visits_are_left_out_and_counted(self):
+    def test_job_with_an_invalid_visit_has_no_trustworthy_total(self):
+        good = self.job(status=Job.COMPLETED, completed_at=self.in_week)
+        self.visit(good, self.in_week - timedelta(hours=4), 2)
         job = self.job(status=Job.COMPLETED, completed_at=self.in_week)
-        self.visit(job, self.in_week - timedelta(hours=4), 2)
-        TimeLog.objects.create(job=job, arrived_at=self.in_week)                      # never clocked out
-        TimeLog.objects.bulk_create([TimeLog(job=job, arrived_at=self.in_week,
-                                             clocked_out_at=self.in_week - timedelta(hours=1))])   # out before in
+        self.visit(job, self.in_week - timedelta(days=1), 5)
+        TimeLog.objects.create(job=job, arrived_at=self.in_week)                      # second visit never clocked out
         p = performance_for(self.h, 'week', self.today)
-        self.assertEqual((p['avg_time'], p['bad_visits']), ('2 h 00 min', 2))
-        self.assertEqual((p['one_visit'], p['one_visit_of']), (1, 1))
+        # the 5 h on the first visit is not the job's total, so the job is left out, not averaged as 5 h
+        self.assertEqual((p['avg_time'], p['avg_time_jobs'], p['time_excluded']), ('2 h 00 min', 1, 1))
+        self.assertEqual(p['invalid_visits'], 1)
 
-    def test_job_with_no_valid_visit_is_not_zero_time(self):
+    def test_all_jobs_invalid_gives_no_data_and_says_so(self):
+        job = self.job(status=Job.COMPLETED, completed_at=self.in_week)
+        TimeLog.objects.create(job=job, arrived_at=self.in_week)
+        p = performance_for(self.h, 'week', self.today)
+        self.assertIsNone(p['avg_time'])
+        self.assertEqual(p['time_excluded'], 1)
+        self.client.force_login(self.h)
+        url = reverse('dashboard:handyman_dashboard')
+        r = self.client.get(url)
+        r = self.client.get(url) if r.status_code == 302 else r
+        self.assertContains(r, 'missing or invalid time')
+
+    def test_multi_visit_job_with_missing_timestamps_is_not_one_visit(self):
+        job = self.job(status=Job.COMPLETED, completed_at=self.in_week)
+        self.visit(job, self.in_week - timedelta(days=1), 1)
+        TimeLog.objects.create(job=job, arrived_at=self.in_week - timedelta(hours=3))    # second visit, no clock-out
+        p = performance_for(self.h, 'week', self.today)
+        self.assertEqual((p['one_visit'], p['one_visit_of'], p['one_visit_pct']), (0, 1, 0))
+
+    def test_single_invalid_visit_is_left_out_not_counted_as_one_visit(self):
+        job = self.job(status=Job.COMPLETED, completed_at=self.in_week)
+        TimeLog.objects.create(job=job, arrived_at=self.in_week)
+        p = performance_for(self.h, 'week', self.today)
+        self.assertIsNone(p['one_visit_pct'])
+        self.assertEqual(p['visit_excluded'], 1)
+
+    def test_one_visit_counts_a_valid_single_visit(self):
+        job = self.job(status=Job.COMPLETED, completed_at=self.in_week)
+        self.visit(job, self.in_week - timedelta(hours=3), 1)
+        self.assertEqual(performance_for(self.h, 'week', self.today)['one_visit_pct'], 100)
+
+    def test_job_with_no_visits_is_left_out_of_both(self):
         self.job(status=Job.COMPLETED, completed_at=self.in_week)
         p = performance_for(self.h, 'week', self.today)
         self.assertIsNone(p['avg_time'])
         self.assertIsNone(p['one_visit_pct'])
-        self.assertEqual(p['completed'], 1)
+        self.assertEqual((p['time_excluded'], p['visit_excluded'], p['completed']), (1, 1, 1))
 
     def test_one_visit_percentage(self):
         a = self.job(status=Job.COMPLETED, completed_at=self.in_week)
@@ -138,10 +170,23 @@ class ArrivalTests(Base):
         p = performance_for(self.h, 'week', self.today)
         self.assertEqual((p['on_time'], p['arrivals']), (1, 1))
 
-    def test_job_without_a_booked_slot_is_not_judged(self):
+    def test_job_without_a_booked_slot_is_not_judged_but_counted(self):
         job = self.job(status=Job.IN_PROGRESS)
         TimeLog.objects.create(job=job, arrived_at=self.in_week)
-        self.assertIsNone(performance_for(self.h, 'week', self.today)['on_time_pct'])
+        p = performance_for(self.h, 'week', self.today)
+        self.assertIsNone(p['on_time_pct'])
+        self.assertEqual(p['arrival_excluded'], 1)
+
+    def test_first_visit_is_found_before_the_period_is_applied(self):
+        # First visit last week (late), second this week (on time): the job belongs to last week, not this week
+        slot = self.last_week.replace(hour=8, minute=0)
+        job = self.job(status=Job.IN_PROGRESS, scheduled_start=slot)
+        TimeLog.objects.create(job=job, arrived_at=slot + timedelta(hours=2))
+        TimeLog.objects.create(job=job, arrived_at=self.in_week)
+        this_week = performance_for(self.h, 'week', self.today)
+        last_week = performance_for(self.h, 'last_week', self.today)
+        self.assertIsNone(this_week['on_time_pct'])                       # the return visit is not an arrival
+        self.assertEqual((last_week['on_time'], last_week['arrivals']), (0, 1))
 
 
 class ResponseTests(Base):
@@ -177,6 +222,36 @@ class ResponseTests(Base):
         p = performance_for(self.h, 'week', self.today)
         self.assertEqual((p['acceptance_rate'], p['accepted'], p['answered']), (67, 2, 3))
         self.assertEqual((p['response_rate'], p['offered'], p['offers_answered']), (75, 4, 3))
+        self.assertEqual((p['cancellation_rate'], p['cancelled'], p['jobs_given']), (50, 1, 2))
+
+    def test_answers_without_times_are_counted_not_guessed(self):
+        a = A.objects.create(service_request=self.sr(), handyman=self.h, status=A.STATUS_ACCEPTED)
+        A.objects.filter(pk=a.pk).update(sent_at=self.in_week, responded_at=None)      # answered, time not recorded
+        b = A.objects.create(service_request=self.sr(), handyman=self.h, status=A.STATUS_REJECTED)
+        A.objects.filter(pk=b.pk).update(sent_at=self.in_week + timedelta(hours=2), responded_at=self.in_week)  # backwards
+        p = performance_for(self.h, 'week', self.today)
+        self.assertEqual(p['untimed_answers'], 1)                  # a cannot be placed in any period
+        self.assertEqual((p['answered'], p['response_n'], p['bad_gaps']), (1, 0, 1))
+        self.assertIsNone(p['avg_response'])                       # the only timed answer is invalid: no data
+        self.assertEqual(p['offers_answered'], 2)                  # both were answered, so the response rate counts them
+        self.assertEqual(p['acceptance_rate'], 0)
+
+    def test_all_response_times_invalid_page_says_so(self):
+        a = A.objects.create(service_request=self.sr(), handyman=self.h, status=A.STATUS_ACCEPTED)
+        A.objects.filter(pk=a.pk).update(sent_at=self.in_week + timedelta(hours=1), responded_at=self.in_week)
+        self.client.force_login(self.h)
+        url = reverse('dashboard:handyman_dashboard')
+        r = self.client.get(url)
+        r = self.client.get(url) if r.status_code == 302 else r
+        self.assertContains(r, 'has a missing or invalid time')
+
+    def test_cancellation_uses_jobs_given_in_the_period_even_if_cancelled_later(self):
+        job = self.job(status=Job.CANCELLED)
+        self.set_created(job, self.last_week)
+        ok = self.job(status=Job.ASSIGNED)
+        self.set_created(ok, self.last_week)
+        self.assertIsNone(performance_for(self.h, 'week', self.today)['cancellation_rate'])
+        p = performance_for(self.h, 'last_week', self.today)
         self.assertEqual((p['cancellation_rate'], p['cancelled'], p['jobs_given']), (50, 1, 2))
 
     def test_zero_percent_is_not_no_data(self):
@@ -215,6 +290,8 @@ class RatingAndComplaintTests(Base):
         self.complaint(Complaint.REJECTED)                               # not upheld
         self.complaint(Complaint.REFUND, status=Complaint.IN_PROGRESS)   # not resolved yet
         self.complaint(Complaint.REFUND, when=self.last_week)            # other period
+        with override_settings(UPHELD_COMPLAINT_OUTCOMES=('refund',)):
+            self.assertEqual(performance_for(self.h, 'week', self.today)['upheld_complaints'], 1)
         other = User.objects.create_user(username='o', email='o@e.com', password='x12345678', role='handyman')
         self.complaint(Complaint.REFUND, against=other)
         self.assertEqual(performance_for(self.h, 'week', self.today)['upheld_complaints'], 2)

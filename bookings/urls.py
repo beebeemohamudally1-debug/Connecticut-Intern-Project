@@ -15,6 +15,7 @@ urlpatterns = [
     path('attachments/<int:pk>/', views.attachment_file, name='attachment_file'),
     # Handyman request inbox
     path('requests/<int:pk>/messages/', thread_views.thread_post, name='thread_post'),
+    path('requests/<int:pk>/conversation/', thread_views.thread_page, name='thread_page'),
     path('handyman/requests/', views.handyman_requests, name='handyman_requests'),
     path('handyman/requests/<int:pk>/respond/', views.handyman_respond, name='handyman_respond'),
     path('handyman/profile/service-requests/', views.handyman_service_change_requests, name='handyman_service_change_requests'),

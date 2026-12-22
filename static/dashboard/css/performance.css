@@ -8,3 +8,4 @@
 .pf-card strong{display:block;font-size:24px;margin:2px 0;overflow-wrap:anywhere}
 .pf-card strong.pf-none{font-size:16px;color:#778;font-weight:600;margin:6px 0}
 .pf-card small{display:block;color:#556;font-size:12px;overflow-wrap:anywhere}
+.pf-card small.pf-excl{margin-top:4px;padding-top:4px;border-top:1px dashed #d9dde3;color:#8a5a00}

@@ -1,0 +1,15 @@
+{% extends "dashboard/handyman_base.html" %}
+{% load static %}{% load thread_tags %}
+{% comment %}
+  One request's question-and-reply conversation on a page of its own (handyman). Reached from the Messages action
+  on Job Requests and from message notifications. Customers and administrators see the thread on the request page.
+{% endcomment %}
+{% block title %}Messages {{ sr.reference }} | HandyConnect{% endblock %}
+{% block page %}job-requests{% endblock %}
+{% block crumbs %} &rsaquo; <a href="{% url 'dashboard:job_requests' %}">Job Requests</a> &rsaquo; Messages{% endblock %}
+{% block content %}
+<a class="back" href="{% url 'dashboard:job_requests' %}">&larr; Back to Job Requests</a>
+<h1 class="page-title">Messages &middot; {{ sr.reference }}</h1>
+<p class="muted">{{ sr.service_category|default:"Service request" }}{% if sr.preferred_date %} &middot; preferred {{ sr.preferred_date|date:"j M Y" }}{% endif %}</p>
+{% request_thread sr expanded=True %}
+{% endblock %}

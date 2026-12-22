@@ -118,7 +118,7 @@ def post_message(user, service_request, body, handyman=None):
     else:
         notify_user(handyman, 'service_request', f"Reply about {ref}",
                     f"{_name(user)} replied: {_short(body)}",
-                    url=reverse('dashboard:job_requests') + f'?request={service_request.pk}&thread={handyman.pk}#thread-{service_request.pk}-{handyman.pk}')
+                    url=reverse('bookings:thread_page', args=[service_request.pk]))
     return message
 
 
