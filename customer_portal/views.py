@@ -25,7 +25,7 @@ from payments.models import Quotation
 from services.models import ServiceArea, ServiceCategory
 from django.db import transaction
 from bookings.attachments import check_photos, save_photos
-from bookings.handymen import handyman_choices, other_handymen
+from bookings.handymen import available_on, handyman_choices, job_limit_reached, other_handymen
 from bookings.models import ServiceRequestAssignment as Offer
 from django.conf import settings
 from bookings.services import can_choose_another, send_request
@@ -180,9 +180,14 @@ def new_request(request):
         chosen = next((h for h in handymen if h['id'] == v['handyman']), None)
         if not v['handyman']:
             err['handyman'] = 'Choose a handyman.'
+        elif chosen is None and v['handyman'].isdigit() and job_limit_reached(User(pk=int(v['handyman']))):
+            err['handyman'] = 'That handyman is fully booked right now. Choose another.'
         elif (chosen is None or v['service_category'] not in chosen['categories']
                 or v['region'] not in chosen['regions']):
             err['handyman'] = 'That handyman is not available for this category and region. Choose another.'
+        elif pd and not available_on(chosen['availability_code'], pd):
+            err['handyman'] = (f"{chosen['name']} usually works {chosen['availability'].lower()}, so cannot "
+                               f"take a {pd:%A}. Choose another date or handyman.")
         files = request.FILES.getlist('attachments')                      # NEW
         photo_error = check_photos(files)                                 # NEW
         if photo_error:                                                   # NEW
@@ -203,6 +208,10 @@ def new_request(request):
                     materials_provider=v['materials_provider'])
                 send_request(sr, customer_url=reverse('customer_portal:request_submitted', args=[sr.pk]))
                 save_photos(sr, files)
+        except ValidationError as error:          # e.g. the handyman became fully booked while the form was open
+            ctx.update(values=v, errors={'handyman': ' '.join(error.messages)},
+                       form_error='Please fix the highlighted fields.')
+            return render(request, 'customer/new_request.html', ctx)        
         except OSError:                                                   # NEW
             ctx.update(values=v, form_error='Your request was not sent.',
                        errors={'attachments': 'Your photos could not be saved. Please choose them again and try again.'})
