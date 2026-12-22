@@ -517,6 +517,8 @@ class ReassignTests(Base):
         ServiceRequest.objects.update(status='completed')
         job.refresh_from_db()
         self.assertEqual(suggested_amounts(job)[0], Decimal('1000.00'))
+        # The new handyman says he bought no materials (main: receipts must be finished before the review)
+        MaterialPurchaseRequest.objects.update(receipts_done_at=timezone.now(), no_materials_purchased=True)
         JobCompletion.review_job(self.admin, job)
         payout = HandymanPayout.record(self.admin, job, labour_amount='1000', materials_amount='0',
                                        date_paid=timezone.localdate(), method='bank_transfer')
@@ -653,4 +655,6 @@ class ReassignTests(Base):
         self.withdraw()
         self.assertContains(self.page(self.admin, 'dashboard:admin_dashboard'), 'Jobs Without a Handyman')
         rows = self.page(self.admin, 'bookings:admin_requests').context['page']['rows']
-        self.assertEqual(rows[0]['label'], 'Needs a new handyman')
+        self.assertEqual((rows[0]['stage'], rows[0]['waiting']), ('declined', 'Admin'))
+        self.client.force_login(self.admin)
+        self.assertContains(self.client.get(reverse('bookings:admin_requests') + '?stage=declined'), self.sr.reference)

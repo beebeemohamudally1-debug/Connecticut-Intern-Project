@@ -5,6 +5,7 @@
 {% block crumbs %} / Help Centre{% endblock %}
 
 {% block content %}
+{% if is_admin or is_handyman %}{% include "archive/_toast.html" %}{% endif %}
 
 <style>
     .hc-container {
@@ -412,7 +413,7 @@
 
         <div class="hc-table-wrap">
 
-            <table class="hc-table">
+            <table class="hc-table has-archive">
 
                 <thead>
 
@@ -480,6 +481,7 @@
                                 View
 
                             </a>
+                            {% load archive_tags %}{% archive_button 'tickets' ticket stay=True %}
 
                         </td>
 

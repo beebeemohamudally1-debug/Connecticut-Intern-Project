@@ -10,7 +10,7 @@
 {% block title %}Assigned Jobs | HandyConnect{% endblock %}
 {% block page %}assigned-jobs{% endblock %}
 {% block crumbs %} &rsaquo; Assigned Jobs{% endblock %}
-{% block extra_head %}<link rel="stylesheet" href="{% static 'dashboard/css/handyman_work.css' %}">{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'dashboard/css/handyman_work.css' %}?v=3">{% endblock %}
 {% block content %}
 <h1 class="page-title">Assigned Jobs</h1>
 <p class="page-sub">Jobs you accepted: send your quotation, sort out the materials, then start the work on the booked day.</p>
@@ -38,7 +38,8 @@
                 <span class="ref">{{ w.ref }}{% if w.job and w.sr %} &middot; {{ w.sr.reference }}{% endif %}</span>
                 <h2 id="jd-title">{{ w.title }}</h2>
             </div>
-            {% with st=w.stage %}<span class="pill {{ st.1 }}">{{ st.0 }}</span>{% endwith %}
+            <div class="jd-stage">{% with st=w.stage %}<span class="pill {{ st.1 }}">{{ st.0 }}</span>{% endwith %}
+                {% if w.step_hint %}<small>{{ w.step_hint }}</small>{% endif %}</div>
         </div>
         <dl class="facts">
             <div><dt>Customer</dt><dd>{{ w.customer_name }}{% if w.sr.contact_phone %} &middot; {{ w.sr.contact_phone }}{% endif %}</dd></div>

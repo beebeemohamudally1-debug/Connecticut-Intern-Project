@@ -14,7 +14,7 @@
   <div class="cp-banner-text"><strong>{{ banner.title }}</strong><p>{{ banner.text }}</p></div>
   {% if banner.action %}<a class="cp-btn is-primary" href="{{ banner.action.1 }}">{{ banner.action.0 }}</a>{% else %}<a class="cp-btn is-light" href="{{ u_requests }}">View all requests</a>{% endif %}</div>
 <div class="cp-cols is-main-side">
-  <section class="cp-panel" aria-labelledby="cp-rq-h"><div class="cp-panel-row"><h2 id="cp-rq-h">{{ req.title|default:"Your request" }}</h2>{% include "customer/_badge.html" with tone=req.status_tone|default:"warn" label=req.status_label|default:"Awaiting quote" %}</div>
+  <section class="cp-panel" aria-labelledby="cp-rq-h"><div class="cp-panel-row"><h2 id="cp-rq-h">{{ req.title|default:"Your request" }}</h2>{% include "customer/_badge.html" with tone=req.status_tone|default:"warn" label=req.status_label|default:"Awaiting quote" %}{% load archive_tags %}{% archive_button 'requests' record %}</div>
     <p class="cp-text-muted">{{ req.description|linebreaksbr }}</p>
     <dl class="cp-details" data-hook="request-summary">
       {% if req.category %}<div class="cp-detail"><dt>Category</dt><dd>{{ req.category }}</dd></div>{% endif %}

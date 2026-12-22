@@ -34,12 +34,14 @@ def unpriced_complaints(job):
 def dispute_refunds(job):
     """Money already refunded to the customer because of a dispute outcome on this job."""
     from .models import Invoice, Refund
-    invoice = Invoice.objects.filter(request_id=job.service_request_id, invoice_type=Invoice.JOB).exclude(
-        status=Invoice.CANCELLED).first()
-    if invoice is None:
+    if job.service_request_id is None:
         return Decimal('0.00')
-    total = (invoice.refunds.filter(reason=Refund.DISPUTE).exclude(status=Refund.CANCELLED)
-             .aggregate(total=Sum('amount'))['total'])
+    total = (Refund.objects.filter(
+        invoice__request_id=job.service_request_id,
+        invoice__invoice_type__in=[Invoice.JOB, Invoice.ADDITIONAL],
+        invoice__status=Invoice.PAID,
+        reason=Refund.DISPUTE,
+    ).exclude(status=Refund.CANCELLED).aggregate(total=Sum('amount'))['total'])
     return Decimal(total or 0).quantize(CENT)
 
 

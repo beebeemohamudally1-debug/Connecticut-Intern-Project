@@ -31,7 +31,7 @@
     [/^\/admin-portal\/skills\/\d+\/$/, 'Skill Details'],
     [/^\/admin-portal\/skills\/requests\/$/, 'Skill Requests'],
     [/^\/admin-portal\/skills\/requests\/\d+\/$/, 'the skill request'],
-    [/^\/bookings\/admin\/requests\/$/, 'Service Requests'],
+    [/^\/bookings\/admin\/requests\/$/, 'Request History'],
     [/^\/bookings\/admin\/requests\/\d+\/$/, 'Service Request Details'],
     [/^\/payments\/estimates\/$/, 'Labour Estimates'],
     [/^\/payments\/quotations\/$/, 'Service Quotations'],

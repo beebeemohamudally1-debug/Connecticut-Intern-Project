@@ -7,6 +7,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
 from accounts.paging import filter_rows, paginate
+from archive.services import in_lists
 from dashboard.pagination import paginate as handyman_paginate
 
 from .billing import billing_summary, plan_cards
@@ -101,8 +102,10 @@ def subscription_extend(request, handyman_id):
 def my_subscription(request):
     """The Billing page. Its address and URL name are older: notifications already point to them."""
     sub = HandymanSubscription.objects.filter(handyman=request.user).first()
-    invoices = (sub.invoices.prefetch_related('payments__receipt') if sub else Invoice.objects.none())
-    receipts = (Receipt.objects.filter(invoice__subscription=sub).select_related('invoice', 'payment')
+    shown = (in_lists(Invoice.objects.filter(subscription=sub), 'invoices', request.user)   # the others: the Archive page
+             if sub else Invoice.objects.none())
+    invoices = shown.prefetch_related('payments__receipt')
+    receipts = (Receipt.objects.filter(invoice__subscription=sub, invoice__in=shown.values('pk')).select_related('invoice', 'payment')
                 if sub else Receipt.objects.none())
     invoice_pages = handyman_paginate(request, invoices.order_by('-issued_at', '-pk'), parameter='invoices_page',
                                       anchor='invoices')

@@ -23,9 +23,9 @@ from bookings.models import Appointment, HandymanProfileRequest, ServiceRequest,
 from complaints.models import Complaint, ComplaintEvidence, ComplaintLog, ComplaintMessage
 from jobs.models import Job, ProgressReport, TimeLog, WorkEvidence
 from reviews.models import Review
-from payments.models import (Invoice, InvoicePayment, LabourEstimate, MaterialPurchaseRequest, MaterialReceipt,
-                             Payment, Penalty, Quotation, Receipt)
-from payments.quotations import (answer_higher_cost, return_held, revise_service_quotation, send_final_if_ready,
+from payments.models import (AdditionalMaterialEvidence, Invoice, InvoicePayment, LabourEstimate, MaterialPurchaseRequest, MaterialReceipt,
+                             Payment, Penalty, Quotation, Receipt, Refund)
+from payments.quotations import (answer_higher_cost, return_held, revise_service_quotation,
                                  send_higher_cost, submit_service_quotation)
 from services.models import Service
 
@@ -124,12 +124,14 @@ class Command(BaseCommand):
         SubscriptionReminder.objects.filter(subscription__in=subs).delete()
         subs.delete()
         # Invoices (payments team) point to the quotations, so they go first: receipt, payment, invoice
+        Refund.objects.filter(invoice__request__customer__username__startswith='demo_').delete()
         Receipt.objects.filter(invoice__request__customer__username__startswith='demo_').delete()
         InvoicePayment.objects.filter(invoice__request__customer__username__startswith='demo_').delete()
         Invoice.objects.filter(**demo).delete()
         Payment.objects.filter(quotation__request__customer__username__startswith='demo_').delete()
         MaterialReceipt.objects.filter(purchase_request__request__customer__username__startswith='demo_').delete()
         MaterialPurchaseRequest.objects.filter(**demo).delete()
+        AdditionalMaterialEvidence.objects.filter(quotation__request__customer__username__startswith='demo_').delete()
         Quotation.objects.filter(**demo).update(previous=None, based_on=None, extra_for=None)   # versions, finals and higher costs point to each other
         Quotation.objects.filter(**demo).delete()
         LabourEstimate.objects.filter(**demo).delete()
@@ -216,8 +218,8 @@ class Command(BaseCommand):
                    'changes_requested_2': 'Please do one coat only, and finish before Friday.',
                    'changes_requested_3': 'Can you use the existing vent instead of cutting a new one?'}
         # Material receipts uploaded by the handyman after the customer approved: (amount, review status).
-        # In every one of these the handyman clicked "All receipts uploaded"; once each receipt is approved the
-        # system sends the final material quotation (accepted: approve the last receipt to see it happen).
+        # In all these examples the handyman clicked "All receipts uploaded". Final quotations wait
+        # until the linked job is completed and confirmed by the customer, and all receipts are reviewed.
         receipts = {'accepted': [('1850', 'approved'), ('1250', 'submitted')],
                     'ready_invoice': [('950', 'approved'), ('350', 'approved')],
                     'paid': [('1150', 'approved'), ('690', 'approved')],
@@ -263,10 +265,8 @@ class Command(BaseCommand):
             if key in receipts:
                 purchase.receipts_done_at = timezone.now()
                 purchase.save(update_fields=['receipts_done_at'])
-                send_final_if_ready(purchase)
-                quote.refresh_from_db()
             if stage == 'paid':
-                # The current flow: job invoice (labour + fee + actual material cost), then the bank transfer is
+                # The current flow: job invoice (labour + fee + quoted material cost), then the bank transfer is
                 # cleared, which issues the receipt and marks the quotation paid
                 invoice = Invoice.issue_job(admin, req, timezone.localdate() + timedelta(days=5))
                 invoice.record_payment(admin, amount=invoice.total_amount, date_received=timezone.localdate(),
@@ -328,7 +328,35 @@ class Command(BaseCommand):
         self.complaints(admin, review_jobs)
         self.work_progress(admin, customers, handymen, report_jobs)
         self.appointments(admin, handymen)
+        self.old_records(admin, customers, handymen)
         self.service_requests(admin, customers, handymen)
+        self.request_dates()
+
+    def request_dates(self):
+        """Put each demo request's saved dates in a possible order for its timeline. Everything is created within the
+        same second, and the offer's sent_at is set automatically after responded_at was worked out, so the
+        handyman seemed to answer before the request was sent; work done days ago came before the request itself."""
+        for req in ServiceRequest.objects.filter(customer__username__startswith='demo_'):
+            for answer in req.handyman_responses.exclude(responded_at=None):
+                answer.responded_at = max(answer.responded_at, answer.sent_at)
+                answer.save(update_fields=['responded_at'])
+            # Requests whose work already started: everything before the work moves to the days before it
+            started = [log.arrived_at for job in req.jobs.all() for log in job.time_logs.all()]
+            started += [job.completed_at for job in req.jobs.all() if job.completed_at]
+            if not started or min(started) > req.created_at:
+                continue
+            back = timezone.now() - min(started) + timedelta(days=1)
+            ServiceRequest.objects.filter(pk=req.pk).update(created_at=req.created_at - back)
+            invoices = Invoice.objects.filter(request=req)
+            for rows, fields in ((req.handyman_responses, ('sent_at', 'responded_at')),
+                                 (req.quotations, ('sent_at', 'responded_at')),
+                                 (invoices, ('issued_at',)),
+                                 (InvoicePayment.objects.filter(invoice__in=invoices), ('cleared_at',)),
+                                 (req.appointments, ('confirmed_at',))):
+                for row in rows.all():
+                    changed = {f: getattr(row, f) - back for f in fields if getattr(row, f)}
+                    if changed:
+                        type(row).objects.filter(pk=row.pk).update(**changed)
 
     def service_requests(self, admin, customers, handymen):
         """Manage Service Requests: requests in every stage (new, forwarded, rejected, cancelled)."""
@@ -455,6 +483,86 @@ class Command(BaseCommand):
                 invoice = Invoice.issue_inspection(admin, ServiceRequest.objects.get(pk=self.ids[key]['request']),
                                                    today, 'Site visit to check the work before the quotation.')
                 invoice.record_payment(admin, amount=invoice.total_amount, date_received=today, method='bank_transfer', clear=True)
+    def old_records(self, admin, customers, handymen):
+        """For the Archive pages. Requests finished about two months ago: the website archives them on the first
+        signed-in visit, except the one whose payout was never confirmed. The last one finished 10 days ago, so it
+        stays in the lists and can be archived with the button."""
+        from archive.models import ArchiveSchedule
+        from payments.models import DocumentCounter
+        from payments.payouts import HandymanPayout
+        A, today = Appointment, timezone.localdate()
+        rows = [  # service, customer, handyman, labour, days since it finished, what happened
+            ('Garden tap replacement', 0, 0, '1300', 75, 'done'),
+            ('Wardrobe door repair', 1, 1, '1650', 71, 'done'),
+            ('Hallway painting', 2, 1, '5200', 66, 'complaint'),
+            ('Water pump check', 0, 0, '1900', 62, 'complaint'),
+            ('Balcony light fitting', 3, 1, '1250', 58, 'done'),
+            ('Washing machine connection', 0, 0, '1100', 55, 'cancelled'),
+            ('Garage shelf fitting', 0, 1, '1450', 52, 'payout not confirmed'),
+            ('Kitchen shelf fitting', 0, 0, '1500', 10, 'complaint'),
+        ]
+        for service, c, h, labour, days, story in rows:
+            customer, handyman = customers[c], handymen[h]
+            when, cancelled = timezone.now() - timedelta(days=days), story == 'cancelled'
+            req = ServiceRequest.objects.create(
+                customer=customer, service_category=service, problem_description=f'Demo request: {service}.',
+                service_address='12 Royal Road, Port Louis', contact_name=customer.get_full_name(),
+                contact_phone='5 123 4567', preferred_date=today - timedelta(days=days), preferred_slot='morning',
+                status='cancelled' if cancelled else 'assigned')
+            assignment = ServiceRequestAssignment.objects.create(
+                service_request=req, handyman=handyman, status='accepted', sent_by=admin,
+                responded_at=when - timedelta(days=9))
+            ServiceRequestAssignment.objects.filter(pk=assignment.pk).update(sent_at=when - timedelta(days=10))
+            visit = A.objects.create(
+                service_request=req, handyman=handyman, appointment_type=A.TYPE_SERVICE,
+                appointment_date=today - timedelta(days=days), time_slot='morning',
+                status=A.STATUS_CANCELLED if cancelled else A.STATUS_COMPLETED,
+                cancellation_reason='The customer moved house.' if cancelled else '', customer_response=A.CUSTOMER_ACCEPTED,
+                confirmed_by=admin, confirmed_at=when - timedelta(days=4))
+            A.objects.filter(pk=visit.pk).update(created_at=when - timedelta(days=5), updated_at=when)
+            if not cancelled:
+                quote = submit_service_quotation(handyman, req, work_to_do=f'{service}: do the work, test it and clean up',
+                                                 parts_or_areas='Home', labour_amount=labour, materials=[])
+                quote.accept(customer)
+                invoice = Invoice.issue_job(admin, req, today)
+                invoice.record_payment(admin, amount=invoice.total_amount, date_received=today - timedelta(days=days),
+                                       method='bank_transfer', reference=f'DEMO-{invoice.number}', clear=True)
+                Quotation.objects.filter(pk=quote.pk).update(created_at=when - timedelta(days=8), sent_at=when - timedelta(days=8),
+                                                                 responded_at=when - timedelta(days=7))
+                Invoice.objects.filter(pk=invoice.pk).update(issued_at=when - timedelta(days=6))
+                InvoicePayment.objects.filter(invoice=invoice).update(cleared_at=when - timedelta(days=5))
+                job = Job.objects.create(customer=customer, handyman=handyman, service_request=req, service_name=service,
+                                         description=f'Demo job: {service}.', address='12 Royal Road, Port Louis',
+                                         status=Job.COMPLETED, completed_at=when, scheduled_start=when - timedelta(hours=3))
+                Job.objects.filter(pk=job.pk).update(created_at=when - timedelta(days=4))
+                TimeLog.objects.create(job=job, arrived_at=when - timedelta(hours=2), clocked_out_at=when)
+                confirmed = story != 'payout not confirmed'
+                HandymanPayout.objects.create(
+                    number=DocumentCounter.next_number('PAY'), job=job, handyman=handyman, invoice=invoice,
+                    labour_amount=Decimal(labour), amount=Decimal(labour), date_paid=today - timedelta(days=days),
+                    method='bank_transfer', recorded_by=admin, status='confirmed' if confirmed else 'paid',
+                    confirmed_at=when if confirmed else None)
+                HandymanPayout.objects.filter(job=job).update(recorded_at=when)
+                if story == 'complaint':
+                    complaint = Complaint.objects.create(
+                        submitted_by=customer, against=handyman, job=job, subject=f'Late arrival for the {service.lower()}',
+                        category='late', description='The handyman arrived two hours after the agreed time.',
+                        status=Complaint.RESOLVED, outcome='The handyman apologised and the customer was satisfied.')
+                    ComplaintMessage.objects.create(complaint=complaint, author=admin, recipient=customer, kind='enquiry',
+                                                    body='Thank you for telling us. We spoke to the handyman.')
+                    Complaint.objects.filter(pk=complaint.pk).update(created_at=when, resolved_at=when + timedelta(days=2))
+            ServiceRequest.objects.filter(pk=req.pk).update(
+                status='cancelled' if cancelled else 'completed', created_at=when - timedelta(days=12), updated_at=when)
+        for user, subject, days in [(customers[0], 'How do I change my phone number?', 64),
+                                    (handymen[0], 'Where can I see my statements?', 59),
+                                    (customers[0], 'Can I change my visit time?', 6)]:
+            when = timezone.now() - timedelta(days=days)
+            ticket = Ticket.objects.create(opened_by=user, subject=subject, status=Ticket.CLOSED, closed_by=admin, closed_at=when)
+            TicketMessage.objects.create(ticket=ticket, author=user, body=subject)
+            TicketMessage.objects.create(ticket=ticket, author=admin, from_admin=True, body='You can do this from your profile page.')
+            Ticket.objects.filter(pk=ticket.pk).update(created_at=when - timedelta(days=1), updated_at=when)
+        ArchiveSchedule.objects.all().delete()          # so the next visit to the website starts the archive
+
     def subscriptions(self, admin, handymen):
         """Handyman subscriptions: Marcus paid monthly (listed), Alex lapsed after the grace period (cannot take new
         requests until he pays). Jean (suspended) and Amir (pending approval) have none."""
@@ -795,7 +903,7 @@ class Command(BaseCommand):
         out(f'  Admin list:        {BASE}/payments/quotations/')
         out('\nQuotation details (admin)')
         for key, label in [('sent', 'Sent, awaiting customer'), ('changes', 'Changes asked'), ('revised', 'Revised (version 2)'),
-                           ('accepted', 'Approved, receipt to check'), ('labour_only', 'Approved, no materials'),
+                           ('accepted', 'Approved, receipts uploaded'), ('labour_only', 'Approved, no materials'),
                            ('paid', 'Paid'), ('declined', 'Declined'), ('cancelled', 'Cancelled')]:
             if key in quotes:
                 out(f'  {label + ":":30} {BASE}/payments/quotations/{quotes[key].pk}/')
@@ -815,12 +923,12 @@ class Command(BaseCommand):
                          'declined': 'Declined, request cancelled'}.get(q.status, q.get_status_display())
                 out(f'  {label + " (" + q.request.customer.username + "):":42} {BASE}/payments/my/quotations/{q.pk}/')
         if 'accepted' in quotes:
-            out('\nPayment Status (approve the last receipt: the final material quotation is sent by itself)')
+            out('\nPayment Status (receipt example: final quotation waits for job completion, customer confirmation and receipt review)')
             out(f'  {BASE}/admin-portal/payments/{quotes["accepted"].request_id}/')
         ready = Quotation.objects.filter(request__customer__username__startswith='demo_', quotation_type='final',
                                          based_on__payment__isnull=True).first()
         if ready:
-            out('\nPayment Status (final material quotation sent, ready to invoice)')
+            out('\nPayment Status (final material quotation sent after job completion and receipt review)')
             out(f'  {BASE}/admin-portal/payments/{ready.request_id}/')
         out('\nLists')
         out(f'  Materials:         {BASE}/payments/materials/')
@@ -829,6 +937,7 @@ class Command(BaseCommand):
         out(f'  Manage users:      {BASE}/admin-portal/users/')
         out(f'  Appointments:      {BASE}/admin-portal/appointments/')
         out(f'  Service requests:  {BASE}/bookings/admin/requests/')
+        out(f'  Archive:           {BASE}/archive/   (the first signed-in visit archives the old demo records)')
         late = Job.objects.filter(customer__username__startswith='demo_', is_flagged=False,
                                   description='Kitchen pipe repair and replacement').first()
         if late:

@@ -12,6 +12,7 @@
     <link rel="stylesheet" href="{% static 'dashboard/css/handyman_theme.css' %}?v=6">
     <link rel="stylesheet" href="{% static 'dashboard/css/handyman_pagination.css' %}">
     <link rel="stylesheet" href="{% static 'css/notification_dropdown.css' %}">
+    <link rel="stylesheet" href="{% static 'archive/css/archive.css' %}?v=3">
 </head>
 <body data-page="complaints" data-uid="{{ hc_uid|default:'guest' }}">
 <div class="layout">
@@ -94,7 +95,7 @@
                     Select a complaint reference to view its details.
                 </p>
                 <div class="tw"><table>
-                    <thead><tr><th>Complaint</th><th>Subject / related job</th><th>Submitted</th><th>Status</th><th>Last update</th></tr></thead>
+                    <thead><tr><th>Complaint</th><th>Subject / related job</th><th>Submitted</th><th>Status</th><th>Last update</th><th aria-label="Action"></th></tr></thead>
                     <tbody id="rows">
                         {% for complaint in complaints %}
                             <tr>
@@ -125,6 +126,7 @@
                                     </span>
                                 </td>
                                 <td>{{ complaint.updated_at|date:"d M Y, H:i" }}</td>
+                                <td>{% load archive_tags %}{% archive_button 'complaints' complaint stay=True %}</td>
                             </tr>
                         {% endfor %}
                     </tbody>
@@ -167,6 +169,7 @@
                             {{ selected_complaint.get_status_display }}
                         </span>
                     </p>
+                    {% load archive_tags %}{% archive_button 'complaints' selected_complaint %}
 
                     <p class="case-text">
                         {{ selected_complaint.description|linebreaksbr }}

@@ -43,6 +43,7 @@ def get_admin_dashboard_stats():
         'in_progress_jobs': Job.objects.filter(
             status=Job.IN_PROGRESS
         ).count(),
+        'on_hold_jobs': Job.objects.filter(status=Job.ON_HOLD).count(),
         'completed_jobs': Job.objects.filter(
             status=Job.COMPLETED
         ).count(),
@@ -248,7 +249,7 @@ def get_admin_pending_tasks():
             'title': 'Jobs Without a Handyman',
             'text': 'Already paid: choose a new handyman or refund',
             'count': _jobs_to_reassign(),
-            'url': reverse('bookings:admin_requests') + '?status=reassign',
+            'url': reverse('bookings:admin_requests') + '?stage=declined',
         },
         {
             'key': 'appointments',

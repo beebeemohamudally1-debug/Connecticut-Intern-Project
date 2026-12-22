@@ -1,5 +1,5 @@
 {% extends "dashboard/handyman_base.html" %}
-{% load static %}
+{% load static archive_tags %}
 {% comment %}
   Billing (handyman): the plan, what to pay and how, every invoice and receipt. View: payments.subscription_views.my_subscription
   Context: sub, bill and plans (payments/billing.py; each plan has `mine`), invoices + invoice_pages,
@@ -126,7 +126,7 @@
           <td data-label="Period covered">{{ r.invoice.period_start|date:"j M Y" }} to {{ r.invoice.period_end|date:"j M Y" }}</td>
           <td data-label="Amount">MUR {{ r.payment.amount|floatformat:"2g" }}</td>
           <td data-label="Confirmed">{{ r.payment.cleared_at|date:"j M Y" }}</td>
-          <td data-label="PDF"><a class="bl-link" href="{% url 'payments:receipt_pdf' r.pk %}" aria-label="PDF of receipt {{ r.number }}">Open</a></td>
+          <td data-label="PDF"><a class="bl-link" href="{% url 'payments:receipt_pdf' r.pk %}" aria-label="PDF of receipt {{ r.number }}">Open</a> {% archive_button 'invoices' r.invoice stay=True %}</td>
         </tr>
       {% endfor %}
       </tbody>

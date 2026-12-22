@@ -22,7 +22,7 @@
 {% block crumb %}Dashboard{% endblock %}
 
 {% block content %}
-<link rel="stylesheet" href="{% static 'dashboard/css/admin_dashboard.css' %}?v=3">
+<link rel="stylesheet" href="{% static 'dashboard/css/admin_dashboard.css' %}?v=4">
 
 {# Icons for the Pending Tasks list, drawn once and reused below #}
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
@@ -74,7 +74,10 @@
     <span class="stat-ico blue" aria-hidden="true">
       <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
     </span>
-    <div><strong class="stat-num">{{ stats.in_progress_jobs|default:0 }}</strong><span class="stat-label">In Progress</span></div>
+    <div class="stat-job-counts">
+      <div><strong class="stat-num">{{ stats.in_progress_jobs|default:0 }}</strong><span class="stat-label">In Progress</span></div>
+      <div class="stat-on-hold"><strong class="stat-num">{{ stats.on_hold_jobs|default:0 }}</strong><span class="stat-label">On Hold</span></div>
+    </div>
   </li>
 
   <li class="card stat-card">

@@ -13,7 +13,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import FileExtensionValidator
 from django.db import models, transaction
-from django.db.models import Sum
+from django.db.models import Q, Sum
 from django.utils import timezone
 
 User = settings.AUTH_USER_MODEL
@@ -280,8 +280,12 @@ def ceiling(invoice):
     from .models import Invoice, Refund
     extra = (Invoice.objects.filter(request_id=invoice.request_id, invoice_type=Invoice.ADDITIONAL, status=Invoice.PAID)
              .aggregate(t=Sum('materials_amount'))['t'])
-    unused = (invoice.refunds.filter(reason=Refund.UNUSED_MATERIALS).exclude(status=Refund.CANCELLED)
-              .aggregate(t=Sum('amount'))['t'])
+    unused = (Refund.objects.filter(
+        Q(invoice=invoice) | Q(invoice__request_id=invoice.request_id,
+                              invoice__invoice_type=Invoice.ADDITIONAL,
+                              invoice__status=Invoice.PAID),
+        reason=Refund.UNUSED_MATERIALS,
+    ).exclude(status=Refund.CANCELLED).aggregate(t=Sum('amount'))['t'])
     return invoice.labour_without_fee + invoice.materials_amount + _money(extra) - _money(unused)
 
 

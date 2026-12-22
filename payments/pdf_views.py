@@ -28,7 +28,8 @@ def quotation_pdf(request, pk):
         raise PermissionDenied
     if request.user.role == 'handyman' and quotation.handyman == request.user:
         pass                                        # the handyman's own quotation (My Materials)
-    elif request.user.role != 'admin' and (quotation.status in (Quotation.HELD, Quotation.RETURNED) or quotation.status == Quotation.REPLACED and quotation.sent_at is None):
+    elif request.user.role != 'admin' and (quotation.status in (Quotation.HELD, Quotation.RETURNED) or quotation.status == Quotation.REPLACED and quotation.sent_at is None
+                                             or quotation.is_extra and quotation.on_site and quotation.status == Quotation.CANCELLED and quotation.sent_at is None):
         raise PermissionDenied                      # held, returned, or replaced before the customer saw it
     else:
         _allow_admin_or_customer(request.user, quotation.request.customer)

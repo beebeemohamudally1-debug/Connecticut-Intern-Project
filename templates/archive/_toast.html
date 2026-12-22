@@ -1,0 +1,2 @@
+{% comment %} The answer of an Archive button, for the pages that do not show messages themselves. It floats, so nothing moves. {% endcomment %}
+{% if messages %}<div class="arc arc-toast" role="status">{% for m in messages %}<p class="arc-msg{% if m.tags == 'error' %} is-bad{% endif %}">{{ m }}</p>{% endfor %}</div>{% endif %}

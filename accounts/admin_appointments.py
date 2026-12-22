@@ -10,6 +10,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
+from archive.services import in_lists
 from bookings.models import Appointment, AppointmentEvent, ServiceRequest, ServiceRequestAssignment
 from bookings.services import (
     cancel_appointment, confirm_appointment, create_appointment_proposal,
@@ -82,7 +83,7 @@ def _payment_checks(sr):
 def _row(a):
     sr = a.service_request
     return {
-        'pk': a.pk, 'ref': _ref(a), 'request_ref': sr.reference, 'service': sr.service_category,
+        'record': a, 'pk': a.pk, 'ref': _ref(a), 'request_ref': sr.reference, 'service': sr.service_category,
         'type': a.appointment_type, 'type_label': TYPE_LABEL[a.appointment_type],
         'customer': _person_name(sr.customer), 'handyman': _person_name(a.handyman),
         'date': a.appointment_date, 'slot': a.get_time_slot_display(), 'slot_key': a.time_slot,
@@ -101,7 +102,7 @@ def _all():
 @role_required('admin')
 def appointments(request):
     """Manage Appointments: every appointment, newest date first."""
-    rows = [_row(a) for a in _all()]
+    rows = [_row(a) for a in in_lists(_all(), 'appointments', request.user)]      # the archived ones are on the Archive page
     shown = filter_rows(request, rows, search=('ref', 'request_ref', 'customer', 'handyman', 'service'),
                         exact={'type': 'type', 'status': 'status', 'handyman': 'handyman'})
     today, when = timezone.localdate(), request.GET.get('date', '')

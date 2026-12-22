@@ -45,6 +45,7 @@
       {% if not unread_count %}hidden{% endif %}>{{ unread_count|default:0 }}</span></a>
       <a href="{{ u_profile }}" data-nav="profile"{% if request.resolver_match.namespace == 'customer_portal' and request.resolver_match.url_name == 'profile' %} class="is-active" aria-current="page"{% endif %}><svg class="cp-ic" aria-hidden="true"><use href="#i-user"/></svg>Profile</a>
       <a href="{{ u_history }}" data-nav="history"{% if request.resolver_match.namespace == 'customer_portal' and request.resolver_match.url_name == 'history' %} class="is-active" aria-current="page"{% endif %}><svg class="cp-ic" aria-hidden="true"><use href="#i-history"/></svg>History</a>
+      <a href="{% url 'archive:list' %}" data-nav="archive"{% if request.resolver_match.namespace == 'archive' %} class="is-active" aria-current="page"{% endif %}><svg class="cp-ic" aria-hidden="true"><use href="#i-archive"/></svg>Archive</a>
     </nav>
     <div class="cp-support">Need a hand?<br><a href="{{ u_helpdesk }}" data-hook="help-link">Help &amp; support ↗</a><small>{{ site.company_name }} © {% now "Y" %}</small></div>
   </aside>

@@ -132,17 +132,79 @@ class JobCompletion(models.Model):
             self._after_confirmed(f'The problem on {self.job.reference} is settled.')
 
     def review(self, admin, note=''):
+        from .models import MaterialPurchaseRequest, Quotation
+        from .quotations import (
+            final_waiting_for,
+            send_final_if_ready,
+        )
+
         if getattr(admin, 'role', None) != 'admin':
-            raise ValidationError("Only an administrator can review a job.")
-        if self.status != self.CONFIRMED:
-            raise ValidationError("The customer has not confirmed this job yet, or a problem is still open.")
-        if self.is_reviewed:
-            raise ValidationError("This job has already been reviewed.")
-        self.reviewed_by, self.reviewed_at, self.review_note = admin, timezone.now(), (note or '').strip()
-        self.save(update_fields=['reviewed_by', 'reviewed_at', 'review_note'])
-        _tell(self.job.handyman, f'{self.job.reference} reviewed',
-              'The administrator reviewed the job and its expenses. It will be in your next payout.',
-              reverse('payments:my_earnings'))
+            raise ValidationError(
+                "Only an administrator can review a job."
+            )
+
+        with transaction.atomic():
+            self.refresh_from_db()
+
+            if self.status != self.CONFIRMED:
+                raise ValidationError(
+                    "The customer has not confirmed this job "
+                    "yet, or a problem is still open."
+                )
+
+            if self.is_reviewed:
+                raise ValidationError(
+                    "This job has already been reviewed."
+                )
+
+            purchases = MaterialPurchaseRequest.objects.none()
+
+            if self.job.service_request_id:
+                purchases = MaterialPurchaseRequest.objects.filter(
+                    request_id=self.job.service_request_id,
+                    handyman_id=self.job.handyman_id,
+                    quotation__quotation_type=Quotation.SERVICE,
+                    quotation__status=Quotation.ACCEPTED,
+                    estimated_cost__gt=0,
+                ).select_related('quotation')
+
+            for purchase in purchases:
+                if getattr(
+                    purchase.quotation, 'final_material', None
+                ) is not None:
+                    continue
+
+                blocker = final_waiting_for(purchase)
+
+                if blocker:
+                    raise ValidationError(blocker)
+
+                final = send_final_if_ready(purchase)
+
+                if final is None:
+                    raise ValidationError(
+                        "The final material quotation "
+                        "could not be issued."
+                    )
+
+            self.reviewed_by = admin
+            self.reviewed_at = timezone.now()
+            self.review_note = (note or '').strip()
+
+            self.save(update_fields=[
+                'reviewed_by',
+                'reviewed_at',
+                'review_note',
+            ])
+
+        _tell(
+            self.job.handyman,
+            f'{self.job.reference} reviewed',
+            'The administrator reviewed the job and its '
+            'expenses. It is now eligible for payout, '
+            'subject to the remaining payment checks.',
+            reverse('payments:my_earnings'),
+        )
 
     @classmethod
     def review_job(cls, admin, job, note=''):

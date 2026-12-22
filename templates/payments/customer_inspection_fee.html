@@ -11,6 +11,7 @@
   </div>
   <a class="btn o" href="{% url 'payments:invoice_pdf' invoice.pk %}">View / save PDF</a>
   <span class="b{% if invoice.status != 'paid' %} ye{% endif %}">{{ invoice.status_label }}</span>
+  {% load archive_tags %}{% archive_button 'invoices' invoice %}
 </div>
 <div class="g2">
   <div class="card">
