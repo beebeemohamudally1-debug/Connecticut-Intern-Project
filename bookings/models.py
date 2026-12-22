@@ -377,9 +377,12 @@ class ServiceRequestAttachment(models.Model):
 
 class InspectionRequest(models.Model):
     """A handyman asks for a site visit because the job cannot be priced from the photos.
-    Admin schedules the visit. The customer's accept / decline comes in a later change."""
-    REQUESTED = 'requested'
-    STATUS_CHOICES = [(REQUESTED, 'Requested')]
+    The customer accepts or declines the visit and its fee; the admin schedules it only once accepted."""
+    REQUESTED, ACCEPTED, DECLINED, CLOSED = 'requested', 'accepted', 'declined', 'closed'
+    STATUS_CHOICES = [
+        (REQUESTED, 'Waiting for customer'), (ACCEPTED, 'Accepted by customer'),
+        (DECLINED, 'Declined by customer'), (CLOSED, 'Not needed'),      # closed: the handyman quoted without a visit
+    ]
 
     service_request = models.ForeignKey(
         ServiceRequest, on_delete=models.CASCADE, related_name='inspection_requests')
@@ -387,7 +390,10 @@ class InspectionRequest(models.Model):
         settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='inspection_requests')
     reason = models.TextField(max_length=500)
     status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=REQUESTED)
+    # The fee shown to the customer. Kept here so a later change in Settings does not change what they agreed to
+    fee = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+    responded_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ['-created_at']
