@@ -1,0 +1,21 @@
+/* Visit actions share the existing HandyConnect portal palette. */
+.visit-updates{margin:0 0 14px;min-width:0;overflow-wrap:anywhere}
+.visit-updates p,.visit-record p,.visit-admin p{margin:7px 0}
+.visit-link,.visit-history a,.visit-admin a{color:#285f99;font-weight:600;text-decoration:underline}
+.visit-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:10px 0}
+.visit-btn{display:inline-flex;align-items:center;justify-content:center;max-width:100%;padding:9px 13px;min-height:38px;white-space:normal;text-align:center;font:inherit;font-size:13px;font-weight:600;color:#fff;background:#193650;border:1px solid #193650;border-radius:8px;cursor:pointer}
+.visit-secondary{background:#fff;color:#193650;border-color:#a6b4c0}
+.visit-btn:disabled{opacity:.6;cursor:wait}
+.visit-btn:focus-visible,.visit-updates summary:focus-visible{outline:2px solid #2866b1;outline-offset:2px}
+.visit-absence,.visit-history{margin-top:12px;padding:12px;border:1px solid #e2e7ed;border-radius:9px}
+.visit-absence summary,.visit-history summary{font-size:13px;font-weight:600;cursor:pointer;color:inherit}
+.visit-warning{color:#784b0e;background:#fff4df;border-radius:8px;padding:10px 12px;overflow-wrap:anywhere}
+.visit-muted{color:#65758a;font-size:13px}
+.visit-record{border-top:1px solid #e2e7ed;padding:12px 0;overflow-wrap:anywhere}
+.visit-admin{margin:16px 0;padding:20px;min-width:0;overflow-wrap:anywhere}
+.visit-admin h2,.visit-admin h3{margin:0 0 8px}
+.visit-admin h3{font-size:15px}
+.visit-admin .visit-record,.visit-history .visit-record{margin-top:10px}
+.visit-admin label,.visit-absence label{display:block;margin:12px 0 6px;font-size:13px;font-weight:600}
+.visit-admin textarea,.visit-absence textarea,.visit-absence input[type=file]{box-sizing:border-box;max-width:100%;width:100%;padding:9px;border:1px solid #bfc9d5;border-radius:8px;background:#fff;font:inherit;color:inherit}
+.visit-photo{max-width:100%;width:180px;height:120px;object-fit:cover;border:1px solid #e2e7ed;border-radius:8px}

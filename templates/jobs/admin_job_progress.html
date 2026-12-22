@@ -285,7 +285,7 @@
     <div class="jd-visit-summary">
 
         <div class="jd-visit-stat">
-            <span>Total visits</span>
+            <span>Total visits (work)</span>
             <strong>{{ job.visit_count }}</strong>
         </div>
 
@@ -328,6 +328,7 @@
                 {% endif %}
             </div>
 
+            <p class="mut">On the way: {{ visit.departed_at|date:"d M Y, H:i"|default:"Not recorded" }}</p>
             <div class="jd-visit-grid">
 
                 <div class="jd-location-point">
@@ -434,6 +435,8 @@
     </div>
 
 </section>
+
+{% include "jobs/_admin_visit_exceptions.html" with visit_job=record %}
 
 <section class="card jd-card jd-time" aria-label="Job timeline">
   <div class="jd-time-head">

@@ -1,0 +1,22 @@
+{% if visit_attempts %}
+<details class="visit-history">
+    <summary>Visit updates ({{ visit_attempts|length }})</summary>
+    {% for attempt in visit_attempts %}
+    <article class="visit-record">
+        <strong>{% if attempt.status == 'travelling' and not visit_job.is_open %}Travel recorded before job closed{% else %}{{ attempt.get_status_display }}{% endif %}</strong>
+        {% if attempt.departed_at %}<p>On the way: {{ attempt.departed_at|date:"d M Y, H:i" }}</p>{% endif %}
+        {% if attempt.time_log_id %}<p>Arrived: {{ attempt.time_log.arrived_at|date:"d M Y, H:i" }}</p>{% endif %}
+        {% if attempt.withdrawn_at %}<p>Cancelled at: {{ attempt.withdrawn_at|date:"d M Y, H:i" }}</p>{% endif %}
+        {% if attempt.reported_at %}
+        <p>Attempt: {{ attempt.reported_at|date:"d M Y, H:i" }}</p>
+        <p>{{ attempt.note|linebreaksbr }}</p>
+        {% if show_private and attempt.photo %}<p><a href="{% url 'jobs:visit_photo' attempt.pk %}" target="_blank" rel="noopener noreferrer">View visit photo</a></p>{% endif %}
+        {% if attempt.pending_review %}<p class="visit-warning">Awaiting administrator review</p>{% else %}
+        <p><strong>Administrator instructions:</strong> {{ attempt.review_note|linebreaksbr }}</p>
+        <p>Reviewed {{ attempt.reviewed_at|date:"d M Y, H:i" }}</p>
+        {% endif %}
+        {% endif %}
+    </article>
+    {% endfor %}
+</details>
+{% endif %}

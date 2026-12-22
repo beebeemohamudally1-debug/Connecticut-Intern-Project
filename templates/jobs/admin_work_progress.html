@@ -102,6 +102,8 @@
         <td data-label="Due Date">{{ j.due|date:"d M Y"|default:"-" }}</td>
         <td data-label="Status">
           <span class="b wp-{{ j.status }}">{{ j.status_label }}</span>
+          {% if j.has_visit_review %}<span class="b ye">Visit review</span>{% endif %}
+          {% if j.has_location_warning %}<span class="b ye">Location warning</span>{% endif %}
         </td>
         <td data-label="Action">
           <a class="btn o s" href="{{ j.url|default:'#' }}">View<span class="sr-only"> {{ j.reference }}</span></a>
