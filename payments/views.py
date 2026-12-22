@@ -1418,6 +1418,10 @@ def inspection_invoice_issue(request, request_id):
         try:
             if not has_active_inspection_visit(service_request):
                 raise ValidationError('Schedule the inspection first: the fee invoice is then issued by itself.')
+            visit = (service_request.appointments.filter(appointment_type='inspection')
+                     .exclude(status__in=['cancelled', 'completed']).order_by('-pk').first())
+            if visit and form.cleaned_data['due_date'] > visit.appointment_date:
+                raise ValidationError(f'The deadline cannot be after the visit on {visit.appointment_date:%d/%m/%Y}.')
             invoice = Invoice.issue_inspection(request.user, service_request, fee=fee, **form.cleaned_data)
         except ValidationError as error:
             _form_error(form, error)

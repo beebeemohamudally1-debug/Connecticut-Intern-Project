@@ -321,6 +321,31 @@ def _quotation_stage(rec, quote):
     return make(QUOTING)                                                       # draft
 
 
+def _visit_stage(rec, visit):
+    """Who acts next on a scheduled inspection visit."""
+    from payments.models import Invoice, InvoicePayment, Refund
+    from .models import Appointment
+    if visit.status == Appointment.STATUS_CONFIRMED:
+        return make(INSPECTION, 'The visit is confirmed; the handyman visits, then marks it as done.', 'Handyman')
+    if visit.customer_response == Appointment.CUSTOMER_REJECTED:
+        return make(INSPECTION, 'The customer declined the visit date; the administrator proposes another one.', 'Admin')
+    if visit.customer_response != Appointment.CUSTOMER_ACCEPTED:
+        return make(INSPECTION, 'Waiting for the customer to accept the visit date.', 'Customer')
+    fee = next((i for i in rec.invoices if i.invoice_type == Invoice.INSPECTION
+                and i.status in (Invoice.ISSUED, Invoice.PAID)), None)
+    if fee is None:
+        return make(INSPECTION, 'The visit has no fee invoice; the administrator issues it.', 'Admin')
+    kept = (sum(p.amount for p in fee.payments.all() if p.status == InvoicePayment.CLEARED)
+            - sum(r.amount for r in fee.refunds.all() if r.status != Refund.CANCELLED))
+    if fee.status == Invoice.PAID and kept >= fee.total_amount:
+        return make(INSPECTION, 'The fee is paid; the administrator confirms the visit.', 'Admin')
+    if any(p.status == InvoicePayment.PENDING for p in fee.payments.all()):
+        return make(INSPECTION, "The customer reported the fee transfer; the administrator checks it.", 'Admin')
+    if fee.status == Invoice.PAID:
+        return make(INSPECTION, 'The fee was partly refunded; the administrator sorts it out.', 'Admin')
+    return make(INSPECTION, 'Waiting for the customer to pay the inspection fee.', 'Customer')
+
+
 def stage_of(sr):
     """Where this service request has got to. See the module notes."""
     from jobs.models import Job
@@ -351,8 +376,9 @@ def stage_of(sr):
         return _quotation_stage(rec, main[-1])
 
     inspections = rec.inspections()
-    if any(a.status != Appointment.STATUS_COMPLETED for a in inspections):
-        return make(INSPECTION, 'The inspection visit is being arranged or is due.', 'Customer and handyman')
+    open_visits = [a for a in inspections if a.status != Appointment.STATUS_COMPLETED]
+    if open_visits:
+        return _visit_stage(rec, max(open_visits, key=lambda a: a.pk))
     ask = rec.inspection_asks[0] if rec.inspection_asks and not inspections else None      # newest first
     if ask and ask.status == InspectionRequest.REQUESTED:
         return make(INSPECTION, 'The handyman asked for an inspection; waiting for the customer to accept or decline.', 'Customer')

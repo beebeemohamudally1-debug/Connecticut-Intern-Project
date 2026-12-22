@@ -12,7 +12,7 @@ from jobs.models import Job
 from notifications.models import Notification
 from notifications.services import notify_admins
 from payments.cancellation import cancel_unpaid_invoices
-from payments.inspection_fee import cancel_for_visit, issue_for_visit, move_deadline
+from payments.inspection_fee import cancel_for_visit, fee_covered, issue_for_visit, move_deadline, refund_if_held
 from payments.models import Invoice, Quotation, inspection_fee
 
 from .handymen import forward_block
@@ -394,6 +394,8 @@ def confirm_appointment(appointment, admin_user):
         time_slot=appointment.time_slot, status=Appointment.STATUS_CONFIRMED,
     ).exclude(pk=appointment.pk).exists():
         raise ValidationError('The handyman already has a confirmed appointment in this slot.')
+    if appointment.appointment_type == Appointment.TYPE_INSPECTION and not fee_covered(appointment.service_request):
+        raise ValidationError('The inspection fee must be paid in full before the visit is confirmed.')
     appointment.status = Appointment.STATUS_CONFIRMED
     appointment.confirmed_by = admin_user
     appointment.confirmed_at = timezone.now()
@@ -560,9 +562,9 @@ def answer_inspection(inspection, customer, accept):
 
 
 def can_complete_inspection(visit):
-    """A confirmed inspection visit can be marked as done from its day on."""
+    """A confirmed inspection visit can be marked as done once its time slot has started."""
     return (visit.appointment_type == Appointment.TYPE_INSPECTION and visit.status == Appointment.STATUS_CONFIRMED
-            and visit.appointment_date <= timezone.localdate()
+            and _slot_start(visit) <= timezone.now()
             and visit.service_request.status not in (ServiceRequest.STATUS_CANCELLED, ServiceRequest.STATUS_COMPLETED))
 
 
@@ -576,8 +578,9 @@ def complete_inspection(visit, actor):
         _require_admin(actor)
     if visit.status == Appointment.STATUS_COMPLETED:
         raise ValidationError('This visit is already marked as done.')
-    if visit.status == Appointment.STATUS_CONFIRMED and visit.appointment_date > timezone.localdate():
-        raise ValidationError('This visit can be marked as done from its date on.')
+    if visit.status == Appointment.STATUS_CONFIRMED and _slot_start(visit) > timezone.now():
+        start = timezone.localtime(_slot_start(visit))
+        raise ValidationError(f'This visit can be marked as done from {start:%H:%M} on {start.day} {start:%b %Y}.')
     if not can_complete_inspection(visit):
         raise ValidationError('Only a confirmed inspection visit can be marked as done.')
     visit.status = Appointment.STATUS_COMPLETED
@@ -602,6 +605,15 @@ def close_inspection(service_request, handyman):
     """The handyman quoted without waiting for the visit: an inspection that is not scheduled is not needed any more."""
     if has_active_inspection_visit(service_request):
         return
-    service_request.inspection_requests.filter(
+    accepted = service_request.inspection_requests.filter(handyman=handyman, status=InspectionRequest.ACCEPTED).exists()
+    closed = service_request.inspection_requests.filter(
         handyman=handyman, status__in=[InspectionRequest.REQUESTED, InspectionRequest.ACCEPTED],
     ).update(status=InspectionRequest.CLOSED)
+    if not closed:
+        return
+    held = refund_if_held(service_request)          # a paid visit was cancelled: the money goes back
+    if accepted and not held:
+        _notify(service_request.customer, 'service_request', 'Inspection not needed',
+                f'{_name(handyman)} priced {service_request.reference} without the inspection visit, '
+                'so there is no visit and nothing to pay for it.',
+                reverse('customer_portal:request_submitted', args=[service_request.pk]))

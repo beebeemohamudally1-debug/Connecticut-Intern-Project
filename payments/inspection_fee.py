@@ -2,7 +2,9 @@
 
 * issue_for_visit: when the admin schedules the visit, the system issues the fee the customer agreed to.
 * move_deadline: a new visit date gives a new payment deadline. It never makes a second invoice.
-* cancel_for_visit: when the visit is cancelled, the unpaid invoice is cancelled. Money is never touched."""
+* cancel_for_visit: when the visit is cancelled, the unpaid invoice is cancelled. Money is never touched.
+* fee_covered: the visit can be confirmed only when the money kept on the invoice covers the whole fee.
+* refund_if_held: the visit will not happen (the handyman quoted after it was cancelled), so held money is refunded."""
 from django.core.exceptions import ValidationError
 from django.urls import reverse
 from django.utils import timezone
@@ -18,9 +20,26 @@ def live_invoice(service_request):
                                   status__in=[Invoice.ISSUED, Invoice.PAID]).first()
 
 
-def _deadline(day):
+def deadline_for(day):
     """The usual deadline, but never after the visit."""
     return max(min(default_due_date(), day), timezone.localdate())
+
+
+_deadline = deadline_for
+
+
+def covers_fee(invoice):
+    """Paid, and the money kept after any refund is still the whole fee."""
+    return invoice is not None and invoice.status == Invoice.PAID and invoice.refundable >= invoice.total_amount
+
+
+def fee_covered(service_request):
+    return covers_fee(live_invoice(service_request))
+
+
+def _money_held(invoice):
+    """Confirmed money not refunded yet, or a transfer the customer reported that is not checked yet."""
+    return invoice.refundable > 0 or invoice.payments.filter(status=InvoicePayment.PENDING).exists()
 
 
 def issue_for_visit(service_request, inspection, day):
@@ -28,8 +47,8 @@ def issue_for_visit(service_request, inspection, day):
     (the first visit was cancelled after the customer paid or reported a transfer)."""
     invoice = live_invoice(service_request)
     if invoice is not None:
-        if invoice.status == Invoice.PAID and invoice.refundable <= 0:
-            raise ValidationError('The inspection fee was already refunded, so a new visit cannot be scheduled. '
+        if invoice.status == Invoice.PAID and not covers_fee(invoice):
+            raise ValidationError('Part or all of the inspection fee was refunded, so a new visit cannot be scheduled. '
                                   'The handyman can quote without a visit.')
         move_deadline(service_request, day)
         return invoice
@@ -70,3 +89,22 @@ def cancel_for_visit(service_request):
         'reported on it. Schedule a new visit (the same payment covers it) or record a refund.',
         url=reverse('bookings:admin_request_detail', args=[service_request.pk]))
     return f' Your payment on {invoice.number} is kept: we will arrange a new visit or a refund.'
+
+
+def refund_if_held(service_request):
+    """The inspection is not needed any more and no visit is scheduled: money held on its fee goes back to the
+    customer. The admin records the refund (payments team's page); both sides are told. Returns True if money is held."""
+    invoice = live_invoice(service_request)
+    if invoice is None or not _money_held(invoice):
+        return False
+    notify_admins(
+        'other', 'Refund the inspection fee',
+        f'{service_request.reference} \u00b7 The inspection is not needed any more and no visit will take place. '
+        f'Record a refund of the money held on {invoice.number}.',
+        url=reverse('payments:invoice_detail', args=[invoice.pk]))
+    notify_user(
+        service_request.customer, 'other', 'Inspection fee refund',
+        f'{service_request.reference} \u00b7 The inspection visit will not take place, so your payment on '
+        f'{invoice.number} will be refunded.',
+        url=reverse('payments:invoice_detail', args=[invoice.pk]))
+    return True

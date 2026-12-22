@@ -1,4 +1,5 @@
-from datetime import timedelta
+from datetime import datetime, time, timedelta
+from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
@@ -11,7 +12,7 @@ from payments.test_service_quotation import ServiceFlowBase
 
 from .models import Appointment, InspectionRequest, ServiceRequest, ServiceRequestAssignment
 from .services import (
-    INSPECTION_REASON_MAX, answer_inspection, cancel_appointment, close_inspection, complete_inspection,
+    INSPECTION_REASON_MAX, answer_inspection, can_complete_inspection, cancel_appointment, close_inspection, complete_inspection,
     confirm_appointment, create_appointment_proposal, propose_reschedule, request_inspection, respond_to_appointment)
 from .stages import ASSIGNED, stage_of, timeline_of
 
@@ -144,6 +145,14 @@ class PageTests(InspectionBase):
         self.assertContains(r, '<h2>Inspection Request</h2>', count=1)
         self.assertContains(r, 'Pipe is behind the wall', count=1)
         self.assertContains(r, '<dd>Waiting for customer</dd>', count=1)
+
+
+def pay_fee(service_request, admin, clear=True):
+    invoice = Invoice.objects.get(request=service_request, invoice_type=Invoice.INSPECTION,
+                                  status__in=[Invoice.ISSUED, Invoice.PAID])
+    invoice.record_payment(admin, amount=invoice.total_amount, date_received=timezone.localdate(),
+                           method='bank_transfer', clear=clear)
+    return invoice
 
 
 class AnswerTests(InspectionBase):
@@ -404,8 +413,9 @@ class VisitDoneTests(InspectionBase):
         self.url = reverse('bookings:handyman_inspection_done', args=[self.visit.pk])
         self.jobs = reverse('dashboard:job_requests')
 
-    def confirm(self, days=0):
+    def confirm(self, days=-1):
         respond_to_appointment(self.visit, self.customer, True)
+        pay_fee(self.req, self.admin)
         confirm_appointment(self.visit, self.admin)
         Appointment.objects.filter(pk=self.visit.pk).update(appointment_date=timezone.localdate() + timedelta(days=days))
 
@@ -439,7 +449,7 @@ class VisitDoneTests(InspectionBase):
         self.assertEqual(self.status(), Appointment.STATUS_PENDING)
         self.confirm(days=1)
         self.assertNotContains(self.client.get(self.jobs), 'Visit done')
-        self.assertContains(self.client.post(self.url, follow=True), 'from its date on')
+        self.assertContains(self.client.post(self.url, follow=True), 'can be marked as done from 08:00')
         self.assertEqual(self.status(), Appointment.STATUS_CONFIRMED)
 
     def test_past_visit_can_still_be_marked(self):
@@ -512,7 +522,9 @@ class AssignedJobsLineTests(InspectionBase):
         self.assertIn('(date declined by customer)', self.line())
         propose_reschedule(visit, day=timezone.localdate(), slot='afternoon', notes='', actor=self.admin)
         respond_to_appointment(visit, self.customer, True)
+        pay_fee(self.req, self.admin)
         confirm_appointment(visit, self.admin)
+        Appointment.objects.filter(pk=visit.pk).update(appointment_date=timezone.localdate() - timedelta(days=1))
         self.assertIn('(confirmed)', self.line())
         complete_inspection(visit, self.handyman)
         self.assertIn('(done)', self.line())
@@ -527,3 +539,146 @@ class AssignedJobsLineTests(InspectionBase):
             day=timezone.localdate(), slot='morning', notes='', actor=self.admin)
         cancel_appointment(visit, self.admin, 'Customer away')
         self.assertEqual(self.line(), 'Accepted, waiting for a date')
+
+
+class ReviewFixTests(InspectionBase):
+    """Points from the first review: fee check on confirm, slot start, partial refunds, refund when not needed,
+    who acts next, manual invoice deadline, customer told, fee after the migration."""
+
+    def setUp(self):
+        super().setUp()
+        self.inspection = request_inspection(self.req, self.handyman, 'Pipe is behind the wall')
+        answer_inspection(self.inspection, self.customer, True)
+        self.visit = create_appointment_proposal(
+            service_request=self.req, handyman=self.handyman, appointment_type='inspection',
+            day=timezone.localdate() + timedelta(days=1), slot='afternoon', notes='', actor=self.admin)
+
+    def fresh(self):
+        self.visit.refresh_from_db()
+        return self.visit
+
+    def stage(self):
+        return stage_of(ServiceRequest.objects.get(pk=self.req.pk))
+
+    def at(self, day, hour, minute=0):
+        """Pretend it is this local time."""
+        return mock.patch('django.utils.timezone.now', return_value=timezone.make_aware(datetime.combine(day, time(hour, minute))))
+
+    def test_confirm_refuses_an_unpaid_fee_even_outside_the_admin_page(self):
+        respond_to_appointment(self.visit, self.customer, True)
+        with self.assertRaisesMessage(ValidationError, 'paid in full'):
+            confirm_appointment(self.visit, self.admin)
+        pay_fee(self.req, self.admin, clear=False)              # reported only
+        with self.assertRaises(ValidationError):
+            confirm_appointment(self.visit, self.admin)
+        self.assertEqual(self.fresh().status, Appointment.STATUS_PENDING)
+        self.req.invoices.get().payments.update(status='cleared')
+        Invoice.objects.filter(request=self.req).update(status=Invoice.PAID)
+        confirm_appointment(self.visit, self.admin)
+        self.assertEqual(self.fresh().status, Appointment.STATUS_CONFIRMED)
+
+    def test_visit_done_only_from_the_slot_start(self):
+        respond_to_appointment(self.visit, self.customer, True)
+        pay_fee(self.req, self.admin)
+        confirm_appointment(self.visit, self.admin)
+        day = self.visit.appointment_date
+        for hour, minute in ((9, 11), (12, 59)):
+            with self.at(day, hour, minute):
+                self.assertFalse(can_complete_inspection(self.fresh()))
+                with self.assertRaisesMessage(ValidationError, '13:00'):
+                    complete_inspection(self.visit, self.handyman)
+                with self.assertRaises(ValidationError):
+                    complete_inspection(self.visit, self.admin)
+        with self.at(day, 13, 0):
+            complete_inspection(self.visit, self.handyman)
+        self.assertEqual(self.fresh().status, Appointment.STATUS_COMPLETED)
+
+    def test_morning_slot_starts_at_eight(self):
+        Appointment.objects.filter(pk=self.visit.pk).update(time_slot='morning', status='confirmed')
+        day = self.visit.appointment_date
+        with self.at(day, 7, 59):
+            self.assertFalse(can_complete_inspection(self.fresh()))
+        with self.at(day, 8, 0):
+            self.assertTrue(can_complete_inspection(self.fresh()))
+
+    def test_partly_refunded_fee_does_not_count_as_paid(self):
+        respond_to_appointment(self.visit, self.customer, True)
+        invoice = pay_fee(self.req, self.admin)
+        Refund.objects.create(invoice=invoice, kind=Refund.REFUND, reason=Refund.REASON_CHOICES[0][0], amount=100)
+        with self.assertRaises(ValidationError):
+            confirm_appointment(self.visit, self.admin)
+        self.client.force_login(self.admin)
+        page = self.client.get(reverse('accounts_admin:appointment_detail', args=[self.visit.pk]))
+        self.assertContains(page, 'partly refunded')
+        self.assertEqual(self.stage().waiting_on, 'Admin')
+        cancel_appointment(self.visit, self.admin, 'Customer away')
+        with self.assertRaisesMessage(ValidationError, 'refunded'):
+            create_appointment_proposal(service_request=self.req, handyman=self.handyman, appointment_type='inspection',
+                                        day=timezone.localdate() + timedelta(days=3), slot='morning', notes='', actor=self.admin)
+        Refund.objects.update(status=Refund.CANCELLED)                 # refund recorded by mistake
+        create_appointment_proposal(service_request=self.req, handyman=self.handyman, appointment_type='inspection',
+                                    day=timezone.localdate() + timedelta(days=3), slot='morning', notes='', actor=self.admin)
+
+    def test_paid_visit_cancelled_then_quote_asks_for_a_refund(self):
+        respond_to_appointment(self.visit, self.customer, True)
+        pay_fee(self.req, self.admin)
+        cancel_appointment(self.visit, self.admin, 'Customer away')
+        self.submit()
+        self.assertEqual(InspectionRequest.objects.get().status, InspectionRequest.CLOSED)
+        self.assertEqual(Notification.objects.filter(recipient=self.admin, title='Refund the inspection fee').count(), 1)
+        self.assertEqual(Notification.objects.filter(recipient=self.customer, title='Inspection fee refund').count(), 1)
+        self.assertFalse(Notification.objects.filter(recipient=self.customer, title='Inspection not needed').exists())
+
+    def test_reported_transfer_also_asks_for_a_refund(self):
+        respond_to_appointment(self.visit, self.customer, True)
+        pay_fee(self.req, self.admin, clear=False)
+        cancel_appointment(self.visit, self.admin, 'Customer away')
+        self.submit()
+        self.assertTrue(Notification.objects.filter(recipient=self.admin, title='Refund the inspection fee').exists())
+
+    def test_refunded_fee_needs_no_new_refund(self):
+        respond_to_appointment(self.visit, self.customer, True)
+        invoice = pay_fee(self.req, self.admin)
+        cancel_appointment(self.visit, self.admin, 'Customer away')
+        Refund.objects.create(invoice=invoice, kind=Refund.REFUND, reason=Refund.REASON_CHOICES[0][0], amount=invoice.total_amount)
+        self.submit()
+        self.assertFalse(Notification.objects.filter(title='Refund the inspection fee').exists())
+
+    def test_unpaid_cancelled_visit_then_quote_tells_customer_not_needed(self):
+        cancel_appointment(self.visit, self.admin, 'Customer away')
+        self.submit()
+        self.assertTrue(Notification.objects.filter(recipient=self.customer, title='Inspection not needed').exists())
+        self.assertFalse(Notification.objects.filter(title='Refund the inspection fee').exists())
+
+    def test_waiting_on_follows_each_step(self):
+        self.assertEqual(self.stage().waiting_on, 'Customer')          # answer the date
+        respond_to_appointment(self.visit, self.customer, False)
+        self.assertEqual(self.stage().waiting_on, 'Admin')             # propose another date
+        propose_reschedule(self.visit, day=self.visit.appointment_date, slot='afternoon', notes='', actor=self.admin)
+        respond_to_appointment(self.fresh(), self.customer, True)
+        self.assertEqual(self.stage().waiting_on, 'Customer')          # pay
+        pay_fee(self.req, self.admin, clear=False)
+        self.assertEqual(self.stage().waiting_on, 'Admin')             # check the transfer
+        Invoice.objects.filter(request=self.req).update(status=Invoice.PAID)
+        self.req.invoices.get().payments.update(status='cleared')
+        self.assertEqual(self.stage().waiting_on, 'Admin')             # confirm
+        confirm_appointment(self.fresh(), self.admin)
+        self.assertEqual(self.stage().waiting_on, 'Handyman')          # visit, then mark done
+
+    def test_manual_invoice_deadline_not_after_the_visit(self):
+        self.req.invoices.get().cancel(self.admin)
+        self.client.force_login(self.admin)
+        url = reverse('payments:inspection_invoice_issue', args=[self.req.pk])
+        late = (self.visit.appointment_date + timedelta(days=1)).isoformat()
+        self.assertContains(self.client.post(url, {'reason': 'Pipe', 'due_date': late}), 'cannot be after the visit')
+        self.client.post(url, {'reason': 'Pipe', 'due_date': self.visit.appointment_date.isoformat()})
+        self.assertEqual(self.req.invoices.exclude(status=Invoice.CANCELLED).count(), 1)
+
+    def test_migration_copies_the_fee_from_the_invoice(self):
+        from importlib import import_module
+        from django.apps import apps
+        migration = import_module('bookings.migrations.0011_inspection_customer_answer')
+        Invoice.objects.filter(request=self.req).update(total_amount=650)
+        InspectionRequest.objects.update(fee=None)
+        migration.fee_from_invoice(apps, None)
+        self.assertEqual(str(InspectionRequest.objects.get().fee), '650.00')

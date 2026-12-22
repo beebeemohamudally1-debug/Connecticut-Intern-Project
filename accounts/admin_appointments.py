@@ -19,7 +19,7 @@ from bookings.services import (
 )
 from dashboard.permissions import role_required
 from jobs.models import Job
-from payments.inspection_fee import live_invoice
+from payments.inspection_fee import covers_fee, live_invoice
 from payments.models import Invoice, Quotation, inspection_fee
 
 from .admin_views import _initials, _person_name
@@ -208,6 +208,8 @@ def _inspection_fee(sr, back):
     out = {'row': row, 'issue_url': '', 'pay_url': ''}
     if not inv:
         out['issue_url'] = reverse('payments:inspection_invoice_issue', args=[sr.pk]) + nxt if sr else ''
+    elif inv.status == Invoice.PAID and not covers_fee(inv):
+        row['value'] = f'{inv.number} partly refunded'
     elif inv.status == Invoice.PAID:
         receipt = getattr(inv, 'receipt', None)
         row.update(ok=True, value=f'Paid · {receipt.number}' if receipt else 'Paid')

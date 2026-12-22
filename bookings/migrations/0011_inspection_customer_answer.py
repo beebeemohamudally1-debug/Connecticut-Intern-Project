@@ -12,10 +12,23 @@ def accept_scheduled(apps, schema_editor):
         status="requested", service_request__in=scheduled).update(status="accepted")
 
 
+def fee_from_invoice(apps, schema_editor):
+    """Older inspections: save the fee already billed, so the pages show the same amount as the invoice.
+    Those never billed keep no fee and show the Settings fee until the customer answers."""
+    Invoice = apps.get_model("payments", "Invoice")
+    for ask in apps.get_model("bookings", "InspectionRequest").objects.filter(fee__isnull=True):
+        invoice = (Invoice.objects.filter(request_id=ask.service_request_id, invoice_type="inspection")
+                   .exclude(status="cancelled").order_by("-pk").first())
+        if invoice:
+            ask.fee = invoice.total_amount
+            ask.save(update_fields=["fee"])
+
+
 class Migration(migrations.Migration):
 
     dependencies = [
         ("bookings", "0010_inspectionrequest"),
+        ("payments", "0024_materialreceipt_replacement_required"),
     ]
 
     operations = [
@@ -46,4 +59,5 @@ class Migration(migrations.Migration):
             ),
         ),
         migrations.RunPython(accept_scheduled, migrations.RunPython.noop),
+        migrations.RunPython(fee_from_invoice, migrations.RunPython.noop),
     ]

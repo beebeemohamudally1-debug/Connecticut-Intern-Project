@@ -68,6 +68,11 @@ class BookingWorkflowTests(TestCase):
         return InspectionRequest.objects.create(service_request=service_request or self.request, handyman=self.handyman,
                                                 reason='Site visit', status=InspectionRequest.ACCEPTED)
 
+    def pay_inspection_fee(self, service_request):
+        fee = Invoice.objects.get(request=service_request, invoice_type=Invoice.INSPECTION, status=Invoice.ISSUED)
+        fee.record_payment(self.admin, amount=fee.total_amount, date_received=timezone.localdate(),
+                           method='bank_transfer', clear=True)
+
     def paid_labour_quote(self, service_request=None):
         sr = service_request or self.request
         quote = Quotation.objects.create(
@@ -434,6 +439,7 @@ class BookingWorkflowTests(TestCase):
         with self.assertRaises(ValidationError):
             confirm_appointment(first, self.admin)
         respond_to_appointment(first, self.customer, True)
+        self.pay_inspection_fee(self.request)
         confirm_appointment(first, self.admin)
 
         second_request = self.make_request(customer=self.other_customer, chosen_handyman=self.handyman)
@@ -442,6 +448,7 @@ class BookingWorkflowTests(TestCase):
         second = create_appointment_proposal(service_request=second_request, handyman=self.handyman,
             appointment_type=Appointment.TYPE_INSPECTION, day=day, slot='morning', notes='', actor=self.admin)
         respond_to_appointment(second, self.other_customer, True)
+        self.pay_inspection_fee(second_request)          # so only the slot clash stops it
         with self.assertRaises(ValidationError):
             confirm_appointment(second, self.admin)
 
