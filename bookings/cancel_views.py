@@ -121,3 +121,69 @@ def withdraw(request, pk):
         'bought': cancellation.materials_bought(sr), 'back': f'{back}?job=r{sr.pk}',
         'visit': sr.appointments.filter(handyman=request.user, status__in=['pending', 'confirmed']).order_by(
             'appointment_date').first()})
+
+
+# ------------------------------------------------------------------ administrator: reassign, or cancel and refund
+REPLACE_REASONS = [(Offer.END_NO_SHOW, 'The handyman did not show up'),
+                   (Offer.END_UNAVAILABLE, 'The handyman is not available any more'),
+                   (Offer.END_OTHER, 'Another reason')]
+
+
+@role_required('admin')
+def admin_reassign(request, pk):
+    """Give a request that somebody already accepted to another handyman."""
+    sr = get_object_or_404(ServiceRequest.objects.select_related('customer'), pk=pk)
+    back = reverse('bookings:admin_request_detail', args=[pk])
+    issue = cancellation.reassign_issue(sr)
+    if issue:
+        messages.error(request, issue)
+        return redirect(back)
+    current = cancellation.accepted_offer(sr)
+    handymen = cancellation.replacements(sr)
+    sent = {'handyman': request.POST.get('handyman', ''), 'reason': request.POST.get('reason', ''),
+            'note': request.POST.get('note', '')}
+    if request.method == 'POST':
+        chosen = next((h for h in handymen if h['id'] == sent['handyman']), None)
+        if chosen is None:
+            messages.error(request, 'Choose one of the handymen in the list.')
+        else:
+            try:
+                cancellation.reassign(sr, request.user, chosen['user'], reason=sent['reason'], note=sent['note'])
+            except ValidationError as error:
+                messages.error(request, ' '.join(error.messages))
+            else:
+                messages.success(request, f"{sr.reference} was offered to {chosen['name']}. You will be told when they answer.")
+                return redirect(back)
+    left = (sr.handyman_responses.select_related('handyman').filter(status=Offer.STATUS_ENDED)
+            .order_by('-ended_at', '-pk').first())
+    return render(request, 'bookings/admin_reassign.html', {
+        'sr': sr, 'back': back, 'current': current, 'left': left, 'handymen': handymen, 'sent': sent,
+        'reasons': REPLACE_REASONS, 'price': cancellation.agreed_price(sr),
+        'waiting': sr.handyman_responses.select_related('handyman').filter(status=Offer.STATUS_SENT).first()})
+
+
+@role_required('admin')
+def admin_cancel(request, pk):
+    """Cancel a request that a handyman already accepted, and refund what the rules say."""
+    sr = get_object_or_404(ServiceRequest.objects.select_related('customer'), pk=pk)
+    back = reverse('bookings:admin_request_detail', args=[pk])
+    plan = cancel_plan(sr)
+    if not plan.allowed:
+        messages.error(request, plan.blocked)
+        return redirect(back)
+    reason = request.POST.get('reason', '')
+    if request.method == 'POST':
+        try:
+            done = cancellation.cancel_request(sr, request.user, reason, role=cancellation.ADMIN,
+                                               seen=request.POST.get('seen', ''))
+        except PlanChanged as error:
+            messages.warning(request, ' '.join(error.messages))
+            plan = cancel_plan(sr)
+        except ValidationError as error:
+            messages.error(request, ' '.join(error.messages))
+        else:
+            messages.success(request, f'{sr.reference} was cancelled. The customer was told.' + (
+                f' Send the refund of {cancellation.mur(done.refund_total)} from Refunds and credits.' if done.refunds else ''))
+            return redirect(back)
+    return render(request, 'bookings/admin_cancel_request.html', {
+        'sr': sr, 'plan': plan, 'back': back, 'reason': reason, 'offer': cancellation.accepted_offer(sr)})

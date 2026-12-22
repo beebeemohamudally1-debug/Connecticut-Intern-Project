@@ -487,3 +487,170 @@ class WithdrawTests(Base):
         services.respond_to_assignment(Offer.objects.get(handyman=self.bruno), self.bruno, True)
         self.refresh()
         self.assertEqual(can_quote(self.bruno, self.sr), '')
+
+
+# ============================================================ the administrator reassigns
+class ReassignTests(Base):
+    def test_paid_job_from_start_to_payout(self):
+        quote, invoice = self.paid()
+        self.book()
+        offer = self.reassign(reason='no_show')
+        self.assertEqual((self.offer.status, self.offer.ended_by_role, self.offer.end_reason), ('ended', 'admin', 'no_show'))
+        self.assertEqual((offer.status, offer.sent_by, self.sr.chosen_handyman), ('sent', self.admin, self.bruno))
+        self.told(self.anna, 'no longer on')
+        page = self.page(self.bruno, 'dashboard:job_requests')
+        self.assertContains(page, 'The price is already agreed')
+        self.assertContains(page, 'MUR 1,500.00')                     # 1000 labour + 500 materials, without the fee
+        services.respond_to_assignment(offer, self.bruno, True)
+        self.refresh()
+        quote.refresh_from_db()
+        self.assertEqual((self.sr.status, quote.handyman, quote.created_by, quote.status), ('assigned', self.bruno, self.anna, 'accepted'))
+        self.assertEqual(MaterialPurchaseRequest.objects.get().handyman, self.bruno)
+        self.assertIn('already sent', can_quote(self.bruno, self.sr))
+        self.told(self.customer, 'at the same price')
+        works = self.page(self.bruno, 'dashboard:assigned_jobs').context['works']
+        self.assertEqual(works[0].service_quotation, quote)
+        self.assertEqual(self.page(self.anna, 'dashboard:assigned_jobs').context['works'], [])
+        job = self.book(handyman=self.bruno, days=4)
+        self.assertEqual(job.handyman, self.bruno)
+        Job.objects.filter(pk=job.pk).update(status='completed', completed_at=timezone.now())
+        ServiceRequest.objects.update(status='completed')
+        job.refresh_from_db()
+        self.assertEqual(suggested_amounts(job)[0], Decimal('1000.00'))
+        JobCompletion.review_job(self.admin, job)
+        payout = HandymanPayout.record(self.admin, job, labour_amount='1000', materials_amount='0',
+                                       date_paid=timezone.localdate(), method='bank_transfer')
+        self.assertEqual((payout.handyman, payout.invoice), (self.bruno, invoice))
+
+    def test_paid_offer_declined(self):
+        self.paid()
+        self.withdraw()
+        offer = self.reassign()
+        services.respond_to_assignment(offer, self.bruno, False)
+        self.refresh()
+        self.assertFalse(services.can_choose_another(self.sr))
+        self.assertTrue(cancellation.needs_new_handyman(self.sr))
+        self.told(self.admin, 'still needs a handyman')
+        self.assertFalse(Notification.objects.filter(recipient=self.customer, title='Choose another handyman').exists())
+        self.told(self.customer, 'Your payment is safe')
+        with self.assertRaises(ValidationError):
+            services.notify_customer_rejection(self.sr)
+        with self.assertRaises(ValidationError):
+            services.decline_request(self.sr, self.admin)             # it would lose the customer's money
+        self.assertEqual(self.reassign(self.chloe).handyman, self.chloe)
+
+    def test_unanswered_offer_is_taken_back(self):
+        self.paid()
+        self.withdraw()
+        first = self.reassign()
+        Offer.objects.filter(pk=first.pk).update(sent_at=timezone.now() - timedelta(days=3))
+        self.assertFalse(services.can_choose_another(self.sr))        # paid: not the customer's job
+        self.reassign(self.chloe)
+        first.refresh_from_db()
+        self.assertEqual(first.status, 'withdrawn')
+
+    def test_unpaid_is_a_normal_offer(self):
+        quote, invoice = self.accept_quote()
+        offer = self.reassign(reason='unavailable')
+        quote.refresh_from_db()
+        invoice.refresh_from_db()
+        self.assertEqual((quote.status, invoice.status), ('cancelled', 'cancelled'))
+        self.assertIsNone(agreed_price(self.sr))
+        services.respond_to_assignment(offer, self.bruno, True)
+        self.refresh()
+        self.assertEqual(can_quote(self.bruno, self.sr), '')
+
+    def test_materials_bought_by_the_first_handyman_stay_his(self):
+        quote, _ = self.paid()
+        self.buy(quote)
+        self.reassign(reason='no_show')
+        self.assertEqual(agreed_price(self.sr)['total'], Decimal('1000.00'))
+        services.respond_to_assignment(Offer.objects.get(handyman=self.bruno), self.bruno, True)
+        self.assertEqual(MaterialPurchaseRequest.objects.get().handyman, self.anna)
+        self.told(self.admin, 'Materials for MUR 480.00 were already bought')
+
+    def test_rules(self):
+        self.paid()
+        with self.assertRaises(ValidationError):
+            self.reassign()                                           # no reason given
+        with self.assertRaises(ValidationError):
+            self.reassign(reason='other', note='short')
+        with self.assertRaises(ValidationError):
+            self.reassign(self.anna, reason='no_show')                # already asked
+        HandymanSubscription.objects.filter(handyman=self.bruno).update(expires_on=timezone.localdate() - timedelta(days=60))
+        with self.assertRaises(ValidationError):
+            self.reassign(reason='no_show')                           # not subscribed
+        with self.assertRaises(ValidationError):
+            cancellation.reassign(self.sr, self.customer, self.chloe, reason='no_show')
+        self.refresh()
+        self.assertEqual(self.offer.status, 'accepted')
+        job = self.book()
+        TimeLog.objects.create(job=job, arrived_at=timezone.now())
+        with self.assertRaises(ValidationError):
+            self.reassign(self.chloe, reason='no_show')
+
+    def test_missed_inspection_can_be_planned_again(self):
+        fee = Invoice.issue_inspection(self.admin, self.sr, timezone.localdate(), 'Look first')
+        self.pay(fee)
+        visit = self.inspection(days=-1)
+        self.reassign(reason='no_show')
+        visit.refresh_from_db()
+        self.assertEqual(visit.status, 'cancelled')
+        self.assertEqual(cancel_plan(self.sr).refund_total, fee.total_amount)      # nobody came
+
+    def test_nobody_eligible(self):
+        self.paid()
+        HandymanSubscription.objects.exclude(handyman=self.anna).update(expires_on=timezone.localdate() - timedelta(days=60))
+        page = self.page(self.admin, 'bookings:admin_reassign', self.sr.pk)
+        self.assertContains(page, 'No other handyman can take this job now')
+        self.assertContains(page, reverse('bookings:admin_cancel_request', args=[self.sr.pk]))
+
+    def test_the_pages(self):
+        _, invoice = self.paid()
+        detail = self.page(self.admin, 'bookings:admin_request_detail', self.sr.pk)
+        self.assertContains(detail, reverse('bookings:admin_reassign', args=[self.sr.pk]))
+        self.assertContains(detail, reverse('bookings:admin_cancel_request', args=[self.sr.pk]))
+        form = self.page(self.admin, 'bookings:admin_reassign', self.sr.pk)
+        self.assertEqual([h['name'] for h in form.context['handymen']], ['Bruno', 'Chloe'])
+        self.assertContains(self.page(self.admin, 'bookings:admin_reassign', self.sr.pk, post={'handyman': '999'}), 'Choose one of the handymen')
+        kept = self.page(self.admin, 'bookings:admin_reassign', self.sr.pk, post={'handyman': self.bruno.pk})
+        self.assertContains(kept, 'Say why the handyman is replaced')
+        done = self.page(self.admin, 'bookings:admin_reassign', self.sr.pk, follow=True,
+                         post={'handyman': self.bruno.pk, 'reason': 'no_show'})
+        self.assertContains(done, 'was offered to Bruno')
+        self.assertContains(done, 'Handymen asked')
+        penalty = f"{reverse('payments:penalty_list')}?user={self.anna.pk}&amp;request={self.sr.pk}"
+        self.assertContains(done, penalty)
+        self.assertContains(self.client.get(penalty.replace('&amp;', '&')), f'<option value="{self.anna.pk}" selected>')
+        self.assertEqual(self.page(self.customer, 'bookings:admin_reassign', self.sr.pk).status_code, 403)
+
+    def test_admin_cancels_and_refunds(self):
+        _, invoice = self.paid()
+        self.withdraw()
+        page = self.page(self.admin, 'bookings:admin_cancel_request', self.sr.pk)
+        self.assertContains(page, f'{invoice.number}: MUR {invoice.total_amount:,.2f}')
+        key = page.context['plan'].key
+        self.assertContains(self.page(self.admin, 'bookings:admin_cancel_request', self.sr.pk, post={'seen': key}), 'Say why')
+        done = self.page(self.admin, 'bookings:admin_cancel_request', self.sr.pk, follow=True,
+                         post={'seen': key, 'reason': 'No other handyman is free'})
+        self.assertContains(done, 'No other handyman is free')
+        self.assertEqual(Refund.objects.get().amount, invoice.total_amount)
+        self.told(self.customer, 'was cancelled by HandyConnect')
+
+    def test_admin_pages_open_for_every_status(self):
+        for status, _ in Offer.STATUS_CHOICES:
+            for sr_status, _ in ServiceRequest.STATUS_CHOICES:
+                Offer.objects.update(status=status)
+                ServiceRequest.objects.update(status=sr_status)
+                with self.subTest(offer=status, request=sr_status):
+                    self.assertEqual(self.page(self.admin, 'bookings:admin_request_detail', self.sr.pk).status_code, 200)
+                    self.assertEqual(self.page(self.admin, 'bookings:admin_requests').status_code, 200)
+                    self.assertEqual(self.page(self.customer, 'customer_portal:request_submitted', self.sr.pk).status_code, 200)
+                    self.assertEqual(self.page(self.anna, 'dashboard:job_requests').status_code, 200)
+
+    def test_dashboard_task(self):
+        self.paid()
+        self.withdraw()
+        self.assertContains(self.page(self.admin, 'dashboard:admin_dashboard'), 'Jobs Without a Handyman')
+        rows = self.page(self.admin, 'bookings:admin_requests').context['page']['rows']
+        self.assertEqual(rows[0]['label'], 'Needs a new handyman')

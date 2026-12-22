@@ -11,7 +11,9 @@
     chosen handyman cannot receive new requests), subscriptions_url,
     quotation_step (accepted only: text, button label, url - where the labour estimate / service
     quotation stands), appointment_url, job_url, show_response, list_url,
-    decline_url (review / rejected only: Decline Request pop-up, optional reason, request becomes Cancelled).
+    decline_url (review / rejected only: Decline Request pop-up, optional reason, request becomes Cancelled),
+    reassign_url and cancel_url (once a handyman accepted, until work starts: bookings/cancel_views.py),
+    asked (every handyman who was asked), cancelled (the request, when it is cancelled).
   The next action depends on the state:
     review    -> Forward Request (pop-up)
     forwarded -> wait for the handyman's answer
@@ -30,6 +32,7 @@
 {% block content %}
 <link rel="stylesheet" href="{% static 'payments/css/admin_quotation_lists.css' %}">
 <link rel="stylesheet" href="{% static 'bookings/css/admin_service_requests.css' %}?v=2">
+<link rel="stylesheet" href="{% static 'bookings/css/admin_reassign.css' %}">
 
 <a class="back" href="{{ page.list_url }}">&larr; Back to Service Requests</a>
 <div class="bar">
@@ -72,6 +75,33 @@
 </div>
 
 
+{% if page.cancelled %}
+<section class="card sr-box sr-cut">
+  <h2>Cancelled</h2>
+  <dl class="sr-dl">
+    <div><dt>When</dt><dd>{{ page.cancelled.cancelled_at|default:page.cancelled.updated_at|date:"d M Y, H:i" }}</dd></div>
+    <div><dt>By</dt><dd>{% if page.cancelled.cancelled_by %}{{ page.cancelled.cancelled_by.get_full_name|default:page.cancelled.cancelled_by.username }} ({{ page.cancelled.cancelled_by.get_role_display|lower }}){% else %}<span class="mut">Not recorded</span>{% endif %}</dd></div>
+    <div class="sr-wide"><dt>Reason</dt><dd class="sr-text">{{ page.cancelled.cancel_reason|default:"Not recorded" }}</dd></div>
+  </dl>
+  <a class="btn o s" href="{% url 'payments:refund_list' %}">Refunds and credits</a>
+</section>
+{% endif %}
+
+{% if page.asked %}
+<section class="card sr-box sr-cut">
+  <h2>Handymen asked</h2>
+  <ul class="sr-asked">
+    {% for a in page.asked %}<li>
+      <div><a href="{% url 'accounts_admin:handyman_profile' a.pk %}">{{ a.name }}</a>
+        <span class="mut">Asked {{ a.sent|date:"d M Y" }}{% if a.answered %} &middot; answered {{ a.answered|date:"d M Y" }}{% endif %}{% if a.ended %} &middot; ended {{ a.ended|date:"d M Y" }}{% endif %}</span>
+        {% if a.why or a.note %}<p>{{ a.why }}{% if a.why and a.note %}: {% endif %}{{ a.note }}</p>{% endif %}
+        {% if a.no_show %}<a href="{% url 'payments:penalty_list' %}?user={{ a.pk }}&amp;request={{ page.pk }}">Record a penalty</a>{% endif %}</div>
+      <span class="sr-resp is-{{ a.tone }}">{{ a.label }}</span>
+    </li>{% endfor %}
+  </ul>
+</section>
+{% endif %}
+
 {% if page.inspections %}
 <section class="card sr-box">
   <h2>Inspection Request</h2>
@@ -97,12 +127,16 @@
       {% elif page.state == 'forwarded' %}Waiting for {{ page.handyman }} to accept or reject the request.
       {% elif page.state == 'accepted' %}{{ page.quotation_step.0 }}
       {% elif page.state == 'rejected' %}The customer has been told to choose another handyman.
+      {% elif page.state == 'left' %}{{ page.handyman }} left the job and nothing is paid. The customer has been told to choose another handyman. You can also choose one.
+      {% elif page.state == 'reassign' %}The customer already paid and nobody is on this job. Reassign it at the same price, or cancel it and refund the customer.
       {% elif page.state == 'booked' %}The service is booked.{% if page.job_url %} Follow the work in Work Progress.{% endif %}
       {% elif page.state == 'completed' %}The job is completed.
       {% else %}This request was cancelled.{% endif %}
     </p>
   </div>
   <div class="sr-actions">
+    {% if page.cancel_url %}<a class="btn soft-red" href="{{ page.cancel_url }}">Cancel and refund</a>{% endif %}
+    {% if page.reassign_url %}<a class="btn {% if page.state == 'reassign' or page.state == 'left' %}o sr-main{% else %}soft-blue{% endif %}" href="{{ page.reassign_url }}">Reassign handyman</a>{% endif %}
     {% if page.decline_url %}<button class="btn soft-red" type="button" data-open="modal-decline">Decline Request</button>{% endif %}
     {% if page.state == 'review' and page.handyman_block == 'subscription' or page.state == 'review' and page.handyman_block == 'approval' %}<button class="btn o sr-main" type="button" disabled title="{% if page.handyman_block == 'subscription' %}{{ page.handyman }}'s subscription is not active{% else %}{{ page.handyman }} is not approved{% endif %}">Forward Request</button>
     {% elif page.state == 'review' and page.handyman_pk %}<button class="btn o sr-main" type="button" data-open="modal-forward">Forward Request</button>

@@ -261,6 +261,28 @@ class SkillRequestTests(TestCase):
         url = reverse('accounts_admin:skill_request_detail', args=[r.pk])
         self.assertEqual(self.client.post(url, {'decision': 'approve'}).status_code, 403)
 
+    def test_the_handyman_can_withdraw_a_request_nobody_answered(self):
+        self.ask()
+        r = Request.objects.get()
+        url = reverse('dashboard:skill_withdraw', args=[r.pk])
+        self.assertContains(self.client.get(reverse('dashboard:handyman_profile'), {'tab': 'skills'}), url)
+        self.assertEqual(self.client.get(url).status_code, 405)
+        other = User.objects.create_user('hand2', password='x', role='handyman')
+        self.client.force_login(other)
+        self.assertContains(self.client.post(url, follow=True), 'was not found')
+        self.client.force_login(self.handyman)
+        self.assertContains(self.client.post(url, follow=True), 'was withdrawn')
+        r.refresh_from_db()
+        self.assertEqual(r.status, 'withdrawn')
+        self.assertContains(self.client.post(url, follow=True), 'already answered')
+        self.assertContains(self.decide(r), 'already been answered')         # the administrator's old page
+        self.client.force_login(self.admin)
+        for name, args in (('skill_requests', []), ('skill_request_detail', [r.pk])):
+            self.assertContains(self.client.get(reverse(f'accounts_admin:{name}', args=args)), 'Withdrawn')
+        self.client.force_login(self.handyman)
+        self.assertEqual(self.ask().status_code, 302)                        # may ask again
+        self.assertEqual(Request.objects.filter(status='pending').count(), 1)
+
     # ------------------------------------------------------------ lists
     def test_both_lists_have_pages_of_five(self):
         self.profile.skills.add(*[Skill.objects.create(name=f'Test s{i}') for i in range(6)])

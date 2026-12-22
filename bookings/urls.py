@@ -24,6 +24,8 @@ urlpatterns = [
     path('admin/requests/<int:pk>/', views.admin_request_detail, name='admin_request_detail'),
     path('admin/requests/<int:pk>/forward/', views.admin_forward_request, name='admin_forward_request'),
     path('admin/requests/<int:pk>/decline/', views.admin_decline_request, name='admin_decline_request'),
+    path('admin/requests/<int:pk>/reassign/', cancel_views.admin_reassign, name='admin_reassign'),
+    path('admin/requests/<int:pk>/cancel/', cancel_views.admin_cancel, name='admin_cancel_request'),
     path('admin/requests/<int:pk>/notify-rejection/', views.admin_notify_rejection, name='admin_notify_rejection'),
     path('handyman/requests/<int:pk>/inspection/', views.handyman_request_inspection, name='handyman_request_inspection'),
 ]

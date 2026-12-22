@@ -1,0 +1,48 @@
+/* Reassign handyman, Cancel and refund, and the "Handymen asked" and "Cancelled" cards on the request page.
+   Loaded after admin_service_requests.css; uses its cards (.sr-box) and the colours of admin.css. */
+.sr-cut { margin-bottom: 14px; }
+.sr-st.is-left { color: #A66A16; background: #FFF4DF; }
+.sr-st.is-reassign { color: #B74555; background: #FEEDF0; }
+.sr-cut > .btn { margin-top: 14px; }
+
+.sr-asked { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.sr-asked li { display: flex; justify-content: space-between; gap: 16px; padding: 12px 0; border-top: 1px solid var(--line); }
+.sr-asked li:first-child { padding-top: 0; border-top: 0; }
+.sr-asked li:last-child { padding-bottom: 0; }
+.sr-asked a { font-size: 14px; font-weight: 600; color: #2866B1; text-decoration: none; }
+.sr-asked a:hover { text-decoration: underline; }
+.sr-asked .mut { display: block; margin-top: 2px; font-size: 13px; }
+.sr-asked p { margin: 6px 0 0; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.sr-asked .sr-resp { flex: none; font-size: 13px; font-weight: 600; }
+
+/* ---------- Reassign and cancel pages ---------- */
+.ra-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.ra-grid .card { margin: 0; padding: 20px 24px; box-shadow: var(--card-shadow); }
+.ra-grid h2 { margin: 0 0 4px; font-size: 18px; color: var(--navy); }
+.ra-side { display: flex; flex-direction: column; gap: 16px; }
+.ra-lead { margin: 0 0 14px; font-size: 14px; color: var(--muted); }
+.ra-set { margin: 0 0 20px; padding: 0; border: 0; min-width: 0; }
+.ra-set legend { padding: 0; margin-bottom: 8px; font-size: 13px; font-weight: 600; color: var(--navy); }
+.ra-options { display: flex; flex-direction: column; gap: 8px; }
+.ra-option { display: flex; align-items: center; gap: 14px; min-height: 48px; padding: 10px 16px; font-size: 14px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
+.ra-option:hover { border-color: var(--navy); }
+.ra-option:has(input:checked) { border-color: var(--navy); box-shadow: 0 0 0 1px var(--navy); }
+.ra-option input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--navy); }
+.ra-face { position: relative; flex: none; display: grid; place-items: center; width: 44px; height: 44px; overflow: hidden; font-size: 14px; font-weight: 700; color: var(--navy); background: #ECF3FA; border-radius: 50%; }
+.ra-face img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.ra-who { min-width: 0; }
+.ra-who strong { display: block; font-size: 15px; color: var(--navy); }
+.ra-who span { display: block; margin-top: 2px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.ra-grid textarea.in { width: 100%; max-width: none; }
+.ra-btns { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+.ra-btns .btn { font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+.ra-price { font-size: 24px; font-weight: 700; color: #11836D; }
+.ra-list { display: flex; flex-direction: column; gap: 12px; margin: 0; padding: 0; list-style: none; font-size: 14px; line-height: 1.5; }
+.ra-list li { padding-left: 14px; border-left: 3px solid var(--line); }
+.ra-list li.is-ok { border-color: #11836D; }
+.ra-list li.is-wait { border-color: #E0A23C; }
+.ra-list strong { display: block; color: var(--navy); }
+.ra-empty { padding: 18px; font-size: 14px; line-height: 1.6; border: 1px dashed #C9D3DF; border-radius: 10px; }
+
+@media (max-width: 1023px) { .ra-grid { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 767px) { .sr-actions { flex-wrap: wrap; } .sr-asked li { flex-direction: column; gap: 6px; } .ra-btns .btn { width: 100%; justify-content: center; } }
