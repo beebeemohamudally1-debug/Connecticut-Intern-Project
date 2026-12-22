@@ -12,6 +12,7 @@ urlpatterns = [
     path('my/requests/<int:pk>/choose-handyman/', views.choose_another_handyman, name='choose_handyman'),
     path('my/appointments/', views.my_appointments, name='my_appointments'),
     path('my/appointments/<int:pk>/respond/', views.appointment_respond, name='appointment_respond'),
+    path('my/inspections/<int:pk>/answer/', views.customer_answer_inspection, name='customer_answer_inspection'),
     path('attachments/<int:pk>/', views.attachment_file, name='attachment_file'),
     # Handyman request inbox
     path('handyman/requests/', views.handyman_requests, name='handyman_requests'),
@@ -24,4 +25,5 @@ urlpatterns = [
     path('admin/requests/<int:pk>/decline/', views.admin_decline_request, name='admin_decline_request'),
     path('admin/requests/<int:pk>/notify-rejection/', views.admin_notify_rejection, name='admin_notify_rejection'),
     path('handyman/requests/<int:pk>/inspection/', views.handyman_request_inspection, name='handyman_request_inspection'),
+    path('handyman/inspections/<int:pk>/done/', views.handyman_inspection_done, name='handyman_inspection_done'),
 ]

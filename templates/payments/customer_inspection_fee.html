@@ -10,7 +10,7 @@
     <p class="sub">The handyman needs to see the job on site before giving a price.</p>
   </div>
   <a class="btn o" href="{% url 'payments:invoice_pdf' invoice.pk %}">View / save PDF</a>
-  <span class="b{% if invoice.status != 'paid' %} ye{% endif %}">{{ invoice.status_label }}</span>
+  <span class="b{% if inspection_badge != 'Paid' %} ye{% endif %}">{{ inspection_badge }}</span>
   {% load archive_tags %}{% archive_button 'invoices' invoice %}
 </div>
 <div class="g2">
@@ -28,7 +28,7 @@
     <p style="font-size:14px;margin:0 0 12px">{{ invoice.payment_instructions|linebreaksbr }}</p>
     <div class="row"><span class="mut">Reference</span><span>{{ invoice.number }}</span></div>
     <div class="row"><span class="mut">Pay before</span><span>{{ invoice.due_date|date:"d/m/Y" }}</span></div>
-    <p class="sub" style="margin:16px 0 0">{% if invoice.status == 'paid' %}Paid. The visit is confirmed. Your receipt is listed below.{% else %}The inspection fee is paid in one transfer. The visit is confirmed once the administrator confirms your payment.{% endif %}</p>
+    <p class="sub" style="margin:16px 0 0">{{ inspection_note }}</p>
   </div>
 </div>
 {% include "payments/_invoice_payments.html" %}
