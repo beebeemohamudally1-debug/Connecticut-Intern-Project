@@ -1,6 +1,6 @@
 .pf-periods{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 4px}
 .pf-periods a{padding:6px 12px;border:1px solid #c5cad3;border-radius:999px;font-size:13px;text-decoration:none;color:inherit}
-.pf-periods a.is-on{background:#1d4ed8;border-color:#1d4ed8;color:#fff}
+.pf-periods a.is-on{background:var(--orange,#F47939);border-color:var(--orange,#F47939);color:#fff}
 .pf-range{margin:0 0 12px;color:#556;font-size:13px}
 .pf-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:10px}
 .pf-card{border:1px solid #d9dde3;border-radius:10px;padding:10px 12px;min-width:0;background:#fff}

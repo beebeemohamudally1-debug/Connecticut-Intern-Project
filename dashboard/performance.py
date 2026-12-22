@@ -183,7 +183,7 @@ def performance_for(handyman, period='week', today=None):
         'untimed_answers': untimed_answers,
         'cancellation_rate': _pct(cancelled_n, given_n), 'cancelled': cancelled_n, 'jobs_given': given_n,
         'average_rating': round(rating, 1) if rating is not None else None, 'review_count': reviews.count(),
-        'upheld_complaints': upheld,
+        'upheld_complaints': upheld, 'upheld_text': ' or '.join(upheld_outcomes()),
     }
 
 

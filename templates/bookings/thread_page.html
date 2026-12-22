@@ -8,7 +8,6 @@
 {% block page %}job-requests{% endblock %}
 {% block crumbs %} &rsaquo; <a href="{% url 'dashboard:job_requests' %}">Job Requests</a> &rsaquo; Messages{% endblock %}
 {% block content %}
-<a class="back" href="{% url 'dashboard:job_requests' %}">&larr; Back to Job Requests</a>
 <h1 class="page-title">Messages &middot; {{ sr.reference }}</h1>
 <p class="muted">{{ sr.service_category|default:"Service request" }}{% if sr.preferred_date %} &middot; preferred {{ sr.preferred_date|date:"j M Y" }}{% endif %}</p>
 {% request_thread sr expanded=True %}

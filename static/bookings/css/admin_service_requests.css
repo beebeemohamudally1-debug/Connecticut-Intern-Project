@@ -54,6 +54,8 @@
 .sr-resp.is-bad { color: #B74555; }
 .sr-resp.is-wait { color: #A66A16; }
 
+.sr-inspection { margin-bottom: 14px; }
+@media (min-width: 1000px) { .sr-inspection .sr-dl { grid-template-columns: repeat(4, 1fr); } }
 .sr-next { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 16px 24px; box-shadow: var(--card-shadow); }
 .sr-next h2 { margin: 0 0 4px; font-size: 16px; color: var(--navy); }
 .sr-next p { margin: 0; }

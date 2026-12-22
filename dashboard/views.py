@@ -171,7 +171,12 @@ def handyman_dashboard(request):
 
 @role_required('handyman')
 def job_requests(request):
-    from bookings.models import ServiceRequestAssignment, ServiceRequest
+    # Links from earlier message notifications (?request=<id>&thread=<id>) now open the conversation page
+    if request.GET.get('request', '').isdigit() and 'thread' in request.GET:
+        return redirect('bookings:thread_page', pk=int(request.GET['request']))
+    from bookings.models import Appointment, ServiceRequestAssignment, ServiceRequest
+    from bookings.services import can_complete_inspection
+    from payments.inspection_fee import fee_refunded
 
     assignments = (
         ServiceRequestAssignment.objects
@@ -180,7 +185,8 @@ def job_requests(request):
             'service_request',
             'service_request__customer'
         )
-        .prefetch_related('service_request__attachments', 'service_request__inspection_requests','service_request__quotations')
+        .prefetch_related('service_request__attachments', 'service_request__inspection_requests','service_request__quotations',
+                          'service_request__appointments')
         .order_by('-sent_at', '-pk')
     )
 
@@ -221,6 +227,13 @@ def job_requests(request):
             and a.inspection is None
             and not sr.quotations.all()
         )
+        # the inspection visit (not a cancelled one), and whether it can be marked as done
+        a.visit = max((v for v in sr.appointments.all() if v.handyman_id == request.user.id
+                       and v.appointment_type == Appointment.TYPE_INSPECTION
+                       and v.status != Appointment.STATUS_CANCELLED), key=lambda v: v.pk, default=None)
+        a.visit_can_be_done = bool(a.visit and can_complete_inspection(a.visit))
+        a.fee_refunded = bool(a.inspection and a.inspection.status == 'accepted' and fee_refunded(sr))
+        a.can_quote_now = sr.status == ServiceRequest.STATUS_ASSIGNED and not sr.quotations.all()
 
     return render(
         request,

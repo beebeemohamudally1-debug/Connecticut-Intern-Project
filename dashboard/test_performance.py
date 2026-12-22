@@ -320,3 +320,31 @@ class PageTests(Base):
         r = self.get()
         self.assertNotContains(r, 'ranking')
         self.assertNotContains(r, 'score')
+
+
+class WordingTests(Base):
+    def page(self):
+        self.client.force_login(self.h)
+        url = reverse('dashboard:handyman_dashboard')
+        r = self.client.get(url)
+        return self.client.get(url) if r.status_code == 302 else r
+
+    def test_upheld_description_follows_the_setting(self):
+        self.assertContains(self.page(), 'resolved with rework or refund')
+        with override_settings(UPHELD_COMPLAINT_OUTCOMES=('refund',)):
+            r = self.page()
+        self.assertContains(r, 'resolved with refund)')
+        self.assertNotContains(r, 'rework or refund')
+
+    def test_untimed_answers_are_shown_on_the_response_time_card(self):
+        a = A.objects.create(service_request=ServiceRequest.objects.create(customer=self.customer, problem_description='x'),
+                             handyman=self.h, status=A.STATUS_ACCEPTED)
+        A.objects.filter(pk=a.pk).update(sent_at=self.in_week, responded_at=None)
+        html = self.page().content.decode()
+        card = html[html.index('Average response time'):html.index('Response rate')]
+        self.assertIn('no answer time recorded', card)
+
+    def test_period_buttons_use_the_theme_colour(self):
+        css = open('static/dashboard/css/performance.css').read()
+        self.assertIn('var(--orange', css)
+        self.assertNotIn('#1d4ed8', css)

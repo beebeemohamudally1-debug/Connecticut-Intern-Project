@@ -17,18 +17,19 @@ from archive.services import in_lists, is_archived
 from dashboard.permissions import role_required
 from jobs.models import Job
 from notifications.services import notify_admins
+from payments.inspection_fee import fee_refunded
 from payments.models import LabourEstimate, Quotation, request_payment_state
 from services.models import Service
 
 from . import stages
 from .forms import ServiceRequestForm
 from .handymen import forward_block as _forward_block, other_handymen as _other_handymen
-from .models import (Appointment, HandymanProfileRequest, ServiceRequest, ServiceRequestAssignment, ServiceRequestAttachment)
+from .models import (Appointment, HandymanProfileRequest, InspectionRequest, ServiceRequest, ServiceRequestAssignment, ServiceRequestAttachment)
 from .stages import stage_of, timeline_of
 from .services import (
     can_choose_another, cancel_appointment, change_handyman, confirm_appointment, create_appointment_proposal,
     decline_request, forward_request, notify_customer_rejection, propose_reschedule,
-    respond_to_appointment, respond_to_assignment, send_request, request_inspection
+    respond_to_appointment, respond_to_assignment, send_request, request_inspection, answer_inspection, latest_inspection, complete_inspection
 )
 
 # Page state -> label shown in the list and on the details page
@@ -126,12 +127,25 @@ def _quotation_step(sr):
         # The handyman may need to visit first: the inspection (with its fee) is scheduled here
         inspection = sr.appointments.filter(appointment_type=Appointment.TYPE_INSPECTION).exclude(
             status=Appointment.STATUS_CANCELLED).first()
+        if inspection and inspection.status == Appointment.STATUS_COMPLETED:
+            return ("The inspection is done. Waiting for the handyman's quotation.",
+                    'View Inspection', reverse('accounts_admin:appointment_detail', args=[inspection.pk]), 'Awaiting estimate')
         if inspection:
-            return ('Inspection ' + inspection.get_status_display().lower() + ". The handyman sends the labour estimate after the visit.",
+            return ('Inspection ' + inspection.get_status_display().lower() + ". The handyman sends the quotation after the visit.",
                     'View Inspection', reverse('accounts_admin:appointment_detail', args=[inspection.pk]), 'Inspection')
-        return ("Waiting for the handyman's quotation. If they need to see the job first, schedule an inspection.",
-                'Schedule Inspection', reverse('accounts_admin:appointment_schedule', args=['inspection']) + f'?request={sr.pk}',
-                'Awaiting estimate')
+        ask = latest_inspection(sr)
+        if ask and ask.status == InspectionRequest.REQUESTED:
+            return ('The handyman asked for an inspection. Waiting for the customer to accept or decline it.', '', '', 'Inspection')
+        if ask and ask.status == InspectionRequest.ACCEPTED and fee_refunded(sr):
+            return ('The inspection fee was refunded, so a new visit cannot be scheduled. The handyman can quote without a visit.', '', '', 'Awaiting estimate')
+        if ask and ask.status == InspectionRequest.ACCEPTED:
+            return ('The customer accepted the inspection. Schedule the visit; the fee invoice is issued by itself.',
+                    'Schedule Inspection', reverse('accounts_admin:appointment_schedule', args=['inspection']) + f'?request={sr.pk}',
+                    'Inspection')
+        if ask and ask.status == InspectionRequest.DECLINED:
+            return ("The customer declined the inspection. Waiting for the handyman's quotation.", '', '', 'Awaiting estimate')
+        return ("Waiting for the handyman's quotation. If they need to see the job first, they ask for an inspection.",
+                '', '', 'Awaiting estimate')
     estimate_url = reverse('payments:estimate_list') + f'#est-{est.pk}'
     if est.status == LabourEstimate.SUBMITTED:
         return ('The handyman sent a labour estimate. Review it.', 'Review Estimate', estimate_url, 'Estimate to review')
@@ -509,13 +523,47 @@ def handyman_request_inspection(request, pk):
     assignment = get_object_or_404(ServiceRequestAssignment, pk=pk, handyman=request.user)
     try:
         request_inspection(assignment.service_request, request.user, request.POST.get('reason', ''))
-        messages.success(request, 'Inspection requested. The administrator has been told.')
+        messages.success(request, 'Inspection requested. The customer has been asked to accept or decline it.')
     except ValidationError as error:
         messages.error(request, ' '.join(error.messages))
     nxt = request.POST.get('next', '')   # back to the page (and page number) the form came from
     if nxt and url_has_allowed_host_and_scheme(nxt, allowed_hosts={request.get_host()}, require_https=request.is_secure()):
         return redirect(nxt)
     return redirect('dashboard:job_requests')
+
+
+@require_POST
+@role_required('handyman')
+def handyman_inspection_done(request, pk):
+    visit = get_object_or_404(Appointment, pk=pk, handyman=request.user, appointment_type=Appointment.TYPE_INSPECTION)
+    try:
+        complete_inspection(visit, request.user)
+        messages.success(request, 'Visit marked as done. You can now send your quotation.')
+    except ValidationError as error:
+        messages.error(request, ' '.join(error.messages))
+    nxt = request.POST.get('next', '')   # back to the page (and page number) the form came from
+    if nxt and url_has_allowed_host_and_scheme(nxt, allowed_hosts={request.get_host()}, require_https=request.is_secure()):
+        return redirect(nxt)
+    return redirect('dashboard:job_requests')
+
+
+@require_POST
+@role_required('customer')
+def customer_answer_inspection(request, pk):
+    """The customer accepts or declines the inspection the handyman asked for (request page)."""
+    inspection = get_object_or_404(InspectionRequest, pk=pk, service_request__customer=request.user)
+    action = request.POST.get('action')
+    if action not in ('accept', 'decline'):
+        messages.error(request, 'Choose accept or decline.')
+    else:
+        try:
+            answer_inspection(inspection, request.user, action == 'accept')
+            messages.success(request, 'Inspection accepted. We will propose a date for the visit.' if action == 'accept'
+                             else 'Inspection declined. The handyman can still quote without a visit.')
+        except ValidationError as error:
+            messages.error(request, ' '.join(error.messages))
+    return redirect(reverse('customer_portal:request_submitted', args=[inspection.service_request_id]) + '#inspection')
+
 
 @login_required
 def my_appointments(request):

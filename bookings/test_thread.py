@@ -326,3 +326,32 @@ class SimultaneousSendTests(TransactionTestCase):
         outcomes = self.burst(6)
         self.assertEqual(len(outcomes), 6)
         self.assertLessEqual(RequestMessage.objects.filter(author=self.h1).count(), thread.MAX_IN_A_ROW)
+
+
+class ContentionAndOldLinkTests(ThreadBase):
+    def test_busy_database_gives_a_friendly_message_not_an_error_page(self):
+        from unittest import mock
+        from django.db import OperationalError
+        self.client.force_login(self.h1)
+        with mock.patch('bookings.thread_views.post_message', side_effect=OperationalError('database is locked')):
+            r = self.client.post(reverse('bookings:thread_post', args=[self.sr.pk]), {'body': 'Hi'}, follow=True)
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, 'The system is busy')
+
+    def test_a_busy_database_while_notifying_does_not_undo_the_message(self):
+        from unittest import mock
+        from django.db import OperationalError
+        with mock.patch('bookings.thread.notify_user', side_effect=OperationalError('locked')):
+            thread.post_message(self.h1, self.sr, 'Which floor?')
+        self.assertEqual(RequestMessage.objects.count(), 1)
+
+    def test_old_handyman_notification_links_still_work(self):
+        self.client.force_login(self.h1)
+        old = reverse('dashboard:job_requests') + f'?request={self.sr.pk}&thread={self.h1.pk}'
+        self.assertRedirects(self.client.get(old), reverse('bookings:thread_page', args=[self.sr.pk]),
+                             fetch_redirect_response=False)
+
+    def test_thread_page_has_no_duplicate_back_link(self):
+        self.client.force_login(self.h1)
+        page = self.client.get(reverse('bookings:thread_page', args=[self.sr.pk])).content.decode()
+        self.assertNotIn('Back to Job Requests', page)

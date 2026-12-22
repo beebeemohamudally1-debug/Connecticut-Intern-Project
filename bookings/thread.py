@@ -12,14 +12,18 @@ Rules
     no flooding        MAX_IN_A_ROW messages in a row from the same person need an answer before more are sent
     who is told        the other side, with a link to the request (admins are not notified: they read the thread)
 This module must not import bookings.views."""
+import logging
+
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db import transaction
+from django.db import OperationalError, transaction
 from django.urls import reverse
 from django.utils import timezone
 
 from notifications.services import notify_user
 
 from .models import RequestMessage, ServiceRequest, ServiceRequestAssignment
+
+logger = logging.getLogger(__name__)
 
 MAX_LENGTH = 1000
 MAX_IN_A_ROW = 3
@@ -111,14 +115,18 @@ def post_message(user, service_request, body, handyman=None):
         if _in_a_row(service_request, handyman, user) > MAX_IN_A_ROW:
             raise ValidationError("Wait for a reply before sending more messages.")   # rolls the message back
     ref = service_request.reference
-    if role == 'handyman':
-        notify_user(service_request.customer, 'service_request', f"Question about {ref}",
-                    f"{_name(user)} asked: {_short(body)}",
-                    url=reverse('customer_portal:request_submitted', args=[service_request.pk]) + f'?thread={user.pk}#thread-{service_request.pk}-{user.pk}')
-    else:
-        notify_user(handyman, 'service_request', f"Reply about {ref}",
-                    f"{_name(user)} replied: {_short(body)}",
-                    url=reverse('bookings:thread_page', args=[service_request.pk]))
+    try:
+        if role == 'handyman':
+            notify_user(service_request.customer, 'service_request', f"Question about {ref}",
+                        f"{_name(user)} asked: {_short(body)}",
+                        url=reverse('customer_portal:request_submitted', args=[service_request.pk])
+                        + f'?thread={user.pk}#thread-{service_request.pk}-{user.pk}')
+        else:
+            notify_user(handyman, 'service_request', f"Reply about {ref}",
+                        f"{_name(user)} replied: {_short(body)}",
+                        url=reverse('bookings:thread_page', args=[service_request.pk]))
+    except OperationalError:                 # saved already: a busy database must not make the sender resend it
+        logger.warning('Could not notify about message %s', message.pk)
     return message
 
 

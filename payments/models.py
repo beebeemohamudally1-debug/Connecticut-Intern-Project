@@ -1146,11 +1146,12 @@ class Invoice(models.Model):
             return None
 
     @classmethod
-    def issue_inspection(cls, by, service_request, due_date, reason):
-        """Bill the fixed inspection fee for a visit before the job can be priced."""
+    def issue_inspection(cls, by, service_request, due_date, reason, fee=None):
+        """Bill the inspection fee for a visit before the job can be priced: the fee the customer agreed to, else
+        the one in Settings."""
         if not (reason or '').strip():
             raise ValidationError("Please give the reason for the inspection.")
-        fee = inspection_fee()
+        fee = inspection_fee() if fee is None else fee
         return cls._create(
             by, service_request, cls.INSPECTION, due_date,
             total_amount=fee, reason=reason, payment_instructions=default_payment_instructions(),

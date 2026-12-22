@@ -1,6 +1,7 @@
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
+from django.db import OperationalError
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
@@ -33,6 +34,8 @@ def thread_post(request, pk):
         messages.success(request, 'Message sent.')
     except ValidationError as problem:
         messages.error(request, ' '.join(problem.messages))
+    except OperationalError:                       # the database was busy (many people writing at once)
+        messages.error(request, 'The system is busy and your message was not sent. Please try again in a moment.')
     target = request.POST.get('next', '')
     if not url_has_allowed_host_and_scheme(target, allowed_hosts={request.get_host()}, require_https=request.is_secure()):
         target = reverse('customer_portal:request_submitted', args=[pk]) if role == 'customer' \
