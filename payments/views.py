@@ -1164,6 +1164,9 @@ def invoice_record_payment(request, pk):
                     messages.success(request, f'Payment of MUR {payment.amount:,.2f} confirmed. '
                                               f'Receipt {receipt.number} issued. Still to pay: {left}.')
                     payment_notices.payment_confirmed(payment)       # spec 3.6: the customer (and the handyman) are told
+                    if invoice.request_id and invoice.request.status == 'cancelled':
+                        messages.warning(request, f'{invoice.request.reference} is cancelled, so this money has to go back.')
+                        return redirect('payments:refund_create', pk=invoice.pk)
                 else:
                     messages.info(request, f'This payment was already confirmed (receipt {receipt.number}). Nothing was added twice.')
                 invoice.refresh_from_db()
@@ -1287,7 +1290,7 @@ def invoice_detail(request, pk):
             'request', 'labour_quotation', 'material_quotation'),
         pk=pk, request__customer=request.user)          # customers only ever see their own
     form = None
-    if invoice.status == Invoice.ISSUED:
+    if invoice.status == Invoice.ISSUED and not invoice.request_cancelled:
         # The customer may tell us about a transfer they made (reference and, optionally, proof)
         form = TransferReportForm(request.POST or None, request.FILES or None, invoice=invoice)
         if request.method == 'POST' and form.is_valid():
@@ -1352,7 +1355,8 @@ def transfer_proof(request, pk):
 
 @role_required('admin')
 def penalty_list(request):
-    form = PenaltyForm(request.POST or None)
+    # A no-show on a service request opens this page with the person and the request already chosen
+    form = PenaltyForm(request.POST or None, initial={k: request.GET.get(k) for k in ('user', 'request') if request.GET.get(k, '').isdigit()})
     if request.method == 'POST' and form.is_valid():
         penalty = form.save(commit=False)
         penalty.amount = settings.PENALTY_AMOUNT

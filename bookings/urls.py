@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import views
+from . import cancel_views, views
 
 app_name = 'bookings'
 
@@ -10,6 +10,7 @@ urlpatterns = [
     path('my/requests/new/', views.create_request, name='create_request'),
     path('my/requests/<int:pk>/', views.my_request_detail, name='my_request_detail'),
     path('my/requests/<int:pk>/choose-handyman/', views.choose_another_handyman, name='choose_handyman'),
+    path('my/requests/<int:pk>/cancel/', cancel_views.cancel_request, name='cancel_request'),
     path('my/appointments/', views.my_appointments, name='my_appointments'),
     path('my/appointments/<int:pk>/respond/', views.appointment_respond, name='appointment_respond'),
     path('attachments/<int:pk>/', views.attachment_file, name='attachment_file'),

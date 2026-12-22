@@ -11,7 +11,7 @@
       <span class="mut">· {{ invoice.request.reference }} · due {{ invoice.due_date|date:"d/m/Y" }}</span></span>
     <span>MUR {{ invoice.total_amount|floatformat:"2g" }}
       <span class="b{% if invoice.status == 'issued' %} ye{% endif %}">{{ invoice.status_label }}</span>
-      {% if invoice.status == 'issued' and invoice.payment_state == 'partial' %}<span class="mut">· MUR {{ invoice.balance|floatformat:"2g" }} left</span>{% endif %}
+      {% if invoice.status == 'issued' and invoice.payment_state == 'partial' and not invoice.request_cancelled %}<span class="mut">· MUR {{ invoice.balance|floatformat:"2g" }} left</span>{% endif %}
       {% for receipt in invoice.receipts.all %}<a href="{% url 'payments:receipt_detail' receipt.pk %}">Receipt {{ forloop.revcounter }}</a>{% endfor %}
     </span>
   </div>

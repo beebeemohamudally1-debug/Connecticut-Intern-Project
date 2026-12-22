@@ -857,7 +857,13 @@ class Invoice(models.Model):
 
     @property
     def is_overdue(self):
-        return self.status == self.ISSUED and self.due_date < timezone.localdate()
+        return self.status == self.ISSUED and self.due_date < timezone.localdate() and not self.request_cancelled
+
+    @property
+    def request_cancelled(self):
+        """The job was cancelled after part of this was paid or reported: nothing more is owed, and the
+        administrator handles the money already received (bookings/cancellation.py)."""
+        return self.status == self.ISSUED and self.request_id is not None and self.request.status == 'cancelled'
 
     @property
     def processing_fee(self):
@@ -878,8 +884,10 @@ class Invoice(models.Model):
         if self.is_subscription:
             return self.subscription.handyman
         from bookings.models import ServiceRequestAssignment      # local import avoids a circular import
-        assignment = (ServiceRequestAssignment.objects.filter(service_request=self.request, status='accepted')
-                      .select_related('handyman').first())
+        # On a cancelled request nobody is "accepted" any more: show the one who had the job
+        wanted = ['accepted', 'ended'] if self.request.status == 'cancelled' else ['accepted']
+        assignment = (ServiceRequestAssignment.objects.filter(service_request=self.request, status__in=wanted)
+                      .select_related('handyman').order_by('status', '-sent_at').first())
         return assignment.handyman if assignment else None
 
     # ---- issuing ----
@@ -1019,6 +1027,8 @@ class Invoice(models.Model):
             return 'Paid'
         if state == 'cancelled':
             return 'Cancelled'
+        if self.request_cancelled:
+            return 'Job cancelled'
         if self.is_overdue:
             return 'Overdue'
         return 'Partly paid' if state == 'partial' else 'Awaiting payment'
@@ -1123,7 +1133,8 @@ class Invoice(models.Model):
                                              method=BANK_TRANSFER, reference=reference, status=InvoicePayment.PENDING)
 
     def _mark_paid(self, by, payment):
-        if self.invoice_type == self.JOB:
+        # On a cancelled request the money is only confirmed so it can be refunded: the quotation is not "paid"
+        if self.invoice_type == self.JOB and not self.request_cancelled:
             # Keep the existing payment ledger in step: one Payment per quotation, written once, when
             # the invoice is paid in full
             for quotation in (self.labour_quotation, self.material_quotation):

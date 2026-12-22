@@ -32,6 +32,7 @@ PARENTS = {
     'customer_portal:request_submitted': _REQUESTS,
     'bookings:my_requests': _REQUESTS,
     'bookings:create_request': _REQUESTS,
+    'bookings:cancel_request': _REQUESTS,
     'payments:quotation_detail': _QUOTATIONS,
     'payments:my_invoices': _PAYMENTS,
     'payments:invoice_detail': _INVOICES,
@@ -64,7 +65,7 @@ PARENTS = {
 
 # Pages that are only a form. Nobody is sent back to one: after sending it, Back skips it.
 FORMS = {
-    'customer_portal:new_request', 'bookings:create_request', 'reviews:submit_review', 'complaints:create',
+    'customer_portal:new_request', 'bookings:create_request', 'bookings:cancel_request', 'reviews:submit_review', 'complaints:create',
     'helpdesk:new', 'payments:estimate_submit', 'payments:estimate_resubmit', 'payments:handyman_quotation_revise',
     'payments:material_request_submit', 'payments:material_request_resubmit', 'payments:receipt_upload',
     'payments:higher_cost_send', 'payments:higher_cost_revise', 'payments:bank_details', 'dashboard:skill_request',

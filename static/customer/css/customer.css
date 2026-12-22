@@ -66,7 +66,7 @@
 .cp-crumb { font-size: 12px; color: var(--cp-muted); }
 .cp-crumb b { font-weight: 600; color: var(--cp-text); }
 .cp-account { margin-left: auto; display: flex; align-items: center; gap: 22px; }
-.cp .cp-bell { position: relative; display: inline-flex; align-items: center; gap: 5px; min-width: 44px; min-height: 44px; justify-content: center; color: var(--cp-muted); border-radius: 10px; }
+.cp .cp-bell { position: relative; display: inline-flex; align-items: center; gap: 5px; min-width: 44px; min-height: 44px; justify-content: center; color: var(--cp-muted); border: 0; border-radius: 10px; background: none; cursor: pointer; }
 .cp .cp-bell:hover { color: var(--cp-navy); background: var(--cp-bg); }
 .cp-bell-count { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--cp-orange); color: var(--cp-navy); font-size: 10px; font-weight: 700; line-height: 18px; text-align: center; }
 .cp-user { position: relative; }
@@ -420,3 +420,16 @@
   .cp-table.is-stack td.is-num { text-align: right; }
   .cp-table.is-stack td[data-label=""]::before { display: none; }
 }
+
+/* ---------- Cancel a request (customer/cancel_request.html) ---------- */
+.cp-options { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.cp-option { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 16px; border: 1px solid var(--cp-line); border-radius: 10px; font-size: 13px; cursor: pointer; }
+.cp-option:hover { border-color: var(--cp-navy); }
+.cp-option:has(input:checked) { border-color: var(--cp-navy); box-shadow: 0 0 0 1px var(--cp-navy); font-weight: 600; }
+.cp-option input { width: 18px; height: 18px; margin: 0; accent-color: var(--cp-navy); flex: none; }
+.cp .cp-btn.is-danger-solid { background: var(--cp-red); border-color: var(--cp-red); color: #fff; }
+.cp .cp-btn.is-danger-solid:hover { filter: brightness(.92); }
+.cp-refund { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 16px 18px; border-radius: 12px; background: var(--cp-green-bg); color: var(--cp-green); }
+.cp-refund span { font-size: 13px; font-weight: 600; }
+.cp-refund strong { font-size: 24px; line-height: 1.3; }
+.cp-slim .cp-panel-row > div { flex: 1 1 320px; display: flex; flex-direction: column; gap: 4px; }

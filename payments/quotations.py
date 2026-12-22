@@ -109,8 +109,10 @@ def can_quote(handyman, service_request):
     if service_request.quotations.filter(quotation_type=Quotation.SERVICE, status__in=LIVE).exists():
         return "A quotation was already sent for this request."
     # Requests started the earlier way (estimate reviewed by the administrator) finish that way
-    if (service_request.quotations.filter(quotation_type=Quotation.LABOUR).exists()
-            or service_request.labour_estimates.exclude(quotations__quotation_type=Quotation.SERVICE).exists()):
+    # (cancelled ones belong to a handyman who left the job: the next one starts with a Service Quotation)
+    if (service_request.quotations.filter(quotation_type=Quotation.LABOUR).exclude(status=Quotation.CANCELLED).exists()
+            or service_request.labour_estimates.filter(handyman=handyman)
+            .exclude(quotations__quotation_type=Quotation.SERVICE).exists()):
         return "This request uses the earlier estimate process."
     return ""
 
@@ -571,8 +573,11 @@ def _cancel_request(service):
     service.save(update_fields=['status'])
     service_request = service.request
     cancel_unpaid_invoices(service_request)
-    service_request.status = 'cancelled'
-    service_request.save(update_fields=['status', 'updated_at'])
+    service_request.status, service_request.cancelled_by = 'cancelled', service_request.customer
+    service_request.cancel_reason = 'The customer declined the higher material cost.'
+    service_request.save(update_fields=['status', 'cancelled_by', 'cancel_reason', 'updated_at'])
+    from bookings.cancellation import close_handyman_side       # local import avoids a circular import
+    close_handyman_side(service_request, service_request.customer, service_request.cancel_reason)
 
 
 # ------------------------------------------------------------- final material quotation

@@ -20,14 +20,19 @@
     <div class="row"><span class="mut">Reason</span><span>{{ invoice.reason }}</span></div>
     <div class="row t"><span>Inspection fee</span><span>MUR {{ invoice.total_amount|floatformat:"2g" }}</span></div>
     <div class="row"><span class="mut">Confirmed so far</span><span>MUR {{ confirmed|floatformat:"2g" }}</span></div>
-    <div class="row t"><span>Still to pay</span><span>MUR {{ balance|floatformat:"2g" }}</span></div>
+    {% if not invoice.request_cancelled %}<div class="row t"><span>Still to pay</span><span>MUR {{ balance|floatformat:"2g" }}</span></div>{% endif %}
   </div>
   <div class="card">
+    {% if invoice.request_cancelled %}
+    <h2>Nothing to pay</h2>
+    <p class="sub" style="margin:0">This job was cancelled, so you owe nothing. If you already sent money, we check it and contact you about the refund.</p>
+    {% else %}
     <h2>How to pay</h2>
     <p style="font-size:14px;margin:0 0 12px">{{ invoice.payment_instructions|linebreaksbr }}</p>
     <div class="row"><span class="mut">Reference</span><span>{{ invoice.number }}</span></div>
     <div class="row"><span class="mut">Pay before</span><span>{{ invoice.due_date|date:"d/m/Y" }}</span></div>
     <p class="sub" style="margin:16px 0 0">{% if invoice.status == 'paid' %}Paid. The visit is confirmed. Your receipt is listed below.{% else %}The inspection fee is paid in one transfer. The visit is confirmed once the administrator confirms your payment.{% endif %}</p>
+    {% endif %}
   </div>
 </div>
 {% include "payments/_invoice_payments.html" %}
