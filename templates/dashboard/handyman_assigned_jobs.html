@@ -99,7 +99,7 @@
             <h3 id="start-h">Start the job</h3>
             {% if w.materials_waiting %}<div class="notice"><strong>Materials are not approved yet</strong><p>Do not buy materials before the customer approves them. You can still start work that needs no new materials.</p></div>{% endif %}
             {% include "jobs/_visit_actions.html" with visit_job=w.job here=request.get_full_path %}
-            {% if not pending_visit %}
+            {% if not pending_visit and not visit_before_booking %}
             <p class="muted small">Clock in when you arrive on site. Your arrival time is saved and the job moves to Job In Progress.</p>
             <form method="post" action="{% url 'jobs:clock_in' w.job.pk %}" class="btns" data-capture-location
                   data-location-issue-url="{% url 'jobs:location_issue' w.job.pk %}" data-location-action="clock_in">

@@ -45,6 +45,7 @@
     {% for t in time_logs %}<tr><td>{{ t.journey.departed_at|date:"d/m/Y H:i"|default:"-" }}</td><td>{{ t.arrived_at|date:"d/m/Y H:i" }}</td><td>{{ t.clocked_out_at|date:"d/m/Y H:i"|default:"On site" }}</td><td>{{ t.hours|default:"-" }}</td></tr>
     {% empty %}<tr><td colspan="4" class="mut">No time recorded.</td></tr>{% endfor %}</tbody></table>
     {% if role == 'handyman' and job.is_open and not pending_visit %}
+    {% if open_log or not visit_before_booking %}
 
     <form method="post"
           action="{% if open_log %}{% url 'jobs:clock_out' job.pk %}{% else %}{% url 'jobs:clock_in' job.pk %}{% endif %}"
@@ -79,7 +80,7 @@
            style="margin-top:8px;"></p>
 
     </form>
-
+    {% endif %}
     {% endif %}
   </div>
 

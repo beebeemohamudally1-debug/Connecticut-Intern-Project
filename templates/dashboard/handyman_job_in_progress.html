@@ -104,7 +104,8 @@
                     <span class="pill pending">Awaiting visit review</span>
                 {% elif w.on_hold %}
                     <span class="pill pending">Clock in unavailable while on hold</span>
-
+                {% elif visit_before_booking %}
+                    <span class="pill pending">Clock in available from booked date</span>
                 {% else %}
                 <form method="post" action="{% url 'jobs:clock_in' w.job.pk %}" data-capture-location
                       data-location-issue-url="{% url 'jobs:location_issue' w.job.pk %}" data-location-action="clock_in">

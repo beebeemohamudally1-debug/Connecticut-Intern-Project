@@ -408,6 +408,71 @@ class VisitTests(TestCase):
             self.report()
         self.assertEqual(self.job.visit_attempts.get().status, VisitAttempt.ABSENT)
 
+    def test_early_clock_in_blocked_on_all_pages_and_direct_posts(self):
+        zone = ZoneInfo('Indian/Mauritius')
+        booked = datetime(2026, 12, 27, 13, 0, tzinfo=zone)
+        before = datetime(2026, 12, 26, 23, 59, tzinfo=zone)
+        Job.objects.filter(pk=self.job.pk).update(scheduled_start=booked)
+        self.login(self.handyman)
+        with timezone.override(zone), patch('django.utils.timezone.now', return_value=before):
+            assigned = reverse('dashboard:assigned_jobs') + f'?job=j{self.job.pk}'
+            progress = reverse('dashboard:job_in_progress') + f'?job=j{self.job.pk}'
+            self.client.get(assigned)  # subscription onboarding may redirect once
+            for status, dashboard_url in ((Job.ASSIGNED, assigned), (Job.IN_PROGRESS, progress)):
+                with self.subTest(status=status):
+                    Job.objects.filter(pk=self.job.pk).update(status=status)
+                    for path in (dashboard_url, self.url('detail')):
+                        page = self.client.get(path)
+                        self.assertContains(page, '27 Dec 2026 (the booked date)')
+                        self.assertNotContains(page, 'data-location-action="clock_in"')
+                    for data in (self.location(), {}):
+                        response = self.client.post(self.url('clock_in'), data, follow=True)
+                        self.assertContains(response, 'Clock-in is available from the booked date.')
+                    self.assertEqual(self.client.post(self.url('location_issue'), {
+                        'action': 'clock_in', 'reason': 'denied',
+                    }).status_code, 409)
+                    self.job.refresh_from_db()
+                    self.assertEqual(self.job.status, status)
+                    self.assertFalse(self.job.time_logs.exists())
+                    self.assertFalse(self.job.location_issues.exists())
+
+    def test_clock_in_allowed_on_booked_local_date_and_later(self):
+        zone = ZoneInfo('Indian/Mauritius')
+        booked = datetime(2026, 12, 27, 13, 0, tzinfo=zone)
+        start_of_day = booked.replace(hour=0)
+        Job.objects.filter(pk=self.job.pk).update(scheduled_start=booked)
+        self.login(self.handyman)
+        with timezone.override(zone), patch('django.utils.timezone.now', return_value=start_of_day):
+            self.assertContains(self.client.get(self.url('detail')), 'data-location-action="clock_in"')
+            self.client.post(self.url('clock_in'), self.location())
+            first = self.job.time_logs.get()
+            self.assertEqual(first.arrived_at, start_of_day)
+            self.job.refresh_from_db()
+            self.assertEqual(self.job.status, Job.IN_PROGRESS)
+            self.client.post(self.url('clock_out'), self.location())
+        later = start_of_day + timedelta(days=1)
+        with timezone.override(zone), patch('django.utils.timezone.now', return_value=later):
+            self.client.post(self.url('clock_in'), self.location())
+        self.assertEqual(self.job.time_logs.count(), 2)
+        self.assertEqual(self.job.time_logs.get(clocked_out_at__isnull=True).arrived_at, later)
+
+    def test_existing_early_active_visit_can_still_clock_out(self):
+        zone = ZoneInfo('Indian/Mauritius')
+        now = datetime(2026, 12, 26, 12, 0, tzinfo=zone)
+        Job.objects.filter(pk=self.job.pk).update(
+            scheduled_start=now + timedelta(days=1), status=Job.IN_PROGRESS)
+        log = TimeLog.objects.create(job=self.job, arrived_at=now - timedelta(minutes=30))
+        self.login(self.handyman)
+        with timezone.override(zone), patch('django.utils.timezone.now', return_value=now):
+            progress = reverse('dashboard:job_in_progress') + f'?job=j{self.job.pk}'
+            self.client.get(progress)
+            for path in (progress, self.url('detail')):
+                self.assertContains(self.client.get(path), 'data-location-action="clock_out"')
+            self.client.post(self.url('clock_out'), self.location())
+            log.refresh_from_db()
+            self.assertEqual(log.clocked_out_at, now)
+            self.assertEqual(self.job.time_logs.count(), 1)
+
     def test_expired_travel_is_not_current_and_new_departure_can_be_recorded(self):
         zone = ZoneInfo('Indian/Mauritius')
         day = datetime(2026, 12, 27, 23, 59, tzinfo=zone)

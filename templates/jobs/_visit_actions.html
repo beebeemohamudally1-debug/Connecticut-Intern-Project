@@ -9,7 +9,7 @@
         <p>Wait for administrator instructions before attempting another visit or completing the job.</p>
     </div>
     {% elif visit_before_booking %}
-    <p class="visit-muted">Travel updates and unsuccessful visit reports are available from {{ visit_job.scheduled_start|date:"d M Y" }} (the booked date).</p>
+    <p class="visit-muted">Travel updates, unsuccessful visit reports and clock-in are available from {{ visit_job.scheduled_start|date:"d M Y" }} (the booked date).</p>
     {% elif can_attempt_visit %}
     <div class="visit-actions">
         {% if travel_visit %}

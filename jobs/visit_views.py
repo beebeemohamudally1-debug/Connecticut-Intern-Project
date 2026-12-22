@@ -150,6 +150,7 @@ def location_issue(request, pk):
     allowed = (
         (action == VisitLocationIssue.ABSENCE and can_attempt(job))
         or (action == VisitLocationIssue.CLOCK_IN and job.status in (Job.ASSIGNED, Job.IN_PROGRESS)
+            and not before_booked_date(job)
             and not open_log and not job.visit_attempts.filter(
                 status=VisitAttempt.ABSENT, reviewed_at__isnull=True).exists())
         or (action == VisitLocationIssue.CLOCK_OUT and job.is_open and open_log)

@@ -18,7 +18,8 @@ from .forms import (
     LocationForm,
 )
 from .models import Job, ProgressReport, TimeLog, WorkEvidence, VisitLocationIssue
-from .visits import active_travel, attach_arrival, pending_absence, record_location_issue, visit_context
+from .visits import (active_travel, attach_arrival, before_booked_date, pending_absence,
+                     record_location_issue, visit_context)
 from bookings.models import Appointment, AppointmentEvent, ServiceRequest
 from .permissions import base_template_for, get_role, role_required
 from .signals import job_completed
@@ -130,6 +131,9 @@ def clock_in(request, pk):
                 request,
                 'You are already clocked in on this job.'
             )
+
+        elif before_booked_date(job):
+            messages.error(request, 'Clock-in is available from the booked date.')
 
         else:
             form = LocationForm(request.POST)
