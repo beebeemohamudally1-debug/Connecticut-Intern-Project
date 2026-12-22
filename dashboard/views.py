@@ -208,6 +208,8 @@ def job_requests(request):
         anchor='answered-requests',
     )
 
+    from bookings.handymen import job_limit, open_job_counts
+    limit, open_jobs = job_limit(), open_job_counts().get(request.user.pk, 0)
     answered = list(answered_pagination['page'].object_list)
     for a in answered:
         sr = a.service_request
@@ -226,6 +228,9 @@ def job_requests(request):
         {
             'new': list(new_pagination['page'].object_list),
             'answered': answered,
+            'job_limit': limit,
+            'open_jobs': open_jobs,
+            'at_limit': bool(limit) and open_jobs >= limit,
             'new_pagination': new_pagination,
             'answered_pagination': answered_pagination,
         }

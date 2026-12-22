@@ -13,6 +13,13 @@
 <p class="page-sub">Requests customers sent you. Check who provides the materials before you accept.</p>
 {% include "payments/_messages.html" %}
 
+{% if at_limit %}
+<div class="notice" role="status"><strong>Job quota reached</strong><p>You hold {{ open_jobs }} open job{{ open_jobs|pluralize }} and the limit is {{ job_limit }}. You can decline requests, but you can accept new ones only after you finish a job.</p></div>
+{% elif job_limit %}
+<p class="muted small">Open jobs: {{ open_jobs }} of {{ job_limit }}.</p>
+{% endif %}
+
+
 <section class="card" id="new-requests" aria-labelledby="new-h">
     <h2 id="new-h">Waiting for your answer ({{ new_pagination.total }})</h2>
     {% for a in new %}{% with sr=a.service_request %}
@@ -39,7 +46,7 @@
             <label for="note-{{ a.pk }}">Note for the customer (optional)</label>
             <input class="in" id="note-{{ a.pk }}" type="text" name="note" maxlength="500" placeholder="e.g. I can come in the morning">
             <div class="btns">
-                <button class="btn" type="submit" name="action" value="accept">Accept request</button>
+                <button class="btn" type="submit" name="action" value="accept"{% if at_limit %} disabled title="Job quota reached"{% endif %}>Accept request</button>
                 <button class="btn danger" type="submit" name="action" value="reject">Decline</button>
             </div>
         </form>
