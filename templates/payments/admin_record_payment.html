@@ -3,6 +3,7 @@
 {% block page %}payments{% endblock %}
 {% block content %}
 {% include "payments/_messages.html" %}
+<a class="back" href="{% url 'payments:invoice_list' %}">&larr; Back to Invoices</a>
 <div class="bar"><div><div class="lab">Admin · Payments</div><h1>Confirm a bank transfer</h1><p class="sub">Check the bank account, then confirm the amount that actually arrived. Each confirmed transfer gets its own receipt.</p></div></div>
 <div class="g2">
   <div class="card">

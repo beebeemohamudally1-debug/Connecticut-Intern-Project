@@ -1,4 +1,5 @@
 from django.contrib import messages
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Q
 from django.http import FileResponse, Http404
@@ -9,6 +10,8 @@ from django.views.decorators.http import require_POST
 
 from jobs.permissions import base_template_for, get_role, role_required
 from jobs.views import jobs_for
+from accounts.paging import paginate
+from archive.services import in_lists, is_archived
 from dashboard.pagination import paginate_complaints
 from .forms import ComplaintForm, EnquiryForm, ReplyForm, ResolutionForm
 from .models import Complaint, ComplaintEvidence, ComplaintLog, ComplaintMessage
@@ -41,7 +44,7 @@ def _errors(form):
 @role_required(*ALL_ROLES)
 def complaint_list(request):
     role = get_role(request.user)
-    items = complaints_for(request.user)
+    items = in_lists(complaints_for(request.user), 'complaints', request.user)       # the others: the Archive page
     status = request.GET.get('status', '')
     q = request.GET.get('q', '').strip()
     by = request.GET.get('by', '')
@@ -53,9 +56,11 @@ def complaint_list(request):
             Q(submitted_by__username__icontains=q) | Q(against__username__icontains=q))
     if role == 'admin' and by in ('customer', 'handyman'):
         items = items.filter(submitted_by__role=by)
+    pager = paginate(request, items.order_by('-created_at', '-pk'), noun='complaint', order='Newest first')
     return render(request, 'complaints/complaint_list.html', {
         'base_template': base_template_for(request.user), 'role': role,
-        'complaints': items, 'status_choices': Complaint.STATUS_CHOICES, 'f': request.GET,
+        'complaints': pager.rows, 'pager': pager, 'filtered': bool(q or status or by),
+        'status_choices': Complaint.STATUS_CHOICES, 'f': request.GET,
         'user_id': request.user.pk,
     })
 
@@ -66,10 +71,35 @@ def complaint_create(request):
 
     role = get_role(request.user)
 
-    from_handyman_portal = (
-        role == 'handyman'
-        and request.POST.get('source') == 'handyman_portal'
-    )
+    if role == 'handyman':
+        from urllib.parse import urlencode
+
+        params = {
+            'category': 'report_customer',
+        }
+
+        job_id = (
+            request.POST.get('job')
+            or request.GET.get('job')
+            or ''
+        )
+
+        if job_id.isdigit():
+            if jobs_for(request.user).filter(
+                pk=int(job_id)
+            ).exists():
+                params['job'] = job_id
+
+        messages.info(
+            request,
+            'Please use the Help Centre to report a customer.'
+        )
+
+        url = reverse('helpdesk:new')
+
+        return redirect(
+            f'{url}?{urlencode(params)}'
+        )
 
     jobs = jobs_for(request.user)
 
@@ -123,47 +153,7 @@ def complaint_create(request):
             f'Complaint {c.reference} submitted.'
         )
 
-        if from_handyman_portal:
-            url = reverse('dashboard:report_customer')
-            return redirect(f'{url}?complaint={c.pk}')
-
         return redirect('complaints:detail', pk=c.pk)
-
-    if request.method == 'POST' and from_handyman_portal:
-        complaints = complaints_for(request.user).order_by('-created_at', '-pk')
-        selected = complaints.filter(
-            submitted_by=request.user
-        ).first()
-
-        context = {
-            'jobs': jobs,
-            'form': form,
-            'selected_complaint': selected,
-        }
-
-        context.update(
-            paginate_complaints(request, complaints, selected)
-        )
-
-        if selected:
-            context.update({
-                'thread': _visible_messages(
-                    selected, request.user, role
-                ),
-                'case_log': selected.log.select_related('actor'),
-                'case_evidence': selected.evidence.filter(
-                    uploaded_by=request.user
-                ),
-            })
-
-            if not selected.is_resolved:
-                context['reply_form'] = ReplyForm()
-
-        return render(
-            request,
-            'dashboard/handyman_report_customer.html',
-            context
-        )
 
     return render(request, 'complaints/complaint_form.html', {
         'base_template': base_template_for(request.user),
@@ -305,20 +295,31 @@ def complaint_resolution(request, pk):
     old = complaint.status
     new = form.cleaned_data['status']
     outcome = form.cleaned_data['outcome'].strip()
-    with transaction.atomic():
-        complaint.status = new
-        if outcome:
-            complaint.outcome = outcome
-        if new == Complaint.RESOLVED:
-            complaint.resolved_by, complaint.resolved_at = request.user, timezone.now()
-        complaint.save()
-        ComplaintLog.objects.create(
-            complaint=complaint, actor=request.user, from_status=old, to_status=new,
-            note='Outcome recorded' if outcome else '')
+    try:
+        with transaction.atomic():
+            complaint.status = new
+            if outcome:
+                complaint.outcome = outcome
+            if new == Complaint.RESOLVED:
+                complaint.resolved_by, complaint.resolved_at = request.user, timezone.now()
+            # The money side: the disputed amount, the outcome type and any refund (payments/disputes.py)
+            from payments.disputes import apply_outcome
+            apply_outcome(complaint, request.user, form.cleaned_data)
+            complaint.save()
+            _log_resolution(complaint, request.user, old, new, outcome)
+    except ValidationError as error:
+        messages.error(request, ' '.join(error.messages))
+        return _back(request, pk)
     if new != old:
         complaint_status_changed.send(sender=Complaint, complaint=complaint)
     messages.success(request, 'Complaint updated.')
     return _back(request, pk)
+
+
+def _log_resolution(complaint, user, old, new, outcome):
+    ComplaintLog.objects.create(
+        complaint=complaint, actor=user, from_status=old, to_status=new,
+        note='Outcome recorded' if outcome else '')
 
 
 @role_required(*ALL_ROLES)
@@ -334,6 +335,9 @@ def evidence_file(request, pk):
 @role_required('admin')
 def complaint_internal_note(request, pk):
     complaint = get_object_or_404(Complaint, pk=pk)
+    if is_archived('complaints', complaint, request.user):
+        messages.error(request, 'This complaint is in your archive. Unarchive it first to change it.')
+        return _back(request, pk)
     complaint.internal_notes = request.POST.get('internal_notes', '').strip()[:5000]
     complaint.save(update_fields=['internal_notes', 'updated_at'])
     messages.success(request, 'Internal notes saved.')

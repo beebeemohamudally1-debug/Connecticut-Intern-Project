@@ -24,7 +24,7 @@
 
 {% block content %}
 <link rel="stylesheet" href="{% static 'payments/css/quotation_admin_detail.css' %}">
-<link rel="stylesheet" href="{% static 'payments/css/quotation_admin_service.css' %}">
+<link rel="stylesheet" href="{% static 'payments/css/quotation_admin_service.css' %}?v=2">
 
 {% with q=quotation customer=quotation.request.customer handyman=quotation.handyman %}
 {% if from_materials %}<a class="back" href="{% url 'payments:admin_materials' %}">&larr; Back to Material Quotations</a>{% else %}<a class="back" href="{% url 'payments:quotation_list' %}">&larr; Back to Service Quotations</a>{% endif %}
@@ -32,12 +32,13 @@
 <div class="bar">
   <div>
     <h1>Quotation Details</h1>
-    <p class="sub">Q-{{ q.pk }} &bull; {{ q.request.reference }} &bull; version {{ q.revision_number }} &bull;
+    <p class="sub">{{ q.number }} &bull; {{ q.request.reference }} &bull; version {{ q.revision_number }} &bull;
       <span class="qd-pill is-{{ q.status }}{% if q.is_paid %} is-paid{% endif %}">{% if q.status == 'held' %}Held for your check{% elif q.status == 'returned' %}Returned to handyman{% elif q.status == 'sent' %}Awaiting customer{% elif q.status == 'revision_requested' %}Changes requested{% elif q.status == 'replaced' %}Replaced{% elif q.is_paid %}Paid{% else %}{{ q.get_status_display }}{% endif %}</span>
     </p>
   </div>
   {% if messages %}<div class="qd-msg" role="status">{% include "payments/_messages.html" %}</div>{% endif %}
   <div class="qd-top-actions">
+    {% load archive_tags %}{% archive_button 'quotations' quotation %}
     {% if q.status != 'draft' %}<a class="btn o" href="{% url 'payments:quotation_pdf' q.pk %}">View / save PDF</a>{% endif %}
     {% if q.status == 'accepted' %}<a class="btn o qs-main" href="{% url 'accounts_admin:payment_status' q.request.pk %}">View Payment Status</a>{% endif %}
     {% if q.status != 'cancelled' and q.status != 'declined' and q.status != 'replaced' and not q.is_paid %}<button class="btn o" type="button" data-open="modal-cancel">Cancel</button>{% endif %}
@@ -126,23 +127,179 @@
 
 {% if higher_costs %}
 <section class="card qd-activity" id="higher-cost">
-  <h2>Higher Material Cost</h2>
-  <p class="mut qs-small">Sent by the handyman before buying, when the materials cost more than quoted. The customer approves, asks for changes or declines (the request is cancelled only when nothing is paid yet). An approved one has its own invoice for the difference, which you confirm on Invoices. Nothing else to do here. Approved materials now: MUR {{ approved_materials|floatformat:"2g" }}.</p>
+  <h2>Higher Material Cost / Additional Materials</h2>
+
+  <p class="mut qs-small">
+    Additional material quotations must be approved before
+    purchasing. On-site quotations that fail the automatic
+    checks require administrator review.
+    Approved materials now:
+    MUR {{ approved_materials|floatformat:"2g" }}.
+  </p>
+
+  <div class="qs-higher-table">
   <table class="qd-table qs-versions qs-higher">
-    <thead><tr><th>Sent</th><th class="n">New materials</th><th class="n">More</th><th>Status</th><th>Reason</th><th>Customer asked</th></tr></thead>
+    <thead>
+      <tr>
+        <th>Sent</th>
+        <th class="n">New materials</th>
+        <th class="n">More</th>
+        <th>Status</th>
+        <th>Reason</th>
+        <th>Customer asked</th>
+      </tr>
+    </thead>
+
     <tbody>
       {% for h in higher_costs %}
       <tr>
         <td>{{ h.sent_at|date:"d M Y"|default:"-" }}</td>
-        <td class="n">MUR {{ h.materials_amount|floatformat:"2g" }}</td>
-        <td class="n">MUR {{ h.total_amount|floatformat:"2g" }}</td>
-        <td><span class="qd-pill is-{{ h.status }}">{% if h.status == 'sent' %}Awaiting customer{% elif h.status == 'cancelled' %}Withdrawn{% elif h.status == 'declined' %}Declined{% else %}{{ h.get_status_display }}{% endif %}</span></td>
+        <td class="n">
+          MUR {{ h.materials_amount|floatformat:"2g" }}
+        </td>
+        <td class="n">
+          MUR {{ h.total_amount|floatformat:"2g" }}
+        </td>
+        <td>
+          <span class="qd-pill is-{{ h.status }}">
+            {% if h.status == 'sent' %}
+              Awaiting customer
+            {% elif h.status == 'held' %}
+              Held for your check
+            {% elif h.status == 'returned' %}
+              Returned to handyman
+            {% elif h.status == 'cancelled' %}
+              Cancelled
+            {% elif h.status == 'declined' %}
+              Declined
+            {% else %}
+              {{ h.get_status_display }}
+            {% endif %}
+          </span>
+        </td>
         <td>{{ h.handyman_note }}</td>
         <td>{{ h.customer_note|default:"-" }}</td>
       </tr>
+
       {% endfor %}
     </tbody>
   </table>
+  </div>
+
+  {% for h in higher_costs %}
+    {% if h.on_site %}
+          <div class="qs-note qs-onsite">
+            <h3>On-site additional material request &middot; {{ h.number }}</h3>
+
+            <p>
+              <strong>Report:</strong>
+              {{ h.on_site_report|linebreaksbr }}
+            </p>
+
+            <h4>Additional materials</h4>
+
+            <ul>
+              {% for line in h.lines.all %}
+              <li>
+                {{ line.description }} &mdash;
+                {{ line.quantity|floatformat:"-2" }}
+                &times; MUR {{ line.unit_price|floatformat:"2g" }}
+                = MUR {{ line.total|floatformat:"2g" }}
+              </li>
+              {% endfor %}
+            </ul>
+
+            <h4>Photographic evidence</h4>
+
+            {% for evidence in h.on_site_evidence.all %}
+              <a href="{% url 'payments:additional_material_evidence' evidence.pk %}"
+                 target="_blank" rel="noopener noreferrer">
+                <img
+                  src="{% url 'payments:additional_material_evidence' evidence.pk %}"
+                  alt="Additional material evidence"
+                  width="120"
+                  loading="lazy">
+              </a>
+            {% empty %}
+              <p class="mut">No photographic evidence.</p>
+            {% endfor %}
+
+            {% if h.status == 'held' %}
+              <h4>Held for your check</h4>
+
+              <p class="mut">
+                The job is on hold and the customer has
+                not received this quotation yet.
+              </p>
+
+              <ul class="qs-reasons">
+                {% for reason in h.hold_reason_list %}
+                  <li>{{ reason }}</li>
+                {% endfor %}
+              </ul>
+
+              <div class="qs-check-btns">
+                <form method="post"
+                      action="{% url 'payments:quotation_check' h.pk %}">
+                  {% csrf_token %}
+                  <button class="btn o qs-main"
+                          type="submit"
+                          name="action"
+                          value="approve">
+                    Approve and Send
+                  </button>
+                </form>
+              </div>
+
+              <form method="post"
+                    action="{% url 'payments:quotation_check' h.pk %}">
+                {% csrf_token %}
+
+                <input type="hidden"
+                       name="action"
+                       value="return">
+
+                <label class="qs-label"
+                       for="extra-return-{{ h.pk }}">
+                  Reason for returning
+                </label>
+
+                <textarea class="in qs-text"
+                          id="extra-return-{{ h.pk }}"
+                          name="note"
+                          rows="3"
+                          maxlength="1000"
+                          required></textarea>
+
+                <button class="btn o" type="submit">
+                  Return to Handyman
+                </button>
+              </form>
+
+            {% elif h.status == 'returned' %}
+              <p>
+                <strong>Administrator's reason:</strong>
+                {{ h.admin_note|linebreaksbr }}
+              </p>
+
+              <p class="mut">
+                Waiting for the handyman to correct and
+                resend the quotation.
+              </p>
+            {% endif %}
+
+            {% if not h.is_paid and not h.materials_confirmed_at and not h.hold_resolved_at and forloop.first %}
+              {% if h.status == 'held' or h.status == 'returned' or h.status == 'sent' or h.status == 'revision_requested' or h.status == 'accepted' %}
+              <form method="post" action="{% url 'payments:quotation_cancel' h.pk %}">
+                {% csrf_token %}
+                <button class="btn o" type="submit">Cancel additional quotation</button>
+                <p class="mut">The administrator must resolve the job hold in Work Progress before work resumes.</p>
+              </form>
+              {% endif %}
+            {% endif %}
+          </div>
+    {% endif %}
+  {% endfor %}
 </section>
 {% endif %}
 
@@ -190,7 +347,7 @@
   <form method="post" action="{% url 'payments:quotation_cancel' q.pk %}">
     {% csrf_token %}
     <h2 id="cn-title">Cancel this quotation?</h2>
-    <p class="mut">{% firstof customer.get_full_name customer.username %} will no longer be able to accept quotation Q-{{ q.pk }}. This cannot be undone.</p>
+    <p class="mut">{% firstof customer.get_full_name customer.username %} will no longer be able to accept quotation {{ q.number }}. This cannot be undone.</p>
     <div class="qd-btns">
       <button class="btn o" type="button" data-close>Keep Quotation</button>
       <button class="btn soft-red" type="submit">Cancel Quotation</button>

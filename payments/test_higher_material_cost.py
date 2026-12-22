@@ -52,6 +52,11 @@ class HigherCostBase(ServiceFlowBase):
         for r in receipts:
             r.approve(self.admin)
         self.purchase.refresh_from_db()
+        from jobs.models import Job
+        from django.utils import timezone
+        Job.objects.create(service_request=self.req, customer=self.customer, handyman=self.handyman,
+                           service_name='Repair tap', description='Repair tap', address='Test address',
+                           status=Job.COMPLETED, completed_at=timezone.now())
         return receipts_done(self.handyman, self.purchase)
 
 
@@ -210,7 +215,8 @@ class PageTests(HigherCostBase):
         self.assertContains(self.client.get(url), 'Mixer tap')
         post = {'material_description': ['Mixer tap', 'Washer'], 'material_quantity': ['1', '4'],
                 'material_unit_price': ['950', '12.50'], 'reason': 'Price went up'}
-        self.assertRedirects(self.client.post(url, post), reverse('payments:my_materials'))
+        expected_url = reverse('payments:my_materials') + f'?material={self.purchase.pk}#material-{self.purchase.pk}'
+        self.assertRedirects(self.client.post(url, post), expected_url)
         extra = Quotation.objects.get(quotation_type='extra')
         page = self.client.get(reverse('payments:my_materials'))
         self.assertContains(page, 'Waiting for the customer')

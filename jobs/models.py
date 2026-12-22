@@ -7,6 +7,7 @@ from django.core.validators import (
 )
 from django.db import models
 from django.utils import timezone
+from datetime import timedelta
 from bookings.models import ServiceRequest
 
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024  # 5 MB, as in the registration rules
@@ -20,15 +21,19 @@ def validate_file_size(f):
 class Job(models.Model):
     ASSIGNED = 'assigned'
     IN_PROGRESS = 'in_progress'
+    ON_HOLD = 'on_hold'
     COMPLETED = 'completed'
     CANCELLED = 'cancelled'
+
     STATUS_CHOICES = [
         (ASSIGNED, 'Assigned'),
         (IN_PROGRESS, 'In progress'),
+        (ON_HOLD, 'On hold'),
         (COMPLETED, 'Completed'),
         (CANCELLED, 'Cancelled'),
     ]
-    OPEN_STATUSES = (ASSIGNED, IN_PROGRESS)
+
+    OPEN_STATUSES = (ASSIGNED, IN_PROGRESS, ON_HOLD)
 
     PAYOUT_NONE = 'none'
     PAYOUT_WAITING = 'waiting_for_payout'
@@ -57,6 +62,8 @@ class Job(models.Model):
     description = models.TextField()
     address = models.CharField(max_length=255)
     status = models.CharField(max_length=12, choices=STATUS_CHOICES, default=ASSIGNED)
+    hold_reason = models.TextField(blank=True)
+    waiting_on = models.CharField(max_length=30, blank=True)
     scheduled_start = models.DateTimeField(null=True, blank=True)
     due_date = models.DateField(null=True, blank=True)
     completion_notes = models.TextField(blank=True)
@@ -102,9 +109,39 @@ class Job(models.Model):
         return bool(self.due_date and self.is_open and self.due_date < timezone.localdate())
 
     @property
+    def finished_visits(self):
+        """Visits with both a clock-in and a clock-out. One that is still open does not count yet.
+        List pages should prefetch time_logs."""
+        return [log for log in self.time_logs.all() if log.clocked_out_at]
+
+    @property
+    def time_taken(self):
+        """Total time on site over every finished visit, or None when no time was recorded (which is not 0)."""
+        visits = self.finished_visits
+        return sum((log.duration for log in visits), timedelta()) if visits else None
+
+    @property
+    def time_taken_label(self):
+        """'3 h 15 min over 2 visits', or 'Time not recorded'."""
+        visits = self.finished_visits
+        if not visits:
+            return 'Time not recorded'
+        hours, minutes = divmod(round(self.time_taken.total_seconds() / 60), 60)
+        parts = [f'{hours} h'] if hours else []
+        if minutes:
+            parts.append(f'{minutes} min')
+        text = ' '.join(parts) or 'Under 1 min'
+        return f'{text} over {len(visits)} visits' if len(visits) > 1 else text
+
+    @property
     def badge(self):
-        return {self.ASSIGNED: 'bl', self.IN_PROGRESS: 'ye',
-                self.COMPLETED: 'gr', self.CANCELLED: 're'}[self.status]
+        return {
+            self.ASSIGNED: 'bl',
+            self.IN_PROGRESS: 'ye',
+            self.ON_HOLD: 'ye',
+            self.COMPLETED: 'gr',
+            self.CANCELLED: 're',
+        }[self.status]
 
 
 class TimeLog(models.Model):

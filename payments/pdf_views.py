@@ -28,7 +28,8 @@ def quotation_pdf(request, pk):
         raise PermissionDenied
     if request.user.role == 'handyman' and quotation.handyman == request.user:
         pass                                        # the handyman's own quotation (My Materials)
-    elif request.user.role != 'admin' and (quotation.status in (Quotation.HELD, Quotation.RETURNED) or quotation.status == Quotation.REPLACED and quotation.sent_at is None):
+    elif request.user.role != 'admin' and (quotation.status in (Quotation.HELD, Quotation.RETURNED) or quotation.status == Quotation.REPLACED and quotation.sent_at is None
+                                             or quotation.is_extra and quotation.on_site and quotation.status == Quotation.CANCELLED and quotation.sent_at is None):
         raise PermissionDenied                      # held, returned, or replaced before the customer saw it
     else:
         _allow_admin_or_customer(request.user, quotation.request.customer)
@@ -69,14 +70,15 @@ def quotation_pdf(request, pk):
         detail_parts.append(f'Service: {quotation.service.name}')
     if quotation.work_description:
         detail_parts.append(quotation.work_description)
-    if quotation.handyman_note:
+    note = (quotation.handyman_note or '').strip()
+    if note and note != (quotation.work_description or '').strip():
         detail_parts.append(f'Handyman note: {quotation.handyman_note}')
     if quotation.based_on_id:
-        detail_parts.append(f'Completes quotation Q-{quotation.based_on_id}')
+        detail_parts.append(f'Completes quotation {quotation.based_on.number}')
     if quotation.extra_for_id:
-        detail_parts.append(f'Additional cost for quotation Q-{quotation.extra_for_id}')
+        detail_parts.append(f'Additional cost for quotation {quotation.extra_for.number}')
     return payment_document_pdf(
-        label, f'Q-{quotation.pk}', timezone.localtime(quotation.sent_at or quotation.created_at).date(),
+        label, quotation.number, timezone.localtime(quotation.sent_at or quotation.created_at).date(),
         _user_lines(quotation.request.customer),
         rows, '\n'.join(detail_parts), quotation.get_status_display(),
     )
@@ -92,6 +94,8 @@ def invoice_pdf(request, pk):
     _allow_admin_or_customer(request.user, customer)
     rows = []
     details = []
+    if invoice.request_id and invoice.request.reference:      # subscription invoices have no request
+        details.append(f'Service request: {invoice.request.reference}')
     if invoice.is_subscription:
         rows.append(('Handyman subscription', invoice.total_amount))
         details.append(f'{invoice.get_subscription_plan_display() if invoice.subscription_plan else "Subscription"} plan')
@@ -107,13 +111,15 @@ def invoice_pdf(request, pk):
             details.append(invoice.material_quotation.work_description)
     else:
         labour_description = invoice.labour_quotation.work_description if invoice.labour_quotation_id else ''
-        rows.append((f'Labour — {labour_description}' if labour_description else 'Labour', invoice.labour_amount))
+        rows.append((f'Labour — {labour_description}' if labour_description else 'Labour', invoice.labour_without_fee))
+        if invoice.processing_fee:
+            percent = invoice.labour_quotation.fee_percent
+            fee_label = f'Processing fee ({percent:.2f}% of labour)' if percent else 'Processing fee'
+            rows.append((fee_label, invoice.processing_fee))
         if invoice.materials_amount:
             material_description = invoice.material_quotation.work_description if invoice.material_quotation_id else ''
             rows.append((f'Materials — {material_description}' if material_description else 'Materials', invoice.materials_amount))
         service_request = invoice.request
-        if service_request.reference:
-            details.append(f'Service request: {service_request.reference}')
         if service_request.service_category:
             details.append(f'Service: {service_request.service_category}')
         if service_request.service_address:
@@ -146,7 +152,8 @@ def receipt_pdf(request, pk):
         [('Amount received', receipt.amount or receipt.payment.amount),
          ('Balance remaining after this payment', receipt.balance_after),
          ('Total', receipt.amount or receipt.payment.amount)],
-        f'Invoice {invoice.number} (total MUR {invoice.total_amount:,.2f}); {receipt.payment.get_method_display()} payment'
+        (f'Service request {invoice.request.reference}; ' if invoice.request_id else '')
+        + f'Invoice {invoice.number} (total MUR {invoice.total_amount:,.2f}); {receipt.payment.get_method_display()} payment'
         + (f'; reference {receipt.payment.reference}' if receipt.payment.reference else ''),
         'Cleared',
     )
@@ -159,22 +166,25 @@ def payment_pdf(request, pk):
     customer = payment.quotation.request.customer
     _allow_admin_or_customer(request.user, customer)
     return payment_document_pdf(
-        'Payment Record', f'PAY-{payment.pk}', payment.date_received, _user_lines(customer),
+        'Payment Record', f'PMT-{payment.pk}', payment.date_received, _user_lines(customer),    # PAY- is for payouts
         [('Payment received', payment.amount), ('Total', payment.amount)],
-        f'Quotation Q-{payment.quotation_id}; {payment.get_method_display()} payment'
+        f'Service request {payment.quotation.request.reference}; Quotation {payment.quotation.number}; '
+        f'{payment.get_method_display()} payment'
         + (f'; reference {payment.reference}' if payment.reference else ''),
         'Recorded',
     )
 
 
 def payout_pdf(request, pk):
-    payout = get_object_or_404(HandymanPayout.objects.select_related('job', 'handyman'), pk=pk)
+    payout = get_object_or_404(HandymanPayout.objects.select_related('job__service_request', 'handyman'), pk=pk)
     if request.user.role != 'admin' and request.user.pk != payout.handyman_id:
         raise PermissionDenied
     return payment_document_pdf(
         'Handyman Payout Statement', payout.number, payout.date_paid, _user_lines(payout.handyman),
         [('Labour', payout.labour_amount), ('Materials', payout.materials_amount), ('Total', payout.amount)],
+        f'Service request {payout.job.service_request.reference}; '
         f'Job {payout.job.reference} - {payout.job.service_name}; {payout.get_method_display()} payment'
+        + (f'; statement {payout.batch.number}' if payout.batch_id else '')
         + (f'; reference {payout.reference}' if payout.reference else ''),
         payout.get_status_display(),
     )

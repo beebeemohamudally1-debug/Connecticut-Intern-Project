@@ -8,6 +8,8 @@ from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
+from accounts.paging import paginate
+from archive.services import in_lists, is_archived
 from .forms import (
     CompletionForm,
     EvidenceForm,
@@ -37,7 +39,7 @@ def jobs_for(user):
 @role_required(*ALL_ROLES)
 def job_list(request):
     role = get_role(request.user)
-    jobs = jobs_for(request.user)
+    jobs = in_lists(jobs_for(request.user), 'jobs', request.user).select_related('service_request')      # the others: the Archive page
     q = request.GET.get('q', '').strip()
     status = request.GET.get('status', '')
     handyman = request.GET.get('handyman', '')
@@ -50,13 +52,15 @@ def job_list(request):
         jobs = jobs.filter(status=status)
     if role == 'admin' and handyman.isdigit():
         jobs = jobs.filter(handyman_id=int(handyman))
-    jobs = list(jobs)
+    jobs = jobs.order_by('-created_at', '-pk')
     if request.GET.get('delayed'):
         jobs = [j for j in jobs if j.is_delayed]
     if request.GET.get('flagged') and role == 'admin':
         jobs = [j for j in jobs if j.is_flagged]
+    pager = paginate(request, jobs, noun='job', order='Newest first')
     context = {
-        'base_template': base_template_for(request.user), 'role': role, 'jobs': jobs,
+        'base_template': base_template_for(request.user), 'role': role, 'jobs': pager.rows, 'pager': pager,
+        'filtered': any(request.GET.get(name) for name in ('q', 'status', 'handyman', 'delayed', 'flagged')),
         'status_choices': Job.STATUS_CHOICES, 'f': request.GET,
         'handymen': get_user_model().objects.filter(role='handyman') if role == 'admin' else [],
     }
@@ -105,6 +109,13 @@ def clock_in(request, pk):
                 'This job is no longer open.'
             )
 
+        elif job.status == Job.ON_HOLD:
+            messages.error(
+                request,
+                'This job is on hold. Resolve the outstanding '
+                'material request before resuming work.'
+            )
+            
         elif job.time_logs.filter(
             clocked_out_at__isnull=True
         ).exists():
@@ -302,7 +313,46 @@ def complete_job(request, pk):
                     'Enable location access and try again.'
                 )
                 return _back(request, pk)
+        from payments.models import MaterialPurchaseRequest
 
+        purchases = MaterialPurchaseRequest.objects.filter(
+            request_id=job.service_request_id,
+            handyman=job.handyman,
+        ).select_related('quotation')
+
+        for purchase in purchases:
+            quotation = purchase.quotation
+
+            if quotation is None:
+                continue
+
+            if not quotation.is_service:
+                continue
+
+            if purchase.estimated_cost <= 0:
+                continue
+
+            no_purchase = (
+                request.POST.get('no_materials_purchased') == '1'
+            )
+
+            has_receipts = purchase.receipts.exists()
+
+            if no_purchase and has_receipts:
+                messages.error(
+                    request,
+                    'You cannot declare that no materials were '
+                    'purchased when receipts have already been uploaded.'
+                )
+                return _back(request, pk)
+
+            if not has_receipts and not no_purchase:
+                messages.error(
+                    request,
+                    'Upload the material receipts or confirm '
+                    'that no material money was spent.'
+                )
+                return _back(request, pk)
         completed_at = timezone.now()
 
         job = form.save(commit=False)
@@ -343,9 +393,38 @@ def complete_job(request, pk):
                     event_type=AppointmentEvent.COMPLETED,
                     actor=request.user,
                 )
+        for purchase in purchases:
+            if (
+                purchase.quotation is None
+                or not purchase.quotation.is_service
+                or purchase.quotation.status != 'accepted'
+                or purchase.estimated_cost <= 0
+                or purchase.receipts_done_at
+                or getattr(
+                    purchase.quotation, 'final_material', None
+                ) is not None
+            ):
+                continue
 
+            purchase.no_materials_purchased = (
+                request.POST.get('no_materials_purchased') == '1'
+            )
+
+            purchase.receipts_done_at = completed_at
+
+            purchase.save(update_fields=[
+                'no_materials_purchased',
+                'receipts_done_at',
+            ])
+
+        from payments.completion import JobCompletion
+        JobCompletion.start(job)
     job_completed.send(sender=Job, job=job)
-    messages.success(request, 'Job submitted as completed. The administrator has been informed.')
+    messages.success(
+        request,
+        'Job submitted successfully. Waiting for the customer '
+        'to confirm the completed work.'
+    )
     return _back(request, pk)
 
 
@@ -382,6 +461,9 @@ def _back(request, pk):
 def flag_job(request, pk):
     """Flag, or clear the flag on, a suspicious submission (FR-A-6.6)."""
     job = get_object_or_404(Job, pk=pk)
+    if is_archived('jobs', job, request.user):
+        messages.error(request, 'This job is in your archive. Unarchive it first to change it.')
+        return _back(request, pk)
     if job.is_flagged:
         job.is_flagged, job.flag_reason = False, ''
         job.flagged_by, job.flagged_at = None, None

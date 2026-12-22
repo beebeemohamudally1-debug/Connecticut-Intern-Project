@@ -1,9 +1,11 @@
 {% extends "base_admin.html" %}
 {% load static %}
 {% comment %}
-  Service Request Details (FR-A-4). View: bookings.views.admin_request_detail (admin only).
+  Service Request Details (FR-A-4, spec "Request History"). View: bookings.views.admin_request_detail (admin only).
 
   Data comes from the view as `page`:
+    stage (bookings/stages.py Stage: label, tone, waiting_on, note) and timeline ([{when, text}], oldest first,
+    shown in the Timeline pop-up),
     ref, service, state, label, customer, customer_url, handyman (the chosen/forwarded handyman),
     preferred (date · Morning / Afternoon), address, phone, contact, email, description,
     response: label, tone (ok, bad, wait), details, on (answered on),
@@ -25,13 +27,13 @@
 
 {% block title %}Service Request {{ page.ref }} | HandyConnect{% endblock %}
 {% block page %}requests{% endblock %}
-{% block crumb %}Service Requests{% endblock %}
+{% block crumb %}Request History{% endblock %}
 
 {% block content %}
 <link rel="stylesheet" href="{% static 'payments/css/admin_quotation_lists.css' %}">
-<link rel="stylesheet" href="{% static 'bookings/css/admin_service_requests.css' %}?v=2">
+<link rel="stylesheet" href="{% static 'bookings/css/admin_service_requests.css' %}?v=4">
 
-<a class="back" href="{{ page.list_url }}">&larr; Back to Service Requests</a>
+<a class="back" href="{{ page.list_url }}">&larr; Back to Request History</a>
 <div class="bar">
   <div>
     <h1>Service Request Details</h1>
@@ -41,8 +43,15 @@
 {% if messages %}<div class="ql-msg" role="status">{% include "payments/_messages.html" %}</div>{% endif %}
 
 <section class="card sr-head">
-  <h2>{{ page.ref }} &bull; {{ page.service }}</h2>
-  <span class="b sr-st is-{{ page.state }}">{{ page.label }}</span>
+  <div>
+    <h2>{{ page.ref }} &bull; {{ page.service }}</h2>
+    <p class="mut sr-stage-note">{% if page.stage.note %}{{ page.stage.note }}{% elif page.stage.waiting_on != 'Nobody' %}Waiting on {{ page.stage.waiting_on|lower }}.{% endif %}</p>
+  </div>
+  <div class="sr-head-right">
+    <span class="b sr-st tone-{{ page.stage.tone }}" title="Stage {{ page.stage.number }}: {{ page.stage.label }}">{{ page.stage.short }}</span>
+    <button class="btn soft-blue s" type="button" data-open="modal-timeline">View Timeline</button>
+    {% load archive_tags %}{% archive_button 'requests' record %}
+  </div>
 </section>
 
 <div class="sr-grid">
@@ -71,6 +80,22 @@
   </section>
 </div>
 
+
+{% if page.inspections %}
+<section class="card sr-box">
+  <h2>Inspection Request</h2>
+  {% for i in page.inspections %}
+  <dl class="sr-dl sr-one">
+    <div><dt>Handyman</dt><dd>{{ i.handyman.get_full_name|default:i.handyman.username }}</dd></div>
+    <div><dt>Requested on</dt><dd>{{ i.created_at|date:"d M Y" }}</dd></div>
+    <div><dt>Status</dt><dd>{{ i.get_status_display }}</dd></div>
+    <div><dt>Reason</dt><dd class="sr-text">{{ i.reason }}</dd></div>
+  </dl>
+  {% endfor %}
+</section>
+{% endif %}
+
+
 <section class="card sr-next">
   <div>
     <h2>Next Action</h2>
@@ -97,6 +122,19 @@
     {% if page.state == 'booked' or page.state == 'completed' %}{% if page.job_url %}<a class="btn soft-blue" href="{{ page.job_url }}">View Job</a>{% endif %}{% endif %}
   </div>
 </section>
+
+{# ---------- Timeline: what happened to the request (spec "Request History") ---------- #}
+<dialog class="ql-modal sr-timeline-modal" id="modal-timeline" aria-labelledby="tl-title">
+  <div class="sr-body">
+    <h2 id="tl-title">Timeline &middot; {{ page.ref }}</h2>
+    <ol class="sr-timeline">
+      {% for e in page.timeline %}
+      <li><time datetime="{{ e.when|date:'c' }}">{{ e.when|date:"d M Y, H:i" }}</time><span>{{ e.text }}</span></li>
+      {% endfor %}
+    </ol>
+    <div class="ql-btns"><button class="btn o" type="button" data-close>Close</button></div>
+  </div>
+</dialog>
 
 {# ---------- Forward request (low-fi / high-fi 17) ---------- #}
 {% if page.state == 'review' %}

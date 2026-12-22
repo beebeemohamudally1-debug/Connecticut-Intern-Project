@@ -278,19 +278,19 @@ class PageTests(ServiceFlowBase):
     def test_admin_pages_are_view_only(self):
         q = self.submit()
         self.client.login(username='adm', password='x')
-        self.assertContains(self.client.get(reverse('payments:quotation_list')), f'Q-{q.pk}')
+        self.assertContains(self.client.get(reverse('payments:quotation_list')), q.number)
         detail = self.client.get(reverse('payments:quotation_detail_admin', args=[q.pk]))
         self.assertContains(detail, 'Quotation lines')
         self.assertNotContains(detail, reverse('payments:quotation_edit', args=[q.pk]))
         self.assertRedirects(self.client.get(reverse('payments:quotation_create', args=[self.req.pk])),
                              reverse('payments:quotation_list'))
         self.client.post(reverse('payments:quotation_send', args=[q.pk]))
-        self.assertContains(self.client.get(reverse('payments:material_quotation_list')), f'Q-{q.pk}')
+        self.assertContains(self.client.get(reverse('payments:material_quotation_list')), q.number)
 
     def test_payment_status_reads_the_service_quotation(self):
         q = self.submit()
         q.accept(self.customer)
         self.client.login(username='adm', password='x')
         page = self.client.get(reverse('accounts_admin:payment_status', args=[self.req.pk]))
-        self.assertContains(page, f'Q-{q.pk}')
+        self.assertContains(page, q.number)
         self.assertContains(page, 'Waiting for the handyman to upload them')

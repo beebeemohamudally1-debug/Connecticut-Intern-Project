@@ -101,6 +101,8 @@ def payment_status(request, request_id):
                 .order_by('-created_at').first())
     receipts = list(purchase.receipts.order_by('created_at')) if purchase else []
     approved_total = sum((r.amount_spent for r in receipts if r.status == MaterialReceipt.APPROVED), Decimal('0'))
+    has_approved_receipt = any(r.status == MaterialReceipt.APPROVED for r in receipts)
+    unreplaced = purchase.unreplaced_receipt_ids if purchase and has_approved_receipt else set()
     waiting = sum(1 for r in receipts if r.status == MaterialReceipt.SUBMITTED)
     mats = materials_state(sr)          # requested / none / waiting (see materials_state)
     materials_used = mats['state'] == 'requested'
@@ -180,7 +182,7 @@ def payment_status(request, request_id):
                 status, tone = QUOTE_LABEL.get(q.status, q.get_status_display()), ('ok' if q.status == Quotation.ACCEPTED else 'wait')
                 paid_on = 'Answered by the customer before buying'
             rows.append({
-                'title': title, 'ref': f'Q-{q.pk}', 'amount': _money(q.total_amount) + ' more',
+                'title': title, 'ref': q.number, 'amount': _money(q.total_amount) + ' more',
                 'status': status, 'tone': tone, 'paid_on': paid_on,
                 # A higher cost the customer declined (or that was withdrawn) leaves nothing to pay
                 'closed': q.status in (Quotation.DECLINED, Quotation.CANCELLED, Quotation.REPLACED),
@@ -194,7 +196,7 @@ def payment_status(request, request_id):
                 paid += q.payment.amount
         if q.is_final:
             rows.append({
-                'title': title, 'ref': f'Q-{q.pk}', 'amount': _money(q.total_amount),
+                'title': title, 'ref': q.number, 'amount': _money(q.total_amount),
                 'status': 'Paid' if q.is_paid else 'Sent to customer', 'tone': 'paid' if q.is_paid else 'ok',
                 'paid_on': ('Materials were paid on the job invoice' if q.is_paid
                             else 'Actual material cost, nothing to accept'),
@@ -202,7 +204,7 @@ def payment_status(request, request_id):
             })
             continue
         rows.append({
-            'title': title, 'ref': f'Q-{q.pk}', 'amount': _money(q.total_amount),
+            'title': title, 'ref': q.number, 'amount': _money(q.total_amount),
             'status': 'Paid' if q.is_paid else QUOTE_LABEL.get(q.status, q.get_status_display()),
             'tone': 'paid' if q.is_paid else ('ok' if accepted else 'wait'),
             'paid_on': (f'{q.payment.date_received:%d %b %Y} · {q.payment.get_method_display()}' if q.is_paid else ''),
@@ -251,6 +253,8 @@ def payment_status(request, request_id):
         'receipts': [{
             'id': r.pk, 'number': n, 'amount': _money(r.amount_spent), 'status': r.status, 'label': r.get_status_display(),
             'date': f'{r.created_at:%d %b %Y}', 'image': r.image.url if r.image else '', 'note': r.admin_note,
+            'can_close': bool(service and not final and r.pk in unreplaced),
+            'replacement_required': r.replacement_required,
         } for n, r in enumerate(receipts, 1)],
         'approved_total': _money(approved_total),
         'material_total': _money(mat_amount) if mat_quote and materials_used else '',

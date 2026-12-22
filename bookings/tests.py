@@ -100,7 +100,8 @@ class BookingWorkflowTests(TestCase):
     def test_roles_are_required_for_customer_and_handyman_pages(self):
         self.client.force_login(self.handyman)
         self.assertEqual(self.client.get(reverse('bookings:my_requests')).status_code, 403)
-        self.assertEqual(self.client.get(reverse('bookings:my_appointments')).status_code, 403)
+        # Appointment notifications link here, so the handyman lands on a page of their own portal
+        self.assertRedirects(self.client.get(reverse('bookings:my_appointments')), reverse('dashboard:assigned_jobs'))
         self.client.force_login(self.customer)
         self.assertEqual(self.client.get(reverse('bookings:handyman_requests')).status_code, 403)
 
@@ -187,17 +188,17 @@ class BookingWorkflowTests(TestCase):
         url = reverse('customer_portal:request_submitted', args=[self.request.pk])
         self.client.force_login(self.customer)
         page = self.client.get(url)
-        self.assertEqual(page.context['req']['status_label'], 'Waiting for handyman')
+        self.assertEqual(page.context['req']['status_label'], 'Submitted')              # request stage
         self.assertNotContains(page, 'Request submitted successfully')
         self.assertContains(self.client.get(url + '?sent=1'), 'Request submitted successfully')
         respond_to_assignment(offer, self.handyman, True)
         note = Notification.objects.get(recipient=self.customer, title='Handyman accepted your request')
         self.assertEqual(note.url, url)
         page = self.client.get(url)
-        self.assertEqual(page.context['req']['status_label'], 'Handyman accepted')
+        self.assertEqual(page.context['req']['status_label'], 'Assigned')
         self.assertEqual(page.context['banner']['title'], 'handyman accepted your request')
         self.assertEqual(page.context['steps'][1]['state'], 'done')
-        self.assertContains(self.client.get(reverse('customer_portal:requests')), 'Handyman accepted')
+        self.assertContains(self.client.get(reverse('customer_portal:requests')), 'Assigned')
 
     def test_customer_request_page_follows_the_quotation(self):
         self.make_eligible(self.handyman)
@@ -239,11 +240,11 @@ class BookingWorkflowTests(TestCase):
         self.assertEqual(self.client.get(url).context['works'], [])
         respond_to_assignment(offer, self.handyman, True)
         work = self.client.get(url).context['works'][0]
-        self.assertEqual((work.sr, work.stage[0]), (self.request, 'Send your labour estimate'))
+        self.assertEqual((work.sr, work.stage[0], work.step[0]), (self.request, 'Assigned', 'Send your quotation'))
         LabourEstimate.objects.create(request=self.request, handyman=self.handyman, amount=1000,
                                       breakdown='Fix leak')
         work = self.client.get(url).context['works'][0]
-        self.assertEqual(work.stage[0], 'Estimate with the admin')
+        self.assertEqual((work.stage[0], work.step[0]), ('Quoting', 'Estimate with the admin'))
 
     def test_send_refuses_an_ineligible_handyman(self):
         with self.assertRaises(ValidationError):
@@ -434,6 +435,23 @@ class BookingWorkflowTests(TestCase):
         respond_to_appointment(second, self.other_customer, True)
         with self.assertRaises(ValidationError):
             confirm_appointment(second, self.admin)
+
+    def test_on_hold_job_prevents_appointment_cancellation_and_rescheduling(self):
+        appointment = Appointment.objects.create(
+            service_request=self.request, handyman=self.handyman, appointment_type=Appointment.TYPE_SERVICE,
+            appointment_date=timezone.localdate() + timedelta(days=2), time_slot='morning',
+            status=Appointment.STATUS_CONFIRMED, customer_response=Appointment.CUSTOMER_ACCEPTED)
+        job = Job.objects.create(service_request=self.request, customer=self.customer, handyman=self.handyman,
+                                 status=Job.ON_HOLD, waiting_on='customer_decision')
+        with self.assertRaises(ValidationError):
+            cancel_appointment(appointment, self.admin, 'Change of plan')
+        with self.assertRaises(ValidationError):
+            propose_reschedule(appointment, day=timezone.localdate() + timedelta(days=3),
+                               slot='afternoon', notes='', actor=self.admin)
+        appointment.refresh_from_db()
+        job.refresh_from_db()
+        self.assertEqual(appointment.status, Appointment.STATUS_CONFIRMED)
+        self.assertEqual(job.status, Job.ON_HOLD)
 
     def test_cancellation_requires_reason_and_reschedule_requires_future_slot(self):
         self.accepted_assignment()

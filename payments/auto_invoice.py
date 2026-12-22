@@ -9,7 +9,7 @@ from decimal import Decimal
 
 from django.db.models import Sum
 from django.urls import reverse
-
+from django.db import transaction
 from notifications.services import notify_admins, notify_user
 
 from .models import Invoice, InvoicePayment, Refund
@@ -67,41 +67,137 @@ def issue_if_ready(service_request):
     return invoice
 
 
+@transaction.atomic
 def record_unused_materials(final):
-    """Once the final material quotation is known, the customer may have paid for more materials than were
-    bought. Record that unused part as a refund (pending: the administrator sends it, or cancels it and records a
-    credit instead). Returns the Refund, or None when there is nothing to give back."""
+    """Record unused prepaid material money as pending refunds.
+
+    Refunds may be allocated across the original job invoice
+    and subsequent additional material invoices.
+
+    Returns the first created Refund, or None.
+    """
     invoice = paid_job_invoice(final.request)
+
     if invoice is None:
-        return None             # older requests: the invoice follows the final quotation, nothing was prepaid
-    if invoice.refunds.filter(reason=Refund.UNUSED_MATERIALS).exclude(status=Refund.CANCELLED).exists():
         return None
-    paid_for = invoice.materials_amount + (
-        Invoice.objects.filter(request=final.request, invoice_type=Invoice.ADDITIONAL, status=Invoice.PAID)
-        .aggregate(total=Sum('materials_amount'))['total'] or Decimal('0'))
+
+    invoice = Invoice.objects.select_for_update().get(
+        pk=invoice.pk
+    )
+
+    additional = list(
+        Invoice.objects.select_for_update().filter(
+            request=final.request,
+            invoice_type=Invoice.ADDITIONAL,
+            status=Invoice.PAID,
+        ).order_by('-pk')
+    )
+
+    invoices = [invoice] + additional
+
+    if Refund.objects.filter(
+        invoice__in=invoices,
+        reason=Refund.UNUSED_MATERIALS,
+    ).exclude(status=Refund.CANCELLED).exists():
+        return None
+
+    paid_for = sum(
+        (item.materials_amount for item in invoices),
+        Decimal('0'),
+    )
+
     if final.total_amount > paid_for:
-        # Safety net: the receipts cost more than was paid (the extra is paid before it is bought, so this is rare)
         notify_admins(
-            'other', 'Extra materials not yet paid',
-            f'{final.request.reference} \u00b7 The materials cost MUR {final.total_amount - paid_for:,.2f} more than '
-            'the customer paid. Collect the difference from the customer.',
-            url=reverse('bookings:admin_request_detail', args=[final.request_id]))
+            'other',
+            'Extra materials not yet paid',
+            f'{final.request.reference} · The materials cost '
+            f'MUR {final.total_amount - paid_for:,.2f} more '
+            'than the customer paid. Collect the difference.',
+            url=reverse(
+                'bookings:admin_request_detail',
+                args=[final.request_id],
+            ),
+        )
         return None
-    amount = min(paid_for - final.total_amount, invoice.refundable)
-    if amount <= 0:
+
+    remaining = paid_for - final.total_amount
+
+    if remaining <= 0:
         return None
-    refund = Refund.objects.create(
-        invoice=invoice, kind=Refund.REFUND, reason=Refund.UNUSED_MATERIALS, amount=amount,
-        note=f'Paid for materials: MUR {paid_for:,.2f}. The receipts came to MUR {final.materials_amount:,.2f}; '
-             f'the final material quotation is MUR {final.total_amount:,.2f}.')
+
+    refunds = []
+
+    for source in additional + [invoice]:
+        if remaining <= 0:
+            break
+
+        amount = min(
+            remaining,
+            source.materials_amount,
+            source.refundable,
+        )
+
+        if amount <= 0:
+            continue
+
+        refund = Refund.objects.create(
+            invoice=source,
+            kind=Refund.REFUND,
+            reason=Refund.UNUSED_MATERIALS,
+            amount=amount,
+            note=(
+                f'Paid for materials: MUR {paid_for:,.2f}. '
+                f'Receipts: MUR {final.materials_amount:,.2f}. '
+                f'Final material quotation: '
+                f'MUR {final.total_amount:,.2f}. '
+                f'Refund allocated to invoice {source.number}.'
+            ),
+        )
+
+        refunds.append(refund)
+        remaining -= amount
+
     reference = final.request.reference
-    notify_user(
-        final.request.customer, 'other', 'Refund being processed',
-        f'{reference} \u00b7 MUR {amount:,.2f} of the material money was not spent and is being refunded to you.',
-        url=reverse('payments:refund_detail', args=[refund.pk]))
+
+    if remaining > 0:
+        notify_admins(
+            'other',
+            'Unused material refund requires review',
+            f'{reference} · MUR {remaining:,.2f} could not '
+            'be allocated to the available invoice balances. '
+            'Review previous refunds and payments.',
+            url=reverse('payments:refund_list'),
+        )
+
+    if not refunds:
+        return None
+
+    for refund in refunds:
+        notify_user(
+            final.request.customer,
+            'other',
+            'Refund being processed',
+            f'{reference} · MUR {refund.amount:,.2f} '
+            'of the material money was not spent and '
+            'is being refunded to you.',
+            url=reverse(
+                'payments:refund_detail',
+                args=[refund.pk],
+            ),
+        )
+
+    total_refund = sum(
+        (refund.amount for refund in refunds),
+        Decimal('0'),
+    )
+
     notify_admins(
-        'other', 'Unused material money to refund',
-        f'{reference} \u00b7 MUR {amount:,.2f} was not spent on materials. Send the refund (or record a credit) '
-        'from Refunds and credits.',
-        url=reverse('payments:refund_list'))
-    return refund
+        'other',
+        'Unused material money to refund',
+        f'{reference} · MUR {total_refund:,.2f} was not '
+        'spent on materials. Review the pending refunds '
+        'in Refunds and credits.',
+        url=reverse('payments:refund_list'),
+    )
+
+    return refunds[0]

@@ -14,8 +14,10 @@ def paginate(
     drop_parameters=(),
     base_url="",
     anchor="",
+    set_parameters=None,
 ):
-    """Paginate records while preserving query parameters and optional anchors."""
+    """Paginate records while preserving query parameters and optional anchors.
+    set_parameters: values every page link must carry, such as the tab the list is in."""
 
     paginator = Paginator(records, per_page)
 
@@ -29,6 +31,9 @@ def paginate(
 
         for name in drop_parameters:
             params.pop(name, None)
+
+        for name, value in (set_parameters or {}).items():
+            params[name] = value
 
         params[parameter] = number
 

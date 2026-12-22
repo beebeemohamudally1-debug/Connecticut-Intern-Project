@@ -13,6 +13,7 @@ from django.utils import timezone
 from bookings.models import ServiceRequest, ServiceRequestAssignment
 from jobs.models import Job
 
+from .completion import JobCompletion
 from .models import Invoice, LabourEstimate, MaterialPurchaseRequest, MaterialReceipt, Quotation
 from .payouts import (HandymanPayout, handyman_earnings, jobs_ready_for_payout, jobs_waiting_for_customer_payment,
                       suggested_amounts)
@@ -37,7 +38,8 @@ class PayoutBase(TestCase):
         self.handyman = User.objects.create_user('hand1', password='x', role='handyman')
         self.other_handyman = User.objects.create_user('hand2', password='x', role='handyman')
 
-    def make_job(self, *, pay_invoice=True, estimate=True, receipt=True, completed=True, labour_total='12000.00', material_total='900.00'):
+    def make_job(self, *, pay_invoice=True, estimate=True, receipt=True, completed=True, reviewed=True,
+                 labour_total='12000.00', material_total='900.00'):
         sr = ServiceRequest.objects.create(customer=self.customer, status='booked')
         ServiceRequestAssignment.objects.create(service_request=sr, handyman=self.handyman, status='accepted')
         est = None
@@ -60,6 +62,10 @@ class PayoutBase(TestCase):
             invoice.record_payment(self.admin, amount=invoice.total_amount, date_received=timezone.localdate(), method='bank_transfer', clear=True)
         job = Job.objects.create(service_request=sr, customer=self.customer, handyman=self.handyman, service_name='Plumbing',
                                  description='Leak', address='1 Main St', status='completed' if completed else 'in_progress')
+        if completed and reviewed:      # the customer confirmed and the administrator reviewed (needed before a payout)
+            now = timezone.now()
+            JobCompletion.objects.create(job=job, status=JobCompletion.CONFIRMED, deadline=now, responded_at=now,
+                                         reviewed_by=self.admin, reviewed_at=now)
         return job
 
     def pay(self, job, **over):
@@ -108,7 +114,7 @@ class RecordPayoutTests(PayoutBase):
             self.pay(job)
 
     def test_cannot_pay_more_than_the_customer_paid(self):
-        job = self.make_job()                       # customer paid 12000 + 900 = 12900
+        job = self.make_job()                       # customer paid 12000 + 900 = 12900 (no platform fee in this job)
         with self.assertRaises(ValidationError):
             self.pay(job, labour_amount=Decimal('12900.01'), materials_amount=Decimal('0'))
         self.pay(job, labour_amount=Decimal('12000.00'), materials_amount=Decimal('900.00'))
@@ -235,7 +241,7 @@ class PayoutViewTests(PayoutBase):
         self.login(self.admin)
         r = self.client.post(reverse('payments:payout_record', args=[job.pk]), {
             'labour_amount': '8000.00', 'materials_amount': '850.00', 'date_paid': timezone.localdate().isoformat(),
-            'method': 'cash', 'reference': 'X'})
+            'method': 'bank_transfer', 'reference': 'X'})
         self.assertEqual(r.status_code, 302)
         self.assertEqual(HandymanPayout.objects.get().amount, Decimal('8850.00'))
 
@@ -256,8 +262,8 @@ class PayoutViewTests(PayoutBase):
         job = self.make_job()
         self.login(self.admin)
         r = self.client.post(reverse('payments:payout_record', args=[job.pk]), {
-            'labour_amount': '99999.00', 'materials_amount': '0', 'date_paid': timezone.localdate().isoformat(), 'method': 'cash'})
-        self.assertContains(r, 'more than the customer paid')
+            'labour_amount': '99999.00', 'materials_amount': '0', 'date_paid': timezone.localdate().isoformat(), 'method': 'bank_transfer'})
+        self.assertContains(r, 'cannot be more than MUR')
         self.assertEqual(HandymanPayout.objects.count(), 0)
 
     def test_record_page_refuses_a_job_that_is_not_ready(self):
@@ -287,7 +293,7 @@ class PayoutViewTests(PayoutBase):
         p = self.pay(self.make_job(), labour_amount=Decimal('9000.00'))
         self.login(self.admin)
         page = self.client.get(reverse('payments:payout_detail', args=[p.pk]))
-        self.assertContains(page, 'Platform margin')
+        self.assertContains(page, 'Platform keeps')
         self.assertContains(page, 'differs from the approved estimate')
         self.login(self.handyman)
-        self.assertNotContains(self.client.get(reverse('payments:payout_detail', args=[p.pk])), 'Platform margin')
+        self.assertNotContains(self.client.get(reverse('payments:payout_detail', args=[p.pk])), 'Platform keeps')

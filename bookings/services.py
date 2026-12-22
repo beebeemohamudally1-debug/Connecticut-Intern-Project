@@ -3,7 +3,7 @@ from datetime import datetime, time, timedelta
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import transaction, IntegrityError
 from django.urls import reverse
 from django.utils import timezone
 
@@ -11,10 +11,11 @@ from accounts.models import User
 from jobs.models import Job
 from notifications.models import Notification
 from notifications.services import notify_admins
+from payments.cancellation import cancel_unpaid_invoices
 from payments.models import Invoice, Quotation
 
 from .handymen import forward_block
-from .models import Appointment, AppointmentEvent, ServiceRequest, ServiceRequestAssignment
+from .models import Appointment, AppointmentEvent, InspectionRequest, ServiceRequest, ServiceRequestAssignment
 
 
 def _require_admin(user):
@@ -234,6 +235,7 @@ def decline_request(service_request, admin_user, reason=''):
     _withdraw_open_offers(sr, f'{sr.reference} was declined by the administrator.')
     sr.status = ServiceRequest.STATUS_CANCELLED
     sr.save(update_fields=['status', 'updated_at'])
+    cancel_unpaid_invoices(sr)         # e.g. an inspection fee already issued; money already paid is never touched
     reason = (reason or '').strip()[:300]
     _notify(
         sr.customer, 'service_request', 'Request declined',
@@ -304,7 +306,7 @@ def propose_reschedule(appointment, *, day, slot, notes, actor):
         job = Job.objects.select_for_update().filter(
             service_request=appointment.service_request, handyman=appointment.handyman,
         ).exclude(status=Job.CANCELLED).order_by('-created_at').first()
-        if job and job.status in (Job.IN_PROGRESS, Job.COMPLETED):
+        if job and job.status in (Job.IN_PROGRESS, Job.ON_HOLD, Job.COMPLETED):
             raise ValidationError('This appointment cannot be rescheduled after work has started or completed.')
         if job:
             job.status = Job.CANCELLED
@@ -392,7 +394,7 @@ def confirm_appointment(appointment, admin_user):
         sr.status = ServiceRequest.STATUS_BOOKED
         sr.save(update_fields=['status', 'updated_at'])
         active_job = Job.objects.filter(
-            service_request=sr, status__in=[Job.ASSIGNED, Job.IN_PROGRESS, Job.COMPLETED],
+            service_request=sr, status__in=[Job.ASSIGNED, Job.IN_PROGRESS, Job.ON_HOLD, Job.COMPLETED],
         ).first()
         if not active_job:
             job = Job(
@@ -433,7 +435,7 @@ def cancel_appointment(appointment, admin_user, reason):
         related_job = Job.objects.select_for_update().filter(
             service_request=appointment.service_request,
         ).exclude(status=Job.CANCELLED).order_by('-created_at').first()
-    if related_job and related_job.status in (Job.IN_PROGRESS, Job.COMPLETED):
+    if related_job and related_job.status in (Job.IN_PROGRESS, Job.ON_HOLD, Job.COMPLETED):
         raise ValidationError('An appointment cannot be cancelled after work has started or completed.')
     appointment.status = Appointment.STATUS_CANCELLED
     appointment.cancellation_reason = reason[:300]
@@ -452,3 +454,38 @@ def cancel_appointment(appointment, admin_user, reason):
                 f'Appointment APT-{1000 + appointment.pk} for {sr.reference} was cancelled: {reason[:200]}',
                 reverse('bookings:my_appointments'))
     return appointment
+
+
+
+INSPECTION_REASON_MAX = 500
+
+
+@transaction.atomic
+def request_inspection(service_request, handyman, reason):
+    """The handyman who accepted the request asks for a site visit before quoting."""
+    sr = ServiceRequest.objects.select_for_update().select_related('customer').get(pk=service_request.pk)
+    reason = (reason or '').strip()
+    if not reason:
+        raise ValidationError('Say why you need to inspect the job.')
+    if len(reason) > INSPECTION_REASON_MAX:
+        raise ValidationError(f'Keep the reason under {INSPECTION_REASON_MAX} characters.')
+    if sr.status != ServiceRequest.STATUS_ASSIGNED or not sr.handyman_responses.filter(
+            handyman=handyman, status=ServiceRequestAssignment.STATUS_ACCEPTED).exists():
+        raise ValidationError('You can request an inspection only for a request you accepted and have not booked.')
+    if Quotation.objects.filter(request=sr).exists():
+        raise ValidationError('A quotation already exists for this request.')
+    if sr.inspection_requests.filter(handyman=handyman).exists():
+        raise ValidationError('You already requested an inspection for this request.')
+    try:
+        with transaction.atomic():
+            inspection = InspectionRequest.objects.create(service_request=sr, handyman=handyman, reason=reason)
+    except IntegrityError:
+        raise ValidationError('You already requested an inspection for this request.')
+    notify_admins('service_request', 'Inspection requested',
+                  f'{_name(handyman)} asked to inspect {sr.reference}: {reason}',
+                  reverse('bookings:admin_request_detail', args=[sr.pk]))
+    _notify(sr.customer, 'service_request', 'The handyman needs to inspect your job',
+            f'{_name(handyman)} needs to see the job for {sr.reference} before quoting. '
+            'The administrator will arrange the visit.',
+            reverse('bookings:my_request_detail', args=[sr.pk]))
+    return inspection

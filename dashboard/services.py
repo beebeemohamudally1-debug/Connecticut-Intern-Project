@@ -43,6 +43,7 @@ def get_admin_dashboard_stats():
         'in_progress_jobs': Job.objects.filter(
             status=Job.IN_PROGRESS
         ).count(),
+        'on_hold_jobs': Job.objects.filter(status=Job.ON_HOLD).count(),
         'completed_jobs': Job.objects.filter(
             status=Job.COMPLETED
         ).count(),
@@ -336,7 +337,7 @@ def get_admin_payment_details(limit=10):
         customer = quotation.request.customer
 
         payment_actions.append({
-            'ref': f'Q-{quotation.pk}',
+            'ref': quotation.number,
             'customer': customer.get_full_name() or customer.username,
             'amount': quotation.total_amount,
             'issue': 'Payment not recorded',

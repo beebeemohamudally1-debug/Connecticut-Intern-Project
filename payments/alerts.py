@@ -14,7 +14,7 @@ from notifications.models import Notification
 from notifications.services import notify_user
 
 from .models import Quotation
-
+from .material_navigation import material_request_url
 APPROVED, ACCEPTED, DECLINED = 'approved', 'accepted', 'declined'
 
 
@@ -29,9 +29,9 @@ def notice_kind(quotation):
 
 def notice_title(quotation, kind):
     return {
-        APPROVED: f"Material quotation Q-{quotation.pk} approved",
-        ACCEPTED: f"Labour quotation Q-{quotation.pk} accepted",
-        DECLINED: f"Quotation Q-{quotation.pk} declined by the customer",
+        APPROVED: f"Material quotation {quotation.number} approved",
+        ACCEPTED: f"Labour quotation {quotation.number} accepted",
+        DECLINED: f"Quotation {quotation.number} declined by the customer",
     }[kind]
 
 
@@ -72,20 +72,25 @@ def notify_handyman_about_quotation(quotation, by):
     if sent:
         raise ValidationError(f"The handyman was already notified on {sent:%d %b %Y}.")
 
-    ref, pk = quotation.request.reference, quotation.pk
+    ref, number = quotation.request.reference, quotation.number
     is_material = quotation.quotation_type == Quotation.MATERIAL
+    purchase = getattr(quotation, 'purchase_request', None)
     if kind == APPROVED:
-        message = (f"The customer approved material quotation Q-{pk} for {ref}. "
+        message = (f"The customer approved material quotation {number} for {ref}. "
                    "You can now buy the materials and upload the receipts.")
-        url = reverse('payments:my_materials')
+        url = material_request_url(purchase)
     elif kind == ACCEPTED:
-        message = (f"The customer accepted labour quotation Q-{pk} for {ref}. "
+        message = (f"The customer accepted labour quotation {number} for {ref}. "
                    "Send your material request now, or one with a cost of 0 if no materials are needed.")
         url = reverse('payments:my_materials')
     else:
-        message = (f"The customer declined {'material' if is_material else 'labour'} quotation Q-{pk} for {ref}. "
+        message = (f"The customer declined {'material' if is_material else 'labour'} quotation {number} for {ref}. "
                    f"Please do not {'buy the materials' if is_material else 'plan the job'}.")
-        url = reverse('payments:my_materials' if is_material else 'payments:my_estimates')
+        url = (
+            material_request_url(purchase)
+            if is_material
+            else reverse('payments:my_estimates')
+        )
     notification = notify_user(handyman, 'quotation', notice_title(quotation, kind), message, url=url)
     if notification is None:
         raise ValidationError("The handyman's account is inactive, so nothing was sent.")
