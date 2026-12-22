@@ -2,6 +2,7 @@ import logging
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.core.exceptions import ValidationError
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -192,6 +193,10 @@ def job_requests(request):
         anchor='answered-requests',
     )
 
+    from bookings.cancellation import agreed_price
+    new = list(new_pagination['page'].object_list)
+    for a in new:
+        a.price = agreed_price(a.service_request)          # a job that is already paid: the price is fixed
     answered = list(answered_pagination['page'].object_list)
     for a in answered:
         sr = a.service_request
@@ -201,14 +206,14 @@ def job_requests(request):
             a.status == ServiceRequestAssignment.STATUS_ACCEPTED
             and sr.status == ServiceRequest.STATUS_ASSIGNED
             and a.inspection is None
-            and not sr.quotations.all()
+            and not any(q.status != 'cancelled' for q in sr.quotations.all())
         )
 
     return render(
         request,
         'dashboard/handyman_job_requests.html',
         {
-            'new': list(new_pagination['page'].object_list),
+            'new': new,
             'answered': answered,
             'new_pagination': new_pagination,
             'answered_pagination': answered_pagination,
@@ -350,12 +355,12 @@ def _skill_requests(user):
     from bookings.models import HandymanProfileRequest as Request
 
     labels = {Request.STATUS_PENDING: ('Pending review', 'ye'), Request.STATUS_APPROVED: ('Approved', 'gr'),
-              Request.STATUS_REJECTED: ('Rejected', 're')}
+              Request.STATUS_REJECTED: ('Rejected', 're'), Request.STATUS_WITHDRAWN: ('Withdrawn', '')}
     rows = []
     for r in Request.objects.filter(handyman=user, request_type=Request.TYPE_SKILL).order_by('-submitted_at', '-pk'):
         label, tone = labels.get(r.status, (r.get_status_display(), ''))
         rows.append({
-            'ref': f'SKR-{100 + r.pk}',               # same reference as the admin skill pages
+            'pk': r.pk, 'ref': f'SKR-{100 + r.pk}',               # same reference as the admin skill pages
             'skill': skill_of(r), 'action': r.action, 'current': r.current_value, 'submitted': r.submitted_at,
             'status': label, 'tone': tone, 'pending': r.status == Request.STATUS_PENDING, 'note': r.admin_note,
             'reason': details(r)['reason'],
@@ -411,6 +416,20 @@ def skill_request(request):
         form.file_lost = bool(request.FILES)
         return _profile_page(request, skill_form=form, tab='skills')
     messages.success(request, f'Your request for {sent.requested_value} was sent. The administrator will review it.')
+    return redirect(reverse('dashboard:handyman_profile') + '?tab=skills')
+
+
+@role_required('handyman')
+@require_POST
+def skill_withdraw(request, pk):
+    """Skills tab: take back a skill request the administrator has not answered yet."""
+    from accounts import skill_requests
+    try:
+        name = skill_requests.withdraw(pk, request.user)
+    except ValidationError as error:
+        messages.error(request, ' '.join(error.messages))
+    else:
+        messages.success(request, f'Your request for {name} was withdrawn. You can ask again at any time.')
     return redirect(reverse('dashboard:handyman_profile') + '?tab=skills')
 
 

@@ -138,7 +138,9 @@
                     <li>
                         <div class="rq"><strong>{% if r.action == 'modify' %}Change {{ r.current }} to {{ r.skill }}{% elif r.action == 'remove' %}Remove {{ r.skill }}{% else %}{{ r.skill }}{% endif %}</strong>
                             <small class="muted">{{ r.ref }} &middot; {{ r.submitted|date:"j M Y" }}</small>
-                            {% if r.note %}<small class="rq-note"><b>Administrator:</b> {{ r.note }}</small>{% endif %}</div>
+                            {% if r.note %}<small class="rq-note"><b>Administrator:</b> {{ r.note }}</small>{% endif %}
+                            {% if r.pending %}<details class="rq-undo"><summary>Withdraw</summary>
+                                <form method="post" action="{% url 'dashboard:skill_withdraw' r.pk %}">{% csrf_token %}<span>Take back this request?</span><button class="btn-o is-danger" type="submit">Yes, withdraw it</button></form></details>{% endif %}</div>
                         <span class="b {{ r.tone }}">{{ r.status }}</span>
                     </li>
                     {% empty %}<li class="mut">No skill requests yet.</li>{% endfor %}

@@ -53,6 +53,7 @@ PARENTS = {
     'payments:batch_detail': _EARNINGS,
     'payments:bank_details': _EARNINGS,
     'payments:subscription_receipt': _BILLING,
+    'bookings:withdraw': ('dashboard:assigned_jobs', 'Assigned Jobs'),
     'dashboard:report_customer': _HELP,
     'dashboard:skill_request': ('dashboard:handyman_profile', 'My Profile'),      # shown again when it has errors
     # both
@@ -69,6 +70,7 @@ FORMS = {
     'helpdesk:new', 'payments:estimate_submit', 'payments:estimate_resubmit', 'payments:handyman_quotation_revise',
     'payments:material_request_submit', 'payments:material_request_resubmit', 'payments:receipt_upload',
     'payments:higher_cost_send', 'payments:higher_cost_revise', 'payments:bank_details', 'dashboard:skill_request',
+    'bookings:withdraw',
 }
 
 

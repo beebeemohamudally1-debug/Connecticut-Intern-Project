@@ -32,6 +32,18 @@
             <div><dt>Materials</dt><dd>{% if sr.materials_provider %}{{ sr.get_materials_provider_display }}{% else %}Not stated{% endif %}</dd></div>
         </dl>
         <p class="desc">{{ sr.problem_description }}</p>
+        {% if a.price %}
+        <section class="sec fixed-price" aria-label="Agreed price">
+            <div class="fixed-top"><div><h3>The price is already agreed</h3><p class="muted small">The customer paid for this job and the first handyman could not do it. You take it at the same price, without a new quotation.</p></div>
+                <div class="fixed-sum"><span>You receive</span><strong>MUR {{ a.price.total|floatformat:"2g" }}</strong></div></div>
+            <dl class="facts">
+                <div><dt>Labour</dt><dd>MUR {{ a.price.labour|floatformat:"2g" }}</dd></div>
+                <div><dt>Materials you buy, paid back with receipts</dt><dd>{% if a.price.bought %}Already bought by the first handyman{% else %}MUR {{ a.price.materials|floatformat:"2g" }}{% endif %}</dd></div>
+            </dl>
+            <p class="desc">{{ a.price.work }}</p>
+            {% if a.price.items %}<ul class="fixed-items">{% for i in a.price.items %}<li>{{ i.quantity|floatformat }} x {{ i.description }}</li>{% endfor %}</ul>{% endif %}
+        </section>
+        {% endif %}
         {% with photos=sr.attachments.all %}{% if photos %}<div class="sec">{% include "bookings/_request_photos.html" %}</div>{% endif %}{% endwith %}
         <form class="wk-form sec" method="post" action="{% url 'bookings:handyman_respond' a.pk %}">
             {% csrf_token %}
@@ -61,8 +73,8 @@
         <tr>
             <td>{{ a.service_request.reference }}</td>
             <td>{{ a.service_request.service_category|default:"Service request" }}</td>
-            <td><span class="pill {% if a.status == 'accepted' %}approved{% elif a.status == 'rejected' %}rejected{% else %}declined{% endif %}">{{ a.get_status_display }}</span></td>
-            <td>{{ a.responded_at|default:a.sent_at|date:"j M Y" }}</td>
+            <td><span class="pill {% if a.status == 'accepted' %}approved{% elif a.status == 'rejected' %}rejected{% else %}declined{% endif %}">{% if a.status == 'ended' %}{% if a.ended_by_role == 'handyman' %}You withdrew{% elif a.end_reason == 'customer_cancelled' %}Request cancelled{% else %}Given to another handyman{% endif %}{% else %}{{ a.get_status_display }}{% endif %}</span></td>
+            <td>{{ a.ended_at|default:a.responded_at|default:a.sent_at|date:"j M Y" }}</td>
             <td>{% if a.status == 'accepted' %}<a href="{% url 'dashboard:assigned_jobs' %}?job=r{{ a.service_request_id }}">Open</a>
                 {% if a.inspection %}
                 <p class="muted small">Inspection: {{ a.inspection.get_status_display }}</p>

@@ -1,0 +1,41 @@
+{% extends "dashboard/handyman_base.html" %}
+{% load static %}
+{% comment %}
+  Withdraw from a job (until the first clock-in). View: bookings.cancel_views.withdraw. Rules: bookings/cancellation.py.
+  Context: offer, sr, form, fixed (the customer already paid), bought (MUR of materials bought), visit, back
+{% endcomment %}
+{% block title %}Withdraw from {{ sr.reference }} | HandyConnect{% endblock %}
+{% block page %}assigned-jobs{% endblock %}
+{% block crumbs %} &rsaquo; Withdraw{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'dashboard/css/handyman_work.css' %}">{% endblock %}
+{% block content %}
+<h1 class="page-title">Withdraw from this job?</h1>
+<p class="page-sub">{{ sr.reference }} &middot; {{ sr.service_category|default:"Service request" }} for {{ sr.contact_name|default:sr.customer.get_full_name }}</p>
+{% include "payments/_messages.html" %}
+<div class="grid2">
+    <form class="card wk-form" method="post" novalidate aria-labelledby="why-h">
+        {% csrf_token %}
+        <h2 id="why-h">Why can you not do it?</h2>
+        <fieldset class="choices"><legend class="go-there-for">Reason</legend>
+            {% for radio in form.reason %}<label class="choice"><input type="radio" name="reason" value="{{ radio.data.value }}" required{% if radio.data.selected %} checked{% endif %}> {{ radio.choice_label }}</label>{% endfor %}
+        </fieldset>
+        {% for e in form.reason.errors %}<p class="err">{{ e }}</p>{% endfor %}
+        <label for="wd-note">Explain in a few words <i>*</i></label>
+        <textarea class="in" id="wd-note" name="note" rows="4" minlength="10" maxlength="500" required placeholder="For example: my van broke down and I have no transport this week"{% if form.note.errors %} aria-invalid="true" aria-describedby="wd-note-e"{% endif %}>{{ form.note.value|default:'' }}</textarea>
+        {% for e in form.note.errors %}<p class="err" id="wd-note-e">{{ e }}</p>{% endfor %}
+        <p class="muted small">The administrator reads this. The customer only sees that you can no longer do the job.</p>
+        <div class="btns"><button class="btn is-danger" type="submit">Withdraw from this job</button><a class="btn-o" href="{{ back }}">Keep this job</a></div>
+    </form>
+    <section class="card" aria-labelledby="next-h">
+        <h2 id="next-h">What happens next</h2>
+        <ul class="next-list">
+            <li><strong>The customer is told at once.</strong> {% if fixed %}They already paid, so the administrator finds another handyman.{% else %}They can choose another handyman.{% endif %}</li>
+            {% if visit %}<li><strong>Your visit on {{ visit.appointment_date|date:"j M Y" }} is cancelled.</strong></li>{% endif %}
+            {% if not fixed %}<li><strong>Your quotation for this job is cancelled.</strong></li>{% endif %}
+            {% if bought %}<li><strong>You bought materials for MUR {{ bought|floatformat:"2g" }}.</strong> The administrator contacts you about them.</li>{% endif %}
+            <li><strong>It counts in your performance.</strong> One withdrawal is not a problem. Many withdrawals lower your standing.</li>
+            <li><strong>You cannot take this request back later.</strong></li>
+        </ul>
+    </section>
+</div>
+{% endblock %}

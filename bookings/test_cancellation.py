@@ -374,3 +374,116 @@ class CustomerCancelTests(Base):
         sr.refresh_from_db()
         self.assertEqual((sr.cancelled_by, sr.cancel_reason), (self.admin, 'Not offered here'))
         self.assertIsNotNone(sr.cancelled_at)
+
+
+# ============================================================ the handyman leaves
+class WithdrawTests(Base):
+    def test_unpaid_starts_again_with_another_handyman(self):
+        quote, invoice = self.accept_quote()
+        self.assertFalse(self.withdraw())
+        quote.refresh_from_db()
+        invoice.refresh_from_db()
+        self.assertEqual((self.sr.status, self.offer.status, self.offer.ended_by_role, self.offer.end_note),
+                         ('reviewing', 'ended', 'handyman', NOTE))
+        self.assertEqual((quote.status, invoice.status), ('cancelled', 'cancelled'))
+        self.assertTrue(services.can_choose_another(self.sr))
+        self.told(self.customer, 'Choose another handyman')
+        services.change_handyman(self.sr, self.bruno)
+        services.respond_to_assignment(Offer.objects.get(handyman=self.bruno), self.bruno, True)
+        self.refresh()
+        self.assertEqual(can_quote(self.bruno, self.sr), '')
+        new_quote, new_invoice = self.accept_quote(handyman=self.bruno, labour='1500')
+        self.assertEqual((new_invoice.status, new_invoice.handyman, new_quote.handyman), ('issued', self.bruno, self.bruno))
+
+    def test_paid_waits_for_the_admin(self):
+        quote, invoice = self.paid()
+        job = self.book()
+        self.assertTrue(self.withdraw())
+        for thing in (quote, invoice, job):
+            thing.refresh_from_db()
+        self.assertEqual((quote.status, invoice.status, job.status, self.sr.status), ('accepted', 'paid', 'cancelled', 'reviewing'))
+        self.assertFalse(services.can_choose_another(self.sr))
+        self.told(self.admin, 'needs a new handyman')
+        self.told(self.customer, 'Your payment is safe')
+        page = self.page(self.customer, 'customer_portal:request_submitted', self.sr.pk)
+        self.assertContains(page, 'We are finding you another handyman')
+        self.assertContains(page, 'Cancel this request')
+        self.assertNotContains(page, 'id="choose"')
+        self.assertContains(self.page(self.customer, 'customer_portal:requests'), 'Finding a new handyman')
+        self.assertEqual(self.cancel().refund_total, invoice.total_amount)         # or he asks for the money
+
+    def test_reported_transfer_counts_as_money(self):
+        _, invoice = self.accept_quote()
+        self.report(invoice)
+        self.assertTrue(self.withdraw())
+        invoice.refresh_from_db()
+        self.assertEqual(invoice.status, 'issued')
+
+    def test_not_after_clocking_in(self):
+        self.paid()
+        job = self.book()
+        TimeLog.objects.create(job=job, arrived_at=timezone.now())
+        with self.assertRaises(ValidationError):
+            self.withdraw()
+
+    def test_reason_is_needed(self):
+        for note in ('', '   short    ', 'x' * 501):
+            with self.assertRaises(ValidationError):
+                cancellation.withdraw(self.offer, self.anna, note.strip())
+        with self.assertRaises(ValidationError):
+            cancellation.withdraw(self.offer, self.bruno, NOTE)
+        with self.assertRaises(ValidationError):
+            cancellation.withdraw(self.offer, self.anna, NOTE, reason='no_show')
+
+    def test_twice(self):
+        self.withdraw()
+        with self.assertRaises(ValidationError):
+            self.withdraw()
+
+    def test_unanswered_higher_cost_goes_away(self):
+        quote, _ = self.paid()
+        extra = Quotation.objects.create(request=self.sr, quotation_type='extra', extra_for=quote, work_description='x',
+                                         total_amount=50, materials_amount=550, status='sent', created_by=self.anna)
+        self.withdraw()
+        extra.refresh_from_db()
+        self.assertEqual(extra.status, 'cancelled')
+
+    def test_the_pages(self):
+        self.paid()
+        job = self.book()
+        link = reverse('bookings:withdraw', args=[self.offer.pk])
+        self.assertContains(self.page(self.anna, 'dashboard:assigned_jobs'), link)
+        self.assertContains(self.page(self.anna, 'jobs:detail', job.pk), link)
+        self.assertNotContains(self.page(self.customer, 'jobs:detail', job.pk), link)
+        self.assertContains(self.page(self.anna, 'bookings:withdraw', self.offer.pk), 'It counts in your performance')
+        self.assertEqual(self.page(self.bruno, 'bookings:withdraw', self.offer.pk).status_code, 404)
+        self.assertEqual(self.page(self.customer, 'bookings:withdraw', self.offer.pk).status_code, 403)
+        wrong = self.page(self.anna, 'bookings:withdraw', self.offer.pk, post={'reason': 'unavailable', 'note': 'ill'})
+        self.assertContains(wrong, 'at least 10 characters')
+        done = self.page(self.anna, 'bookings:withdraw', self.offer.pk, post={'reason': 'unavailable', 'note': NOTE}, follow=True)
+        self.assertContains(done, 'You are no longer on')
+        self.assertEqual(done.context['works'], [])                   # gone from Assigned Jobs
+        self.assertContains(self.page(self.anna, 'dashboard:job_requests'), 'You withdrew')
+        again = self.page(self.anna, 'bookings:withdraw', self.offer.pk, follow=True)
+        self.assertContains(again, 'not working on this request any more')
+
+    def test_choose_another_on_the_customer_page(self):
+        self.withdraw()
+        page = self.page(self.customer, 'customer_portal:request_submitted', self.sr.pk)
+        self.assertContains(page, 'can no longer do this job')
+        self.assertEqual({h['id'] for h in page.context['handymen']}, {str(self.bruno.pk), str(self.chloe.pk)})
+        self.page(self.customer, 'bookings:choose_handyman', self.sr.pk, post={'handyman': self.bruno.pk, 'region': 'Moka'})
+        self.assertTrue(Offer.objects.filter(handyman=self.bruno, status='sent').exists())
+
+    def test_request_started_the_earlier_way(self):
+        """Old labour estimate and quotation of the handyman who left do not block the next one."""
+        from payments.models import LabourEstimate
+        estimate = LabourEstimate.objects.create(request=self.sr, handyman=self.anna, amount=900, status='approved')
+        Quotation.objects.create(request=self.sr, quotation_type='labour', labour_estimate=estimate, work_description='x',
+                                 total_amount=900, status='sent', created_by=self.admin)
+        self.assertIn('earlier estimate process', can_quote(self.anna, self.sr))
+        self.withdraw()
+        services.change_handyman(self.sr, self.bruno)
+        services.respond_to_assignment(Offer.objects.get(handyman=self.bruno), self.bruno, True)
+        self.refresh()
+        self.assertEqual(can_quote(self.bruno, self.sr), '')

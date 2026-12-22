@@ -17,6 +17,7 @@ urlpatterns = [
     # Handyman request inbox
     path('handyman/requests/', views.handyman_requests, name='handyman_requests'),
     path('handyman/requests/<int:pk>/respond/', views.handyman_respond, name='handyman_respond'),
+    path('handyman/requests/<int:pk>/withdraw/', cancel_views.withdraw, name='withdraw'),
     path('handyman/profile/service-requests/', views.handyman_service_change_requests, name='handyman_service_change_requests'),
     # Admin portal - Manage Service Requests
     path('admin/requests/', views.admin_requests, name='admin_requests'),

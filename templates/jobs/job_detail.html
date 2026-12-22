@@ -154,7 +154,7 @@
     {% empty %}<p class="mut">None.</p>{% endfor %}</div>
   {% endif %}
 
-  {% if role != 'admin' %}<div><a class="btn o" href="{% url 'complaints:create' %}?job={{ job.pk }}">Report a problem with this job</a></div>{% endif %}
+  {% if role != 'admin' %}<div class="btns"><a class="btn o" href="{% url 'complaints:create' %}?job={{ job.pk }}">Report a problem with this job</a>{% if withdraw_offer %}<a class="btn-o is-danger" href="{% url 'bookings:withdraw' withdraw_offer.pk %}">Withdraw from this job</a>{% endif %}</div>{% endif %}
 </div>
 </div>
 {% endif %}

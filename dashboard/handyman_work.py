@@ -206,6 +206,12 @@ class Work:
         return self.assignment is not None
 
     @property
+    def can_withdraw(self):
+        """Same rule as bookings.cancellation.withdraw_issue: until the first clock-in."""
+        return (self.assignment is not None and self.sr.status not in ('cancelled', 'completed')
+                and (self.job is None or self.job.status == Job.ASSIGNED))
+
+    @property
     def material_url(self):
         return reverse('payments:material_request_submit', args=[self.sr.pk]) if self.can_use_payments else ''
 

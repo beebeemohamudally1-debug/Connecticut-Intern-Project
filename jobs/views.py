@@ -18,6 +18,7 @@ from .forms import (
     LocationForm,
 )
 from .models import Job, ProgressReport, TimeLog, WorkEvidence
+from bookings.cancellation import withdraw_issue
 from bookings.models import Appointment, AppointmentEvent, ServiceRequest
 from .permissions import base_template_for, get_role, role_required
 from .signals import job_completed
@@ -79,6 +80,8 @@ def job_detail(request, pk):
         'complaints': job.complaints.all() if role == 'admin' else [],
     }
     if role == 'handyman' and job.is_open:
+        offer = job.service_request and job.service_request.handyman_responses.filter(handyman=request.user).first()
+        context['withdraw_offer'] = offer if offer and not withdraw_issue(offer) else None
         context['show_directions'] = True
         context['directions_url'] = directions_url(job.address)
         context['map_preview_url'] = map_preview_url(job.address)

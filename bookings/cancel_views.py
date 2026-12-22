@@ -9,7 +9,7 @@ from dashboard.permissions import role_required
 
 from . import cancellation
 from .cancellation import PlanChanged, cancel_plan
-from .models import ServiceRequest
+from .models import ServiceRequest, ServiceRequestAssignment as Offer
 
 CANCEL_REASONS = [
     'I do not need this job any more',
@@ -84,3 +84,40 @@ def cancel_request(request, pk):
     return render(request, 'customer/cancel_request.html', {
         'sr': sr, 'plan': plan, 'form': form, 'back': back, 'handyman': offer.handyman if offer else None,
         'other': OTHER})
+
+
+# ------------------------------------------------------------------ handyman: leave a job
+class WithdrawForm(forms.Form):
+    reason = forms.ChoiceField(
+        choices=[(Offer.END_UNAVAILABLE, 'I am not available any more'), (Offer.END_OTHER, 'Another reason')],
+        widget=forms.RadioSelect, error_messages={'required': 'Choose a reason.', 'invalid_choice': 'Choose a reason.'})
+    note = forms.CharField(
+        min_length=cancellation.NOTE_MIN, max_length=cancellation.NOTE_MAX, widget=forms.Textarea, error_messages={
+            'required': 'Explain why you are withdrawing.',
+            'min_length': f'Write at least {cancellation.NOTE_MIN} characters, so the administrator understands.',
+            'max_length': f'Keep it under {cancellation.NOTE_MAX} characters.'})
+
+
+@role_required('handyman')
+def withdraw(request, pk):
+    """The handyman leaves a job he accepted (pk: his offer). Possible until the first clock-in."""
+    offer = get_object_or_404(Offer.objects.select_related('service_request__customer'), pk=pk, handyman=request.user)
+    sr, back = offer.service_request, reverse('dashboard:assigned_jobs')
+    issue = cancellation.withdraw_issue(offer)
+    if issue:
+        messages.error(request, issue)
+        return redirect(back)
+    form = WithdrawForm(request.POST or None)
+    if request.method == 'POST' and form.is_valid():
+        try:
+            cancellation.withdraw(offer, request.user, form.cleaned_data['note'], form.cleaned_data['reason'])
+        except ValidationError as error:
+            messages.error(request, ' '.join(error.messages))
+        else:
+            messages.success(request, f'You are no longer on {sr.reference}. The customer was told.')
+        return redirect(back)
+    return render(request, 'dashboard/handyman_withdraw.html', {
+        'offer': offer, 'sr': sr, 'form': form, 'fixed': cancellation.price_is_fixed(sr),
+        'bought': cancellation.materials_bought(sr), 'back': f'{back}?job=r{sr.pk}',
+        'visit': sr.appointments.filter(handyman=request.user, status__in=['pending', 'confirmed']).order_by(
+            'appointment_date').first()})

@@ -108,6 +108,10 @@
         {% else %}
         <p class="muted small sec">The job is created once the customer has paid and confirmed the date. You will be notified.</p>
         {% endif %}
+        {% if w.can_withdraw %}
+        <div class="sec leave"><p class="muted small">Can you not do this job any more? Tell us early, so the customer can find someone else.</p>
+            <a class="btn-o is-danger" href="{% url 'bookings:withdraw' w.assignment.pk %}">Withdraw from this job</a></div>
+        {% endif %}
     </section>
     {% endwith %}
 </div>

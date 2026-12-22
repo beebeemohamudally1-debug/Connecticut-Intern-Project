@@ -20,6 +20,7 @@ from payments.models import LabourEstimate, Quotation, request_payment_state
 from services.models import Service
 
 from .forms import ServiceRequestForm
+from .cancellation import price_is_fixed
 from .handymen import forward_block as _forward_block, other_handymen as _other_handymen
 from .models import (Appointment, HandymanProfileRequest, ServiceRequest, ServiceRequestAssignment, ServiceRequestAttachment)
 from .services import (
@@ -34,6 +35,8 @@ STATES = {
     'forwarded': 'Forwarded',      # sent, waiting for the handyman's answer
     'accepted': 'Accepted',
     'rejected': 'Rejected',
+    'left': 'Handyman left',             # nothing paid: the customer chooses another one
+    'reassign': 'Needs a new handyman',  # already paid: the administrator finds one
     'booked': 'Booked',
     'completed': 'Completed',
     'cancelled': 'Cancelled',
@@ -56,7 +59,10 @@ def _state(sr, latest):
         return 'review'
     if latest is None or latest.status == ServiceRequestAssignment.STATUS_WITHDRAWN:
         return 'review'
-    return {ServiceRequestAssignment.STATUS_SENT: 'forwarded',
+    if latest.status in (ServiceRequestAssignment.STATUS_ENDED, ServiceRequestAssignment.STATUS_REJECTED) and price_is_fixed(sr):
+        return 'reassign'
+    return {ServiceRequestAssignment.STATUS_ENDED: 'left',
+            ServiceRequestAssignment.STATUS_SENT: 'forwarded',
             ServiceRequestAssignment.STATUS_ACCEPTED: 'accepted',
             ServiceRequestAssignment.STATUS_REJECTED: 'rejected'}[latest.status]
 
@@ -192,10 +198,11 @@ def admin_request_detail(request, pk):
         'forwarded': "Waiting for the handyman's answer.",
         'accepted': 'Accepted the request.',
         'rejected': 'No reason given.',
+        'left': latest.end_note if latest else '', 'reassign': latest.end_note if latest else '',
         'cancelled': 'The request was cancelled.',
     }
     appointment = sr.appointments.exclude(status=Appointment.STATUS_CANCELLED).order_by('-appointment_date').first()
-    job = Job.objects.filter(service_request=sr).first()
+    job = Job.objects.filter(service_request=sr).exclude(status=Job.CANCELLED).first()
     page = {
         'photos': sr.attachments.all(),
         'inspections': sr.inspection_requests.select_related('handyman'),
@@ -211,9 +218,9 @@ def admin_request_detail(request, pk):
         'response': {
             'label': {'review': 'Not yet forwarded', 'forwarded': 'Waiting for answer', 'cancelled': 'Cancelled'}.get(state)
                      or (latest.get_status_display() if latest else 'Not yet forwarded'),
-            'tone': 'bad' if state == 'cancelled' else {'accepted': 'ok', 'rejected': 'bad'}.get(latest.status if latest else '', 'wait'),
+            'tone': 'bad' if state == 'cancelled' else {'accepted': 'ok', 'rejected': 'bad', 'ended': 'bad'}.get(latest.status if latest else '', 'wait'),
             # A cancelled request shows that instead of the handyman's last answer
-            'details': details['cancelled'] if state == 'cancelled' else (
+            'details': (sr.cancel_reason or details['cancelled']) if state == 'cancelled' else (
                 latest.response_note if latest and latest.response_note else details.get(state, '')),
             'on': f'{timezone.localtime(latest.responded_at):%d %b %Y}' if latest and latest.responded_at and state != 'cancelled' else '',
         },
