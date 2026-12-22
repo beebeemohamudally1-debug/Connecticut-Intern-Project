@@ -15,6 +15,7 @@ from bookings.services import (
     cancel_appointment, confirm_appointment, create_appointment_proposal,
     propose_reschedule, service_payment_readiness,
 )
+from bookings.slots import SLOT_HOURS, slot_text
 from dashboard.permissions import role_required
 from jobs.models import Job
 from payments.models import Invoice, Quotation, inspection_fee
@@ -22,7 +23,7 @@ from payments.models import Invoice, Quotation, inspection_fee
 from .admin_views import _initials, _person_name
 from .paging import filter_rows, paginate
 
-SLOT_TIMES = {'morning': '08:00 - 12:00', 'afternoon': '13:00 - 17:00'}
+SLOT_TIMES = {slot: slot_text(slot, ' - ') for slot in SLOT_HOURS}
 TYPE_LABEL = {Appointment.TYPE_INSPECTION: 'Inspection', Appointment.TYPE_SERVICE: 'Service'}
 
 

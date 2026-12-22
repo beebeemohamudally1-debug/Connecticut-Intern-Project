@@ -28,6 +28,7 @@ from bookings.handymen import handyman_choices, other_handymen
 from bookings.models import ServiceRequestAssignment as Offer
 from django.conf import settings
 from bookings.services import can_choose_another, send_request
+from bookings.slots import SLOT_OPTIONS
 from bookings.cancel_views import cancel_help_url
 from bookings.cancellation import cancel_plan, price_is_fixed
 
@@ -39,7 +40,7 @@ _STATUS = {
 }
 _APPT = {'pending': ('Pending', 'warn'), 'confirmed': ('Scheduled', 'info'),
          'cancelled': ('Cancelled', 'bad'), 'completed': ('Completed', 'ok')}
-_SLOT = {'morning': 'Morning · 09–12', 'afternoon': 'Afternoon · 13–17'}
+_SLOT = dict(SLOT_OPTIONS)
 
 
 def _latest_offer(sr):
@@ -164,7 +165,7 @@ def new_request(request):
     cats = list(ServiceCategory.objects.filter(is_active=True).values_list('name', flat=True))
     areas = list(ServiceArea.objects.filter(is_active=True).values_list('name', flat=True))
     handymen = handyman_choices()
-    ctx = {'categories': cats, 'values': {}, 'errors': {}, 'service_areas': areas, 'handymen': handymen}
+    ctx = {'slots': SLOT_OPTIONS, 'categories': cats, 'values': {}, 'errors': {}, 'service_areas': areas, 'handymen': handymen}
     if request.method == 'POST':
         v = {k: request.POST.get(k, '').strip() for k in (
             'service_category', 'region', 'handyman', 'title', 'problem_description', 'service_address',
@@ -581,7 +582,7 @@ def history(request):
                          'feedback_label': 'Submitted privately' if rv else 'Share feedback',
                          'url': '' if rv else reverse('reviews:submit_review', args=[j.pk])})
     return render(request, 'customer/history.html', {
-        'f': f, 'service': service, 'services': services, 'filtered': bool(text or service or start or end),
+        'slots': SLOT_OPTIONS, 'f': f, 'service': service, 'services': services, 'filtered': bool(text or service or start or end),
         'wrong_dates': bool(start and end and end < start),
         'records': records, 'payments': payments, 'feedback': feedback,
         'records_pager': records_pager, 'payments_pager': payments_pager, 'feedback_pager': feedback_pager})

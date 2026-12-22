@@ -15,6 +15,7 @@ from accounts.models import HandymanProfile
 from accounts.paging import filter_rows, paginate
 from bookings.models import HandymanProfileRequest, ServiceRequest
 from complaints.models import Complaint, ComplaintMessage
+from dashboard.performance import PERIOD_DAYS, performance_of, ranking_label
 from dashboard.permissions import role_required
 from jobs.models import Job
 from notifications.models import Notification
@@ -283,6 +284,7 @@ def handyman_profile(request, pk):
         'subscription': _subscription(u),
         'completed': sum(1 for j in jobs if j.status == Job.COMPLETED),
         'assigned': sum(1 for j in jobs if j.is_open),
+        'performance': performance_of(u).measures.values(), 'performance_days': PERIOD_DAYS, 'ranking': ranking_label(),
         'skills': skills,
         'services': services,
         'reports_url': reverse('accounts_admin:work_progress_reports', args=[latest.pk]) if latest else '',

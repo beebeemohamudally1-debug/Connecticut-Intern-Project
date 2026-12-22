@@ -7,7 +7,7 @@
 {% endcomment %}
 {% block title %}Dashboard | HandyConnect{% endblock %}
 {% block page %}dashboard{% endblock %}
-{% block extra_head %}<link rel="stylesheet" href="{% static 'dashboard/css/handyman_work.css' %}">{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'dashboard/css/handyman_work.css' %}"><link rel="stylesheet" href="{% static 'dashboard/css/handyman_performance.css' %}">{% endblock %}
 {% block content %}
 <h1 class="page-title">Welcome back, {{ hc_first }}</h1>
 <p class="page-sub">Here is what needs you today.</p>
@@ -19,6 +19,14 @@
     <a class="stat" href="{% url 'dashboard:job_in_progress' %}" style="color:inherit;text-decoration:none"><span>In progress</span><strong>{{ stats.in_progress }}</strong><small>Clocked in</small></a>
     <a class="stat" href="{% url 'dashboard:job_completed' %}" style="color:inherit;text-decoration:none"><span>Completed this month</span><strong>{{ stats.done_month }}</strong><small>Submitted as done</small></a>
 </div>
+
+<section class="perf-strip" aria-labelledby="perf-h">
+    <div class="perf-head"><h2 id="perf-h">Your performance</h2><a href="{% url 'dashboard:performance' %}">See all measures</a></div>
+    <div class="stats">
+        {% for m in performance %}<a class="stat{% if m.empty %} is-empty{% endif %}" href="{% url 'dashboard:performance' %}#m-{{ m.key }}"><span>{{ m.label }}</span><strong>{{ m.value }}</strong><small>{{ m.detail }}</small></a>
+        {% endfor %}
+    </div>
+</section>
 
 <div class="grid2">
     <div class="stack">

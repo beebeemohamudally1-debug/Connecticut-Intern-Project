@@ -18,14 +18,14 @@
   <section class="card" aria-labelledby="ra-h">
     <h2 id="ra-h">Choose the new handyman</h2>
     {% if handymen %}
-    <p class="ra-lead">They can accept or decline. Highest rated first. Handymen who were already asked are not shown.</p>
+    <p class="ra-lead">They can accept or decline. Listed by {{ order }}. Handymen who were already asked are not shown.</p>
     <form method="post" action="{% url 'bookings:admin_reassign' sr.pk %}">
       {% csrf_token %}
       <fieldset class="ra-set"><legend>Handyman</legend><div class="ra-options">
         {% for h in handymen %}<label class="ra-option"><input type="radio" name="handyman" value="{{ h.id }}" required{% if sent.handyman == h.id %} checked{% endif %}>
           <span class="ra-face" aria-hidden="true">{{ h.initials }}{% if h.photo %}<img src="{{ h.photo }}" alt="" loading="lazy" onerror="this.remove()">{% endif %}</span>
           <span class="ra-who"><strong>{{ h.name }}</strong>
-            <span>{% if h.reviews %}★ {{ h.rating|floatformat:1 }} ({{ h.reviews }} review{{ h.reviews|pluralize }}){% else %}No reviews yet{% endif %} &middot; Usually works: {{ h.availability|lower }}{% if h.experience %} &middot; {{ h.experience }} year{{ h.experience|pluralize }} of experience{% endif %}</span>
+            <span>{% if h.reviews %}★ {{ h.rating|floatformat:1 }} ({{ h.reviews }} review{{ h.reviews|pluralize }}){% else %}No reviews yet{% endif %}{% if h.jobs %} &middot; {{ h.jobs }} completed job{{ h.jobs|pluralize }}{% endif %} &middot; Usually works: {{ h.availability|lower }}{% if h.experience %} &middot; {{ h.experience }} year{{ h.experience|pluralize }} of experience{% endif %}</span>
             <span>Covers {{ h.regions|join:", "|default:"no region yet" }}</span></span></label>{% endfor %}
       </div></fieldset>
       {% if current %}

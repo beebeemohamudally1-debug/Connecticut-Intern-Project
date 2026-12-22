@@ -5,6 +5,7 @@ from django.core.exceptions import ValidationError
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 
+from dashboard.performance import ranking_label
 from dashboard.permissions import role_required
 
 from . import cancellation
@@ -158,7 +159,7 @@ def admin_reassign(request, pk):
             .order_by('-ended_at', '-pk').first())
     return render(request, 'bookings/admin_reassign.html', {
         'sr': sr, 'back': back, 'current': current, 'left': left, 'handymen': handymen, 'sent': sent,
-        'reasons': REPLACE_REASONS, 'price': cancellation.agreed_price(sr),
+        'reasons': REPLACE_REASONS, 'order': ranking_label(), 'price': cancellation.agreed_price(sr),
         'waiting': sr.handyman_responses.select_related('handyman').filter(status=Offer.STATUS_SENT).first()})
 
 

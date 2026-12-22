@@ -1,4 +1,5 @@
 import logging
+from datetime import timedelta
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
@@ -110,7 +111,9 @@ def handyman_dashboard(request):
     from jobs.models import Job
     from payments.payouts import handyman_earnings
     from .handyman_work import work_for
+    from .performance import performance_of
 
+    measures = performance_of(request.user).measures
     works = work_for(request.user)
     new_requests = (ServiceRequestAssignment.objects
                     .filter(handyman=request.user, status=ServiceRequestAssignment.STATUS_SENT)
@@ -152,8 +155,23 @@ def handyman_dashboard(request):
         'upcoming': upcoming[:4],
         'materials': [(w, p) for w in works if not w.job or w.job.is_open for p in w.purchases][-6:],
         'earnings': handyman_earnings(request.user),
+        'performance': [measures[key] for key in ('week', 'rating', 'response', 'completion')],
         'recent': Notification.objects.filter(recipient=request.user).order_by('-created_at')[:5],
     })
+
+
+@role_required('handyman')
+def performance(request):
+    """My performance: every measure, how it is worked out, and the jobs of the last weeks."""
+    from . import performance as rules
+    p = rules.performance_of(request.user)
+    m = p.measures
+    return render(request, 'dashboard/handyman_performance.html', {
+        'groups': [('Your work', [m['week'], m['month'], m['completion']]),
+                   ('What customers say', [m['rating'], m['complaints']]),
+                   ('Can customers count on you?', [m['response'], m['response_time'], m['on_time'], m['left']])],
+        'weeks': rules.weekly_jobs(request.user), 'days': rules.PERIOD_DAYS, 'minimum': rules.MIN_RECORDS,
+        'since': timezone.localdate() - timedelta(days=rules.PERIOD_DAYS)})
 
 
 @role_required('handyman')

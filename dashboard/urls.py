@@ -12,6 +12,7 @@ urlpatterns = [
     path('handyman/job-requests/', views.job_requests, name='job_requests'),
     path('handyman/job-in-progress/', views.job_in_progress, name='job_in_progress'),
     path('handyman/job-completed/', views.job_completed, name='job_completed'),
+    path('handyman/performance/', views.performance, name='performance'),
     path('handyman/report-customer/', views.report_customer, name='report_customer'),
     path('handyman/profile/', views.handyman_profile, name='handyman_profile'),
     path('handyman/profile/skill-request/', views.skill_request, name='skill_request'),

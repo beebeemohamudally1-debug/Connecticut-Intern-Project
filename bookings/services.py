@@ -1,5 +1,5 @@
 """Transactional service-request and appointment workflow operations."""
-from datetime import datetime, time, timedelta
+from datetime import timedelta
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -16,6 +16,7 @@ from payments.models import Invoice, Quotation
 
 from .handymen import forward_block
 from .models import Appointment, AppointmentEvent, InspectionRequest, ServiceRequest, ServiceRequestAssignment
+from .slots import slot_start
 
 
 def _require_admin(user):
@@ -256,8 +257,7 @@ def decline_request(service_request, admin_user, reason=''):
 
 
 def _slot_start(appointment):
-    start = time(8, 0) if appointment.time_slot == ServiceRequest.SLOT_MORNING else time(13, 0)
-    return timezone.make_aware(datetime.combine(appointment.appointment_date, start))
+    return slot_start(appointment.appointment_date, appointment.time_slot)
 
 
 @transaction.atomic
