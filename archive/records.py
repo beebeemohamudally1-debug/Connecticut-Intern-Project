@@ -47,9 +47,8 @@ def quotation_type(quotation):
 
 
 def appointment_ref(appointment, role):
-    """The same numbers as the appointment pages: APT-1005 for the administrator, AP-5 for the others."""
-    return f'APT-{1000 + appointment.pk}' if role == 'admin' else f'AP-{appointment.pk}'
-
+    """The same number as the appointment pages: APT-1005 for everybody."""
+    return appointment.reference
 
 # ------------------------------------------------------------------ search
 SEARCH = {
@@ -76,11 +75,10 @@ def search(kind, rows, text, role):
         for person in people:
             for part in ('first_name', 'last_name', 'username'):
                 found |= Q(**{f'{person}__{part}__icontains': word})
-        if kind == APPOINTMENTS:        # APT-1005 (administrator) or AP-5 (the others): made from the id, not saved
-            prefix, start = ('APT-', 1000) if role == 'admin' else ('AP-', 0)
-            number = word.upper().removeprefix(prefix)
-            if word.upper().startswith(prefix) and number.isascii() and number.isdigit() and len(number) < 12:
-                found |= Q(pk=int(number) - start)
+        if kind == APPOINTMENTS:        # APT-1005: made from the id, not saved
+            number = word.upper().removeprefix('APT-')
+            if word.upper().startswith('APT-') and number.isascii() and number.isdigit() and len(number) < 12:
+                found |= Q(pk=int(number) - 1000)
         rows = rows.filter(found)
     return rows.distinct()
 

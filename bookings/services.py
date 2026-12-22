@@ -280,6 +280,8 @@ def create_appointment_proposal(*, service_request, handyman, appointment_type, 
     service_request = ServiceRequest.objects.select_for_update().select_related('customer').get(
         pk=service_request.pk
     )
+    if service_request.status in (ServiceRequest.STATUS_CANCELLED, ServiceRequest.STATUS_COMPLETED):
+        raise ValidationError('This request is closed, so no date can be proposed.')
     if appointment_type not in (Appointment.TYPE_INSPECTION, Appointment.TYPE_SERVICE):
         raise ValidationError('Choose a valid appointment type.')
     if day < timezone.localdate():

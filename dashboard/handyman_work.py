@@ -375,13 +375,11 @@ class Work:
     def max_iso(self):
         from bookings.services import MAX_DAYS_AHEAD
         return (timezone.localdate() + timedelta(days=MAX_DAYS_AHEAD)).isoformat()
-        
+
     @property
-    def can_send_estimate(self):
-        return self.can_use_payments and not self.job and (self.estimate is None or self.estimate.status == LabourEstimate.REJECTED)
     def can_create_quotation(self):
         return (self.can_use_payments and not self.job
-                and not service_quotes.can_quote(self.assignment.handyman, self.sr))
+                and not service_quotes.can_quote(self.assignment.handyman, self.sr))    
 
     @property
     def can_revise_quotation(self):

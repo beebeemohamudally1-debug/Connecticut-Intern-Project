@@ -8,8 +8,6 @@
 {% block page %}customer-appointments{% endblock %}
 {% block content %}
 <div class="cp-head"><div><h1>Your appointments</h1><p>Once your payment is confirmed, the handyman proposes a date. Accept it and your visit is booked.</p></div></div>
-<div class="cp-bar-controls"><div class="cp-tabs" role="group" aria-label="Filter appointments" data-cp-tabs="cp-appts"><button type="button" data-filter="all" aria-selected="true">All</button><button type="button" data-filter="upcoming" aria-selected="false">Upcoming</button><button type="button" data-filter="past" aria-selected="false">Past</button></div></div>
-<div class="cp-head"><div><h1>Your appointments</h1><p>Visits are confirmed after the administrator verifies your offline payment.</p></div></div>
 <div class="cp-bar-controls"><nav class="cp-tabs" aria-label="Filter appointments">{% for key, label in tabs %}<a href="?show={{ key }}"{% if key == show %} class="is-current" aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</nav></div>
 <div class="cp-events" id="cp-appts" data-hook="appointment-list">
   {% for a in appointments %}

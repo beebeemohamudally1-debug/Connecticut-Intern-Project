@@ -464,6 +464,24 @@ class BookingWorkflowTests(TestCase):
         second.refresh_from_db()
         self.assertEqual(second.status, Appointment.STATUS_CONFIRMED)
 
+    def test_closed_requests_get_no_new_date(self):
+        self.paid_request_for_handyman()
+        for status in (ServiceRequest.STATUS_COMPLETED, ServiceRequest.STATUS_CANCELLED):
+            ServiceRequest.objects.filter(pk=self.request.pk).update(status=status)
+            with self.assertRaises(ValidationError):
+                self.propose_as_handyman()
+
+    def test_history_shows_the_active_appointment_not_the_cancelled_one(self):
+        self.paid_request_for_handyman()
+        first = self.propose_as_handyman(days=30)
+        respond_to_appointment(first, self.customer, False)
+        second = self.propose_as_handyman(days=10, slot='afternoon')
+        respond_to_appointment(second, self.customer, True)
+        self.client.force_login(self.customer)
+        page = self.client.get(reverse('customer_portal:history'))
+        self.assertContains(page, second.reference)
+        self.assertNotContains(page, first.reference)
+
     def test_handyman_and_customer_pages_for_the_date(self):
         self.paid_request_for_handyman()
         self.client.force_login(self.handyman)

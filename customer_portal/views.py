@@ -107,14 +107,14 @@ def _appt_row(a):
         label, tone = 'You declined this date', 'bad'
     elif waiting:
         label, tone = 'Waiting for your answer', 'warn'
-    return {'pk': a.pk, 'can_respond': waiting, 'respond_url': reverse('customer_portal:appointment_respond', args=[a.pk]),
-            'reference': a.reference, 'service': _title(req), 'title': _title(req), 'date': a.appointment_date.strftime('%a, %b %d'),
-    return {'record': a, 'reference': f'AP-{a.pk}', 'service': _title(req), 'title': _title(req), 'date': a.appointment_date.strftime('%a, %b %d'),
+    return {'pk': a.pk, 'record': a, 'can_respond': waiting,
+            'respond_url': reverse('customer_portal:appointment_respond', args=[a.pk]),
+            'reference': a.reference, 'service': _title(req), 'title': _title(req),
+            'date': a.appointment_date.strftime('%a, %b %d'),
             'session': _SLOT.get(a.time_slot, a.get_time_slot_display()), 'address': req.service_address,
-            'provider_name': a.handyman.get_full_name() or a.handyman.username, 'provider_initials': _initials(a.handyman), 'note': (a.notes or '').strip(),
-
+            'provider_name': a.handyman.get_full_name() or a.handyman.username,
+            'provider_initials': _initials(a.handyman), 'note': (a.notes or '').strip(),
             'status_label': label, 'status_tone': tone, 'status': a.status,
-            'upcoming': a.appointment_date >= date.today() and a.status in ('pending', 'confirmed') and not declined,
             'url': reverse('jobs:detail', args=[job.pk]) if job else ''}
 
 
@@ -498,6 +498,16 @@ def _quotation_number(text):
     found = re.fullmatch(r'QT[-\s]?(\d{1,20}(?:-\d{1,9})?)', text, re.I)
     return f'QT-{found.group(1)}' if found else None
 
+def _appointment_ids(text):
+    """Appointment ids a search text points to: the card reference (APT-1024) or the older AP-24."""
+    ids = []
+    old = _id_in(text, 'AP')
+    new = _id_in(text, 'APT')
+    if old:
+        ids.append(old)
+    if new and new > 1000:
+        ids.append(new - 1000)
+    return ids
 
 def _requests_about(user, text):
     """The customer's requests that a search is about: its words, a quotation number, or an appointment or job ID."""
@@ -505,7 +515,7 @@ def _requests_about(user, text):
                   .exclude(status__in=['draft', 'held', 'returned']))          # not sent to the customer yet
     return (Q(reference__icontains=text) | Q(service_category__icontains=text) | Q(problem_description__icontains=text)
             | Q(pk__in=quotations.values('request'))
-            | Q(pk__in=Appointment.objects.filter(pk=_id_in(text, 'AP') or 0).values('service_request'))
+            | Q(pk__in=Appointment.objects.filter(pk__in=_appointment_ids(text)).values('service_request'))
             | Q(pk__in=Job.objects.filter(reference__iexact=text, service_request__isnull=False).values('service_request')))
 
 
@@ -556,7 +566,8 @@ def history(request):
                               order='Newest first', param='feedback_page', anchor='history-feedback')
     records = []
     for r in records_pager.rows:
-        a = r.appointments.order_by('-appointment_date').first()
+        visits = r.appointments.order_by('-appointment_date', '-pk')
+        a = visits.exclude(status='cancelled').first() or visits.first()
         row = _row(r)
         records.append({'request_ref': r.reference, 'service': _title(r), 'url': row['url'], 'quotation_label': row['quote_label'],
                         'appointment_label': f"{a.reference} · {a.appointment_date.strftime('%b %d')} {'AM' if a.time_slot == 'morning' else 'PM'}" if a else 'Not confirmed',
