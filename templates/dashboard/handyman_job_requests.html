@@ -82,10 +82,10 @@
                 {% endif %}
             {% endif %}</td>
         </tr>
-        {% if a.status == "accepted" %}<tr class="rt-row"><td colspan="5">{% request_thread a.service_request %}</td></tr>{% endif %}
         {% endfor %}
         </tbody>
     </table></div>
+    {% for a in answered %}{% request_thread a.service_request %}{% endfor %}
     {% else %}<p class="empty">Nothing answered yet.</p>{% endif %}
 
     {% include "dashboard/_handyman_pagination.html" with pagination=answered_pagination pagination_label="Answered requests pagination" %}

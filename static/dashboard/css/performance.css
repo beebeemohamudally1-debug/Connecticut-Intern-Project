@@ -1,0 +1,10 @@
+.pf-periods{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 4px}
+.pf-periods a{padding:6px 12px;border:1px solid #c5cad3;border-radius:999px;font-size:13px;text-decoration:none;color:inherit}
+.pf-periods a.is-on{background:#1d4ed8;border-color:#1d4ed8;color:#fff}
+.pf-range{margin:0 0 12px;color:#556;font-size:13px}
+.pf-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:10px}
+.pf-card{border:1px solid #d9dde3;border-radius:10px;padding:10px 12px;min-width:0;background:#fff}
+.pf-card span{display:block;font-size:13px;color:#556}
+.pf-card strong{display:block;font-size:24px;margin:2px 0;overflow-wrap:anywhere}
+.pf-card strong.pf-none{font-size:16px;color:#778;font-weight:600;margin:6px 0}
+.pf-card small{display:block;color:#556;font-size:12px;overflow-wrap:anywhere}

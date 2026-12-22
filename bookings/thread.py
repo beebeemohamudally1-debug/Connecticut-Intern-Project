@@ -13,6 +13,7 @@ Rules
     who is told        the other side, with a link to the request (admins are not notified: they read the thread)
 This module must not import bookings.views."""
 from django.core.exceptions import PermissionDenied, ValidationError
+from django.db import transaction
 from django.urls import reverse
 from django.utils import timezone
 
@@ -59,14 +60,26 @@ def block_reason(user, service_request, handyman):
         if handyman is None or handyman.pk != user.pk:
             raise PermissionDenied
         if user not in live_handymen(service_request):
+            if not ServiceRequestAssignment.objects.filter(service_request=service_request, handyman=user).exists():
+                raise PermissionDenied              # never offered this request
             return "You have declined or left this request."
     else:
         raise PermissionDenied
-    recent = list(RequestMessage.objects.filter(service_request=service_request, handyman=handyman)
-                  .order_by('-created_at', '-pk').values_list('author_id', flat=True)[:MAX_IN_A_ROW])
-    if len(recent) == MAX_IN_A_ROW and all(author == user.pk for author in recent):
+    if _in_a_row(service_request, handyman, user) >= MAX_IN_A_ROW:
         return "Wait for a reply before sending more messages."
     return ''
+
+
+def _in_a_row(service_request, handyman, user):
+    """How many of the latest messages in this thread are from this user, without a reply in between."""
+    recent = (RequestMessage.objects.filter(service_request=service_request, handyman=handyman)
+              .order_by('-created_at', '-pk').values_list('author_id', flat=True)[:MAX_IN_A_ROW + 1])
+    count = 0
+    for author in recent:
+        if author != user.pk:
+            break
+        count += 1
+    return count
 
 
 def post_message(user, service_request, body, handyman=None):
@@ -77,26 +90,35 @@ def post_message(user, service_request, body, handyman=None):
         handyman = user
     elif role == 'customer' and handyman is None:
         live = live_handymen(service_request)
-        handyman = live[0] if len(live) == 1 else None
+        if len(live) != 1:
+            raise ValidationError("Choose which handyman you are replying to.")
+        handyman = live[0]
     body = (body or '').strip()
     if not body:
         raise ValidationError("Write your message first.")
     if len(body) > MAX_LENGTH:
         raise ValidationError(f"Keep the message under {MAX_LENGTH} characters ({len(body)} now).")
-    reason = block_reason(user, service_request, handyman)
-    if reason:
-        raise ValidationError(reason)
-    message = RequestMessage.objects.create(
-        service_request=service_request, handyman=handyman, author=user, body=body, created_at=timezone.now())
+    with transaction.atomic():
+        # Lock the request so two messages sent at the same moment are checked one after the other
+        ServiceRequest.objects.select_for_update().filter(pk=service_request.pk).first()
+        reason = block_reason(user, service_request, handyman)
+        if reason:
+            raise ValidationError(reason)
+        message = RequestMessage.objects.create(
+            service_request=service_request, handyman=handyman, author=user, body=body, created_at=timezone.now())
+        # Check again after saving: where the database cannot lock the row (SQLite), the writer lock taken by the
+        # save means this count already includes any message that was sent at the same moment.
+        if _in_a_row(service_request, handyman, user) > MAX_IN_A_ROW:
+            raise ValidationError("Wait for a reply before sending more messages.")   # rolls the message back
     ref = service_request.reference
     if role == 'handyman':
         notify_user(service_request.customer, 'service_request', f"Question about {ref}",
                     f"{_name(user)} asked: {_short(body)}",
-                    url=reverse('customer_portal:request_submitted', args=[service_request.pk]) + '#thread')
+                    url=reverse('customer_portal:request_submitted', args=[service_request.pk]) + f'?thread={user.pk}#thread-{service_request.pk}-{user.pk}')
     else:
         notify_user(handyman, 'service_request', f"Reply about {ref}",
                     f"{_name(user)} replied: {_short(body)}",
-                    url=reverse('dashboard:job_requests') + f'#thread-{service_request.pk}')
+                    url=reverse('dashboard:job_requests') + f'?request={service_request.pk}&thread={handyman.pk}#thread-{service_request.pk}-{handyman.pk}')
     return message
 
 

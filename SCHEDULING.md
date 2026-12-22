@@ -12,6 +12,7 @@ It runs, in order, and carries on if one fails (it then exits with an error nami
 | `send_overdue_reminders` | Reminds customers of invoices past their due date |
 | `run_subscriptions` | Renews plans and sends their reminders |
 | `confirm_completed_jobs` | Confirms completed jobs the customer has not confirmed in time |
+| `expire_quotations` | Expires quotations the customer did not answer by their validity date (skipped where that command is not installed yet) |
 | `archive_tickets` | Archives old help-centre tickets |
 
 Each task is safe to run twice. The Archive pages also move old records on their own (`ARCHIVE_AUTOMATIC`), so

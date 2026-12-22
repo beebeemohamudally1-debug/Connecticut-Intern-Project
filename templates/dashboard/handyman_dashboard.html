@@ -21,12 +21,23 @@
 </div>
 
 <section class="card" aria-labelledby="perf-h" data-hook="performance" style="margin-bottom:18px">
+    <link rel="stylesheet" href="{% static 'dashboard/css/performance.css' %}">
     <h2 id="perf-h">Your performance</h2>
-    <div class="stats">
-        <div class="stat"><span>Jobs this week</span><strong>{{ performance.jobs_this_week }}</strong><small>{{ performance.completed_this_week }} completed</small></div>
-        <div class="stat"><span>Average rating</span><strong>{% if performance.average_rating is not None %}{{ performance.average_rating }} / 5{% else %}&ndash;{% endif %}</strong><small>{% if performance.rating_count %}From {{ performance.rating_count }} approved review{{ performance.rating_count|pluralize }}{% else %}No ratings yet{% endif %}</small></div>
-        <div class="stat"><span>Response rate</span><strong>{% if performance.response_rate is not None %}{{ performance.response_rate }}%{% else %}&ndash;{% endif %}</strong><small>{% if performance.offered %}Answered {{ performance.answered }} of {{ performance.offered }}{% if performance.response_time %} &middot; usually within {{ performance.response_time }}{% endif %}{% else %}No requests yet{% endif %}</small></div>
-        <div class="stat"><span>Average completion time</span><strong>{% if performance.completion_time %}{{ performance.completion_time }}{% else %}&ndash;{% endif %}</strong><small>{% if performance.completion_count %}Time on site, {{ performance.completion_count }} job{{ performance.completion_count|pluralize }}{% else %}No recorded time yet{% endif %}</small></div>
+    <nav class="pf-periods" aria-label="Reporting period">
+        {% for key, name in performance.periods %}<a href="?period={{ key }}#perf-h"{% if key == performance.period %} class="is-on" aria-current="true"{% endif %}>{{ name }}</a>{% endfor %}
+    </nav>
+    <p class="pf-range">{{ performance.label }}: {{ performance.first|date:"j M Y" }} to {{ performance.last|date:"j M Y" }}</p>
+    <div class="pf-grid">
+        <div class="pf-card"><span>Jobs completed</span><strong>{{ performance.completed }}</strong><small>Completed in this period</small></div>
+        <div class="pf-card"><span>Average time on site</span>{% if performance.avg_time %}<strong>{{ performance.avg_time }}</strong><small>Clock-in to clock-out, all visits of a job, over {{ performance.avg_time_jobs }} job{{ performance.avg_time_jobs|pluralize }}{% if performance.bad_visits %} ({{ performance.bad_visits }} invalid visit{{ performance.bad_visits|pluralize }} left out){% endif %}</small>{% else %}<strong class="pf-none">No data</strong><small>No completed job with recorded time</small>{% endif %}</div>
+        <div class="pf-card"><span>On-time arrival</span>{% if performance.on_time_pct is not None %}<strong>{{ performance.on_time_pct }}%</strong><small>{{ performance.on_time }} of {{ performance.arrivals }} first visit{{ performance.arrivals|pluralize }} within {{ performance.grace }} min of the slot start</small>{% else %}<strong class="pf-none">No data</strong><small>No visit against a booked slot</small>{% endif %}</div>
+        <div class="pf-card"><span>Completed in one visit</span>{% if performance.one_visit_pct is not None %}<strong>{{ performance.one_visit_pct }}%</strong><small>{{ performance.one_visit }} of {{ performance.one_visit_of }} completed job{{ performance.one_visit_of|pluralize }}</small>{% else %}<strong class="pf-none">No data</strong><small>No completed job with recorded visits</small>{% endif %}</div>
+        <div class="pf-card"><span>Average response time</span>{% if performance.avg_response %}<strong>{{ performance.avg_response }}</strong><small>From request sent to your answer, over {{ performance.response_n }} answer{{ performance.response_n|pluralize }}{% if performance.bad_gaps %} ({{ performance.bad_gaps }} with invalid times left out){% endif %}</small>{% else %}<strong class="pf-none">No data</strong><small>No answers given in this period</small>{% endif %}</div>
+        <div class="pf-card"><span>Response rate</span>{% if performance.response_rate is not None %}<strong>{{ performance.response_rate }}%</strong><small>Answered {{ performance.offers_answered }} of {{ performance.offered }} request{{ performance.offered|pluralize }} offered</small>{% else %}<strong class="pf-none">No data</strong><small>No requests offered in this period</small>{% endif %}</div>
+        <div class="pf-card"><span>Acceptance rate</span>{% if performance.acceptance_rate is not None %}<strong>{{ performance.acceptance_rate }}%</strong><small>Accepted {{ performance.accepted }} of {{ performance.answered }} answered</small>{% else %}<strong class="pf-none">No data</strong><small>No answers given in this period</small>{% endif %}</div>
+        <div class="pf-card"><span>Cancellation rate</span>{% if performance.cancellation_rate is not None %}<strong>{{ performance.cancellation_rate }}%</strong><small>{{ performance.cancelled }} of {{ performance.jobs_given }} job{{ performance.jobs_given|pluralize }} cancelled</small>{% else %}<strong class="pf-none">No data</strong><small>No jobs given in this period</small>{% endif %}</div>
+        <div class="pf-card"><span>Average rating</span>{% if performance.average_rating is not None %}<strong>{{ performance.average_rating }} / 5</strong><small>{{ performance.review_count }} approved review{{ performance.review_count|pluralize }} in this period</small>{% else %}<strong class="pf-none">No data</strong><small>No approved reviews in this period</small>{% endif %}</div>
+        <div class="pf-card"><span>Upheld complaints</span><strong>{{ performance.upheld_complaints }}</strong><small>Complaints against you upheld in this period</small></div>
     </div>
 </section>
 

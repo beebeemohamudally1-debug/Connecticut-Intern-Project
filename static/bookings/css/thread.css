@@ -1,0 +1,25 @@
+/* Question-and-reply thread (templates/bookings/_request_thread.html). Works from 320px up. */
+.rt-scope{margin:18px 0;font-size:14px;line-height:1.45;max-width:100%;min-width:0;box-sizing:border-box}
+.rt-scope *,.rt-scope *::before,.rt-scope *::after{box-sizing:border-box}
+.rt-scope h3{margin:0 0 4px;font-size:16px;overflow-wrap:anywhere}
+.rt-scope .rt-sub{margin:0 0 12px;color:#556;overflow-wrap:anywhere}
+.rt-box{border:1px solid #d9dde3;border-radius:10px;margin:0 0 10px;background:#fff;max-width:100%;min-width:0}
+.rt-box>summary{cursor:pointer;padding:10px 14px;font-weight:600;list-style:none;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;justify-content:space-between}
+.rt-box>summary::-webkit-details-marker{display:none}
+.rt-box>summary::after{content:"\25BE";margin-left:auto;color:#667}
+.rt-box[open]>summary::after{content:"\25B4"}
+.rt-name{overflow-wrap:anywhere;min-width:0}
+.rt-count{font-weight:400;font-size:12px;color:#556}
+.rt-flag{font-size:12px;font-weight:600;color:#1d4ed8;background:#e8f1ff;border-radius:999px;padding:2px 8px}
+.rt-inner{padding:0 14px 12px;min-width:0}
+.rt-list{list-style:none;margin:0 0 10px;padding:0;max-height:320px;overflow-y:auto;overflow-x:hidden}
+.rt-msg{margin:0 0 8px;padding:8px 10px;border-radius:8px;background:#f2f4f7;max-width:92%;min-width:0}
+.rt-msg.rt-mine{background:#e8f1ff;margin-left:auto}
+.rt-meta{display:block;font-size:12px;color:#556;margin-bottom:2px;overflow-wrap:anywhere}
+.rt-body{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}
+.rt-empty,.rt-note{color:#556;margin:0 0 8px;overflow-wrap:anywhere}
+.rt-form{min-width:0}
+.rt-form label{display:block;margin-bottom:4px}
+.rt-form textarea{display:block;width:100%;max-width:100%;min-height:70px;padding:8px;border:1px solid #c5cad3;border-radius:8px;font:inherit;resize:vertical}
+.rt-form button{margin-top:6px;padding:10px 16px;min-height:40px;border:0;border-radius:8px;background:#1d4ed8;color:#fff;font:inherit;cursor:pointer}
+@media (max-width:480px){.rt-msg{max-width:100%}.rt-form button{width:100%}.rt-list{max-height:260px}}

@@ -13,7 +13,7 @@ from notifications.models import Notification
 from archive.services import in_archive, in_lists
 from accounts.paging import paginate as admin_paginate   # the handyman pages use .pagination.paginate
 from .permissions import role_required
-from .pagination import paginate, paginate_work, paginate_complaints
+from .pagination import HANDYMAN_PAGE_SIZE, paginate, paginate_work, paginate_complaints
 from .services import (
     get_admin_dashboard_stats,
     get_recent_activities,
@@ -160,7 +160,7 @@ def handyman_dashboard(request):
     return render(request, 'dashboard/handyman_dashboard.html', {
         'stats': {'new': new_requests.count(), 'active': len(active), 'in_progress': len(in_progress),
                   'done_month': len(done_month)},
-        'performance': performance_for(request.user),
+        'performance': performance_for(request.user, request.GET.get('period', 'week')),
         'todo': todo[:8],
         'upcoming': upcoming[:4],
         'materials': [(w, p) for w in works if not w.job or w.job.is_open for p in w.purchases][-6:],
@@ -196,11 +196,27 @@ def job_requests(request):
         service_request__in=in_archive('requests', request.user, 'handyman').values('pk'),
     )
 
+    # ?request=<pk> (from a message notification) opens the page of whichever list holds that request
+    new_page = answered_page = None
+    target = request.GET.get('request', '')
+    if target.isdigit():
+        for records, which in ((new_requests, 'new'), (answered_requests, 'answered')):
+            ids = list(records.values_list('service_request_id', flat=True))
+            if int(target) in ids:
+                page_no = ids.index(int(target)) // HANDYMAN_PAGE_SIZE + 1
+                new_page, answered_page = (page_no, None) if which == 'new' else (None, page_no)
+                break
+    if 'new_page' in request.GET:                 # a page the person chose themselves wins
+        new_page = None
+    if 'answered_page' in request.GET:
+        answered_page = None
+
     new_pagination = paginate(
         request,
         new_requests,
         parameter='new_page',
         anchor='new-requests',
+        page_number=new_page,
     )
 
     answered_pagination = paginate(
@@ -208,6 +224,7 @@ def job_requests(request):
         answered_requests,
         parameter='answered_page',
         anchor='answered-requests',
+        page_number=answered_page,
     )
 
     answered = list(answered_pagination['page'].object_list)
