@@ -6,7 +6,7 @@
 
   Data comes from the view as `page`:
     ref (SKL-001), name, category, active, pending (handyman requests waiting that name this skill),
-    edit_url, handymen -> name, initials, areas, status (Approved / Pending / Rejected), tone, url
+    edit_url, status_url, handymen -> name, initials, areas, status (Approved / Pending / Rejected), tone, url
                           (one page of 5: handymen_pager, ?handymen_page=)
   The handymen are the profiles that have this skill (accounts.HandymanProfile.skills).
   Skills have no description or dates in the backend (services.Skill), so those are left out.
@@ -27,7 +27,7 @@
     <p class="sub">View the skill and the handymen who offer it.</p>
   </div>
 </div>
-<div class="ql-msg" role="status" data-demo-msg hidden><div class="card"></div></div>
+{% include "payments/_messages.html" %}
 
 <div class="sk-grid">
   <section class="card sk-box">
@@ -40,7 +40,7 @@
       <div><dt>Category</dt><dd>{% if page.category %}{{ page.category }}{% else %}<span class="mut">No category</span>{% endif %}</dd></div>
       <div><dt>Handymen with this skill</dt><dd>{{ handymen_pager.total }}</dd></div>
       <div><dt>Pending requests</dt><dd>{% if page.pending %}{{ page.pending }} &middot; <a href="{% url 'accounts_admin:skill_requests' %}">View requests</a>{% else %}None{% endif %}</dd></div>
-      <div class="sk-wide"><dt>Availability</dt><dd class="sk-text">{% if page.active %}Handymen can choose this skill for their profile.{% else %}Hidden: handymen cannot choose this skill for their profile.{% endif %}</dd></div>
+      <div class="sk-wide"><dt>Availability</dt><dd class="sk-text">{% if page.active %}Handymen can choose this skill for their profile.{% else %}Unavailable for new selections. Handymen who already have it keep it.{% endif %}</dd></div>
     </dl>
   </section>
 
@@ -78,15 +78,14 @@
 
 {# ---------- Deactivate / Reactivate pop-up (high-fi 12) ---------- #}
 <dialog class="ql-modal" id="modal-status" aria-labelledby="st-title">
-  {# BACKEND: post to a view that sets Skill.is_active, then remove data-demo #}
-  <form method="post" action="#" data-demo="Not saved yet: changing a skill's availability is not in the backend (frontend demo only).">
+  <form method="post" action="{{ page.status_url }}">
     {% csrf_token %}
     <input type="hidden" name="is_active" value="{% if page.active %}false{% else %}true{% endif %}">
     {% if page.active %}
     <span class="sk-icon is-red" aria-hidden="true">!</span>
     <h2 id="st-title" class="sk-center">Deactivate this skill?</h2>
     <p class="sk-center">Are you sure you want to deactivate <strong>{{ page.name }}</strong>?</p>
-    <p class="mut sk-center">It will no longer be available for new handyman skill selections.{% if page.handymen %} Handymen who already have it keep it.{% endif %}</p>
+    <p class="mut sk-center">It will no longer be available for new handyman skill selections. Handymen who already have it keep it.</p>
     <div class="ql-btns">
       <button class="btn o" type="button" data-close>Keep Active</button>
       <button class="btn soft-red" type="submit">Deactivate Skill</button>
@@ -106,5 +105,5 @@
 {% endblock %}
 
 {% block page_js %}
-<script src="{% static 'services/js/admin_skills.js' %}?v=2"></script>
+<script src="{% static 'services/js/admin_skills.js' %}?v=4"></script>
 {% endblock %}
