@@ -24,11 +24,20 @@
     <div class="row t"><span>Still to pay</span><span>MUR {{ balance|floatformat:"2g" }}</span></div>
   </div>
   <div class="card">
+    {% if inspection_money %}{# nothing left to pay: what happened to the money instead of how to pay #}
+    <h2>{% if inspection_money.refunded or inspection_money.processing or inspection_badge == 'Refund due' %}Refund{% else %}Payment{% endif %}</h2>
+    <div class="row"><span class="mut">Paid</span><span>MUR {{ inspection_money.paid|floatformat:"2g" }}</span></div>
+    {% if inspection_money.reported %}<div class="row"><span class="mut">Transfer being checked</span><span>MUR {{ inspection_money.reported|floatformat:"2g" }}</span></div>{% endif %}
+    {% if inspection_money.processing %}<div class="row"><span class="mut">Refund being processed</span><span>MUR {{ inspection_money.processing|floatformat:"2g" }}</span></div>{% endif %}
+    {% if inspection_money.refunded %}<div class="row"><span class="mut">Refunded</span><span>MUR {{ inspection_money.refunded|floatformat:"2g" }}</span></div>{% endif %}
+    <p class="sub" style="margin:16px 0 0">{{ inspection_note }}</p>
+    {% else %}
     <h2>How to pay</h2>
     <p style="font-size:14px;margin:0 0 12px">{{ invoice.payment_instructions|linebreaksbr }}</p>
     <div class="row"><span class="mut">Reference</span><span>{{ invoice.number }}</span></div>
     <div class="row"><span class="mut">Pay before</span><span>{{ invoice.due_date|date:"d/m/Y" }}</span></div>
     <p class="sub" style="margin:16px 0 0">{{ inspection_note }}</p>
+    {% endif %}
   </div>
 </div>
 {% include "payments/_invoice_payments.html" %}

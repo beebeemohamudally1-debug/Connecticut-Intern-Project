@@ -1619,12 +1619,14 @@ def invoice_detail(request, pk):
         return redirect('payments:invoice_detail', pk=invoice.pk)
     template = 'payments/customer_inspection_fee.html' if invoice.is_inspection else 'payments/customer_invoice.html'
     if invoice.is_inspection:
-        from .inspection_fee import customer_status      # the visit and any refund decide what the page says
+        from .inspection_fee import customer_status, money_summary   # the visit and any refund decide the page
         badge, note = customer_status(invoice)
+        money = money_summary(invoice)
     else:
         badge = note = ''
+        money = None
     return render(request, template, {
-        'inspection_badge': badge, 'inspection_note': note, 'invoice': invoice, 'form': form, 'confirmed': invoice.confirmed_total, 'balance': invoice.balance,
+        'inspection_badge': badge, 'inspection_note': note, 'inspection_money': money, 'invoice': invoice, 'form': form, 'confirmed': invoice.confirmed_total, 'balance': invoice.balance,
         'cleared': invoice.cleared_payments.select_related('receipt'), 'pending': invoice.pending_payments,
         'proof_required': bool(getattr(settings, 'PAYMENT_PROOF_REQUIRED', False))})
 

@@ -858,3 +858,67 @@ class StuckStateTests(InspectionBase):
         other = User.objects.create_user('c9', password='x', role='customer')
         self.client.force_login(other)
         self.assertEqual(self.client.get(note.url).status_code, 404)    # still only the customer's own
+
+
+class PaymentBoxTests(InspectionBase):
+    """After the merge review: How to pay only while the fee is still to be paid for an open visit."""
+
+    def setUp(self):
+        super().setUp()
+        inspection = request_inspection(self.req, self.handyman, 'Pipe is behind the wall')
+        answer_inspection(inspection, self.customer, True)
+        self.visit = create_appointment_proposal(
+            service_request=self.req, handyman=self.handyman, appointment_type='inspection',
+            day=timezone.localdate() + timedelta(days=2), slot='morning', notes='', actor=self.admin)
+        self.invoice = Invoice.objects.get(request=self.req)
+        self.page = reverse('payments:invoice_detail', args=[self.invoice.pk])
+
+    def open(self):
+        self.client.force_login(self.customer)
+        return self.client.get(self.page)
+
+    def refund(self, status, amount=None):
+        Refund.objects.create(invoice=self.invoice, kind=Refund.REFUND, reason=Refund.REASON_CHOICES[0][0],
+                              amount=amount or self.invoice.total_amount, status=status)
+
+    def test_how_to_pay_while_unpaid(self):
+        r = self.open()
+        self.assertContains(r, 'How to pay')
+        self.assertContains(r, 'Pay before')
+
+    def test_paid_shows_payment_not_how_to_pay(self):
+        pay_fee(self.req, self.admin)
+        r = self.open()
+        self.assertNotContains(r, 'How to pay')
+        self.assertNotContains(r, 'Pay before')
+        self.assertContains(r, '<h2>Payment</h2>', html=False)
+
+    def test_refund_in_progress_then_done(self):
+        pay_fee(self.req, self.admin)
+        cancel_appointment(self.visit, self.admin, 'Customer away')
+        self.refund(Refund.PENDING)
+        r = self.open()
+        self.assertNotContains(r, 'How to pay')
+        self.assertContains(r, '<h2>Refund</h2>', html=False)
+        self.assertContains(r, 'Refund being processed')
+        Refund.objects.update(status=Refund.COMPLETED)
+        r = self.open()
+        self.assertContains(r, 'Refunded')
+        self.assertNotContains(r, 'Refund being processed')
+
+    def test_refund_due_and_part_refund(self):
+        pay_fee(self.req, self.admin)
+        cancel_appointment(self.visit, self.admin, 'Customer away')
+        self.submit()
+        r = self.open()
+        self.assertContains(r, '<h2>Refund</h2>', html=False)
+        self.assertNotContains(r, 'Pay before')
+        self.refund(Refund.COMPLETED, amount=100)
+        self.assertContains(self.open(), 'MUR 100.00')
+
+    def test_transfer_being_checked_after_cancel(self):
+        pay_fee(self.req, self.admin, clear=False)
+        cancel_appointment(self.visit, self.admin, 'Customer away')
+        r = self.open()
+        self.assertNotContains(r, 'How to pay')
+        self.assertContains(r, 'Transfer being checked')
