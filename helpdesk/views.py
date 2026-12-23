@@ -41,7 +41,7 @@ def ticket_list(request):
         from urllib.parse import quote_plus
         keep = '&'.join(f'{k}={quote_plus(v)}' for k, v in filters.items() if v)
         extra = {
-            'filters': filters, 'count_tabs': [(k, l, counts.get(k, 0)) for k, l in Ticket.STATUS_CHOICES], 'counts_total': sum(counts.values()),
+            'filters': filters, 'count_tabs': [(k, l, counts.get(k, 0)) for k, l in admin_list.STATUS_TABS], 'counts_total': sum(counts.values()),
             'status_options': admin_list.STATUS_FILTERS, 'who_options': admin_list.OPENED_BY,
             'filters_active': any(filters.values()), 'filter_query': keep,
         }

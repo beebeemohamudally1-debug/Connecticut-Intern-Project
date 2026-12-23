@@ -1212,8 +1212,9 @@ class TicketQueryTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
             len(response.context['page_obj'].object_list),
-            6,
+            5,                      # the administrator's list shows 5 per page (6 tickets exist)
         )
+        self.assertEqual(response.context['page_obj'].paginator.count, 6)
 
 class TicketClosureNotificationTests(TestCase):
 
@@ -1634,7 +1635,7 @@ class AdminHelpCentreListTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.context['counts_total'], 5)
         self.assertEqual({k: n for k, _, n in response.context['count_tabs']},
-                         {'open': 1, 'waiting_admin': 1, 'answered': 2, 'closed': 1})
+                         {'open': 1, 'waiting_admin': 1, 'answered': 2, 'resolved': 0, 'denied': 0, 'closed': 1})
 
     def test_default_list_shows_all_statuses(self):
         open_ticket, closed = self.make(), self.make(status=Ticket.CLOSED)
@@ -1697,13 +1698,40 @@ class AdminHelpCentreListTests(TestCase):
         response = self.get(status='answered', who='handyman', q='Hugo')
         self.assertEqual([t.pk for t in response.context['page_obj']], [wanted.pk])
 
-    def test_ten_per_page_and_links_keep_filters(self):
-        for _ in range(12):
+    def test_five_per_page_and_links_keep_filters(self):
+        for _ in range(7):
             self.make(status=Ticket.ANSWERED)
         response = self.get(status='answered')
-        self.assertEqual(len(response.context['page_obj']), 10)
+        self.assertEqual(len(response.context['page_obj']), 5)
         self.assertContains(response, 'status=answered&amp;page=2')
         self.assertEqual(len(self.client.get(self.url, {'status': 'answered', 'page': 2}).context['page_obj']), 2)
+
+    def test_resolved_and_denied_have_their_own_counts_and_filters(self):
+        resolved = self.make(status=Ticket.CLOSED, outcome=Ticket.RESOLVED)
+        denied = self.make(status=Ticket.CLOSED, outcome=Ticket.DENIED)
+        plain = self.make(status=Ticket.CLOSED)
+        response = self.get()
+        self.assertEqual({k: n for k, _, n in response.context['count_tabs']},
+                         {'open': 0, 'waiting_admin': 0, 'answered': 0, 'resolved': 1, 'denied': 1, 'closed': 1})
+        self.assertEqual(response.context['counts_total'], 3)
+        for key, wanted, others in (('resolved', resolved, (denied, plain)), ('denied', denied, (resolved, plain)),
+                                    ('closed', plain, (resolved, denied))):
+            with self.subTest(status=key):
+                page = self.get(status=key)
+                self.assertContains(page, wanted.reference)
+                for other in others:
+                    self.assertNotContains(page, other.reference)
+
+    def test_filters_use_the_shared_admin_filter_script(self):
+        response = self.get()
+        self.assertContains(response, 'data-filters')
+        self.assertContains(response, 'js/admin_filters.js')
+        self.assertContains(response, 'Clear Filters')
+        self.assertNotContains(response, '>Search</button>')
+        self.client.force_login(self.customer)
+        page = self.client.get(self.url)
+        self.assertNotContains(page, 'admin_filters.js')
+        self.assertNotContains(page, 'data-filters')
 
     def test_no_match_message(self):
         self.make()

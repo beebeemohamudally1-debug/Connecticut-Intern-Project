@@ -104,10 +104,9 @@
     .hc-count strong { color: #0f172a; margin-right: 4px; }
     .hc-count.active { border-color: #F47939; background: #fff4ed; }
     .hc-filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 16px 24px; border-bottom: 1px solid #e2e8f0; }
-    .hc-filters input, .hc-filters select { padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 14px; min-width: 0; }
-    .hc-filters input[type=search] { flex: 1 1 240px; }
+    .hc-filters .hc-search { flex: 1 1 240px; }
+    .hc-filters .hc-search input { width: 100%; }
     .hc-filters label { font-size: 13px; color: #64748b; display: flex; align-items: center; gap: 6px; }
-    .hc-filters button { padding: 8px 16px; border: 0; border-radius: 8px; background: #F47939; color: #fff; font-weight: 600; cursor: pointer; }
     .hc-role { display: block; color: #64748b; font-size: 12px; }
     @media (max-width: 640px) { .hc-counts, .hc-filters { padding-left: 16px; padding-right: 16px; } .hc-filters > * { flex: 1 1 100%; } }
 
@@ -410,19 +409,26 @@
             {% endfor %}
         </nav>
 
-        <form method="get" class="hc-filters" role="search" aria-label="Search and filter tickets">
-            <input type="search" name="q" value="{{ filters.q }}" maxlength="100"
-                   placeholder="Search by ticket ID, name or subject" aria-label="Search tickets">
-            <select name="status" aria-label="Status">
-                {% for key, label in status_options %}<option value="{{ key }}" {% if filters.status == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
-            </select>
-            <select name="who" aria-label="Opened by">
-                {% for key, label in who_options %}<option value="{{ key }}" {% if filters.who == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
-            </select>
-            <label>From <input type="date" name="from" value="{{ filters.from }}"></label>
-            <label>To <input type="date" name="to" value="{{ filters.to }}"></label>
-            <button type="submit">Search</button>
-            {% if filters_active %}<a href="{% url 'helpdesk:list' %}">Clear</a>{% endif %}
+        <form method="get" class="hc-filters" role="search" aria-label="Search and filter tickets" data-filters>
+            <label class="hc-search">
+                <span class="sr-only">Search by ticket ID, name or subject</span>
+                <input class="in" type="search" name="q" value="{{ filters.q }}" maxlength="100"
+                       placeholder="Search by ticket ID, name or subject...">
+            </label>
+            <label><span class="sr-only">Status</span>
+                <select class="in" name="status">
+                    {% for key, label in status_options %}<option value="{{ key }}"{% if filters.status == key %} selected{% endif %}>{{ label }}</option>{% endfor %}
+                </select>
+            </label>
+            <label><span class="sr-only">Opened by</span>
+                <select class="in" name="who">
+                    <option value="">Opened by anyone</option>
+                    {% for key, label in who_options %}{% if key %}<option value="{{ key }}"{% if filters.who == key %} selected{% endif %}>{{ label }}</option>{% endif %}{% endfor %}
+                </select>
+            </label>
+            <label>From <input class="in" type="date" name="from" value="{{ filters.from }}"></label>
+            <label>To <input class="in" type="date" name="to" value="{{ filters.to }}"></label>
+            <a class="btn o s" href="{% url 'helpdesk:list' %}">Clear Filters</a>
         </form>
 
         {% else %}
@@ -685,3 +691,4 @@
 </div>
 
 {% endblock %}
+{% block page_js %}{% if is_admin %}{% load static %}<script src="{% static 'js/admin_filters.js' %}?v=2"></script>{% endif %}{% endblock %}
