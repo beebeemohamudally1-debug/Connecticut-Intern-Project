@@ -1,7 +1,10 @@
 """The custom admin portal saves catalogue skills without losing profile memberships."""
+from datetime import datetime, timedelta, timezone as dt_timezone
+
 from django.contrib.auth import get_user_model
 from django.test import Client, TestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from accounts.models import HandymanProfile
 from bookings.models import HandymanProfileRequest as Request
@@ -211,3 +214,77 @@ class AdminSkillManagementTests(TestCase):
         self.assertEqual(client.post(self.availability_url, {'is_active': 'false'}).status_code, 403)
         self.skill.refresh_from_db()
         self.assertTrue(self.skill.is_active)
+
+    def test_updated_date_for_new_skill_and_local_display(self):
+        before = timezone.now()
+        response = self.client.post(self.add_url, self.data(name='New catalogue skill'))
+        saved = Skill.objects.get(name='New catalogue skill')
+        self.assertRedirects(response, self.url('skill_detail', saved.pk))
+        self.assertLessEqual(before, saved.updated_at)
+        self.assertLessEqual(saved.updated_at, timezone.now())
+
+        # A UTC evening is already the following day in Mauritius.
+        stamp = datetime(2026, 12, 20, 21, 30, tzinfo=dt_timezone.utc)
+        Skill.objects.filter(pk=saved.pk).update(updated_at=stamp)
+        with timezone.override('Indian/Mauritius'):
+            listing = self.client.get(reverse('accounts_admin:skills'), {'q': saved.name})
+            row = listing.context['page']['rows'][0]
+            self.assertEqual(row['updated_at'], stamp)
+            self.assertContains(listing, '21 Dec 2026')
+            self.assertContains(listing, '21 Dec 2026, 01:30')
+            self.assertNotContains(listing, 'Not recorded yet')
+
+    def test_edit_deactivate_and_reactivate_update_the_timestamp(self):
+        old = timezone.now() - timedelta(days=3)
+        for url, data in (
+            (self.edit_url, self.data(name='Renamed pipe fitting')),
+            (self.availability_url, {'is_active': 'false'}),
+            (self.availability_url, {'is_active': 'true'}),
+        ):
+            with self.subTest(url=url, data=data):
+                Skill.objects.filter(pk=self.skill.pk).update(updated_at=old)
+                self.assertRedirects(self.client.post(url, data), self.detail_url)
+                self.skill.refresh_from_db()
+                self.assertGreater(self.skill.updated_at, old)
+                self.assertLessEqual(self.skill.updated_at, timezone.now())
+                self.assertTrue(self.profile.skills.filter(pk=self.skill.pk).exists())
+        last = self.skill.updated_at
+        # A repeat request for the existing status is not a new availability change.
+        self.client.post(self.availability_url, {'is_active': 'true'})
+        self.skill.refresh_from_db()
+        self.assertEqual(self.skill.updated_at, last)
+
+    def test_unknown_date_stays_unknown_on_reads_and_rejected_actions(self):
+        Skill.objects.filter(pk=self.skill.pk).update(updated_at=None)
+        listing = self.client.get(reverse('accounts_admin:skills'), {'q': self.skill.name})
+        self.assertContains(listing, 'title="Not recorded yet"')
+        self.assertIsNone(listing.context['page']['rows'][0]['updated_at'])
+        self.client.get(self.edit_url)
+        self.client.get(self.detail_url)
+        self.client.post(self.edit_url, self.data(name=''))
+        self.client.post(self.availability_url, {'is_active': 'invalid'})
+        self.client.post(self.availability_url, {'is_active': 'true'})
+        self.skill.refresh_from_db()
+        self.assertIsNone(self.skill.updated_at)
+        self.client.post(self.edit_url, self.data(name='Edited historical skill'))
+        self.skill.refresh_from_db()
+        self.assertIsNotNone(self.skill.updated_at)
+
+    def test_skill_request_creation_is_dated_but_membership_change_is_not(self):
+        known = Skill.objects.create(name='Existing wiring skill', category=self.category)
+        old = timezone.now() - timedelta(days=7)
+        Skill.objects.filter(pk=known.pk).update(updated_at=old)
+        for name in (known.name, 'New wiring skill'):
+            req = Request.objects.create(
+                handyman=self.handyman, request_type=Request.TYPE_SKILL,
+                action=Request.ACTION_ADD, requested_value=name,
+                reason='A legitimate request for this skill.',
+            )
+            url = self.url('skill_request_detail', req.pk)
+            self.assertRedirects(self.client.post(url, {
+                'decision': 'approve', 'category': self.category.name,
+            }), url)
+            self.assertTrue(self.profile.skills.filter(name=name).exists())
+        known.refresh_from_db()
+        self.assertEqual(known.updated_at, old)
+        self.assertIsNotNone(Skill.objects.get(name='New wiring skill').updated_at)

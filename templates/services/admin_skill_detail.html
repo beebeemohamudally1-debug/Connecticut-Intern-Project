@@ -9,7 +9,7 @@
     edit_url, status_url, handymen -> name, initials, areas, status (Approved / Pending / Rejected), tone, url
                           (one page of 5: handymen_pager, ?handymen_page=)
   The handymen are the profiles that have this skill (accounts.HandymanProfile.skills).
-  Skills have no description or dates in the backend (services.Skill), so those are left out.
+  Skills have no description in the backend (services.Skill); the last save date is shown in the catalogue list.
 {% endcomment %}
 
 {% block title %}{{ page.name }} | Skills | HandyConnect{% endblock %}

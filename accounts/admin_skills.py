@@ -62,6 +62,7 @@ def skills(request):
         'name': s.name,
         'category': s.category.name if s.category else '',
         'handymen': s.handymen_count,
+        'updated_at': s.updated_at,
         'active': s.is_active,
         'view_url': reverse('accounts_admin:skill_detail', args=[s.pk]),
         'edit_url': reverse('accounts_admin:skill_edit', args=[s.pk]),
@@ -149,8 +150,10 @@ def skill_availability(request, pk):
     if value not in ('true', 'false'):
         messages.error(request, 'Choose Active or Inactive.')
     else:
-        skill.is_active = value == 'true'
-        skill.save(update_fields=['is_active'])
+        active = value == 'true'
+        if skill.is_active != active:
+            skill.is_active = active
+            skill.save(update_fields=['is_active', 'updated_at'])
         messages.success(request, f'{skill.name} {"reactivated" if skill.is_active else "deactivated"}.')
     return redirect('accounts_admin:skill_detail', pk=pk)
 
