@@ -616,3 +616,27 @@ def attachment_file(request, pk):
     response['X-Content-Type-Options'] = 'nosniff'
     response['Cache-Control'] = 'private, no-store'
     return response
+
+@require_POST
+@login_required
+def thread_post(request, pk):
+    """Send a message in a request's question-and-reply thread (customer or handyman)."""
+    from .thread import post_message
+    sr = get_object_or_404(ServiceRequest, pk=pk)
+    if request.user.role == 'customer' and sr.customer_id != request.user.pk:
+        raise PermissionDenied
+    handyman = None
+    if request.user.role == 'customer':
+        handyman_id = request.POST.get('handyman', '')
+        if handyman_id.isdigit():
+            handyman = User.objects.filter(pk=int(handyman_id), role='handyman').first()
+    try:
+        post_message(request.user, sr, request.POST.get('body', ''), handyman=handyman)
+        messages.success(request, 'Message sent.')
+    except ValidationError as error:
+        messages.error(request, ' '.join(error.messages))
+    target = request.POST.get('next', '')
+    if not url_has_allowed_host_and_scheme(target, allowed_hosts={request.get_host()}, require_https=request.is_secure()):
+        target = reverse('customer_portal:request_submitted', args=[pk]) if request.user.role == 'customer' \
+            else reverse('dashboard:job_requests')
+    return redirect(target)

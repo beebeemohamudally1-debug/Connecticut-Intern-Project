@@ -115,6 +115,7 @@ def handyman_dashboard(request):
     from jobs.models import Job
     from payments.payouts import handyman_earnings
     from .handyman_work import work_for
+    from .performance import performance_for
 
     works = work_for(request.user)
     new_requests = (ServiceRequestAssignment.objects
@@ -159,6 +160,7 @@ def handyman_dashboard(request):
     return render(request, 'dashboard/handyman_dashboard.html', {
         'stats': {'new': new_requests.count(), 'active': len(active), 'in_progress': len(in_progress),
                   'done_month': len(done_month)},
+        'performance': performance_for(request.user, request.GET.get('period', 'week')),
         'todo': todo[:8],
         'upcoming': upcoming[:4],
         'materials': [(w, p) for w in works if not w.job or w.job.is_open for p in w.purchases][-6:],
@@ -169,6 +171,9 @@ def handyman_dashboard(request):
 
 @role_required('handyman')
 def job_requests(request):
+    # Links from earlier message notifications (?request=<id>&thread=<id>) now open the conversation page
+    if request.GET.get('request', '').isdigit() and 'thread' in request.GET:
+        return redirect('bookings:thread_page', pk=int(request.GET['request']))
     from bookings.models import Appointment, ServiceRequestAssignment, ServiceRequest
     from bookings.services import can_complete_inspection
     from payments.inspection_fee import fee_refunded
@@ -252,6 +257,9 @@ def assigned_jobs(request):
     )
 
     context = paginate_work(request, works, anchor='assigned-jobs')
+    if context['current'] and context['current'].job:
+        from jobs.visits import visit_context
+        context.update(visit_context(context['current'].job))
 
     return render(
         request,
@@ -310,6 +318,8 @@ def job_in_progress(request):
     if current:
         extras = job_extras(current.job)
         ctx.update(extras)
+        from jobs.visits import visit_context
+        ctx.update(visit_context(current.job))
         ctx['report_form'] = ProgressReportForm(
             instance=extras['today_report']
         )
@@ -350,6 +360,8 @@ def job_completed(request):
 
     if current:
         ctx.update(job_extras(current.job))
+        from jobs.visits import visit_context
+        ctx.update(visit_context(current.job))
 
         from django.core.exceptions import ObjectDoesNotExist
 

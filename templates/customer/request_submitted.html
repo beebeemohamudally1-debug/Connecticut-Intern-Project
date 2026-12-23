@@ -49,6 +49,7 @@
   {% endif %}
 </section>
 {% endif %}
+{% load thread_tags %}{% request_thread record %}
 {% if can_choose %}
 <section class="cp-panel" id="choose" aria-labelledby="cp-ch-h"><h2 id="cp-ch-h">Choose another handyman</h2>
   <p class="cp-panel-sub">{% if waited %}No answer after {{ response_hours }} hours. {% endif %}Pick your region to see other {{ category }} handymen. We send your request to the one you choose{% if waited %} and withdraw the first offer{% endif %}.</p>

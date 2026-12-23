@@ -122,13 +122,18 @@
         <section class="sec" aria-labelledby="start-h">
             <h3 id="start-h">Start the job</h3>
             {% if w.materials_waiting %}<div class="notice"><strong>Materials are not approved yet</strong><p>Do not buy materials before the customer approves them. You can still start work that needs no new materials.</p></div>{% endif %}
+            {% include "jobs/_visit_actions.html" with visit_job=w.job here=request.get_full_path %}
+            {% if not pending_visit and not visit_before_booking %}
             <p class="muted small">Clock in when you arrive on site. Your arrival time is saved and the job moves to Job In Progress.</p>
-            <form method="post" action="{% url 'jobs:clock_in' w.job.pk %}" class="btns" data-capture-location>
+            <form method="post" action="{% url 'jobs:clock_in' w.job.pk %}" class="btns" data-capture-location
+                  data-location-issue-url="{% url 'jobs:location_issue' w.job.pk %}" data-location-action="clock_in">
                 {% csrf_token %}
                 <input type="hidden" name="next" value="{% url 'dashboard:job_in_progress' %}?job={{ w.key }}">
+                <input type="hidden" name="error_next" value="{{ request.get_full_path }}">
                 <button class="btn" type="submit">I'm on site: clock in</button>
                 <p class="muted small" data-location-status role="status" aria-live="polite" style="margin:6px 0 0"></p>
             </form>
+            {% endif %}
         </section>
         {% else %}
         <p class="muted small sec">The job is created once the customer has paid and confirmed the date. You will be notified.</p>
