@@ -1,264 +1,202 @@
-"""How a handyman is doing, from the records the site already has. Nothing is saved: every number is worked out when
-a page opens, so it can always be checked by hand.
+"""A handyman's performance measures (spec 6.8 and the Handyman Portal spec), for a reporting period.
 
-    performance_of(user)          -> Performance, for one handyman
-    performance_for([user ids])   -> {user id: Performance}, with the same few queries for one or for fifty
-    weekly_jobs(user)             -> [(Monday, completed jobs)], the last 12 weeks
-    rank(rows)                    -> the order of every list of handymen a customer or administrator chooses from
+Periods: this week (Monday to Sunday), last week, this month, last month. Every measure belongs to the period in
+which its event happened (see each one below).
 
-The period is the last PERIOD_DAYS days. The star rating uses every approved review. A percentage needs at least
-MIN_RECORDS records: below that the pages say "Not enough data yet", never 0%."""
-from dataclasses import dataclass, field
+Not available is not zero. A measure with nothing to measure comes back as None and the page shows "No data". A
+count (jobs completed, upheld complaints) is a real 0 when nothing happened. Records that cannot be used are never
+guessed at: they are left out of that measure and counted (the *_excluded numbers), and the page says how many and
+why, also when every record was left out.
+
+Visits (time logs). A visit is valid when it has a clock-in and a clock-out that is not before it.
+  Jobs completed        completed jobs whose completion date is in the period.
+  Average time on site  the total of ALL visits of a completed job, averaged over the jobs. A job with any invalid
+                        visit has no trustworthy total (a partial total would understate it), so it is left out.
+  Completed in one visit  counted from the real number of visits recorded (valid or not): 1 visit is one visit,
+                        2 or more is not, whatever their timestamps. The one exception is a job whose single visit
+                        is invalid: that is left out, since it is not known whether the visit really happened once.
+  On-time arrival       the FIRST visit of the job, found over all its visits before the period is applied. The job
+                        counts in the period in which that first arrival happened. On time = clocked in no later
+                        than the booked slot start plus settings.ARRIVAL_GRACE_MINUTES (default 15). Slots start at
+                        09:00 and 13:00 (bookings/slots.py), as bookings.services sets the job's scheduled start. Jobs with no booked
+                        start are left out.
+Responses (request assignments).
+  Average response time sent to answered, over answers given in the period. Answers with no sent or answer time, or
+                        answered before they were sent, are left out of the average.
+  Acceptance rate       accepted / (accepted + declined) among answers given in the period. An answer with no
+                        answer time cannot be placed in a period and is left out.
+  Response rate         of the requests offered in the period (by their sent time, which is always recorded, and not
+                        withdrawn by the office), the share that has been answered, whether or not the answer time
+                        was recorded (so a missing answer time does not make an answered request look unanswered).
+Cancellation rate       of the jobs given to the handyman in the period (job created in the period), the share that
+                        is cancelled now. The denominator is every job given in the period, whatever became of it;
+                        a job cancelled later still counts against the period it was given in. The job record does
+                        not say who cancelled, so customer and office cancellations are included.
+Reviews                 approved reviews written in the period. Upheld complaints: complaints against the handyman
+                        resolved in the period with an outcome in settings.UPHELD_COMPLAINT_OUTCOMES (default rework
+                        and refund).
+
+Not here, on purpose: the combined ranking score. Which measures count, their weights and how new handymen rank
+are open team decisions (spec section 13), so nothing is combined or ranked."""
 from datetime import datetime, time, timedelta
 
 from django.conf import settings
-from django.db.models import Avg, Count, Min, Q
+from django.db.models import Avg
 from django.utils import timezone
 
-from bookings.models import ServiceRequestAssignment as Offer
+from bookings.models import ServiceRequestAssignment
 from complaints.models import Complaint
-from jobs.models import Job
+from jobs.models import Job, TimeLog
 from reviews.models import Review
 
-PERIOD_DAYS = 90
-MIN_RECORDS = 3
-ON_TIME_MINUTES = 15             # clocked in at most this long after the planned start
-NOT_ENOUGH = 'Not enough data yet'
-WEEKS = 12
+PERIODS = [('week', 'This week'), ('last_week', 'Last week'), ('month', 'This month'), ('last_month', 'Last month')]
+DEFAULT_GRACE_MINUTES = 15
 
 
-def duration_text(value):
-    """'3 h 15 min', '2 days 4 h', 'Under 1 min'."""
-    minutes = round(value.total_seconds() / 60)
-    if minutes < 1:
-        return 'Under 1 min'
-    days, minutes = divmod(minutes, 1440)
-    hours, minutes = divmod(minutes, 60)
-    parts = [f'{days} day{"" if days == 1 else "s"}'] if days else []
-    if hours:
-        parts.append(f'{hours} h')
-    if minutes and not days:
-        parts.append(f'{minutes} min')
-    return ' '.join(parts)
+def grace_minutes():
+    try:
+        return max(0, int(getattr(settings, 'ARRIVAL_GRACE_MINUTES', DEFAULT_GRACE_MINUTES)))
+    except (TypeError, ValueError):
+        return DEFAULT_GRACE_MINUTES
 
 
-def _plural(number, word):
-    return f'{number} {word}{"" if number == 1 else "s"}'
+def period_bounds(period, today=None):
+    """(first day, day after the last day, label) of a reporting period. An unknown period is this week."""
+    today = today or timezone.localdate()
+    week = today - timedelta(days=today.weekday())
+    first_of_month = today.replace(day=1)
+    if period == 'last_week':
+        return week - timedelta(days=7), week, 'Last week'
+    if period == 'month':
+        nxt = (first_of_month + timedelta(days=32)).replace(day=1)
+        return first_of_month, nxt, 'This month'
+    if period == 'last_month':
+        return (first_of_month - timedelta(days=1)).replace(day=1), first_of_month, 'Last month'
+    return week, week + timedelta(days=7), 'This week'
 
 
-@dataclass
-class Performance:
-    """The counts behind every measure. The properties turn them into what the pages show."""
-    jobs_week: int = 0
-    jobs_month: int = 0
-    rating: float = None                  # average of the approved reviews
-    reviews: int = 0
-    offers_answered: int = 0
-    offers_counted: int = 0               # answered, or left without an answer past the limit
-    response_times: list = field(default_factory=list)
-    work_times: list = field(default_factory=list)       # time on site of each completed job that recorded it
-    arrivals: int = 0
-    arrivals_on_time: int = 0
-    accepted: int = 0
-    left: int = 0                         # withdrew after accepting
-    no_shows: int = 0
-    upheld: int = 0                       # complaints decided for the customer
-
-    # ---- as a share between 0 and 1, or None while there are too few records
-    @staticmethod
-    def _share(part, whole):
-        return part / whole if whole >= MIN_RECORDS else None
-
-    @property
-    def response_rate(self):
-        return self._share(self.offers_answered, self.offers_counted)
-
-    @property
-    def on_time_rate(self):
-        return self._share(self.arrivals_on_time, self.arrivals)
-
-    @property
-    def broken_rate(self):
-        return self._share(self.left + self.no_shows, self.accepted)
-
-    @property
-    def response_time(self):
-        return sum(self.response_times, timedelta()) / len(self.response_times) if self.response_times else None
-
-    @property
-    def completion_time(self):
-        return sum(self.work_times, timedelta()) / len(self.work_times) if self.work_times else None
-
-    # ---- what the pages show
-    def _percent(self, key, label, share, detail, how, good_low=False):
-        percent = None if share is None else round(share * 100)
-        return {'key': key, 'label': label, 'value': NOT_ENOUGH if percent is None else f'{percent}%',
-                'detail': detail, 'how': how, 'percent': percent, 'empty': percent is None, 'good_low': good_low}
-
-    def _plain(self, key, label, value, detail, how, empty=False):
-        return {'key': key, 'label': label, 'value': value, 'detail': detail, 'how': how, 'percent': None, 'empty': empty}
-
-    @property
-    def measures(self):
-        """Every measure, in the order of the Performance page: {key, label, value, detail, how, percent, empty}."""
-        hours = settings.HANDYMAN_RESPONSE_HOURS
-        broken = self.left + self.no_shows
-        return {m['key']: m for m in [
-            self._plain('week', 'Jobs this week', str(self.jobs_week), 'Completed since Monday',
-                        'Jobs you submitted as completed since Monday.'),
-            self._plain('month', 'Jobs this month', str(self.jobs_month), 'Completed since the 1st',
-                        'Jobs you submitted as completed since the first day of the month.'),
-            self._plain('completion', 'Average completion time',
-                        duration_text(self.completion_time) if self.work_times else NOT_ENOUGH,
-                        f'From {_plural(len(self.work_times), "job")}' if self.work_times else 'No completed job with recorded time',
-                        'The time between clocking in and out, added up for each completed job, then averaged. Jobs '
-                        'with no recorded time are left out.', empty=not self.work_times),
-            self._plain('rating', 'Average rating', f'{self.rating:.1f} out of 5' if self.reviews else 'No reviews yet',
-                        _plural(self.reviews, 'review') if self.reviews else 'Customers can review a finished job',
-                        'The average of every customer review the administrator approved, not only the recent ones.',
-                        empty=not self.reviews),
-            self._plain('complaints', 'Complaints upheld', str(self.upheld) if self.upheld else 'None',
-                        f'In the last {PERIOD_DAYS} days',
-                        'Complaints against you where the administrator decided on rework or a refund.'),
-            self._percent('response', 'Response rate', self.response_rate,
-                          f'{self.offers_answered} of {_plural(self.offers_counted, "request")} answered',
-                          f'Requests you accepted or declined, out of those you answered or left for more than {hours} '
-                          'hours. New requests and requests taken back earlier do not count.'),
-            self._plain('response_time', 'Average response time',
-                        duration_text(self.response_time) if self.response_times else NOT_ENOUGH,
-                        f'From {_plural(len(self.response_times), "answer")}' if self.response_times else 'No request answered yet',
-                        'The time from receiving a request to answering it.', empty=not self.response_times),
-            self._percent('on_time', 'On-time arrival', self.on_time_rate,
-                          f'{self.arrivals_on_time} of {_plural(self.arrivals, "job")}',
-                          f'Jobs where you clocked in for the first time no later than {ON_TIME_MINUTES} minutes after the '
-                          'planned start.'),
-            self._percent('left', 'Withdrawals and no-shows', self.broken_rate,
-                          f'{broken} of {_plural(self.accepted, "accepted job")}',
-                          'Jobs you accepted and then withdrew from, or did not show up for. Jobs the customer cancelled '
-                          'do not count against you. Lower is better.', good_low=True),
-        ]}
+def _aware(day):
+    return timezone.make_aware(datetime.combine(day, time.min))
 
 
-def _midnight(day):
-    return timezone.make_aware(datetime.combine(day, time()))
+def _is_valid(visit):
+    return bool(visit.arrived_at and visit.clocked_out_at and visit.clocked_out_at >= visit.arrived_at)
 
 
-def performance_for(handymen, now=None):
-    ids = [getattr(h, 'pk', h) for h in handymen]
-    now = now or timezone.now()
-    today = timezone.localtime(now).date()
-    since = now - timedelta(days=PERIOD_DAYS)
-    week, month = _midnight(today - timedelta(days=today.weekday())), _midnight(today.replace(day=1))
-    out = {pk: Performance() for pk in ids}
-
-    done = Job.objects.filter(handyman__in=ids, status=Job.COMPLETED, completed_at__gte=min(since, week, month),
-                              completed_at__lte=now).prefetch_related('time_logs')
-    for job in done:
-        p = out[job.handyman_id]
-        p.jobs_week += job.completed_at >= week
-        p.jobs_month += job.completed_at >= month
-        if job.completed_at >= since and job.time_taken is not None:
-            p.work_times.append(job.time_taken)
-
-    for row in (Review.objects.filter(job__handyman__in=ids, status=Review.APPROVED).values('job__handyman')
-                .annotate(average=Avg('rating'), number=Count('pk')).order_by()):
-        p = out[row['job__handyman']]
-        p.rating, p.reviews = row['average'], row['number']
-
-    limit = timedelta(hours=settings.HANDYMAN_RESPONSE_HOURS)
-    for o in (Offer.objects.filter(handyman__in=ids).filter(Q(sent_at__gte=since) | Q(responded_at__gte=since))
-              .only('handyman_id', 'status', 'sent_at', 'responded_at', 'ended_at', 'ended_by_role', 'end_reason')):
-        p = out[o.handyman_id]
-        if o.sent_at >= since:
-            if o.responded_at:
-                p.offers_answered += 1
-                p.offers_counted += 1
-                p.response_times.append(max(o.responded_at - o.sent_at, timedelta()))
-            elif (o.ended_at or now) - o.sent_at > limit and (o.status == Offer.STATUS_SENT or o.ended_at):
-                p.offers_counted += 1              # nobody answered in time, or it was taken back after the limit
-        if o.responded_at and o.responded_at >= since and o.status in (Offer.STATUS_ACCEPTED, Offer.STATUS_ENDED):
-            p.accepted += 1
-            if o.status == Offer.STATUS_ENDED:
-                if o.end_reason == Offer.END_NO_SHOW:
-                    p.no_shows += 1
-                elif o.ended_by_role == 'handyman':
-                    p.left += 1
-
-    grace = timedelta(minutes=ON_TIME_MINUTES)
-    for job in (Job.objects.filter(handyman__in=ids, scheduled_start__isnull=False)
-                .annotate(arrived=Min('time_logs__arrived_at')).filter(arrived__gte=since, arrived__lte=now)
-                .values('handyman_id', 'scheduled_start', 'arrived')):
-        p = out[job['handyman_id']]
-        p.arrivals += 1
-        p.arrivals_on_time += job['arrived'] <= job['scheduled_start'] + grace
-
-    for row in (Complaint.objects.filter(against__in=ids, status=Complaint.RESOLVED, resolved_at__gte=since,
-                                         outcome_type__in=[Complaint.REWORK, Complaint.REFUND])
-                .values('against').annotate(number=Count('pk')).order_by()):
-        out[row['against']].upheld = row['number']
-    return out
+def valid_visits(job):
+    """Finished visits with a sensible clock-in and clock-out (out is not before in)."""
+    return [v for v in job.time_logs.all() if _is_valid(v)]
 
 
-def performance_of(user, now=None):
-    return performance_for([user], now)[user.pk]
+def upheld_outcomes():
+    value = getattr(settings, 'UPHELD_COMPLAINT_OUTCOMES', None)
+    return tuple(value) if value else (Complaint.REWORK, Complaint.REFUND)
 
 
-def weekly_jobs(user, weeks=WEEKS, now=None):
-    """Completed jobs of each week, oldest first: {start, end, jobs, height (percent of the best week), now}."""
-    today = timezone.localtime(now or timezone.now()).date()
-    monday = today - timedelta(days=today.weekday())
-    starts = [monday - timedelta(weeks=n) for n in range(weeks - 1, -1, -1)]
-    counts = dict.fromkeys(starts, 0)
-    for done in Job.objects.filter(handyman=user, status=Job.COMPLETED, completed_at__gte=_midnight(starts[0])
-                                   ).values_list('completed_at', flat=True):
-        day = timezone.localtime(done).date()
-        start = day - timedelta(days=day.weekday())
-        if start in counts:
-            counts[start] += 1
-    best = max(counts.values()) or 1
-    return [{'start': s, 'end': s + timedelta(days=6), 'jobs': n, 'height': round(n / best * 100), 'now': s == monday}
-            for s, n in counts.items()]
+def performance_for(handyman, period='week', today=None):
+    first, after, label = period_bounds(period, today)
+    start, end = _aware(first), _aware(after)
+    jobs = Job.objects.filter(handyman=handyman)
+
+    # Jobs completed in the period, with every visit recorded for them
+    completed = list(jobs.filter(status=Job.COMPLETED, completed_at__gte=start, completed_at__lt=end)
+                     .prefetch_related('time_logs'))
+    totals, one_visit, one_visit_of = [], 0, 0
+    time_excluded = visit_excluded = 0
+    invalid_visits = 0
+    for job in completed:
+        logs = list(job.time_logs.all())
+        good = [v for v in logs if _is_valid(v)]
+        invalid_visits += len(logs) - len(good)
+        if len(good) == len(logs) and logs:
+            totals.append(sum((v.clocked_out_at - v.arrived_at for v in good), timedelta()))
+        else:
+            time_excluded += 1                              # no visits, or some invalid: no trustworthy total
+        if not logs or (len(logs) == 1 and not good):
+            visit_excluded += 1                             # nothing recorded, or one visit that cannot be trusted
+        else:
+            one_visit_of += 1
+            one_visit += len(logs) == 1
+    avg_time = sum(totals, timedelta()) / len(totals) if totals else None
+
+    # On-time arrival: the first visit of each job, found over all of its visits, then placed in the period
+    grace = timedelta(minutes=grace_minutes())
+    on_time = late = arrival_excluded = 0
+    first_visits = {}
+    candidate_jobs = set(TimeLog.objects.filter(job__handyman=handyman, arrived_at__gte=start, arrived_at__lt=end)
+                         .values_list('job_id', flat=True))
+    for visit in (TimeLog.objects.filter(job_id__in=candidate_jobs, arrived_at__isnull=False)
+                  .select_related('job').order_by('arrived_at', 'pk')):
+        first_visits.setdefault(visit.job_id, visit)
+    for visit in first_visits.values():
+        if not (start <= visit.arrived_at < end):
+            continue                                        # the first visit was in another period
+        if visit.job.scheduled_start is None:
+            arrival_excluded += 1                           # no booked slot to compare with
+        elif visit.arrived_at <= visit.job.scheduled_start + grace:
+            on_time += 1
+        else:
+            late += 1
+    arrivals = on_time + late
+
+    # Responses given in the period
+    answers = ServiceRequestAssignment.objects.filter(
+        handyman=handyman, status__in=(ServiceRequestAssignment.STATUS_ACCEPTED, ServiceRequestAssignment.STATUS_REJECTED))
+    answered = list(answers.filter(responded_at__gte=start, responded_at__lt=end))
+    untimed_answers = answers.filter(responded_at__isnull=True).count()     # answered, but when is not recorded
+    accepted = sum(a.status == ServiceRequestAssignment.STATUS_ACCEPTED for a in answered)
+    gaps = [a.responded_at - a.sent_at for a in answered if a.sent_at and a.responded_at >= a.sent_at]
+    bad_gaps = len(answered) - len(gaps)
+    avg_gap = sum(gaps, timedelta()) / len(gaps) if gaps else None
+    # Response rate: of the requests offered in the period (not withdrawn by the office), how many were answered
+    offers = ServiceRequestAssignment.objects.filter(handyman=handyman, sent_at__gte=start, sent_at__lt=end) \
+        .exclude(status=ServiceRequestAssignment.STATUS_WITHDRAWN)
+    offered = offers.count()
+    offers_answered = offers.exclude(status=ServiceRequestAssignment.STATUS_SENT).count()
+
+    # Cancellation: jobs given in the period, and how many of them are cancelled now
+    given = jobs.filter(created_at__gte=start, created_at__lt=end)
+    given_n = given.count()
+    cancelled_n = given.filter(status=Job.CANCELLED).count()
+
+    reviews = Review.objects.filter(job__handyman=handyman, status=Review.APPROVED,
+                                    created_at__gte=start, created_at__lt=end)
+    rating = reviews.aggregate(avg=Avg('rating'))['avg']
+
+    upheld = Complaint.objects.filter(
+        against=handyman, status=Complaint.RESOLVED, resolved_at__gte=start, resolved_at__lt=end,
+        outcome_type__in=upheld_outcomes()).count()
+
+    return {
+        'period': period if period in dict(PERIODS) else 'week', 'label': label,
+        'first': first, 'last': after - timedelta(days=1), 'periods': PERIODS,
+        'completed': len(completed),
+        'avg_time': _label(avg_time), 'avg_time_jobs': len(totals), 'time_excluded': time_excluded,
+        'invalid_visits': invalid_visits,
+        'one_visit_pct': _pct(one_visit, one_visit_of), 'one_visit': one_visit, 'one_visit_of': one_visit_of,
+        'visit_excluded': visit_excluded,
+        'on_time_pct': _pct(on_time, arrivals), 'on_time': on_time, 'arrivals': arrivals, 'grace': grace_minutes(),
+        'arrival_excluded': arrival_excluded,
+        'avg_response': _label(avg_gap), 'response_n': len(gaps), 'bad_gaps': bad_gaps,
+        'response_rate': _pct(offers_answered, offered), 'offered': offered, 'offers_answered': offers_answered,
+        'acceptance_rate': _pct(accepted, len(answered)), 'accepted': accepted, 'answered': len(answered),
+        'untimed_answers': untimed_answers,
+        'cancellation_rate': _pct(cancelled_n, given_n), 'cancelled': cancelled_n, 'jobs_given': given_n,
+        'average_rating': round(rating, 1) if rating is not None else None, 'review_count': reviews.count(),
+        'upheld_complaints': upheld, 'upheld_text': ' or '.join(upheld_outcomes()),
+    }
 
 
-# ------------------------------------------------------------------ ranking
-STARS, SCORE = 'stars', 'score'
-WEIGHTS = {'rating': 0.6, 'response': 0.2, 'on_time': 0.2}
-PRIOR_REVIEWS = 5           # a rating with few reviews is pulled toward the average, as if it had this many more
+def _pct(part, whole):
+    return round(100 * part / whole) if whole else None
 
 
-def ranking_mode():
-    """'stars' (the default), or 'score' when HANDYMAN_RANKING_MODE is set to it."""
-    return SCORE if getattr(settings, 'HANDYMAN_RANKING_MODE', STARS) == SCORE else STARS
-
-
-def ranking_label():
-    return ('a combined score: 60% rating, 20% response rate, 20% on-time arrival' if ranking_mode() == SCORE
-            else 'star rating first, then number of reviews, then name')
-
-
-def _average(values):
-    values = [v for v in values if v is not None]
-    return sum(values) / len(values) if values else None
-
-
-def _scores(rows):
-    """{user id: score from 0 to 1}. A missing measure counts as the average, so new handymen are not punished."""
-    stats = performance_for([r['user'] for r in rows])
-    reviews = sum(p.reviews for p in stats.values())
-    mean = sum(p.rating * p.reviews for p in stats.values() if p.reviews) / reviews if reviews else 0
-    response, on_time = (_average(getattr(p, name) for p in stats.values()) or 0 for name in ('response_rate', 'on_time_rate'))
-    scores = {}
-    for pk, p in stats.items():
-        rating = ((p.rating or 0) * p.reviews + mean * PRIOR_REVIEWS) / (p.reviews + PRIOR_REVIEWS)
-        scores[pk] = (WEIGHTS['rating'] * rating / 5
-                      + WEIGHTS['response'] * (response if p.response_rate is None else p.response_rate)
-                      + WEIGHTS['on_time'] * (on_time if p.on_time_rate is None else p.on_time_rate))
-    return scores
-
-
-def rank(rows):
-    """Sort handymen for a list. rows: dicts with user, name, rating and reviews (bookings.handymen)."""
-    if ranking_mode() == SCORE and rows:
-        scores = _scores(rows)
-        return sorted(rows, key=lambda r: (-scores[r['user'].pk], -(r['rating'] or 0), r['name'].lower()))
-    return sorted(rows, key=lambda r: (-(r['rating'] or 0), -r['reviews'], r['name'].lower()))
+def _label(delta):
+    """'2 h 05 min', '40 min' or '3 days'. None stays None (no data)."""
+    if delta is None:
+        return None
+    minutes = max(0, round(delta.total_seconds() / 60))
+    hours, mins = divmod(minutes, 60)
+    if hours >= 48:
+        return f'{round(hours / 24)} days'
+    return f'{hours} h {mins:02d} min' if hours else f'{mins} min'

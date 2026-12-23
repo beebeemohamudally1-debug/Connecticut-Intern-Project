@@ -1,19 +1,20 @@
 {% extends "dashboard/handyman_base.html" %}
 {% load static %}
 {% comment %}
-  My performance. View: dashboard.views.performance. Every number and its explanation: dashboard/performance.py.
-  Context: groups [(title, [measure])], weeks (weekly_jobs), days (the period), since, minimum (records for a percentage)
+  My performance. View: dashboard.views.performance. The measures: dashboard/performance.py, shown by
+  dashboard/_performance.html (the same cards as the dashboard). The chart: dashboard/ranking.py weekly_jobs.
+  Context: performance, weeks [{start, end, jobs, height, now}], week_count
 {% endcomment %}
 {% block title %}My performance | HandyConnect{% endblock %}
 {% block page %}performance{% endblock %}
 {% block crumbs %} &rsaquo; Performance{% endblock %}
-{% block extra_head %}<link rel="stylesheet" href="{% static 'dashboard/css/handyman_performance.css' %}">{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'dashboard/css/handyman_performance.css' %}?v=2">{% endblock %}
 {% block content %}
 <h1 class="page-title">My performance</h1>
-<p class="page-sub">The last {{ days }} days, since {{ since|date:"j M Y" }}. Your rating uses every approved review. Only you and the administrator see this page.</p>
+<p class="page-sub">Your measures for a period, and how each one is counted. Only you and the administrator see them.</p>
 
-<section class="card" aria-labelledby="wk-h">
-    <h2 id="wk-h">Completed jobs each week</h2>
+<section class="card" aria-labelledby="wk-h" style="margin-bottom:18px">
+    <h2 id="wk-h">Completed jobs, last {{ week_count }} weeks</h2>
     <ol class="weeks">
         {% for w in weeks %}<li{% if w.now %} class="is-now"{% endif %} tabindex="0">
             <span class="weeks-tip">{{ w.start|date:"j M" }} to {{ w.end|date:"j M" }}: {{ w.jobs }} job{{ w.jobs|pluralize }}</span>
@@ -22,21 +23,5 @@
     </ol>
 </section>
 
-{% for title, measures in groups %}
-<section class="measures" aria-labelledby="g{{ forloop.counter }}">
-    <h2 id="g{{ forloop.counter }}">{{ title }}</h2>
-    <div class="measures-grid">
-        {% for m in measures %}
-        <article class="card measure" id="m-{{ m.key }}">
-            <h3>{{ m.label }}</h3>
-            <p class="measure-value{% if m.empty %} is-empty{% endif %}">{{ m.value }}</p>
-            {% if m.percent is not None %}<div class="measure-bar" aria-hidden="true"><span style="width:{{ m.percent }}%"></span></div>{% endif %}
-            <p class="measure-detail">{{ m.detail }}</p>
-            <p class="measure-how">{{ m.how }}</p>
-        </article>
-        {% endfor %}
-    </div>
-</section>
-{% endfor %}
-<p class="muted small">A percentage needs at least {{ minimum }} records, so one early job cannot give you a bad number.</p>
+{% include "dashboard/_performance.html" with title="Measures" %}
 {% endblock %}

@@ -79,6 +79,7 @@
 
         <section class="sec" aria-labelledby="clock-h">
             <h3 id="clock-h">Time on site</h3>
+            {% include "jobs/_visit_actions.html" with visit_job=w.job %}
 
             <div class="clock">
                 <div>
@@ -92,18 +93,23 @@
                 </div>
 
                 {% if open_log %}
-                <form method="post" action="{% url 'jobs:clock_out' w.job.pk %}" data-capture-location>
+                <form method="post" action="{% url 'jobs:clock_out' w.job.pk %}" data-capture-location
+                      data-location-issue-url="{% url 'jobs:location_issue' w.job.pk %}" data-location-action="clock_out">
                     {% csrf_token %}
                     <input type="hidden" name="next" value="{{ here }}">
                     <button class="btn-o" type="submit">Clock out</button>
                     <p class="muted small" data-location-status role="status" aria-live="polite" style="margin:6px 0 0"></p>
                 </form>
 
+                {% elif pending_visit %}
+                    <span class="pill pending">Awaiting visit review</span>
                 {% elif w.on_hold %}
                     <span class="pill pending">Clock in unavailable while on hold</span>
-
+                {% elif visit_before_booking %}
+                    <span class="pill pending">Clock in available from booked date</span>
                 {% else %}
-                <form method="post" action="{% url 'jobs:clock_in' w.job.pk %}" data-capture-location>
+                <form method="post" action="{% url 'jobs:clock_in' w.job.pk %}" data-capture-location
+                      data-location-issue-url="{% url 'jobs:location_issue' w.job.pk %}" data-location-action="clock_in">
                     {% csrf_token %}
                     <input type="hidden" name="next" value="{{ here }}">
                     <button class="btn" type="submit">Clock in</button>
@@ -116,6 +122,7 @@
             <ul class="logs">
                 {% for l in logs|slice:":5" %}
                 <li>
+                    {% if l.journey.departed_at %}On the way {{ l.journey.departed_at|date:"j M, H:i" }} · {% endif %}
                     {{ l.arrived_at|date:"j M, H:i" }} &rarr;
                     {% if l.clocked_out_at %}
                         {{ l.clocked_out_at|date:"H:i" }} ({{ l.hours }} h)
@@ -240,7 +247,9 @@
         <section class="sec" aria-labelledby="done-h">
             <h3 id="done-h">Finish the job</h3>
 
-            {% if w.on_hold %}
+            {% if pending_visit or travel_visit %}
+                <div class="notice"><strong>Job completion unavailable</strong><p>Resolve the visit review or finish/cancel the travel update before submitting the job.</p></div>
+            {% elif w.on_hold %}
                 <div class="notice">
                     <strong>Job completion unavailable</strong>
                     <p>The outstanding material issue must be resolved before this job can be submitted as completed.</p>
@@ -261,7 +270,7 @@
                 </div>
                 {% endif %}
 
-                <form class="wk-form" method="post" action="{% url 'jobs:complete' w.job.pk %}"{% if open_log %} data-capture-location{% endif %}>
+                <form class="wk-form" method="post" action="{% url 'jobs:complete' w.job.pk %}"{% if open_log %} data-capture-location data-location-issue-url="{% url 'jobs:location_issue' w.job.pk %}" data-location-action="complete"{% endif %}>
                     {% csrf_token %}
 
                     <input type="hidden" name="next" value="{% url 'dashboard:job_completed' %}?job={{ w.key }}">

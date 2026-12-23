@@ -106,6 +106,11 @@ class EarlyStageTests(StageBase):
     def test_inspection_requested_then_scheduled_then_done(self):
         sr = self.request('assigned', 'accepted')
         InspectionRequest.objects.create(service_request=sr, handyman=self.handyman, reason='Need to see the roof')
+        self.assertEqual((self.stage(sr).key, self.stage(sr).waiting_on), (stages.INSPECTION, 'Customer'))
+        InspectionRequest.objects.update(status=InspectionRequest.DECLINED)
+        self.assertEqual((self.stage(sr).key, self.stage(sr).waiting_on), (stages.ASSIGNED, 'Handyman'))
+        self.assertIn('declined the inspection', self.stage(sr).note)
+        InspectionRequest.objects.update(status=InspectionRequest.ACCEPTED)
         self.assertEqual((self.stage(sr).key, self.stage(sr).waiting_on), (stages.INSPECTION, 'Admin'))
         visit = self.appointment(sr, Appointment.TYPE_INSPECTION, Appointment.STATUS_PENDING)
         self.assertEqual(self.stage(sr).key, stages.INSPECTION)

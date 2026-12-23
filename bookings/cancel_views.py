@@ -5,7 +5,7 @@ from django.core.exceptions import ValidationError
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 
-from dashboard.performance import ranking_label
+from dashboard.ranking import ranking_label
 from dashboard.permissions import role_required
 
 from . import cancellation

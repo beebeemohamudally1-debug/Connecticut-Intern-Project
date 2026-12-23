@@ -25,7 +25,7 @@ def eligible_profiles():
 
 
 def handyman_choices():
-    """Eligible handymen as the pickers show them, best rated first (dashboard.performance.rank).
+    """Eligible handymen as the pickers show them, best rated first (dashboard.ranking.rank).
     The page narrows this list to the chosen category and region."""
     approved = Q(user__handyman_jobs__review__status=Review.APPROVED)
     profiles = (eligible_profiles()
@@ -44,7 +44,7 @@ def handyman_choices():
                         'bio': p.bio, 'rating': p.rating, 'reviews': p.reviews, 'jobs': p.jobs,
                         'categories': [c.name for c in p.categories.all()],
                         'regions': [a.name for a in p.service_areas.all()]})
-    from dashboard.performance import rank          # local import avoids a circular import
+    from dashboard.ranking import rank          # local import avoids a circular import
     return rank(choices)
 
 

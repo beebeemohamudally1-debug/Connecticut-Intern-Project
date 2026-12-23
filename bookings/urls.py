@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import cancel_views, views
+from . import cancel_views, thread_views, views
 
 app_name = 'bookings'
 
@@ -13,8 +13,11 @@ urlpatterns = [
     path('my/requests/<int:pk>/cancel/', cancel_views.cancel_request, name='cancel_request'),
     path('my/appointments/', views.my_appointments, name='my_appointments'),
     path('my/appointments/<int:pk>/respond/', views.appointment_respond, name='appointment_respond'),
+    path('my/inspections/<int:pk>/answer/', views.customer_answer_inspection, name='customer_answer_inspection'),
     path('attachments/<int:pk>/', views.attachment_file, name='attachment_file'),
     # Handyman request inbox
+    path('requests/<int:pk>/messages/', thread_views.thread_post, name='thread_post'),
+    path('requests/<int:pk>/conversation/', thread_views.thread_page, name='thread_page'),
     path('handyman/requests/', views.handyman_requests, name='handyman_requests'),
     path('handyman/requests/<int:pk>/respond/', views.handyman_respond, name='handyman_respond'),
     path('handyman/requests/<int:pk>/withdraw/', cancel_views.withdraw, name='withdraw'),
@@ -28,4 +31,5 @@ urlpatterns = [
     path('admin/requests/<int:pk>/cancel/', cancel_views.admin_cancel, name='admin_cancel_request'),
     path('admin/requests/<int:pk>/notify-rejection/', views.admin_notify_rejection, name='admin_notify_rejection'),
     path('handyman/requests/<int:pk>/inspection/', views.handyman_request_inspection, name='handyman_request_inspection'),
+    path('handyman/inspections/<int:pk>/done/', views.handyman_inspection_done, name='handyman_inspection_done'),
 ]

@@ -733,12 +733,7 @@
 .hp-facts .hp-about { grid-column: 1 / -1; }
 .hp-facts .hp-about dd { font-size: 14px; font-weight: 400; }
 
-/* ---------- Handyman profile: performance (dashboard/performance.py) ---------- */
+/* ---------- Handyman profile: performance (templates/dashboard/_performance.html) ---------- */
 .hp-perf { grid-column: 1 / -1; }
-.hp-perf > p { margin: 0; font-size: 14px; }
-.hp-measures { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin: 4px 0; }
-.hp-measures > div { padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; }
-.hp-measures dt { font-size: 13px; color: #73839A; }
-.hp-measures dd { margin: 4px 0 2px; font-size: 18px; font-weight: 700; color: #263D54; }
-.hp-measures dd.is-empty { font-size: 14px; line-height: 27px; font-weight: 600; color: #73839A; }
-.hp-measures small { font-size: 12px; color: #73839A; }
+.hp-perf > .card { margin: 0; }
+.hp-rank { margin: 8px 0 0; font-size: 13px; }

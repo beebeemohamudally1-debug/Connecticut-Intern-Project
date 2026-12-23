@@ -1,5 +1,5 @@
 {% extends "base_admin.html" %}
-{% load static %}
+{% load static %}{% load thread_tags %}
 {% comment %}
   Service Request Details (FR-A-4, spec "Request History"). View: bookings.views.admin_request_detail (admin only).
 
@@ -33,7 +33,7 @@
 
 {% block content %}
 <link rel="stylesheet" href="{% static 'payments/css/admin_quotation_lists.css' %}">
-<link rel="stylesheet" href="{% static 'bookings/css/admin_service_requests.css' %}?v=4">
+<link rel="stylesheet" href="{% static 'bookings/css/admin_service_requests.css' %}?v=5">
 <link rel="stylesheet" href="{% static 'bookings/css/admin_reassign.css' %}">
 
 <a class="back" href="{{ page.list_url }}">&larr; Back to Request History</a>
@@ -112,19 +112,22 @@
 {% endif %}
 
 {% if page.inspections %}
-<section class="card sr-box">
+<section class="card sr-box sr-inspection">
   <h2>Inspection Request</h2>
   {% for i in page.inspections %}
-  <dl class="sr-dl sr-one">
+  <dl class="sr-dl">
     <div><dt>Handyman</dt><dd>{{ i.handyman.get_full_name|default:i.handyman.username }}</dd></div>
     <div><dt>Requested on</dt><dd>{{ i.created_at|date:"d M Y" }}</dd></div>
-    <div><dt>Status</dt><dd>{{ i.get_status_display }}</dd></div>
-    <div><dt>Reason</dt><dd class="sr-text">{{ i.reason }}</dd></div>
+    <div><dt>Status</dt><dd>{{ i.get_status_display }}{% if i.responded_at %} on {{ i.responded_at|date:"d M Y" }}{% endif %}</dd></div>
+    {% if i.fee != None %}<div><dt>Fee</dt><dd>MUR {{ i.fee|floatformat:"2g" }}</dd></div>{% endif %}
+    <div class="sr-wide"><dt>Reason</dt><dd class="sr-text">{{ i.reason }}</dd></div>
   </dl>
   {% endfor %}
 </section>
 {% endif %}
 
+
+{% request_thread record %}
 
 <section class="card sr-next">
   <div>

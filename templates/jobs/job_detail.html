@@ -41,14 +41,17 @@
 
 <div class="stack">
   <div class="card"><h2>Time on site</h2>
-    <table class="tb"><thead><tr><th>Arrived</th><th>Clocked out</th><th>Hours</th></tr></thead><tbody>
-    {% for t in time_logs %}<tr><td>{{ t.arrived_at|date:"d/m/Y H:i" }}</td><td>{{ t.clocked_out_at|date:"d/m/Y H:i"|default:"On site" }}</td><td>{{ t.hours|default:"-" }}</td></tr>
-    {% empty %}<tr><td colspan="3" class="mut">No time recorded.</td></tr>{% endfor %}</tbody></table>
-    {% if role == 'handyman' and job.is_open %}
+    {% if role == 'handyman' and job.is_open %}{% include "jobs/_visit_actions.html" with visit_job=job here=request.get_full_path %}{% endif %}
+    <table class="tb"><thead><tr><th>On the way</th><th>Arrived</th><th>Clocked out</th><th>Hours</th></tr></thead><tbody>
+    {% for t in time_logs %}<tr><td>{{ t.journey.departed_at|date:"d/m/Y H:i"|default:"-" }}</td><td>{{ t.arrived_at|date:"d/m/Y H:i" }}</td><td>{{ t.clocked_out_at|date:"d/m/Y H:i"|default:"On site" }}</td><td>{{ t.hours|default:"-" }}</td></tr>
+    {% empty %}<tr><td colspan="4" class="mut">No time recorded.</td></tr>{% endfor %}</tbody></table>
+    {% if role == 'handyman' and job.is_open and not pending_visit %}
+    {% if open_log or not visit_before_booking %}
 
     <form method="post"
           action="{% if open_log %}{% url 'jobs:clock_out' job.pk %}{% else %}{% url 'jobs:clock_in' job.pk %}{% endif %}"
-          data-capture-location
+          data-capture-location data-location-issue-url="{% url 'jobs:location_issue' job.pk %}"
+          data-location-action="{% if open_log %}clock_out{% else %}clock_in{% endif %}"
           style="margin-top:12px">
 
         {% csrf_token %}
@@ -78,7 +81,7 @@
            style="margin-top:8px;"></p>
 
     </form>
-
+    {% endif %}
     {% endif %}
   </div>
 
@@ -104,10 +107,10 @@
 
   <div class="card">
       <h2>Finish the job</h2>
-
+      {% if pending_visit or travel_visit %}<p>Resolve the visit review or finish/cancel the travel update before completing this job.</p>{% else %}
       <form method="post"
             action="{% url 'jobs:complete' job.pk %}"
-            {% if open_log %}data-capture-location{% endif %}>
+            {% if open_log %}data-capture-location data-location-issue-url="{% url 'jobs:location_issue' job.pk %}" data-location-action="complete"{% endif %}>
 
           {% csrf_token %}
 
@@ -130,6 +133,7 @@
             style="margin-top:8px;"></p>
 
       </form>
+      {% endif %}
   </div>
 
   {% endif %}
@@ -145,6 +149,7 @@
   {% endif %}
 
   {% if role == 'admin' %}
+  {% include 'jobs/_admin_visit_exceptions.html' with visit_job=job %}
   <div class="card"><h2>Review</h2>
     <form method="post" action="{% url 'jobs:flag' job.pk %}">{% csrf_token %}
     {% if job.is_flagged %}<button class="btn o">Remove flag</button>

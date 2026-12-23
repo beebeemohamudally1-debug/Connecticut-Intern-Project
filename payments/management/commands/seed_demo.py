@@ -20,6 +20,7 @@ from django.core.files.base import ContentFile
 from django.utils import timezone
 
 from bookings.models import Appointment, HandymanProfileRequest, ServiceRequest, ServiceRequestAssignment
+from bookings.services import request_inspection
 from complaints.models import Complaint, ComplaintEvidence, ComplaintLog, ComplaintMessage
 from jobs.models import Job, ProgressReport, TimeLog, WorkEvidence
 from reviews.models import Review
@@ -388,6 +389,16 @@ class Command(BaseCommand):
                 ServiceRequestAssignment.objects.create(
                     service_request=req, handyman=handymen[h], status=answer, sent_by=admin, response_note=note,
                     responded_at=timezone.now() if answer not in ('sent', 'withdrawn') else None)
+        # The handyman accepted and asks for an inspection: the customer accepts or declines it on the request page
+        req = ServiceRequest.objects.create(
+            customer=customers[0], service_category='Leak detection', service_address='Rose Hill, Mauritius',
+            problem_description='Damp patch on the living room wall, getting bigger every week.',
+            contact_name=customers[0].get_full_name(), contact_phone=customers[0].phone,
+            preferred_date=timezone.localdate() + timedelta(days=9), preferred_slot='morning',
+            status='assigned', chosen_handyman=handymen[0])
+        ServiceRequestAssignment.objects.create(service_request=req, handyman=handymen[0], status='accepted',
+                                                sent_by=admin, responded_at=timezone.now())
+        request_inspection(req, handymen[0], 'The pipe is behind the wall, so I need to test it before I can give a price.')
 
     def complaints(self, admin, jobs):
         """Demo complaints in every status, with private messages, a photo and a status log."""
@@ -478,6 +489,10 @@ class Command(BaseCommand):
                              appointment_date=today + timedelta(days=days), time_slot=slot, status=status, notes=note,
                              customer_response=A.CUSTOMER_ACCEPTED if done else A.CUSTOMER_PENDING,
                              confirmed_by=admin if done else None, confirmed_at=timezone.now() if done else None)
+            if status == A.STATUS_PENDING and kind == A.TYPE_INSPECTION:      # scheduling a visit issues its fee
+                Invoice.issue_inspection(None, ServiceRequest.objects.get(pk=self.ids[key]['request']),
+                                         max(today, today + timedelta(days=min(days, 5))),
+                                         'Site visit to check the work before the quotation.')
             if done and kind == A.TYPE_INSPECTION:
                 # An inspection is confirmed only once its fee is paid: a paid fee invoice with its receipt
                 invoice = Invoice.issue_inspection(admin, ServiceRequest.objects.get(pk=self.ids[key]['request']),

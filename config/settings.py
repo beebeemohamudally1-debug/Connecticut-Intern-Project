@@ -223,7 +223,7 @@ GOOGLE_MAPS_EMBED_KEY = os.environ.get('GOOGLE_MAPS_EMBED_KEY', '').strip()
 HANDYMAN_RESPONSE_HOURS = 24
 
 # The order of handymen in lists: 'stars' = star rating first. 'score' = a combined score of rating, response rate and
-# on-time arrival (dashboard/performance.py). Keep 'stars' until there is enough data for the score to be fair.
+# on-time arrival (dashboard/ranking.py). Keep 'stars' until there is enough data for the score to be fair.
 HANDYMAN_RANKING_MODE = 'stars'
 
 # Days a handyman can go on working after the paid subscription period ends. 0 = no grace period
@@ -238,3 +238,15 @@ ARCHIVE_AFTER_DAYS = 30
 ARCHIVE_EVERY_DAYS = 30
 ARCHIVE_BATCH = 500             # the most records one visit archives; the next visits do the rest
 ARCHIVE_AUTOMATIC = 'test' not in sys.argv      # the tests start it themselves
+
+# Work-date reminders: how many days before the work date the customer and handyman are reminded
+# (the spec does not say how early, so it is a setting). See SCHEDULING.md.
+WORK_REMINDER_DAYS_BEFORE = 1
+
+# Performance measures: how many minutes after the start of the booked slot a handyman can clock in and still count
+# as on time (the spec gives no grace time, so it is a setting).
+ARRIVAL_GRACE_MINUTES = 15
+
+# Performance measures: the complaint outcomes that count as "upheld" against a handyman (the team still has to
+# confirm this definition against the spec). Values are the outcome_type of a resolved complaint.
+UPHELD_COMPLAINT_OUTCOMES = ('rework', 'refund')

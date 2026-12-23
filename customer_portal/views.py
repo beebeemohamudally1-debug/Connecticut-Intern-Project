@@ -21,14 +21,15 @@ from dashboard.permissions import role_required
 from jobs.models import Job
 from notifications.models import Notification
 from payments.history import customer_payment_rows
-from payments.models import Quotation, Refund
+from payments.inspection_fee import fee_refunded
+from payments.models import Quotation, Refund, inspection_fee
 from services.models import ServiceArea, ServiceCategory
 from django.db import transaction
 from bookings.attachments import check_photos, save_photos
 from bookings.handymen import handyman_choices, other_handymen
 from bookings.models import ServiceRequestAssignment as Offer
 from django.conf import settings
-from bookings.services import can_choose_another, send_request
+from bookings.services import can_answer_inspection, can_choose_another, latest_inspection, send_request
 from bookings.slots import SLOT_OPTIONS
 from bookings.cancel_views import cancel_help_url
 from bookings.cancellation import cancel_plan, price_is_fixed
@@ -87,12 +88,16 @@ def _row(req):
     preparing = q is None and req.quotations.filter(status__in=['held', 'returned']).exists()
     higher = req.quotations.filter(quotation_type='extra', status='sent').first()   # higher material cost to answer
     job = req.jobs.exclude(status=Job.CANCELLED).first()
+    inspection = latest_inspection(req) if q is None else None
+    waiting = bool(inspection and can_answer_inspection(inspection))
     if can_choose_another(req):
         next_label, next_url = 'Choose another handyman', reverse('customer_portal:request_submitted', args=[req.pk]) + '#choose'
     elif higher:
         next_label, next_url = 'Review higher cost', reverse('payments:quotation_detail', args=[higher.pk])
     elif q and q.status == 'sent' and req.status != 'cancelled':
         next_label, next_url = 'Review quotation', reverse('payments:quotation_detail', args=[q.pk])
+    elif waiting:
+        next_label, next_url = 'Answer inspection', reverse('customer_portal:request_submitted', args=[req.pk]) + '#inspection'
     elif job:
         next_label, next_url = 'View job', reverse('jobs:detail', args=[job.pk])
     else:
@@ -245,11 +250,13 @@ def request_submitted(request, pk):
             'answer_note': offer.response_note if offer and offer.status == Offer.STATUS_REJECTED else '',
             'preferred_visit': f"{_fmt(sr.preferred_date)} · {_SLOT.get(sr.preferred_slot, '')}" if sr.preferred_date else ''}
     others = ServiceRequest.objects.filter(customer=request.user).exclude(pk=sr.pk)[:5]
+    inspection = _inspection(sr)
     region = request.user.region.name if request.user.region else ''
     return render(request, 'customer/request_submitted.html', {
         'req': req, 'record': sr, 'requests': [_row(r) for r in others],
         'heading': _heading(sr, offer, replacing),
-        'banner': _banner(sr, offer, name, choose, request.GET.get('sent') == '1', replacing),
+        'banner': _banner(sr, offer, name, choose, request.GET.get('sent') == '1', replacing, inspection),
+        'inspection': inspection,
         'steps': _steps(sr, offer, name, submitted, replacing),
         'can_cancel': plan.allowed, 'cancel_help_url': cancel_help_url(plan),
         'can_choose': choose, 'waited': bool(choose and offer and offer.status == Offer.STATUS_SENT),
@@ -273,7 +280,30 @@ def _heading(sr, offer, replacing=False):
     return 'Your request is in good hands.'
 
 
-def _banner(sr, offer, name, choose, just_sent, replacing=False):
+def _inspection(sr):
+    """The Inspection box: what the handyman asked for, and the customer's answer. None when there is nothing to show."""
+    ask = latest_inspection(sr)
+    if ask is None:
+        return None
+    name = ask.handyman.get_full_name() or ask.handyman.username
+    can_answer = can_answer_inspection(ask)
+    if ask.status == ask.REQUESTED and not can_answer:
+        return None                                  # cancelled or already quoted before the customer answered
+    visited = sr.appointments.filter(appointment_type=Appointment.TYPE_INSPECTION, status=Appointment.STATUS_COMPLETED).exists()
+    tone, note = {
+        ask.REQUESTED: ('warn', f'{name} needs to see the job before giving you a price.'),
+        ask.ACCEPTED: ('ok', 'You accepted this visit and its fee.' + (' The visit is done.' if visited else
+                       ' The fee was refunded, so there will be no visit.' if fee_refunded(sr) else '')),
+        ask.DECLINED: ('info', 'You declined this visit.' + (f' {name} can still send you a quotation without it.' if not _shown_quote(sr) else '')),
+        ask.CLOSED: ('info', f'The visit is not needed any more: {name} can price the job without it.'),
+    }[ask.status]
+    return {'pk': ask.pk, 'reason': ask.reason, 'can_answer': can_answer, 'status': ask.status,
+            'fee': inspection_fee() if ask.fee is None else ask.fee, 'tone': tone, 'note': note,
+            'label': 'Waiting for your answer' if can_answer else
+                     {ask.ACCEPTED: 'Accepted', ask.DECLINED: 'Declined'}.get(ask.status, ask.get_status_display())}
+
+
+def _banner(sr, offer, name, choose, just_sent, replacing=False, inspection=None):
     """The top message: tone ('ok' green, 'warn' amber, 'bad' red), icon, title, text."""
     if sr.status == 'cancelled':
         refunds = Refund.objects.filter(invoice__request=sr, reason=Refund.CANCELLED_JOB).exclude(status=Refund.CANCELLED)
@@ -302,6 +332,9 @@ def _banner(sr, offer, name, choose, just_sent, replacing=False):
             return {'tone': 'ok', 'icon': 'i-check', 'title': 'Quotation accepted',
                     'text': 'Next, pay offline and we will confirm your appointment.',
                     'action': ('View quotation', reverse('payments:quotation_detail', args=[q.pk]))}
+        if inspection and inspection['can_answer']:
+            return {'tone': 'warn', 'icon': 'i-alert', 'title': f'{name} asks for an inspection visit',
+                    'text': 'Accept or decline it below.', 'action': ('Answer now', '#inspection')}
         return {'tone': 'ok', 'icon': 'i-check', 'title': f'{name} accepted your request',
                 'text': 'Your fixed MUR quotation comes next. We will alert you when it is ready.'}
     if offer and offer.status == Offer.STATUS_REJECTED:

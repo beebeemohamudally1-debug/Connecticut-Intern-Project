@@ -1,5 +1,4 @@
 import logging
-from datetime import timedelta
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
@@ -117,9 +116,8 @@ def handyman_dashboard(request):
     from jobs.models import Job
     from payments.payouts import handyman_earnings
     from .handyman_work import work_for
-    from .performance import performance_of
+    from .performance import performance_for
 
-    measures = performance_of(request.user).measures
     works = work_for(request.user)
     new_requests = (ServiceRequestAssignment.objects
                     .filter(handyman=request.user, status=ServiceRequestAssignment.STATUS_SENT)
@@ -163,32 +161,33 @@ def handyman_dashboard(request):
     return render(request, 'dashboard/handyman_dashboard.html', {
         'stats': {'new': new_requests.count(), 'active': len(active), 'in_progress': len(in_progress),
                   'done_month': len(done_month)},
+        'performance': performance_for(request.user, request.GET.get('period', 'week')),
         'todo': todo[:8],
         'upcoming': upcoming[:4],
         'materials': [(w, p) for w in works if not w.job or w.job.is_open for p in w.purchases][-6:],
         'earnings': handyman_earnings(request.user),
-        'performance': [measures[key] for key in ('week', 'rating', 'response', 'completion')],
         'recent': Notification.objects.filter(recipient=request.user).order_by('-created_at')[:5],
     })
 
 
 @role_required('handyman')
 def performance(request):
-    """My performance: every measure, how it is worked out, and the jobs of the last weeks."""
-    from . import performance as rules
-    p = rules.performance_of(request.user)
-    m = p.measures
+    """My performance: the measures of dashboard/performance.py for a period, and the completed jobs of the last weeks."""
+    from .performance import performance_for
+    from .ranking import WEEKS, weekly_jobs
     return render(request, 'dashboard/handyman_performance.html', {
-        'groups': [('Your work', [m['week'], m['month'], m['completion']]),
-                   ('What customers say', [m['rating'], m['complaints']]),
-                   ('Can customers count on you?', [m['response'], m['response_time'], m['on_time'], m['left']])],
-        'weeks': rules.weekly_jobs(request.user), 'days': rules.PERIOD_DAYS, 'minimum': rules.MIN_RECORDS,
-        'since': timezone.localdate() - timedelta(days=rules.PERIOD_DAYS)})
+        'performance': performance_for(request.user, request.GET.get('period', 'week')),
+        'weeks': weekly_jobs(request.user), 'week_count': WEEKS})
 
 
 @role_required('handyman')
 def job_requests(request):
-    from bookings.models import ServiceRequestAssignment, ServiceRequest
+    # Links from earlier message notifications (?request=<id>&thread=<id>) now open the conversation page
+    if request.GET.get('request', '').isdigit() and 'thread' in request.GET:
+        return redirect('bookings:thread_page', pk=int(request.GET['request']))
+    from bookings.models import Appointment, ServiceRequestAssignment, ServiceRequest
+    from bookings.services import can_complete_inspection
+    from payments.inspection_fee import fee_refunded
 
     assignments = (
         ServiceRequestAssignment.objects
@@ -197,7 +196,8 @@ def job_requests(request):
             'service_request',
             'service_request__customer'
         )
-        .prefetch_related('service_request__attachments', 'service_request__inspection_requests','service_request__quotations')
+        .prefetch_related('service_request__attachments', 'service_request__inspection_requests','service_request__quotations',
+                          'service_request__appointments')
         .order_by('-sent_at', '-pk')
     )
 
@@ -242,6 +242,13 @@ def job_requests(request):
             and a.inspection is None
             and not any(q.status != 'cancelled' for q in sr.quotations.all())
         )
+        # the inspection visit (not a cancelled one), and whether it can be marked as done
+        a.visit = max((v for v in sr.appointments.all() if v.handyman_id == request.user.id
+                       and v.appointment_type == Appointment.TYPE_INSPECTION
+                       and v.status != Appointment.STATUS_CANCELLED), key=lambda v: v.pk, default=None)
+        a.visit_can_be_done = bool(a.visit and can_complete_inspection(a.visit))
+        a.fee_refunded = bool(a.inspection and a.inspection.status == 'accepted' and fee_refunded(sr))
+        a.can_quote_now = sr.status == ServiceRequest.STATUS_ASSIGNED and not sr.quotations.all()
 
     return render(
         request,
@@ -265,6 +272,9 @@ def assigned_jobs(request):
     )
 
     context = paginate_work(request, works, anchor='assigned-jobs')
+    if context['current'] and context['current'].job:
+        from jobs.visits import visit_context
+        context.update(visit_context(context['current'].job))
 
     return render(
         request,
@@ -290,6 +300,8 @@ def job_in_progress(request):
     if current:
         extras = job_extras(current.job)
         ctx.update(extras)
+        from jobs.visits import visit_context
+        ctx.update(visit_context(current.job))
         ctx['report_form'] = ProgressReportForm(
             instance=extras['today_report']
         )
@@ -330,6 +342,8 @@ def job_completed(request):
 
     if current:
         ctx.update(job_extras(current.job))
+        from jobs.visits import visit_context
+        ctx.update(visit_context(current.job))
 
         from django.core.exceptions import ObjectDoesNotExist
 

@@ -96,6 +96,8 @@ tr[data-status="delayed"] td[data-label="Due Date"] { color: #A66A16; font-weigh
 .wp-table .wp-completed::before   { background: #11836D; }
 .wp-table .wp-assigned    { color: #718199; background: #F4F7FA; }
 .wp-table .wp-assigned::before    { background: #718199; }
+.wp-table .wp-cancelled { color: #B74555; background: #FEEDF0; }
+.wp-table .wp-cancelled::before { background: #B74555; }
 
 /* The View button is the same size as in Manage Users */
 .wp-table td .btn { min-width: 84px; text-align: center; }

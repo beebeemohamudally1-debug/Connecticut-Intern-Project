@@ -31,7 +31,7 @@
 {% block crumb %}Users{% endblock %}
 
 {% block content %}
-<link rel="stylesheet" href="{% static 'accounts/css/admin_user_detail.css' %}?v=8">
+<link rel="stylesheet" href="{% static 'accounts/css/admin_user_detail.css' %}?v=9">
 {% url 'accounts_admin:users' as users_url %}
 
 <a class="back" href="{{ users_url|default:'#' }}">&larr; Back to Manage Users</a>
@@ -114,15 +114,10 @@
     {% include "accounts/_pager.html" with pager=services_pager compact=True %}
   </section>
 
-  <section class="card cd-card hp-perf" id="performance" aria-labelledby="hp-perf-h">
-    <h2 id="hp-perf-h">Performance</h2>
-    <p class="mut">The last {{ handyman.performance_days }} days. The rating uses every approved review. The handyman sees the same numbers.</p>
-    <dl class="hp-measures">
-      {% for m in handyman.performance %}<div title="{{ m.how }}"><dt>{{ m.label }}</dt><dd{% if m.empty %} class="is-empty"{% endif %}>{{ m.value }}</dd><small>{{ m.detail }}</small></div>
-      {% endfor %}
-    </dl>
-    <p class="mut hp-rank">Handymen are listed by {{ handyman.ranking }}.</p>
-  </section>
+  <div class="hp-perf" id="performance">
+    {% include "dashboard/_performance.html" with performance=handyman.performance title="Performance" %}
+    <p class="mut hp-rank">The handyman sees the same numbers. Handymen are listed by {{ handyman.ranking }}.</p>
+  </div>
 
   <section class="card hp-verify">
     <div>

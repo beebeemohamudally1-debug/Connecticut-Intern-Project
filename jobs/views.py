@@ -18,7 +18,9 @@ from .forms import (
     ProgressReportForm,
     LocationForm,
 )
-from .models import Job, ProgressReport, TimeLog, WorkEvidence
+from .models import Job, ProgressReport, TimeLog, WorkEvidence, VisitLocationIssue
+from .visits import (active_travel, attach_arrival, before_booked_date, pending_absence,
+                     record_location_issue, visit_context)
 from bookings.cancellation import withdraw_issue
 from bookings.models import Appointment, AppointmentEvent, ServiceRequest
 from .permissions import base_template_for, get_role, role_required
@@ -80,6 +82,7 @@ def job_detail(request, pk):
         'open_log': job.time_logs.filter(clocked_out_at__isnull=True).first(),
         'complaints': job.complaints.all() if role == 'admin' else [],
     }
+    context.update(visit_context(job))
     if role == 'handyman' and job.is_open:
         offer = job.service_request and job.service_request.handyman_responses.filter(handyman=request.user).first()
         context['withdraw_offer'] = offer if offer and not withdraw_issue(offer) else None
@@ -92,6 +95,8 @@ def job_detail(request, pk):
         context['complete_form'] = CompletionForm()
     if role == 'admin':
         context['flag_form'] = FlagForm()
+        context['location_issues'] = job.location_issues.all()
+        context['visit_review_archived'] = is_archived('jobs', job, request.user)
     return render(request, 'jobs/job_detail.html', context)
 
 
@@ -116,6 +121,9 @@ def clock_in(request, pk):
                 'This job is no longer open.'
             )
 
+        elif pending_absence(job):
+            messages.error(request, 'Wait for the administrator to review the unsuccessful visit.')
+
         elif job.status == Job.ON_HOLD:
             messages.error(
                 request,
@@ -131,23 +139,29 @@ def clock_in(request, pk):
                 'You are already clocked in on this job.'
             )
 
+        elif before_booked_date(job):
+            messages.error(request, 'Clock-in is available from the booked date.')
+
         else:
             form = LocationForm(request.POST)
 
             if not form.is_valid():
+                record_location_issue(job, VisitLocationIssue.CLOCK_IN, 'invalid')
                 messages.error(
                     request,
                     'A valid location is required to clock in. '
                     'Enable location access and try again.'
                 )
             else:
-                TimeLog.objects.create(
+                log = TimeLog.objects.create(
                     job=job,
                     arrived_at=timezone.now(),
                     clock_in_latitude=form.cleaned_data['latitude'],
                     clock_in_longitude=form.cleaned_data['longitude'],
                     clock_in_accuracy=form.cleaned_data['accuracy'],
                 )
+
+                attach_arrival(job, log)
 
                 if job.status == Job.ASSIGNED:
                     job.status = Job.IN_PROGRESS
@@ -160,6 +174,8 @@ def clock_in(request, pk):
                     'Arrival time and location recorded successfully.'
                 )
 
+    if job.status == Job.ASSIGNED and request.POST.get('error_next'):
+        return _back(request, pk, next_field='error_next')
     return _back(request, pk)
 
 
@@ -187,6 +203,7 @@ def clock_out(request, pk):
             form = LocationForm(request.POST)
 
             if not form.is_valid():
+                record_location_issue(job, VisitLocationIssue.CLOCK_OUT, 'invalid')
                 messages.error(
                     request,
                     'A valid location is required to clock out. '
@@ -293,6 +310,13 @@ def complete_job(request, pk):
             )
             return _back(request, pk)
 
+        if pending_absence(job):
+            messages.error(request, 'Wait for the administrator to review the unsuccessful visit.')
+            return _back(request, pk)
+        if active_travel(job):
+            messages.error(request, 'Clock in or cancel the travel update before completing the job.')
+            return _back(request, pk)
+
         form = CompletionForm(request.POST, instance=job)
 
         if not form.is_valid():
@@ -314,6 +338,7 @@ def complete_job(request, pk):
             location_form = LocationForm(request.POST)
 
             if not location_form.is_valid():
+                record_location_issue(job, VisitLocationIssue.COMPLETE, 'invalid')
                 messages.error(
                     request,
                     'A valid location is required for the final clock-out. '
@@ -455,9 +480,9 @@ def payout_stage(request, pk, stage):
     return _back(request, pk)
 
 
-def _back(request, pk):
+def _back(request, pk, *, next_field='next'):
     """Go back to the page the form came from (`next`), if it is on this site; else the job page."""
-    nxt = request.POST.get('next', '')
+    nxt = request.POST.get(next_field, '')
     if nxt and url_has_allowed_host_and_scheme(nxt, allowed_hosts={request.get_host()}, require_https=request.is_secure()):
         return redirect(nxt)
     return redirect('jobs:detail', pk=pk)

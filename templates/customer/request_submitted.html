@@ -32,6 +32,24 @@
       {% endfor %}
     </div></section>
 </div>
+{% if inspection %}
+<section class="cp-panel" id="inspection" aria-labelledby="cp-in-h"><div class="cp-panel-row"><h2 id="cp-in-h">Inspection visit</h2>{% include "customer/_badge.html" with tone=inspection.tone label=inspection.label %}</div>
+  <p class="cp-text-muted">{{ inspection.note }}</p>
+  <dl class="cp-details">
+    <div class="cp-detail"><dt>Reason</dt><dd>{{ inspection.reason|linebreaksbr }}</dd></div>
+    <div class="cp-detail"><dt>Inspection fee</dt><dd>MUR {{ inspection.fee|floatformat:"2g" }}</dd></div>
+  </dl>
+  {% if inspection.can_answer %}
+  <p class="cp-small">The fee is separate from the job price. If you accept, we propose a date and send you the invoice.</p>
+  <form method="post" action="{% url 'bookings:customer_answer_inspection' inspection.pk %}" class="cp-actions" data-hook="answer-inspection">
+    {% csrf_token %}
+    <button class="cp-btn is-primary" type="submit" name="action" value="accept">Accept inspection</button>
+    <button class="cp-btn is-danger" type="submit" name="action" value="decline" data-cp-confirm="Decline the inspection? The handyman will have to quote without seeing the job. You cannot change this answer.">Decline</button>
+  </form>
+  {% endif %}
+</section>
+{% endif %}
+{% load thread_tags %}{% request_thread record %}
 {% if can_choose %}
 <section class="cp-panel" id="choose" aria-labelledby="cp-ch-h"><h2 id="cp-ch-h">Choose another handyman</h2>
   <p class="cp-panel-sub">{% if waited %}No answer after {{ response_hours }} hours. {% endif %}Pick your region to see other {{ category }} handymen. We send your request to the one you choose{% if waited %} and withdraw the first offer{% endif %}.</p>

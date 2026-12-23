@@ -121,6 +121,10 @@ def can_quote(handyman, service_request):
             or service_request.labour_estimates.filter(handyman=handyman)
             .exclude(quotations__quotation_type=Quotation.SERVICE).exists()):
         return "This request uses the earlier estimate process."
+    # The customer pays for the visit, so the price comes after it
+    if service_request.appointments.filter(appointment_type='inspection', status__in=['pending', 'confirmed']).exists():
+        return ("An inspection visit is scheduled. Mark it as done on Job Requests before you send the quotation, "
+                "or ask the administrator to cancel it.")
     return ""
 
 
@@ -264,6 +268,8 @@ def submit_service_quotation(handyman, service_request, *, work_to_do, parts_or_
     with transaction.atomic():
         quotation = _build(service_request, handyman, work_to_do=work_to_do, parts_or_areas=parts_or_areas,
                            labour=labour, materials=materials, note=note, service=service)
+        from bookings.services import close_inspection      # local import avoids a circular import
+        close_inspection(service_request, handyman)
     _after_check(quotation)
     return quotation
 

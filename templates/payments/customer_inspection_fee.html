@@ -10,7 +10,7 @@
     <p class="sub">The handyman needs to see the job on site before giving a price.</p>
   </div>
   <a class="btn o" href="{% url 'payments:invoice_pdf' invoice.pk %}">View / save PDF</a>
-  <span class="b{% if invoice.status != 'paid' %} ye{% endif %}">{{ invoice.status_label }}</span>
+  <span class="b{% if inspection_badge != 'Paid' %} ye{% endif %}">{{ inspection_badge }}</span>
   {% load archive_tags %}{% archive_button 'invoices' invoice %}
 </div>
 <div class="g2">
@@ -24,7 +24,14 @@
     {% if not invoice.request_cancelled %}<div class="row t"><span>Still to pay</span><span>MUR {{ balance|floatformat:"2g" }}</span></div>{% endif %}
   </div>
   <div class="card">
-    {% if invoice.request_cancelled %}
+    {% if inspection_money %}{# nothing left to pay: what happened to the money instead of how to pay #}
+    <h2>{% if inspection_money.refunded or inspection_money.processing or inspection_badge == 'Refund due' %}Refund{% else %}Payment{% endif %}</h2>
+    <div class="row"><span class="mut">Paid</span><span>MUR {{ inspection_money.paid|floatformat:"2g" }}</span></div>
+    {% if inspection_money.reported %}<div class="row"><span class="mut">Transfer being checked</span><span>MUR {{ inspection_money.reported|floatformat:"2g" }}</span></div>{% endif %}
+    {% if inspection_money.processing %}<div class="row"><span class="mut">Refund being processed</span><span>MUR {{ inspection_money.processing|floatformat:"2g" }}</span></div>{% endif %}
+    {% if inspection_money.refunded %}<div class="row"><span class="mut">Refunded</span><span>MUR {{ inspection_money.refunded|floatformat:"2g" }}</span></div>{% endif %}
+    <p class="sub" style="margin:16px 0 0">{{ inspection_note }}</p>
+    {% elif invoice.request_cancelled %}
     <h2>Nothing to pay</h2>
     <p class="sub" style="margin:0">This job was cancelled, so you owe nothing. If you already sent money, we check it and contact you about the refund.</p>
     {% else %}
@@ -32,7 +39,7 @@
     <p style="font-size:14px;margin:0 0 12px">{{ invoice.payment_instructions|linebreaksbr }}</p>
     <div class="row"><span class="mut">Reference</span><span>{{ invoice.number }}</span></div>
     <div class="row"><span class="mut">Pay before</span><span>{{ invoice.due_date|date:"d/m/Y" }}</span></div>
-    <p class="sub" style="margin:16px 0 0">{% if invoice.status == 'paid' %}Paid. The visit is confirmed. Your receipt is listed below.{% else %}The inspection fee is paid in one transfer. The visit is confirmed once the administrator confirms your payment.{% endif %}</p>
+    <p class="sub" style="margin:16px 0 0">{{ inspection_note }}</p>
     {% endif %}
   </div>
 </div>

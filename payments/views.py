@@ -1409,10 +1409,20 @@ def invoice_issue(request, request_id):
 def inspection_invoice_issue(request, request_id):
     """Issue the fixed inspection fee for a job that cannot be priced from photos."""
     service_request = get_object_or_404(ServiceRequest, pk=request_id)
-    form = InspectionInvoiceForm(request.POST or None)
+    # Scheduling the visit issues the fee by itself. This page is for a visit left without an invoice
+    from bookings.services import has_active_inspection_visit, latest_inspection     # avoids a circular import
+    inspection = latest_inspection(service_request)
+    fee = inspection.fee if inspection and inspection.fee is not None else inspection_fee()
+    form = InspectionInvoiceForm(request.POST or None, initial={'reason': inspection.reason} if inspection else None)
     if request.method == 'POST' and form.is_valid():
         try:
-            invoice = Invoice.issue_inspection(request.user, service_request, **form.cleaned_data)
+            if not has_active_inspection_visit(service_request):
+                raise ValidationError('Schedule the inspection first: the fee invoice is then issued by itself.')
+            visit = (service_request.appointments.filter(appointment_type='inspection')
+                     .exclude(status__in=['cancelled', 'completed']).order_by('-pk').first())
+            if visit and form.cleaned_data['due_date'] > visit.appointment_date:
+                raise ValidationError(f'The deadline cannot be after the visit on {visit.appointment_date:%d/%m/%Y}.')
+            invoice = Invoice.issue_inspection(request.user, service_request, fee=fee, **form.cleaned_data)
         except ValidationError as error:
             _form_error(form, error)
         else:
@@ -1421,7 +1431,7 @@ def inspection_invoice_issue(request, request_id):
     assignment = (ServiceRequestAssignment.objects.filter(service_request=service_request, status='accepted')
                   .select_related('handyman').first())
     return render(request, 'payments/admin_inspection_invoice.html', {
-        'form': form, 'service_request': service_request, 'fee': inspection_fee(),
+        'form': form, 'service_request': service_request, 'fee': fee,
         'handyman': assignment.handyman if assignment else None,
     })
 
@@ -1576,12 +1586,20 @@ def my_invoices(request):
 
 @role_required('customer')
 def invoice_detail(request, pk):
+    # An old link to a cancelled inspection fee (its visit was cancelled): back to the request, not a 404
+    cancelled = Invoice.objects.filter(pk=pk, request__customer=request.user, status=Invoice.CANCELLED,
+                                       invoice_type=Invoice.INSPECTION).first()
+    if cancelled:
+        messages.info(request, f'Invoice {cancelled.number} was cancelled with its visit, so there is nothing to pay.')
+        return redirect('customer_portal:request_submitted', pk=cancelled.request_id)
     invoice = get_object_or_404(
         Invoice.objects.exclude(status=Invoice.CANCELLED).select_related(
             'request', 'labour_quotation', 'material_quotation'),
         pk=pk, request__customer=request.user)          # customers only ever see their own
     form = None
-    if invoice.status == Invoice.ISSUED and not invoice.request_cancelled:
+    from .inspection_fee import has_open_visit                # a cancelled visit takes no more transfers
+    if (invoice.status == Invoice.ISSUED and not invoice.request_cancelled
+            and not (invoice.is_inspection and not has_open_visit(invoice.request))):
         # The customer may tell us about a transfer they made (reference and, optionally, proof)
         form = TransferReportForm(request.POST or None, request.FILES or None, invoice=invoice)
         if request.method == 'POST' and form.is_valid():
@@ -1604,8 +1622,15 @@ def invoice_detail(request, pk):
         messages.error(request, 'This invoice is not awaiting payment.')
         return redirect('payments:invoice_detail', pk=invoice.pk)
     template = 'payments/customer_inspection_fee.html' if invoice.is_inspection else 'payments/customer_invoice.html'
+    if invoice.is_inspection:
+        from .inspection_fee import customer_status, money_summary   # the visit and any refund decide the page
+        badge, note = customer_status(invoice)
+        money = money_summary(invoice)
+    else:
+        badge = note = ''
+        money = None
     return render(request, template, {
-        'invoice': invoice, 'form': form, 'confirmed': invoice.confirmed_total, 'balance': invoice.balance,
+        'inspection_badge': badge, 'inspection_note': note, 'inspection_money': money, 'invoice': invoice, 'form': form, 'confirmed': invoice.confirmed_total, 'balance': invoice.balance,
         'cleared': invoice.cleared_payments.select_related('receipt'), 'pending': invoice.pending_payments,
         'proof_required': bool(getattr(settings, 'PAYMENT_PROOF_REQUIRED', False))})
 

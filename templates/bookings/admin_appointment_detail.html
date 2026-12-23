@@ -36,6 +36,7 @@
     <button class="btn soft-red" type="button" data-open="modal-cancel">Cancel</button>
     <a class="btn o" href="{{ page.reschedule_url }}">Reschedule</a>
     {% endif %}
+    {% if page.done_url %}<form method="post" action="{{ page.done_url }}">{% csrf_token %}<button class="btn o ap-main" type="submit">Mark Visit Done</button></form>{% endif %}
     {% if page.status == 'pending' %}
       {% if page.customer_response != 'accepted' %}<button class="btn o ap-main" type="button" disabled>Waiting for customer response</button>
       {% elif not page.can_confirm %}<button class="btn o ap-main" type="button" disabled>{% if page.conflict %}Reschedule: slot conflict{% elif page.fee %}Inspection fee not paid{% else %}Payment requirements not met{% endif %}</button>

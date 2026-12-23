@@ -285,7 +285,7 @@
     <div class="jd-visit-summary">
 
         <div class="jd-visit-stat">
-            <span>Total visits</span>
+            <span>Total visits (work)</span>
             <strong>{{ job.visit_count }}</strong>
         </div>
 
@@ -312,6 +312,10 @@
 
     </div>
 
+    {% if record.address %}
+    <p>Job address: {{ record.address }} · <a class="jd-map-link" href="https://www.google.com/maps/search/?api=1&amp;query={{ record.address|urlencode }}" target="_blank" rel="noopener noreferrer">View address on map</a></p>
+    <p class="mut">The address is stored as text, not a verified coordinate. Compare the locations on a map; automatic distance warnings are unavailable. GPS accuracy is an estimate, not proof of attendance.</p>
+    {% endif %}
     <div class="jd-visit-list">
 
         {% for visit in job.visits %}
@@ -328,6 +332,7 @@
                 {% endif %}
             </div>
 
+            <p class="mut">On the way: {{ visit.departed_at|date:"d M Y, H:i"|default:"Not recorded" }}</p>
             <div class="jd-visit-grid">
 
                 <div class="jd-location-point">
@@ -356,6 +361,9 @@
                            rel="noopener noreferrer">
                             View on map
                         </a>
+                        {% if record.address %}
+                        <a class="jd-map-link" href="https://www.google.com/maps/dir/?api=1&amp;origin={{ visit.clock_in_latitude|unlocalize }},{{ visit.clock_in_longitude|unlocalize }}&amp;destination={{ record.address|urlencode }}" target="_blank" rel="noopener noreferrer">Compare with job address on map</a>
+                        {% endif %}
 
                     {% else %}
 
@@ -401,6 +409,9 @@
                                rel="noopener noreferrer">
                                 View on map
                             </a>
+                            {% if record.address %}
+                            <a class="jd-map-link" href="https://www.google.com/maps/dir/?api=1&amp;origin={{ visit.clock_out_latitude|unlocalize }},{{ visit.clock_out_longitude|unlocalize }}&amp;destination={{ record.address|urlencode }}" target="_blank" rel="noopener noreferrer">Compare with job address on map</a>
+                            {% endif %}
 
                         {% else %}
 
@@ -434,6 +445,8 @@
     </div>
 
 </section>
+
+{% include "jobs/_admin_visit_exceptions.html" with visit_job=record %}
 
 <section class="card jd-card jd-time" aria-label="Job timeline">
   <div class="jd-time-head">
