@@ -1597,3 +1597,132 @@ class DemoTicketResetTests(TestCase):
                 username__startswith='demo_'
             ).exists()
         )
+
+class AdminHelpCentreListTests(TestCase):
+    """Spec 6.7: counts, search, filters and paging on the administrator's Help Centre list."""
+
+    def setUp(self):
+        self.admin = User.objects.create_user(
+            username='hcadmin', email='hca@example.com', password=PASSWORD, role='admin', is_staff=True)
+        self.customer = User.objects.create_user(
+            username='hccust', email='hcc@example.com', password=PASSWORD, role='customer',
+            first_name='Dana', last_name='Brown')
+        self.handyman = User.objects.create_user(
+            username='hchandy', email='hch@example.com', password=PASSWORD, role='handyman',
+            first_name='Hugo', last_name='Marsh')
+        self.url = reverse('helpdesk:list')
+
+    def login_admin(self):
+        self.client.force_login(self.admin)
+
+    def make(self, user=None, **kwargs):
+        data = {'opened_by': user or self.customer, 'subject': 'A question', 'category': 'general'}
+        data.update(kwargs)
+        return Ticket.objects.create(**data)
+
+    def get(self, **params):
+        self.login_admin()
+        return self.client.get(self.url, params)
+
+    def test_counts_for_every_status(self):
+        self.make()
+        self.make(status=Ticket.WAITING_ADMIN)
+        self.make(status=Ticket.ANSWERED)
+        self.make(status=Ticket.ANSWERED)
+        self.make(status=Ticket.CLOSED)
+        response = self.get()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context['counts_total'], 5)
+        self.assertEqual({k: n for k, _, n in response.context['count_tabs']},
+                         {'open': 1, 'waiting_admin': 1, 'answered': 2, 'closed': 1})
+
+    def test_default_list_shows_all_statuses(self):
+        open_ticket, closed = self.make(), self.make(status=Ticket.CLOSED)
+        response = self.get()
+        self.assertContains(response, open_ticket.reference)
+        self.assertContains(response, closed.reference)
+
+    def test_filter_by_status(self):
+        open_ticket, answered = self.make(), self.make(status=Ticket.ANSWERED)
+        response = self.get(status='answered')
+        self.assertContains(response, answered.reference)
+        self.assertNotContains(response, open_ticket.reference)
+
+    def test_unknown_status_is_ignored(self):
+        self.make()
+        self.assertEqual(self.get(status='bogus').context['page_obj'].paginator.count, 1)
+
+    def test_filter_by_who_opened_it(self):
+        mine, theirs = self.make(), self.make(self.handyman)
+        response = self.get(who='handyman')
+        self.assertContains(response, theirs.reference)
+        self.assertNotContains(response, mine.reference)
+        self.assertContains(response, 'Handyman')
+
+    def test_search_by_reference_and_number(self):
+        first, second = self.make(), self.make()
+        for term in (first.reference, first.reference.lower(), first.reference.split('-')[1]):
+            with self.subTest(term=term):
+                response = self.get(q=term)
+                self.assertContains(response, first.reference)
+                self.assertNotContains(response, second.reference)
+
+    def test_search_by_name_or_username(self):
+        dana, hugo = self.make(), self.make(self.handyman)
+        for term in ('Dana', 'dana brown', 'hccust'):
+            with self.subTest(term=term):
+                response = self.get(q=term)
+                self.assertContains(response, dana.reference)
+                self.assertNotContains(response, hugo.reference)
+
+    def test_filter_by_date(self):
+        old, new = self.make(), self.make()
+        Ticket.objects.filter(pk=old.pk).update(created_at=timezone.now() - timedelta(days=30))
+        today = timezone.localdate().isoformat()
+        response = self.get(**{'from': today})
+        self.assertContains(response, new.reference)
+        self.assertNotContains(response, old.reference)
+        response = self.get(to=(timezone.localdate() - timedelta(days=10)).isoformat())
+        self.assertContains(response, old.reference)
+        self.assertNotContains(response, new.reference)
+
+    def test_bad_dates_are_ignored(self):
+        self.make()
+        self.assertEqual(self.get(**{'from': 'nope', 'to': '2026-99-99'}).context['page_obj'].paginator.count, 1)
+
+    def test_filters_combine(self):
+        wanted = self.make(self.handyman, status=Ticket.ANSWERED)
+        self.make(self.handyman)
+        self.make(status=Ticket.ANSWERED)
+        response = self.get(status='answered', who='handyman', q='Hugo')
+        self.assertEqual([t.pk for t in response.context['page_obj']], [wanted.pk])
+
+    def test_ten_per_page_and_links_keep_filters(self):
+        for _ in range(12):
+            self.make(status=Ticket.ANSWERED)
+        response = self.get(status='answered')
+        self.assertEqual(len(response.context['page_obj']), 10)
+        self.assertContains(response, 'status=answered&amp;page=2')
+        self.assertEqual(len(self.client.get(self.url, {'status': 'answered', 'page': 2}).context['page_obj']), 2)
+
+    def test_no_match_message(self):
+        self.make()
+        self.assertContains(self.get(q='zzzz'), 'No tickets match')
+
+    def test_archived_tickets_are_not_listed_or_counted(self):
+        shown = self.make()
+        archived = self.make(status=Ticket.CLOSED)
+        Ticket.objects.filter(pk=archived.pk).update(archived_at=timezone.now())
+        response = self.get()
+        self.assertContains(response, shown.reference)
+        self.assertNotContains(response, archived.reference)
+        self.assertEqual(response.context['counts_total'], 1)
+
+    def test_customer_and_handyman_lists_are_unchanged(self):
+        mine, other = self.make(), self.make(self.handyman)
+        self.client.force_login(self.customer)
+        response = self.client.get(self.url, {'q': other.reference, 'who': 'handyman'})
+        self.assertContains(response, mine.reference)
+        self.assertNotContains(response, other.reference)
+        self.assertNotIn('counts_total', response.context)
+        self.assertNotContains(response, 'role="search"')
