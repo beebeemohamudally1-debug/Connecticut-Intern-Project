@@ -20,12 +20,13 @@
 .rp-errors p { margin: 4px 0 0; }
 
 /* Totals */
-.rp-stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 14px; margin-bottom: 12px; }
+.rp-stats { display: grid; grid-template-columns: repeat(6, 1fr); gap: 14px; margin-bottom: 12px; }
 .rp-stat { padding: 10px 20px; border-left: 4px solid #BCCBDA; transition: box-shadow 0.15s ease, transform 0.15s ease; }
 .rp-stat:hover { box-shadow: 0 8px 22px rgba(37, 99, 235, 0.25); transform: translateY(-2px); }
 .rp-stat p { margin: 0; font-size: 13px; color: var(--muted); }
 .rp-stat strong { display: block; margin-top: 0; font-size: 24px; color: var(--navy); }
 .rp-stat.is-assigned { border-left-color: #2866B1; }
+.rp-stat.is-on_hold { border-left-color: #A66A16; }
 .rp-stat.is-in_progress { border-left-color: #D9822B; }
 .rp-stat.is-completed { border-left-color: #11836D; }
 .rp-stat.is-cancelled { border-left-color: #C84C55; }
@@ -51,7 +52,7 @@
 .rp-pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; font-size: 12px; font-weight: 600; border-radius: 100px; color: #718199; background: #F4F7FA; }
 .rp-pill::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
 .pay-paid, .job-completed { color: #11836D; background: #E6F6EF; }
-.pay-partial, .job-in_progress { color: #A66A16; background: #FFF4DF; }
+.pay-partial, .job-in_progress, .job-on_hold { color: #A66A16; background: #FFF4DF; }
 .pay-unpaid { color: #C84C55; background: #FDEBEC; }
 .job-assigned { color: #2866B1; background: #ECF3FA; }
 

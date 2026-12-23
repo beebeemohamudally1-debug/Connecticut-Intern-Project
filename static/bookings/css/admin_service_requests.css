@@ -11,7 +11,7 @@
 
 /* ---------- List ---------- */
 .sr-title { margin: 4px 0 10px; font-size: 18px; color: var(--navy); }
-.lq-tools.sr-tools { grid-template-columns: minmax(200px, 1fr) 190px 170px 170px auto; }
+.lq-tools.sr-tools { grid-template-columns: minmax(180px, 1fr) 160px 170px 160px 150px auto; }
 
 /* Status badges (list and details) */
 .sr-st { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; font-size: 12px; font-weight: 600; border-radius: 100px; white-space: nowrap; }
@@ -23,6 +23,11 @@
 .sr-st.is-rejected  { color: #B74555; background: #FEEDF0; }
 .sr-st.is-released  { color: #B4471A; background: #FFEFE6; }
 .sr-st.is-cancelled { color: #718199; background: #F4F7FA; }
+/* Request stages (bookings/stages.py): done, stopped, someone must act, in hand */
+.sr-st.tone-ok   { color: #11836D; background: #E6F6EF; }
+.sr-st.tone-bad  { color: #B74555; background: #FEEDF0; }
+.sr-st.tone-wait { color: #A66A16; background: #FFF4DF; }
+.sr-st.tone-info { color: #5A4FC4; background: #EFEDFC; }
 /* Accepted: the stage it has reached, under the status */
 .sr-stage { display: block; margin-top: 3px; font-size: 11.5px; color: var(--mut, #718199); white-space: nowrap; }
 
@@ -50,6 +55,8 @@
 .sr-resp.is-bad { color: #B74555; }
 .sr-resp.is-wait { color: #A66A16; }
 
+.sr-inspection { margin-bottom: 14px; }
+@media (min-width: 1000px) { .sr-inspection .sr-dl { grid-template-columns: repeat(4, 1fr); } }
 .sr-next { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 16px 24px; box-shadow: var(--card-shadow); }
 .sr-next h2 { margin: 0 0 4px; font-size: 16px; color: var(--navy); }
 .sr-next p { margin: 0; }
@@ -73,4 +80,19 @@
   .lq-tools.sr-tools { grid-template-columns: 1fr 1fr; }
   .sr-grid, .sr-dl { grid-template-columns: 1fr; }
   .sr-next { flex-direction: column; align-items: flex-start; }
+}
+
+/* ---------- Request stages (details): stage badge, who it waits on, and the Timeline pop-up ---------- */
+.sr-head-right { display: flex; flex: none; align-items: center; gap: 10px; }
+.sr-stage-note { margin: 3px 0 0; font-size: 13px; }
+.sr-timeline-modal { width: min(560px, calc(100vw - 32px)); }
+.sr-timeline { max-height: 55vh; margin: 0; padding: 0 4px 0 0; overflow-y: auto; list-style: none; }
+.sr-timeline li { position: relative; display: grid; grid-template-columns: 130px 1fr; gap: 12px; padding: 8px 0 8px 18px;
+  font-size: 14px; color: var(--navy); border-left: 2px solid #E5EAF0; }
+.sr-timeline li::before { content: ""; position: absolute; left: -6px; top: 13px; width: 10px; height: 10px; border-radius: 50%;
+  background: #2866B1; box-shadow: 0 0 0 3px #ECF3FA; }
+.sr-timeline time { font-size: 12.5px; color: #73839A; white-space: nowrap; }
+@media (max-width: 639px) {
+  .sr-head-right { flex-direction: column; align-items: flex-end; }
+  .sr-timeline li { grid-template-columns: 1fr; gap: 2px; }
 }

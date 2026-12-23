@@ -42,11 +42,12 @@ urlpatterns = [
     path('services/', include('services.urls')),
     path('customer/', include('customer_portal.urls')),
     path('helpdesk/', include('helpdesk.urls')),
+    path('archive/', include('archive.urls')),
 ]
 
 
 PRIVATE_MEDIA_FOLDERS = {'handyman_documents', 'handyman_photos', 'service_request_photos',
-                         'customer_material_photos'}
+                         'visit_attempt_evidence', 'customer_material_photos'}
 
 
 def public_media(request, path):

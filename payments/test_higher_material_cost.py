@@ -52,6 +52,11 @@ class HigherCostBase(ServiceFlowBase):
         for r in receipts:
             r.approve(self.admin)
         self.purchase.refresh_from_db()
+        from jobs.models import Job
+        from django.utils import timezone
+        Job.objects.create(service_request=self.req, customer=self.customer, handyman=self.handyman,
+                           service_name='Repair tap', description='Repair tap', address='Test address',
+                           status=Job.COMPLETED, completed_at=timezone.now())
         return receipts_done(self.handyman, self.purchase)
 
 

@@ -1,0 +1,51 @@
+{% load l10n static %}
+<link rel="stylesheet" href="{% static 'jobs/css/visit_updates.css' %}">
+<section class="card visit-admin" aria-label="Travel and visit exceptions" id="visit-exceptions">
+    <h2>Travel and visit exceptions</h2>
+    {% if visit_job.address %}<p>Job address: {{ visit_job.address }} · <a href="https://www.google.com/maps/search/?api=1&amp;query={{ visit_job.address|urlencode }}" target="_blank" rel="noopener noreferrer">View address on map</a></p>{% endif %}
+    {% for attempt in visit_exceptions %}
+    <article class="visit-record">
+        <h3>{{ attempt.travel_label }}</h3>
+        {% if attempt.departed_at %}<p>On the way: {{ attempt.departed_at|date:"d M Y, H:i" }}</p>{% endif %}
+        {% if attempt.withdrawn_at %}<p>Travel update cancelled: {{ attempt.withdrawn_at|date:"d M Y, H:i" }}</p>{% endif %}
+        {% if attempt.reported_at %}
+        <p>Attempt recorded: {{ attempt.reported_at|date:"d M Y, H:i" }}</p>
+        <p>{{ attempt.note|linebreaksbr }}</p>
+        {% if attempt.latitude != None and attempt.longitude != None %}
+        <p>Location: {{ attempt.latitude|unlocalize }}, {{ attempt.longitude|unlocalize }} · Accuracy {{ attempt.accuracy|floatformat:1 }} m.
+            <a href="https://www.google.com/maps/search/?api=1&amp;query={{ attempt.latitude|unlocalize }},{{ attempt.longitude|unlocalize }}" target="_blank" rel="noopener noreferrer">View attempt on map</a>
+            {% if visit_job.address %} · <a href="https://www.google.com/maps/dir/?api=1&amp;origin={{ attempt.latitude|unlocalize }},{{ attempt.longitude|unlocalize }}&amp;destination={{ visit_job.address|urlencode }}" target="_blank" rel="noopener noreferrer">Compare with job address on map</a>{% endif %}</p>
+        {% endif %}
+        {% if attempt.photo %}
+        <a href="{% url 'jobs:visit_photo' attempt.pk %}" target="_blank" rel="noopener noreferrer"><img class="visit-photo" loading="lazy" src="{% url 'jobs:visit_photo' attempt.pk %}" alt="Photographic evidence of the unsuccessful visit"></a>
+        {% endif %}
+        {% if attempt.pending_review %}
+        <p class="visit-warning">Awaiting review. This is a reported absence, not a verified finding or paid working time.</p>
+        {% if not visit_review_archived %}
+        <form method="post" action="{% url 'jobs:review_visit' attempt.pk %}">
+            {% csrf_token %}
+            <label for="visit-review-{{ attempt.pk }}">Instructions for the customer and handyman</label>
+            <textarea id="visit-review-{{ attempt.pk }}" name="note" rows="3" maxlength="1000" required></textarea>
+            <p class="visit-muted">Review after deciding how to proceed. Reviewing releases the visit block on an open job; it does not change the appointment, material holds, charges or refunds. Arrange a new booking or cancellation separately if needed.</p>
+            <button class="visit-btn visit-admin-outline" type="submit">Record decision and close review</button>
+        </form>
+        {% else %}
+        <p class="visit-muted">Unarchive this job using the action at the top of the page before recording your decision.</p>
+        {% endif %}
+        {% else %}
+        <p><strong>Reviewed:</strong> {{ attempt.reviewed_at|date:"d M Y, H:i" }}{% if attempt.reviewed_by %} · {{ attempt.reviewed_by.get_full_name|default:attempt.reviewed_by.username }}{% endif %}</p>
+        <p><strong>Instructions:</strong> {{ attempt.review_note|linebreaksbr }}</p>
+        {% endif %}
+        {% endif %}
+    </article>
+    {% empty %}
+    <p class="visit-muted">No travel updates or unsuccessful visits recorded.</p>
+    {% endfor %}
+    <h3>Location warnings</h3>
+    {% for issue in location_issues %}
+        <p class="visit-warning">{{ issue.recorded_at|date:"d M Y, H:i" }} · {{ issue.get_action_display }}: {{ issue.get_reason_display }}</p>
+    {% empty %}
+        <p class="visit-muted">No capture failures reported.</p>
+    {% endfor %}
+    <p class="visit-muted">These are device-reported warnings, not proof of deliberate location switching. Failed capture does not start or end working time.</p>
+</section>

@@ -2,6 +2,7 @@ import logging
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.db.models import Q
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -9,6 +10,7 @@ from django.views.decorators.http import require_POST
 from zoneinfo import ZoneInfo
 from django.utils import timezone
 from notifications.models import Notification
+from archive.services import in_archive, in_lists
 from accounts.paging import paginate as admin_paginate   # the handyman pages use .pagination.paginate
 from .permissions import role_required
 from .pagination import paginate, paginate_work, paginate_complaints
@@ -65,9 +67,13 @@ def report_customer(request):
             pk=int(complaint_id),
         )
     else:
-        selected = complaints.filter(
+        selected = in_lists(complaints.filter(
             submitted_by=request.user
-        ).first()
+        ), 'complaints', request.user).first()
+
+    # Archived complaints are on the Archive page; one opened from a link is still shown here
+    shown = in_lists(complaints, 'complaints', request.user).values('pk')
+    complaints = complaints.filter(Q(pk__in=shown) | Q(pk=selected.pk if selected else None))
 
     context = {
         'jobs': jobs,
@@ -109,6 +115,7 @@ def handyman_dashboard(request):
     from jobs.models import Job
     from payments.payouts import handyman_earnings
     from .handyman_work import work_for
+    from .performance import performance_for
 
     works = work_for(request.user)
     new_requests = (ServiceRequestAssignment.objects
@@ -116,7 +123,13 @@ def handyman_dashboard(request):
                     .select_related('service_request').order_by('-sent_at'))
     today = timezone.localdate()
     active = [w for w in works if not w.job or w.job.is_open]
-    in_progress = [w for w in works if w.job and w.job.status == Job.IN_PROGRESS]
+    in_progress = [
+        w for w in works
+        if w.job and w.job.status in (
+            Job.IN_PROGRESS,
+            Job.ON_HOLD,
+        )
+    ]
     done_month = [w for w in works if w.job and w.job.status == Job.COMPLETED and w.job.completed_at
                   and timezone.localtime(w.job.completed_at).date().replace(day=1) == today.replace(day=1)]
     # What needs the handyman now, most urgent first
@@ -147,6 +160,7 @@ def handyman_dashboard(request):
     return render(request, 'dashboard/handyman_dashboard.html', {
         'stats': {'new': new_requests.count(), 'active': len(active), 'in_progress': len(in_progress),
                   'done_month': len(done_month)},
+        'performance': performance_for(request.user, request.GET.get('period', 'week')),
         'todo': todo[:8],
         'upcoming': upcoming[:4],
         'materials': [(w, p) for w in works if not w.job or w.job.is_open for p in w.purchases][-6:],
@@ -157,7 +171,12 @@ def handyman_dashboard(request):
 
 @role_required('handyman')
 def job_requests(request):
-    from bookings.models import ServiceRequestAssignment, ServiceRequest
+    # Links from earlier message notifications (?request=<id>&thread=<id>) now open the conversation page
+    if request.GET.get('request', '').isdigit() and 'thread' in request.GET:
+        return redirect('bookings:thread_page', pk=int(request.GET['request']))
+    from bookings.models import Appointment, ServiceRequestAssignment, ServiceRequest
+    from bookings.services import can_complete_inspection
+    from payments.inspection_fee import fee_refunded
 
     assignments = (
         ServiceRequestAssignment.objects
@@ -166,7 +185,8 @@ def job_requests(request):
             'service_request',
             'service_request__customer'
         )
-        .prefetch_related('service_request__attachments', 'service_request__inspection_requests','service_request__quotations')
+        .prefetch_related('service_request__attachments', 'service_request__inspection_requests','service_request__quotations',
+                          'service_request__appointments')
         .order_by('-sent_at', '-pk')
     )
 
@@ -174,8 +194,12 @@ def job_requests(request):
         status=ServiceRequestAssignment.STATUS_SENT
     )
 
+    # An accepted request that was archived is on the Archive page
     answered_requests = assignments.exclude(
         status=ServiceRequestAssignment.STATUS_SENT
+    ).exclude(
+        status=ServiceRequestAssignment.STATUS_ACCEPTED,
+        service_request__in=in_archive('requests', request.user, 'handyman').values('pk'),
     )
 
     new_pagination = paginate(
@@ -203,6 +227,13 @@ def job_requests(request):
             and a.inspection is None
             and all(q.status in ('declined', 'expired') for q in sr.quotations.all())   # an earlier handyman's
         )
+        # the inspection visit (not a cancelled one), and whether it can be marked as done
+        a.visit = max((v for v in sr.appointments.all() if v.handyman_id == request.user.id
+                       and v.appointment_type == Appointment.TYPE_INSPECTION
+                       and v.status != Appointment.STATUS_CANCELLED), key=lambda v: v.pk, default=None)
+        a.visit_can_be_done = bool(a.visit and can_complete_inspection(a.visit))
+        a.fee_refunded = bool(a.inspection and a.inspection.status == 'accepted' and fee_refunded(sr))
+        a.can_quote_now = sr.status == ServiceRequest.STATUS_ASSIGNED and not sr.quotations.all()
 
     return render(
         request,
@@ -226,6 +257,9 @@ def assigned_jobs(request):
     )
 
     context = paginate_work(request, works, anchor='assigned-jobs')
+    if context['current'] and context['current'].job:
+        from jobs.visits import visit_context
+        context.update(visit_context(context['current'].job))
 
     return render(
         request,
@@ -242,7 +276,7 @@ def job_in_progress(request):
 
     works = work_for(
         request.user,
-        statuses={'in_progress'}
+        statuses={'in_progress', 'on_hold'}
     )
 
     ctx = paginate_work(request, works, anchor='in-progress-jobs')
@@ -251,6 +285,8 @@ def job_in_progress(request):
     if current:
         extras = job_extras(current.job)
         ctx.update(extras)
+        from jobs.visits import visit_context
+        ctx.update(visit_context(current.job))
         ctx['report_form'] = ProgressReportForm(
             instance=extras['today_report']
         )
@@ -274,6 +310,9 @@ def job_completed(request):
         request.user,
         statuses={'completed'}
     )
+    # Archived jobs are on the Archive page. One opened from a link (?job=) is still shown here.
+    archived = set(in_archive('jobs', request.user, 'handyman').values_list('pk', flat=True))
+    works = [w for w in works if w.job.pk not in archived or w.key == request.GET.get('job')]
 
     works.sort(
         key=lambda w: (
@@ -288,6 +327,8 @@ def job_completed(request):
 
     if current:
         ctx.update(job_extras(current.job))
+        from jobs.visits import visit_context
+        ctx.update(visit_context(current.job))
 
         from django.core.exceptions import ObjectDoesNotExist
 

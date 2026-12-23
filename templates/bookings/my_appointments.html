@@ -2,7 +2,6 @@
 {% block content %}
 <section class="card" style="max-width:900px;margin:28px auto;padding:24px">
   <p class="mut">HandyConnect · Customer</p><h1>My appointments</h1>
-  {% for message in messages %}<p role="status">{{ message }}</p>{% endfor %}
   {% for appointment in appointments %}
     <article style="padding:18px 0;border-top:1px solid #ddd">
       <h2>{{ appointment.service_request.reference }} · {{ appointment.get_appointment_type_display }}</h2>
@@ -17,6 +16,7 @@
         </form>
       {% elif appointment.status == 'pending' %}<p>Your response: {{ appointment.get_customer_response_display }}. The administrator will confirm or propose another time.</p>
       {% endif %}
+      {% load archive_tags %}{% archive_button 'appointments' appointment stay=True %}
     </article>
   {% empty %}<p>You have no appointment proposals yet.</p>{% endfor %}
   {% include "customer/_pager.html" %}

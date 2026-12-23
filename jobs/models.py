@@ -21,15 +21,19 @@ def validate_file_size(f):
 class Job(models.Model):
     ASSIGNED = 'assigned'
     IN_PROGRESS = 'in_progress'
+    ON_HOLD = 'on_hold'
     COMPLETED = 'completed'
     CANCELLED = 'cancelled'
+
     STATUS_CHOICES = [
         (ASSIGNED, 'Assigned'),
         (IN_PROGRESS, 'In progress'),
+        (ON_HOLD, 'On hold'),
         (COMPLETED, 'Completed'),
         (CANCELLED, 'Cancelled'),
     ]
-    OPEN_STATUSES = (ASSIGNED, IN_PROGRESS)
+
+    OPEN_STATUSES = (ASSIGNED, IN_PROGRESS, ON_HOLD)
 
     PAYOUT_NONE = 'none'
     PAYOUT_WAITING = 'waiting_for_payout'
@@ -58,6 +62,8 @@ class Job(models.Model):
     description = models.TextField()
     address = models.CharField(max_length=255)
     status = models.CharField(max_length=12, choices=STATUS_CHOICES, default=ASSIGNED)
+    hold_reason = models.TextField(blank=True)
+    waiting_on = models.CharField(max_length=30, blank=True)
     scheduled_start = models.DateTimeField(null=True, blank=True)
     due_date = models.DateField(null=True, blank=True)
     completion_notes = models.TextField(blank=True)
@@ -129,8 +135,13 @@ class Job(models.Model):
 
     @property
     def badge(self):
-        return {self.ASSIGNED: 'bl', self.IN_PROGRESS: 'ye',
-                self.COMPLETED: 'gr', self.CANCELLED: 're'}[self.status]
+        return {
+            self.ASSIGNED: 'bl',
+            self.IN_PROGRESS: 'ye',
+            self.ON_HOLD: 'ye',
+            self.COMPLETED: 'gr',
+            self.CANCELLED: 're',
+        }[self.status]
 
 
 class TimeLog(models.Model):
@@ -265,3 +276,74 @@ class WorkEvidence(models.Model):
                 raise ValidationError({
                     'report': 'The report must belong to the same job.'
                 })
+
+class VisitAttempt(models.Model):
+    """A journey or unsuccessful attempt, separate from working time (spec 5.1, 8)."""
+
+    TRAVELLING, ARRIVED, ABSENT, WITHDRAWN, EXPIRED = (
+        'travelling', 'arrived', 'absent', 'withdrawn', 'expired',
+    )
+    STATUS_CHOICES = [
+        (TRAVELLING, 'On the way'), (ARRIVED, 'Arrived'),
+        (ABSENT, 'Customer not at home'), (WITHDRAWN, 'Travel update cancelled'),
+        (EXPIRED, 'Travel update expired'),
+    ]
+
+    job = models.ForeignKey(Job, on_delete=models.CASCADE, related_name='visit_attempts')
+    status = models.CharField(max_length=12, choices=STATUS_CHOICES, default=TRAVELLING)
+    departed_at = models.DateTimeField(null=True, blank=True)
+    time_log = models.OneToOneField(TimeLog, null=True, blank=True, on_delete=models.CASCADE,
+                                    related_name='journey')
+    reported_at = models.DateTimeField(null=True, blank=True)
+    withdrawn_at = models.DateTimeField(null=True, blank=True)
+    note = models.TextField(blank=True)
+    latitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True,
+                                   validators=[MinValueValidator(-90), MaxValueValidator(90)])
+    longitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True,
+                                    validators=[MinValueValidator(-180), MaxValueValidator(180)])
+    accuracy = models.FloatField(null=True, blank=True, validators=[MinValueValidator(0)])
+    photo = models.ImageField(upload_to='visit_attempt_evidence/%Y/%m/', blank=True,
+                              validators=[FileExtensionValidator(['jpg', 'jpeg', 'png']),
+                                          validate_file_size])
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    reviewed_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,
+                                    on_delete=models.SET_NULL, related_name='+')
+    review_note = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at', '-pk']
+        constraints = [
+            models.UniqueConstraint(fields=['job'], condition=models.Q(status='travelling'),
+                                    name='one_travelling_attempt_per_job'),
+            models.UniqueConstraint(fields=['job'], condition=models.Q(status='absent', reviewed_at__isnull=True),
+                                    name='one_pending_absence_per_job'),
+        ]
+
+    @property
+    def pending_review(self):
+        return self.status == self.ABSENT and self.reviewed_at is None
+
+
+class VisitLocationIssue(models.Model):
+    """A reported capture failure; never a fabricated arrival or clock-out."""
+
+    CLOCK_IN, CLOCK_OUT, COMPLETE, ABSENCE = 'clock_in', 'clock_out', 'complete', 'absence'
+    ACTIONS = [(CLOCK_IN, 'Clock in'), (CLOCK_OUT, 'Clock out'),
+               (COMPLETE, 'Final clock-out'), (ABSENCE, 'Customer not at home')]
+    REASONS = [
+        ('denied', 'Location permission denied'),
+        ('unavailable', 'Location unavailable'),
+        ('timeout', 'Location request timed out'),
+        ('unsupported', 'Browser does not support location'),
+        ('insecure', 'Secure connection required'),
+        ('unknown', 'Location capture failed'),
+        ('invalid', 'Missing or invalid location readings'),
+    ]
+    job = models.ForeignKey(Job, on_delete=models.CASCADE, related_name='location_issues')
+    action = models.CharField(max_length=12, choices=ACTIONS)
+    reason = models.CharField(max_length=12, choices=REASONS)
+    recorded_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-recorded_at', '-pk']

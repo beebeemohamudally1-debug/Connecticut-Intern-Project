@@ -13,19 +13,23 @@ from django.views.decorators.http import require_http_methods, require_POST
 
 from accounts.models import HandymanProfile, User
 from accounts.paging import filter_by_age, filter_rows, paginate
+from archive.services import in_lists, is_archived
 from dashboard.permissions import role_required
 from jobs.models import Job
 from notifications.services import notify_admins
+from payments.inspection_fee import fee_refunded
 from payments.models import LabourEstimate, Quotation, request_payment_state
 from services.models import Service
 
+from . import stages
 from .forms import ServiceRequestForm
 from .handymen import forward_block as _forward_block, other_handymen as _other_handymen
-from .models import (Appointment, HandymanProfileRequest, ServiceRequest, ServiceRequestAssignment, ServiceRequestAttachment)
+from .models import (Appointment, HandymanProfileRequest, InspectionRequest, ServiceRequest, ServiceRequestAssignment, ServiceRequestAttachment)
+from .stages import stage_of, timeline_of
 from .services import (
     can_choose_another, cancel_appointment, change_handyman, confirm_appointment, create_appointment_proposal,
     decline_request, forward_request, notify_customer_rejection, propose_reschedule,
-    respond_to_appointment, respond_to_assignment, send_request, request_inspection
+    respond_to_appointment, respond_to_assignment, send_request, request_inspection, answer_inspection, latest_inspection, complete_inspection
 )
 
 # Page state -> label shown in the list and on the details page
@@ -125,12 +129,25 @@ def _quotation_step(sr):
         # The handyman may need to visit first: the inspection (with its fee) is scheduled here
         inspection = sr.appointments.filter(appointment_type=Appointment.TYPE_INSPECTION).exclude(
             status=Appointment.STATUS_CANCELLED).first()
+        if inspection and inspection.status == Appointment.STATUS_COMPLETED:
+            return ("The inspection is done. Waiting for the handyman's quotation.",
+                    'View Inspection', reverse('accounts_admin:appointment_detail', args=[inspection.pk]), 'Awaiting estimate')
         if inspection:
-            return ('Inspection ' + inspection.get_status_display().lower() + ". The handyman sends the labour estimate after the visit.",
+            return ('Inspection ' + inspection.get_status_display().lower() + ". The handyman sends the quotation after the visit.",
                     'View Inspection', reverse('accounts_admin:appointment_detail', args=[inspection.pk]), 'Inspection')
-        return ("Waiting for the handyman's quotation. If they need to see the job first, schedule an inspection.",
-                'Schedule Inspection', reverse('accounts_admin:appointment_schedule', args=['inspection']) + f'?request={sr.pk}',
-                'Awaiting estimate')
+        ask = latest_inspection(sr)
+        if ask and ask.status == InspectionRequest.REQUESTED:
+            return ('The handyman asked for an inspection. Waiting for the customer to accept or decline it.', '', '', 'Inspection')
+        if ask and ask.status == InspectionRequest.ACCEPTED and fee_refunded(sr):
+            return ('The inspection fee was refunded, so a new visit cannot be scheduled. The handyman can quote without a visit.', '', '', 'Awaiting estimate')
+        if ask and ask.status == InspectionRequest.ACCEPTED:
+            return ('The customer accepted the inspection. Schedule the visit; the fee invoice is issued by itself.',
+                    'Schedule Inspection', reverse('accounts_admin:appointment_schedule', args=['inspection']) + f'?request={sr.pk}',
+                    'Inspection')
+        if ask and ask.status == InspectionRequest.DECLINED:
+            return ("The customer declined the inspection. Waiting for the handyman's quotation.", '', '', 'Awaiting estimate')
+        return ("Waiting for the handyman's quotation. If they need to see the job first, they ask for an inspection.",
+                '', '', 'Awaiting estimate')
     estimate_url = reverse('payments:estimate_list') + f'#est-{est.pk}'
     if est.status == LabourEstimate.SUBMITTED:
         return ('The handyman sent a labour estimate. Review it.', 'Review Estimate', estimate_url, 'Estimate to review')
@@ -152,33 +169,37 @@ def _requests():
 
 @role_required('admin')
 def admin_requests(request):
-    """Manage Service Requests - list page."""
+    """Request History - list page: every request, newest first, with its stage (bookings/stages.py)."""
     rows = []
-    for sr in _requests():
+    # Every stage record is loaded in one go; the archived requests are on the Archive page
+    for sr in stages.with_records(in_lists(_requests(), 'requests', request.user)):
         latest = _latest(sr)
-        state = _state(sr, latest)
         chosen, sample = _chosen(sr, latest)
+        stage = stage_of(sr)
         rows.append({
-            # Accepted: the stage it has reached (quote sent, ready to schedule, ...)
-            'stage': _quotation_step(sr)[3] if state == 'accepted' else '',
-            'ref': sr.reference, 'customer': _name(sr.customer), 'service': sr.service_category or 'Service request',
-            'handyman': _name(chosen), 'sample': sample, 'state': state, 'label': STATES[state],
+            'record': sr, 'ref': sr.reference, 'customer': _name(sr.customer), 'service': sr.service_category or 'Service request',
+            'handyman': _name(chosen), 'handyman_id': str(chosen.pk) if chosen and not sample else '', 'sample': sample,
+            'stage': stage.key, 'stage_label': stage.label, 'stage_short': stage.short, 'tone': stage.tone,
+            'waiting': stage.waiting_on,
             'created': timezone.localdate(sr.created_at).isoformat(), 'created_label': f'{timezone.localtime(sr.created_at):%d %b %Y}',
             'url': reverse('bookings:admin_request_detail', args=[sr.pk]),
         })
     stats = {
         'all': len(rows),
-        'review': sum(r['state'] == 'review' for r in rows),
-        'forwarded': sum(r['state'] == 'forwarded' for r in rows),
-        'accepted': sum(r['state'] == 'accepted' for r in rows),
+        'admin': sum(r['waiting'] == 'Admin' for r in rows),
+        'hold': sum(r['stage'] == stages.ON_HOLD for r in rows),
+        'closed': sum(r['stage'] in (stages.CLOSED, stages.ARCHIVED) for r in rows),
     }
     services = sorted({r['service'] for r in rows})
-    shown = filter_rows(request, rows, search=('ref', 'customer', 'handyman', 'service'),
-                        exact={'service': 'service', 'status': 'state'})
+    # The Handyman filter uses each handyman's id, so two handymen with the same name never mix
+    handymen = sorted({(r['handyman_id'], r['handyman']) for r in rows if r['handyman_id']}, key=lambda h: (h[1].lower(), h[0]))
+    shown = filter_rows(request, rows, search=('ref', 'customer', 'handyman', 'service', 'stage_label'),
+                        exact={'service': 'service', 'stage': 'stage', 'handyman': 'handyman_id'})
     pager = paginate(request, filter_by_age(request, shown, lambda r: r['created']), noun='request',
                      order='Newest first')
     return render(request, 'bookings/admin_service_requests.html',
-                  {'page': {'rows': pager.rows, 'stats': stats, 'services': services, 'states': STATES},
+                  {'page': {'rows': pager.rows, 'stats': stats, 'services': services, 'handymen': handymen,
+                            'stages': [c for c in stages.STAGE_CHOICES if c[0] != stages.ARCHIVED]},
                    'pager': pager, 'any_rows': bool(rows)})
 
 
@@ -199,7 +220,9 @@ def admin_request_detail(request, pk):
     }
     appointment = sr.appointments.exclude(status=Appointment.STATUS_CANCELLED).order_by('-appointment_date').first()
     job = Job.objects.filter(service_request=sr).first()
+    sr.is_archived = is_archived('requests', sr, request.user)          # each portal has its own archive
     page = {
+        'stage': stage_of(sr), 'timeline': timeline_of(sr),
         'photos': sr.attachments.all(),
         'inspections': sr.inspection_requests.select_related('handyman'),
         'pk': sr.pk, 'ref': sr.reference, 'service': sr.service_category or 'Service request',
@@ -235,7 +258,7 @@ def admin_request_detail(request, pk):
         'show_response': request.GET.get('response') == '1' and state in ('accepted', 'rejected'),
         'list_url': reverse('bookings:admin_requests'),
     }
-    return render(request, 'bookings/admin_service_request_detail.html', {'page': page})
+    return render(request, 'bookings/admin_service_request_detail.html', {'page': page, 'record': sr})
 
 
 @require_POST
@@ -503,7 +526,7 @@ def handyman_request_inspection(request, pk):
     assignment = get_object_or_404(ServiceRequestAssignment, pk=pk, handyman=request.user)
     try:
         request_inspection(assignment.service_request, request.user, request.POST.get('reason', ''))
-        messages.success(request, 'Inspection requested. The administrator has been told.')
+        messages.success(request, 'Inspection requested. The customer has been asked to accept or decline it.')
     except ValidationError as error:
         messages.error(request, ' '.join(error.messages))
     nxt = request.POST.get('next', '')   # back to the page (and page number) the form came from
@@ -511,15 +534,49 @@ def handyman_request_inspection(request, pk):
         return redirect(nxt)
     return redirect('dashboard:job_requests')
 
+
+@require_POST
+@role_required('handyman')
+def handyman_inspection_done(request, pk):
+    visit = get_object_or_404(Appointment, pk=pk, handyman=request.user, appointment_type=Appointment.TYPE_INSPECTION)
+    try:
+        complete_inspection(visit, request.user)
+        messages.success(request, 'Visit marked as done. You can now send your quotation.')
+    except ValidationError as error:
+        messages.error(request, ' '.join(error.messages))
+    nxt = request.POST.get('next', '')   # back to the page (and page number) the form came from
+    if nxt and url_has_allowed_host_and_scheme(nxt, allowed_hosts={request.get_host()}, require_https=request.is_secure()):
+        return redirect(nxt)
+    return redirect('dashboard:job_requests')
+
+
+@require_POST
+@role_required('customer')
+def customer_answer_inspection(request, pk):
+    """The customer accepts or declines the inspection the handyman asked for (request page)."""
+    inspection = get_object_or_404(InspectionRequest, pk=pk, service_request__customer=request.user)
+    action = request.POST.get('action')
+    if action not in ('accept', 'decline'):
+        messages.error(request, 'Choose accept or decline.')
+    else:
+        try:
+            answer_inspection(inspection, request.user, action == 'accept')
+            messages.success(request, 'Inspection accepted. We will propose a date for the visit.' if action == 'accept'
+                             else 'Inspection declined. The handyman can still quote without a visit.')
+        except ValidationError as error:
+            messages.error(request, ' '.join(error.messages))
+    return redirect(reverse('customer_portal:request_submitted', args=[inspection.service_request_id]) + '#inspection')
+
+
 @login_required
 def my_appointments(request):
     if request.user.role == 'handyman':
         return redirect('dashboard:assigned_jobs')   # appointment notifications link here for both sides
     if request.user.role != 'customer':
         raise PermissionDenied
-    appointments = Appointment.objects.filter(
+    appointments = in_lists(Appointment.objects.filter(
         service_request__customer=request.user,
-    ).select_related('service_request', 'handyman').order_by('-created_at', '-pk')
+    ), 'appointments', request.user).select_related('service_request', 'handyman').order_by('-created_at', '-pk')
     pager = paginate(request, appointments, noun='appointment', order='Newest first')
     return render(request, 'bookings/my_appointments.html', {'appointments': pager.rows, 'pager': pager})
 
@@ -562,3 +619,27 @@ def attachment_file(request, pk):
     response['X-Content-Type-Options'] = 'nosniff'
     response['Cache-Control'] = 'private, no-store'
     return response
+
+@require_POST
+@login_required
+def thread_post(request, pk):
+    """Send a message in a request's question-and-reply thread (customer or handyman)."""
+    from .thread import post_message
+    sr = get_object_or_404(ServiceRequest, pk=pk)
+    if request.user.role == 'customer' and sr.customer_id != request.user.pk:
+        raise PermissionDenied
+    handyman = None
+    if request.user.role == 'customer':
+        handyman_id = request.POST.get('handyman', '')
+        if handyman_id.isdigit():
+            handyman = User.objects.filter(pk=int(handyman_id), role='handyman').first()
+    try:
+        post_message(request.user, sr, request.POST.get('body', ''), handyman=handyman)
+        messages.success(request, 'Message sent.')
+    except ValidationError as error:
+        messages.error(request, ' '.join(error.messages))
+    target = request.POST.get('next', '')
+    if not url_has_allowed_host_and_scheme(target, allowed_hosts={request.get_host()}, require_https=request.is_secure()):
+        target = reverse('customer_portal:request_submitted', args=[pk]) if request.user.role == 'customer' \
+            else reverse('dashboard:job_requests')
+    return redirect(target)

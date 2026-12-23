@@ -1,0 +1,29 @@
+# Daily tasks
+
+Run once a day (early morning is fine), from the project folder with the virtual environment active:
+
+    python manage.py run_daily_tasks
+
+It runs, in order, and carries on if one fails (it then exits with an error naming the failed ones):
+
+| Task | What it does |
+|---|---|
+| `send_work_reminders` | Reminds the customer and the handyman before the work date (once per request and date) |
+| `send_overdue_reminders` | Reminds customers of invoices past their due date |
+| `run_subscriptions` | Renews plans and sends their reminders |
+| `confirm_completed_jobs` | Confirms completed jobs the customer has not confirmed in time |
+| `expire_quotations` | Expires quotations the customer did not answer by their validity date |
+| `archive_tickets` | Archives old help-centre tickets |
+
+Each task is safe to run twice. The Archive pages also move old records on their own (`ARCHIVE_AUTOMATIC`), so
+`archive_records` is not in this list.
+
+## Settings
+
+`WORK_REMINDER_DAYS_BEFORE` (default 1) is how many days before the work date the reminder goes out. The spec does not
+give a lead time, so change it here once the team decides.
+
+## Scheduling it
+
+- Windows: Task Scheduler, a daily trigger, action `C:\path\to\venv\Scripts\python.exe` with arguments `manage.py run_daily_tasks` and "Start in" set to the project folder.
+- Linux: `0 6 * * * cd /path/to/project && venv/bin/python manage.py run_daily_tasks`

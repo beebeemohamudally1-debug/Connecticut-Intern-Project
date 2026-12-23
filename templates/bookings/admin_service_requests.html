@@ -1,34 +1,37 @@
 {% extends "base_admin.html" %}
 {% load static %}
 {% comment %}
-  Manage Service Requests (FR-A-4) - list page. View: bookings.views.admin_requests (admin only).
+  Request History (FR-A-4, spec "Request History") - list page. View: bookings.views.admin_requests (admin only).
 
   Data comes from the view as `page`:
-    page.stats    -> all, review, forwarded, accepted
-    page.rows     -> ref, customer, service, handyman, sample, state, label, stage (accepted only), created (YYYY-MM-DD),
-                     created_label, url
-    page.services -> service names for the Service filter
-  state is worked out from ServiceRequest.status and the handyman's answer
-  (ServiceRequestAssignment): review (not sent yet), forwarded (sent, no answer), accepted,
-  rejected, booked, completed, cancelled. The handyman is the one the customer chose (once sent,
-  the one it was sent to); sample is True when that choice is SAMPLE data (no backend field yet).
-  page.rows is one page (pager: accounts/paging.py, 5 per page). The search (q) and the service, status and
-  date (7, 30, old) filters are done by the server from the address (a get form sent by
+    page.stats    -> all, admin (waiting on the administrator, cancelled ones with a refund to send included), hold (on hold),
+                     closed (closed or archived: the payout is confirmed; cancelled requests are not counted)
+    page.rows     -> ref, customer, service, handyman, handyman_id, sample, stage (key), stage_label, stage_short (for the badge),
+                     tone (ok/bad/wait/info),
+                     waiting (who the request is waiting on), created (YYYY-MM-DD), created_label, url
+    page.services -> service names for the Service filter; page.handymen -> [(id, name)] for the Handyman filter (by id)
+    page.stages   -> [(key, label)] for the Stage filter
+  The stage is worked out by bookings/stages.py from the request's records (the same stages the customer and
+  handyman see). The handyman is the one the customer chose (once sent, the one it was sent to); sample is True
+  when that choice is SAMPLE data (no backend field yet).
+  page.rows is one page (pager: accounts/paging.py, 5 per page). The search (q) and the service, stage, handyman
+  and date (7, 30, old) filters are done by the server from the address (a get form sent by
   static/js/admin_filters.js). The number cards count every request.
 {% endcomment %}
 
-{% block title %}Service Requests | HandyConnect{% endblock %}
+{% block title %}Request History | HandyConnect{% endblock %}
 {% block page %}requests{% endblock %}
-{% block crumb %}Service Requests{% endblock %}
+{% block crumb %}Request History{% endblock %}
 
 {% block content %}
+{% include "archive/_toast.html" %}
 <link rel="stylesheet" href="{% static 'payments/css/admin_labour_quotations.css' %}?v=3">
-<link rel="stylesheet" href="{% static 'bookings/css/admin_service_requests.css' %}?v=3">
+<link rel="stylesheet" href="{% static 'bookings/css/admin_service_requests.css' %}?v=5">
 
 <div class="bar">
   <div>
-    <h1>Manage Service Requests</h1>
-    <p class="sub">Review, filter and forward customer service requests.</p>
+    <h1>Request History</h1>
+    <p class="sub">Every customer request, newest first, with the stage it has reached.</p>
   </div>
 </div>
 
@@ -40,22 +43,22 @@
     <p class="lq-stat-hint">From customers</p>
   </div>
   <div class="card lq-stat lq-s-review">
-    <div class="lq-stat-top"><p class="lq-stat-label">Needs review</p>
+    <div class="lq-stat-top"><p class="lq-stat-label">Waiting on you</p>
       <span class="lq-chip"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg></span></div>
-    <p class="lq-stat-num">{{ page.stats.review|stringformat:"02d" }}</p>
-    <p class="lq-stat-hint">Not sent to a handyman yet</p>
+    <p class="lq-stat-num">{{ page.stats.admin|stringformat:"02d" }}</p>
+    <p class="lq-stat-hint">The administrator acts next</p>
   </div>
   <div class="card lq-stat lq-s-revision">
-    <div class="lq-stat-top"><p class="lq-stat-label">Forwarded</p>
-      <span class="lq-chip"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span></div>
-    <p class="lq-stat-num">{{ page.stats.forwarded|stringformat:"02d" }}</p>
-    <p class="lq-stat-hint">Waiting for the handyman</p>
+    <div class="lq-stat-top"><p class="lq-stat-label">On hold</p>
+      <span class="lq-chip"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg></span></div>
+    <p class="lq-stat-num">{{ page.stats.hold|stringformat:"02d" }}</p>
+    <p class="lq-stat-hint">Complaint, problem or extra materials</p>
   </div>
   <div class="card lq-stat lq-s-accepted">
-    <div class="lq-stat-top"><p class="lq-stat-label">Accepted</p>
+    <div class="lq-stat-top"><p class="lq-stat-label">Closed</p>
       <span class="lq-chip"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg></span></div>
-    <p class="lq-stat-num">{{ page.stats.accepted|stringformat:"02d" }}</p>
-    <p class="lq-stat-hint">Handyman accepted</p>
+    <p class="lq-stat-num">{{ page.stats.closed|stringformat:"02d" }}</p>
+    <p class="lq-stat-hint">Payout confirmed by the handyman</p>
   </div>
 </section>
 
@@ -73,10 +76,16 @@
         {% for s in page.services %}<option value="{{ s }}"{% if s == request.GET.service %} selected{% endif %}>{{ s }}</option>{% endfor %}
       </select>
     </label>
-    <label><span class="sr-only">Status</span>
-      <select class="in" name="status">
-        <option value="">All statuses</option>
-        {% for key, label in page.states.items %}<option value="{{ key }}"{% if key == request.GET.status %} selected{% endif %}>{{ label }}</option>{% endfor %}
+    <label><span class="sr-only">Stage</span>
+      <select class="in" name="stage">
+        <option value="">All stages</option>
+        {% for key, label in page.stages %}<option value="{{ key }}"{% if key == request.GET.stage %} selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+    </label>
+    <label><span class="sr-only">Handyman</span>
+      <select class="in" name="handyman">
+        <option value="">All handymen</option>
+        {% for id, name in page.handymen %}<option value="{{ id }}"{% if id == request.GET.handyman %} selected{% endif %}>{{ name }}</option>{% endfor %}
       </select>
     </label>
     <label><span class="sr-only">Date</span>
@@ -90,7 +99,7 @@
     <a class="btn o s" href="{% url 'bookings:admin_requests' %}">Clear Filters</a>
   </form>
 
-  <table class="tb lq-table sr-table">
+  <table class="tb lq-table sr-table has-archive">
     <thead>
       <tr>
         <th scope="col">Request ID</th>
@@ -98,7 +107,7 @@
         <th scope="col">Service</th>
         <th scope="col">Handyman selected</th>
         <th scope="col">Received</th>
-        <th scope="col">Status</th>
+        <th scope="col">Stage</th>
         <th scope="col">Action</th>
       </tr>
     </thead>
@@ -110,8 +119,8 @@
         <td data-label="Service">{{ r.service }}</td>
         <td data-label="Handyman selected">{% if r.handyman %}{{ r.handyman }}{% if r.sample %} <span class="sr-sample" title="Sample: the backend does not store the customer's choice yet">Sample</span>{% endif %}{% else %}<span class="mut">Not chosen</span>{% endif %}</td>
         <td data-label="Received">{{ r.created_label }}</td>
-        <td data-label="Status"><span class="b sr-st is-{{ r.state }}">{{ r.label }}</span>{% if r.stage %}<span class="sr-stage">{{ r.stage }}</span>{% endif %}</td>
-        <td data-label=""><a class="btn o s" href="{{ r.url }}">View</a></td>
+        <td data-label="Stage"><span class="b sr-st tone-{{ r.tone }}" title="{{ r.stage_label }}">{{ r.stage_short }}</span>{% if r.waiting != 'Nobody' %}<span class="sr-stage">Waiting on {{ r.waiting|lower }}</span>{% endif %}</td>
+        <td data-label=""><a class="btn o s" href="{{ r.url }}">View</a>{% load archive_tags %}{% archive_button 'requests' r.record stay=True %}</td>
       </tr>
       {% endfor %}
     </tbody>

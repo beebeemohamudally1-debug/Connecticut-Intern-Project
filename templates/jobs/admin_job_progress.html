@@ -41,6 +41,7 @@
 {% block crumb %}Work Progress{% endblock %}
 
 {% block content %}
+{% include "archive/_toast.html" %}
 <link rel="stylesheet" href="{% static 'jobs/css/admin_job_progress.css' %}?v=3">
 {% url 'accounts_admin:work_progress' as overview_url %}
 
@@ -60,6 +61,7 @@
       <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 22H4a2 2 0 0 1-2-2V6"/><path d="m22 13-1.3-1.3a2.4 2.4 0 0 0-3.4 0L11 18"/><circle cx="12" cy="8" r="2"/><rect width="16" height="16" x="6" y="2" rx="2"/></svg>
       View Evidence
     </a>
+    {% load archive_tags %}{% archive_button 'jobs' record %}
   </div>
 </div>
 
@@ -113,6 +115,161 @@
     {% endif %}
   </section>
 </div>
+{% if messages %}
+  {% for message in messages %}
+    <div class="card jd-card" role="status" style="margin-bottom:16px;">
+      {{ message }}
+    </div>
+  {% endfor %}
+{% endif %}
+
+{% if job.on_hold %}
+<section class="card jd-card"
+         aria-label="Material hold"
+         style="margin-bottom:20px;">
+
+  <div class="jd-snap-head">
+    <h2>Additional Materials — Job On Hold</h2>
+    <span class="b ye">On Hold</span>
+  </div>
+
+  <p><strong>Reason for hold:</strong></p>
+  <p>{{ job.hold_reason|linebreaksbr }}</p>
+
+  <div class="jd-delay" style="margin-top:12px;">
+    <div>
+      <p class="jd-delay-title">Awaiting action</p>
+
+      <p class="jd-delay-text">
+        {% if job.waiting_on == 'quotation_review' %}
+            Awaiting administrator quotation review
+        {% elif job.waiting_on == 'quotation_correction' %}
+            Awaiting handyman quotation correction
+        {% elif job.waiting_on == 'customer_decision' %}
+          Waiting for the customer to decide on the additional materials.
+
+        {% elif job.waiting_on == 'additional_payment' %}
+          Waiting for the additional payment to be confirmed.
+
+        {% elif job.waiting_on == 'material_confirmation' %}
+          Waiting for the handyman to confirm the customer-supplied materials.
+
+        {% elif job.waiting_on == 'admin_decision' %}
+          The additional material request was declined or cancelled.
+          Administrator instructions are required before work can resume.
+
+        {% else %}
+          Work is temporarily on hold.
+        {% endif %}
+      </p>
+    </div>
+  </div>
+
+  {% if job.can_resolve_material_hold %}
+
+  <form method="post" style="margin-top:20px;">
+
+    {% csrf_token %}
+
+    <input type="hidden"
+           name="action"
+           value="resolve_material_hold">
+
+    <label for="resolution_note">
+      <strong>Resolution instructions</strong>
+    </label>
+
+    <textarea id="resolution_note"
+              name="resolution_note"
+              rows="4"
+              required
+              placeholder="Explain which remaining work may proceed without the declined materials."
+              style="display:block; width:100%; padding:12px; margin:10px 0; border:1px solid #d1d5db; border-radius:8px; box-sizing:border-box;"></textarea>
+
+    <p class="mut" style="margin-bottom:12px;">
+      These instructions will be communicated to both the
+      customer and the handyman. Authorising work to resume
+      does not automatically change the quotation amount.
+    </p>
+
+    <button type="submit" class="jd-btn jd-outline">
+      Authorise Remaining Work
+    </button>
+
+  </form>
+
+  {% endif %}
+
+</section>
+{% endif %}
+{% if job.additional_materials %}
+<section class="card jd-card">
+    <h3>Additional Material Requests</h3>
+
+    {% for q in job.additional_materials %}
+    <div style="padding:16px 0; border-bottom:1px solid #e5e7eb;">
+
+        <h4>Additional Quotation #{{ q.pk }}</h4>
+
+        <p><strong>Status:</strong> {{ q.get_status_display }}</p>
+        <p><strong>Submitted:</strong> {{ q.created_at|date:"d M Y, H:i" }}</p>
+        <p><strong>Additional cost:</strong> MUR {{ q.total_amount|floatformat:2 }}</p>
+        <p><strong>Report:</strong> {{ q.on_site_report }}</p>
+
+        {% if q.supply_decision %}
+        <p>
+            <strong>Customer decision:</strong>
+            {{ q.get_supply_decision_display }}
+        </p>
+        {% endif %}
+
+        {% if q.materials_confirmed_at %}
+        <p>
+            <strong>Materials confirmed:</strong>
+            {{ q.materials_confirmed_at|date:"d M Y, H:i" }}
+        </p>
+        {% endif %}
+
+        {% if q.admin_note %}
+        <p><strong>Administrator's note:</strong> {{ q.admin_note }}</p>
+        {% endif %}
+
+        {% if q.hold_resolved_at %}
+        <p>
+            <strong>Hold resolved:</strong>
+            {{ q.hold_resolved_at|date:"d M Y, H:i" }}
+        </p>
+        {% endif %}
+
+        <div style="display:flex; flex-wrap:wrap; gap:12px;">
+            {% for evidence in q.on_site_evidence.all %}
+            <div>
+                <a href="{% url 'payments:additional_material_evidence' evidence.pk %}"
+                   target="_blank" rel="noopener noreferrer">
+                    <img src="{% url 'payments:additional_material_evidence' evidence.pk %}"
+                         alt="Material evidence"
+                         loading="lazy"
+                         style="width:140px; height:110px; object-fit:cover; border-radius:8px;">
+                </a>
+                <p>
+                    {% if evidence.uploaded_by_id == q.request.customer_id %}
+                        Customer evidence
+                    {% else %}
+                        Handyman evidence
+                    {% endif %}
+                </p>
+            </div>
+            {% endfor %}
+        </div>
+
+        <a href="{% url 'payments:quotation_detail_admin' q.pk %}">
+            View full quotation
+        </a>
+
+    </div>
+    {% endfor %}
+</section>
+{% endif %}
 <section class="card jd-card jd-location-history"
          aria-label="Time and location history">
 
@@ -128,7 +285,7 @@
     <div class="jd-visit-summary">
 
         <div class="jd-visit-stat">
-            <span>Total visits</span>
+            <span>Total visits (work)</span>
             <strong>{{ job.visit_count }}</strong>
         </div>
 
@@ -155,6 +312,10 @@
 
     </div>
 
+    {% if record.address %}
+    <p>Job address: {{ record.address }} · <a class="jd-map-link" href="https://www.google.com/maps/search/?api=1&amp;query={{ record.address|urlencode }}" target="_blank" rel="noopener noreferrer">View address on map</a></p>
+    <p class="mut">The address is stored as text, not a verified coordinate. Compare the locations on a map; automatic distance warnings are unavailable. GPS accuracy is an estimate, not proof of attendance.</p>
+    {% endif %}
     <div class="jd-visit-list">
 
         {% for visit in job.visits %}
@@ -171,6 +332,7 @@
                 {% endif %}
             </div>
 
+            <p class="mut">On the way: {{ visit.departed_at|date:"d M Y, H:i"|default:"Not recorded" }}</p>
             <div class="jd-visit-grid">
 
                 <div class="jd-location-point">
@@ -199,6 +361,9 @@
                            rel="noopener noreferrer">
                             View on map
                         </a>
+                        {% if record.address %}
+                        <a class="jd-map-link" href="https://www.google.com/maps/dir/?api=1&amp;origin={{ visit.clock_in_latitude|unlocalize }},{{ visit.clock_in_longitude|unlocalize }}&amp;destination={{ record.address|urlencode }}" target="_blank" rel="noopener noreferrer">Compare with job address on map</a>
+                        {% endif %}
 
                     {% else %}
 
@@ -244,6 +409,9 @@
                                rel="noopener noreferrer">
                                 View on map
                             </a>
+                            {% if record.address %}
+                            <a class="jd-map-link" href="https://www.google.com/maps/dir/?api=1&amp;origin={{ visit.clock_out_latitude|unlocalize }},{{ visit.clock_out_longitude|unlocalize }}&amp;destination={{ record.address|urlencode }}" target="_blank" rel="noopener noreferrer">Compare with job address on map</a>
+                            {% endif %}
 
                         {% else %}
 
@@ -277,6 +445,8 @@
     </div>
 
 </section>
+
+{% include "jobs/_admin_visit_exceptions.html" with visit_job=record %}
 
 <section class="card jd-card jd-time" aria-label="Job timeline">
   <div class="jd-time-head">

@@ -29,6 +29,36 @@ document.addEventListener("DOMContentLoaded", function () {
             });
         }
 
+        // Report a capture failure separately: never submit the clock or visit
+        // action without valid coordinates, and never upload the photo on failure.
+        function reportFailure(reason, message) {
+            showStatus(message, true);
+            const url = form.dataset.locationIssueUrl;
+            const csrf = form.querySelector('input[name="csrfmiddlewaretoken"]');
+            if (!url || !csrf) {
+                setBusy(false);
+                return;
+            }
+            const data = new URLSearchParams({
+                csrfmiddlewaretoken: csrf.value,
+                action: form.dataset.locationAction || "",
+                reason: reason
+            });
+            fetch(url, {method: "POST", credentials: "same-origin", body: data})
+                .then(function (response) {
+                    if (!response.ok) throw new Error("Location warning not saved");
+                    return response.json();
+                })
+                .then(function (result) {
+                    if (!result.recorded) throw new Error("Location warning not saved");
+                    showStatus(message + " The administrator has been alerted.", true);
+                })
+                .catch(function () {
+                    showStatus(message + " The warning could not be saved. Please contact the administrator if the problem continues.", true);
+                })
+                .finally(function () { setBusy(false); });
+        }
+
         function setField(name, value) {
             let field = form.querySelector(
                 'input[name="' + name + '"]'
@@ -54,18 +84,14 @@ document.addEventListener("DOMContentLoaded", function () {
             const submitter = event.submitter;
 
             if (!window.isSecureContext) {
-                showStatus(
-                    "Location capture requires HTTPS or localhost.",
-                    true
-                );
+                setBusy(true);
+                reportFailure("insecure", "Location capture requires HTTPS or localhost.");
                 return;
             }
 
             if (!navigator.geolocation) {
-                showStatus(
-                    "Your browser does not support location capture.",
-                    true
-                );
+                setBusy(true);
+                reportFailure("unsupported", "Your browser does not support location capture.");
                 return;
             }
 
@@ -134,8 +160,8 @@ document.addEventListener("DOMContentLoaded", function () {
                                 "Please try again.";
                     }
 
-                    showStatus(message, true);
-                    setBusy(false);
+                    const reason = {1: "denied", 2: "unavailable", 3: "timeout"}[error.code] || "unknown";
+                    reportFailure(reason, message);
                 },
 
                 {

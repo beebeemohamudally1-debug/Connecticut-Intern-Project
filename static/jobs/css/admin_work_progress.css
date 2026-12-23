@@ -88,12 +88,16 @@ tr[data-status="delayed"] td[data-label="Due Date"] { color: #A66A16; font-weigh
 .wp-table .b::before { display: block; width: 5px; height: 5px; }
 .wp-table .wp-delayed     { color: #A66A16; background: #FFF4DF; }
 .wp-table .wp-delayed::before     { background: #A66A16; }
+.wp-table .wp-on_hold { color: #A66A16; background: #FFF4DF; }
+.wp-table .wp-on_hold::before { background: #A66A16; }
 .wp-table .wp-in_progress { color: #2866B1; background: #ECF3FA; }
 .wp-table .wp-in_progress::before { background: #2866B1; }
 .wp-table .wp-completed   { color: #11836D; background: #E6F6EF; }
 .wp-table .wp-completed::before   { background: #11836D; }
 .wp-table .wp-assigned    { color: #718199; background: #F4F7FA; }
 .wp-table .wp-assigned::before    { background: #718199; }
+.wp-table .wp-cancelled { color: #B74555; background: #FEEDF0; }
+.wp-table .wp-cancelled::before { background: #B74555; }
 
 /* The View button is the same size as in Manage Users */
 .wp-table td .btn { min-width: 84px; text-align: center; }

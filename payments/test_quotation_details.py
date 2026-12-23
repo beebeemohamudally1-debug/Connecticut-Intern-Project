@@ -143,7 +143,7 @@ class ReopenTests(Base):
         self.assertContains(self.client.get(link), 'You declined the quotation from')
         self.assertContains(self.client.get(reverse('customer_portal:requests')), 'Quotation declined')
         self.assertEqual(self.told(self.handyman, 'Quotation declined'), 1)
-        self.assertFalse(MaterialPurchaseRequest.objects.exists())        # nothing left over for the next handyman
+        self.assertEqual(MaterialPurchaseRequest.objects.get().quotation, q)     # the material record is kept
 
     def test_admin_request_pages_open_after_a_decline(self):
         decline_service_quotation(self.customer, self.submit())
@@ -174,7 +174,7 @@ class ReopenTests(Base):
         self.configure(quotation_valid_days=5)
         held = self.submit(work_to_do='Fix')
         self.assertIsNone(held.valid_until)                                # the days start when the customer gets it
-        approve_held(self.admin, held)
+        held = approve_held(self.admin, held)
         self.assertEqual(held.valid_until, today + timedelta(days=5))
 
     def test_command_expires_only_late_unanswered_quotations(self):
@@ -227,11 +227,11 @@ class MaterialsProviderTests(Base):
         self.req.save()
 
     def test_off_by_default(self):
-        self.assertEqual(self.submit(estimated_hours='2').status, 'sent')
+        self.assertEqual(self.submit(estimated_hours='2', materials=[]).status, 'sent')
 
     def test_confirm_then_approve(self):
         self.configure(confirm_materials_provider=True)
-        q = self.submit(estimated_hours='2')
+        q = self.submit(estimated_hours='2', materials=[])
         self.assertIn('confirm who provides', q.hold_reasons)
         with self.assertRaises(ValidationError):
             approve_held(self.admin, q)
@@ -251,7 +251,7 @@ class MaterialsProviderTests(Base):
 
     def test_a_correction_is_told_to_both_and_must_match_the_quotation(self):
         self.configure(confirm_materials_provider=True)
-        q = self.submit(estimated_hours='2', customer_materials=ITEMS)
+        q = self.submit(estimated_hours='2', customer_materials=ITEMS, materials=[])
         self.assertTrue(confirm_materials_provider(self.admin, q, 'handyman'))
         for user in (self.customer, self.handyman):
             self.assertEqual(self.told(user, 'Materials for'), 1)

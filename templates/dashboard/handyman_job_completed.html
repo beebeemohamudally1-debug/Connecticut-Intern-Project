@@ -38,7 +38,8 @@
                 <h2 id="jd-title">{{ w.title }}</h2>
                 <p class="muted small" style="margin:0">{{ w.customer_name }} &middot; {{ w.address }}</p>
             </div>
-            <span class="pill completed">Completed {{ w.job.completed_at|date:"j M Y" }}</span>
+            <div class="btns" style="margin:0;align-items:center"><span class="pill completed">Completed {{ w.job.completed_at|date:"j M Y" }}</span>
+            {% load archive_tags %}{% archive_button 'jobs' w.job %}</div>
         </div>
         {% if w.job.is_flagged %}<div class="notice"><strong>The administrator flagged this job</strong><p>{{ w.job.flag_reason }}</p></div>{% endif %}
         <dl class="facts">
@@ -56,6 +57,11 @@
         </section>
         {% endif %}
         {% if photos %}<section class="sec"><h3>Photos</h3><div class="photos">{% for p in photos %}<a href="{% url 'jobs:evidence_file' p.pk %}" target="_blank" rel="noopener"><img src="{% url 'jobs:evidence_file' p.pk %}" alt="{{ p.caption|default:'Work photo' }}" loading="lazy"></a>{% endfor %}</div></section>{% endif %}
+
+        {% if visit_attempts %}
+        <link rel="stylesheet" href="{% static 'jobs/css/visit_updates.css' %}">
+        {% include "jobs/_visit_history.html" with visit_job=w.job show_private=True %}
+        {% endif %}
 
         {% include "dashboard/_handyman_materials.html" with back=here readonly=False %}
 

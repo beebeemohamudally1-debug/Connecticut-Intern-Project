@@ -37,3 +37,13 @@
 .qs-items li{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:10px 0;border-top:1px solid #e3e9f0;font-size:14px}
 .qs-items li>span:first-child{min-width:0;overflow-wrap:anywhere}
 .qs-items img{display:block;width:64px;height:64px;object-fit:cover;border-radius:8px;border:1px solid #d8dee8}
+
+/* Keep on-site decisions inside the card, independently of the wide quotation table. */
+#higher-cost{min-width:0;max-width:100%;box-sizing:border-box}
+.qs-higher-table{max-width:100%;overflow-x:auto}
+.qs-onsite{min-width:0;max-width:100%;overflow-wrap:anywhere;border-top:1px solid var(--line);padding-top:14px}
+.qs-onsite form{max-width:100%;min-width:0}
+.qs-onsite .qs-check-btns{flex-wrap:wrap}
+.qs-onsite .qs-text{display:block;margin-bottom:8px;max-width:100%}
+.qs-onsite .btn{white-space:normal;max-width:100%}
+.qs-onsite img{max-width:100%;height:auto}

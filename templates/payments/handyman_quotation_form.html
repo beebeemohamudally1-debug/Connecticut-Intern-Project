@@ -44,7 +44,7 @@
       {% endif %}{% endfor %}
     </section>
 
-    <section class="card">
+    <section class="card"{% if not handyman_materials %} style="display:none"{% endif %}>
       <div class="hq-head"><h2>Materials</h2><span class="muted small">Only if you are providing them. At cost, no fee.</span></div>
       <table class="hq-rows">
         <thead><tr><th>Item</th><th class="n">Quantity</th><th class="n">Unit price (MUR)</th><th class="n">Total</th><th><span class="sr-only">Remove</span></th></tr></thead>
