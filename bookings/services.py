@@ -296,7 +296,7 @@ def create_appointment_proposal(*, service_request, handyman, appointment_type, 
     _check_date_window(day)
     if slot not in dict(ServiceRequest.SLOT_CHOICES):
         raise ValidationError('Choose a valid appointment time slot.')
-    if _slot_has_passed(day, slot):
+    if not _is_admin(actor) and _slot_has_passed(day, slot):
         raise ValidationError('That time has already passed today. Choose a later time or another day.')
     if not _is_admin(actor) and Appointment.objects.filter(
         handyman=handyman, appointment_date=day, time_slot=slot,

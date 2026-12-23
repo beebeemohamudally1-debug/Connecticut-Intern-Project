@@ -29,7 +29,9 @@ from bookings.attachments import check_photos, save_photos
 from bookings.handymen import handyman_choices, other_handymen
 from bookings.models import ServiceRequestAssignment as Offer
 from django.conf import settings
-from bookings.services import can_choose_another, respond_to_appointment, send_request
+from bookings.services import (
+    can_answer_inspection, can_choose_another, latest_inspection, respond_to_appointment, send_request,
+)
 from bookings.services import can_answer_inspection, can_choose_another, latest_inspection, send_request
 from bookings.stages import CUSTOMER_STAGE_CHOICES, customer_stage, with_records as stage_records
 
