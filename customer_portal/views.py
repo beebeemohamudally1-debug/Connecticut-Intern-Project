@@ -30,7 +30,6 @@ from bookings.handymen import handyman_choices, other_handymen
 from bookings.models import ServiceRequestAssignment as Offer
 from django.conf import settings
 from bookings.services import can_choose_another, respond_to_appointment, send_request
-from bookings.services import can_choose_another, send_request
 from bookings.services import can_answer_inspection, can_choose_another, latest_inspection, send_request
 from bookings.stages import CUSTOMER_STAGE_CHOICES, customer_stage, with_records as stage_records
 
@@ -121,8 +120,8 @@ def _appt_row(a):
             'provider_name': a.handyman.get_full_name() or a.handyman.username,
             'provider_initials': _initials(a.handyman), 'note': (a.notes or '').strip(),
             'status_label': label, 'status_tone': tone, 'status': a.status,
-            'url': reverse('jobs:detail', args=[job.pk]) if job else ''}
-
+            'url': reverse('jobs:detail', args=[job.pk]) if job else '',
+            'is_inspection': a.appointment_type == Appointment.TYPE_INSPECTION}
 
 def _kind(n):
     if n.notification_type == 'ticket':
@@ -404,10 +403,14 @@ def appointment_respond(request, pk):
         except ValidationError as error:
             messages.error(request, ' '.join(error.messages))
         else:
+            inspection = done.appointment_type == Appointment.TYPE_INSPECTION
             if action == 'reject':
-                messages.success(request, 'You declined this date. The handyman can propose another one.')
+                messages.success(request, 'You declined this date. The administrator will arrange another one.'
+                                 if inspection else 'You declined this date. The handyman can propose another one.')
             elif done.status == 'confirmed':
                 messages.success(request, 'Date accepted. Your appointment is confirmed.')
+            elif inspection:
+                messages.success(request, 'Date accepted. Pay the inspection fee to confirm the visit.')
             else:
                 messages.success(request, 'Date accepted. HandyConnect will confirm it shortly.')
     return redirect('customer_portal:appointments')

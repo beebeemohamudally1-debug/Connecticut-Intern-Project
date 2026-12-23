@@ -403,6 +403,28 @@ class BookingWorkflowTests(TestCase):
         appointment.refresh_from_db()
         self.assertEqual(appointment.status, Appointment.STATUS_CONFIRMED)
 
+    def test_a_slot_that_is_over_today_cannot_be_proposed(self):
+        import datetime as dt
+        from unittest import mock
+        self.paid_request_for_handyman()
+        evening = timezone.make_aware(dt.datetime.combine(timezone.localdate(), dt.time(19, 0)))
+        with mock.patch('bookings.services.timezone.localtime', return_value=evening):
+            with self.assertRaises(ValidationError):
+                create_appointment_proposal(
+                    service_request=self.request, handyman=self.handyman,
+                    appointment_type=Appointment.TYPE_SERVICE, day=timezone.localdate(),
+                    slot='afternoon', notes='', actor=self.handyman)
+
+    def test_a_date_that_has_passed_cannot_be_accepted(self):
+        self.paid_request_for_handyman()
+        appointment = self.propose_as_handyman()
+        Appointment.objects.filter(pk=appointment.pk).update(
+            appointment_date=timezone.localdate() - timedelta(days=1))
+        with self.assertRaises(ValidationError):
+            respond_to_appointment(appointment, self.customer, True)
+        appointment.refresh_from_db()
+        self.assertEqual(appointment.customer_response, Appointment.CUSTOMER_PENDING)
+
     def paid_request_for_handyman(self):
         self.accepted_assignment()
         self.paid_labour_quote()
@@ -458,6 +480,7 @@ class BookingWorkflowTests(TestCase):
 
     def test_inspection_is_not_confirmed_automatically(self):
         self.accepted_assignment()
+        self.accepted_inspection()
         inspection = create_appointment_proposal(service_request=self.request, handyman=self.handyman,
             appointment_type=Appointment.TYPE_INSPECTION, day=timezone.localdate() + timedelta(days=2),
             slot='morning', notes='', actor=self.admin)
