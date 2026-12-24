@@ -55,6 +55,7 @@ urlpatterns = [
     path('skills/add/', skills.skill_form, name='skill_add'),
     path('skills/<int:pk>/', skills.skill_detail, name='skill_detail'),
     path('skills/<int:pk>/edit/', skills.skill_form, name='skill_edit'),
+    path('skills/<int:pk>/availability/', skills.skill_availability, name='skill_availability'),
     path('skills/requests/', skills.skill_requests, name='skill_requests'),
     path('skills/requests/<int:pk>/', skills.skill_request_detail, name='skill_request_detail'),
 ]

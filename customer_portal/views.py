@@ -29,6 +29,9 @@ from bookings.attachments import check_photos, save_photos
 from bookings.handymen import handyman_choices, other_handymen
 from bookings.models import ServiceRequestAssignment as Offer
 from django.conf import settings
+from bookings.services import (
+    can_answer_inspection, can_choose_another, latest_inspection, respond_to_appointment, send_request,
+)
 from bookings.services import can_answer_inspection, can_choose_another, latest_inspection, send_request
 from bookings.stages import CUSTOMER_STAGE_CHOICES, customer_stage, with_records as stage_records
 
@@ -105,12 +108,22 @@ def _appt_row(a):
     label, tone = _APPT.get(a.status, (a.get_status_display(), 'info'))
     req = a.service_request
     job = req.jobs.first()
-    return {'record': a, 'reference': f'AP-{a.pk}', 'service': _title(req), 'title': _title(req), 'date': a.appointment_date.strftime('%a, %b %d'),
+    waiting = a.status == 'pending' and a.customer_response == 'pending'
+    declined = a.status == 'pending' and a.customer_response == 'rejected'
+    if declined:
+        label, tone = 'You declined this date', 'bad'
+    elif waiting:
+        label, tone = 'Waiting for your answer', 'warn'
+    return {'pk': a.pk, 'record': a, 'can_respond': waiting,
+            'respond_url': reverse('customer_portal:appointment_respond', args=[a.pk]),
+            'reference': a.reference, 'service': _title(req), 'title': _title(req),
+            'date': a.appointment_date.strftime('%a, %b %d'),
             'session': _SLOT.get(a.time_slot, a.get_time_slot_display()), 'address': req.service_address,
-            'provider_name': a.handyman.get_full_name() or a.handyman.username, 'provider_initials': _initials(a.handyman),
+            'provider_name': a.handyman.get_full_name() or a.handyman.username,
+            'provider_initials': _initials(a.handyman), 'note': (a.notes or '').strip(),
             'status_label': label, 'status_tone': tone, 'status': a.status,
-            'url': reverse('jobs:detail', args=[job.pk]) if job else ''}
-
+            'url': reverse('jobs:detail', args=[job.pk]) if job else '',
+            'is_inspection': a.appointment_type == Appointment.TYPE_INSPECTION}
 
 def _kind(n):
     if n.notification_type == 'ticket':
@@ -379,6 +392,31 @@ def appointments(request):
         'appointments': [_appt_row(a) for a in pager.rows], 'pager': pager, 'show': show,
         'tabs': [('all', 'All'), ('upcoming', 'Upcoming'), ('past', 'Past')]})
 
+@role_required('customer')
+@require_POST
+def appointment_respond(request, pk):
+    appointment = get_object_or_404(Appointment, pk=pk, service_request__customer=request.user)
+    action = request.POST.get('action')
+    if action not in ('accept', 'reject'):
+        messages.error(request, 'Choose accept or decline.')
+    else:
+        try:
+            done = respond_to_appointment(appointment, request.user, action == 'accept')
+        except ValidationError as error:
+            messages.error(request, ' '.join(error.messages))
+        else:
+            inspection = done.appointment_type == Appointment.TYPE_INSPECTION
+            if action == 'reject':
+                messages.success(request, 'You declined this date. The administrator will arrange another one.'
+                                 if inspection else 'You declined this date. The handyman can propose another one.')
+            elif done.status == 'confirmed':
+                messages.success(request, 'Date accepted. Your appointment is confirmed.')
+            elif inspection:
+                messages.success(request, 'Date accepted. Pay the inspection fee to confirm the visit.')
+            else:
+                messages.success(request, 'Date accepted. HandyConnect will confirm it shortly.')
+    return redirect('customer_portal:appointments')
+
 
 # ---------------------------------------------------------------- notifications
 # The tabs of the page. They choose the same rows as _kind() above, but in the database, so a tab covers every page.
@@ -499,6 +537,16 @@ def _quotation_number(text):
     found = re.fullmatch(r'QT[-\s]?(\d{1,20}(?:-\d{1,9})?)', text, re.I)
     return f'QT-{found.group(1)}' if found else None
 
+def _appointment_ids(text):
+    """Appointment ids a search text points to: the card reference (APT-1024) or the older AP-24."""
+    ids = []
+    old = _id_in(text, 'AP')
+    new = _id_in(text, 'APT')
+    if old:
+        ids.append(old)
+    if new and new > 1000:
+        ids.append(new - 1000)
+    return ids
 
 def _requests_about(user, text):
     """The customer's requests that a search is about: its words, a quotation number, or an appointment or job ID."""
@@ -506,7 +554,7 @@ def _requests_about(user, text):
                   .exclude(status__in=['draft', 'held', 'returned']))          # not sent to the customer yet
     return (Q(reference__icontains=text) | Q(service_category__icontains=text) | Q(problem_description__icontains=text)
             | Q(pk__in=quotations.values('request'))
-            | Q(pk__in=Appointment.objects.filter(pk=_id_in(text, 'AP') or 0).values('service_request'))
+            | Q(pk__in=Appointment.objects.filter(pk__in=_appointment_ids(text)).values('service_request'))
             | Q(pk__in=Job.objects.filter(reference__iexact=text, service_request__isnull=False).values('service_request')))
 
 
@@ -557,10 +605,11 @@ def history(request):
                               order='Newest first', param='feedback_page', anchor='history-feedback')
     records = []
     for r in records_pager.rows:
-        a = r.appointments.order_by('-appointment_date').first()
+        visits = r.appointments.order_by('-appointment_date', '-pk')
+        a = visits.exclude(status='cancelled').first() or visits.first()
         row = _row(r)
         records.append({'request_ref': r.reference, 'service': _title(r), 'url': row['url'], 'quotation_label': row['quote_label'],
-                        'appointment_label': f"AP-{a.pk} · {a.appointment_date.strftime('%b %d')} {'AM' if a.time_slot == 'morning' else 'PM'}" if a else 'Not confirmed',
+                        'appointment_label': f"{a.reference} · {a.appointment_date.strftime('%b %d')} {'AM' if a.time_slot == 'morning' else 'PM'}" if a else 'Not confirmed',
                         'progress_label': row['status_label']})
 
     payments = [{'job_ref': f'{r.request_reference} · {r.code}', 'amount': f'{r.amount:,.0f}',
