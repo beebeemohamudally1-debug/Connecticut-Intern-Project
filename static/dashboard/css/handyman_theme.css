@@ -189,3 +189,43 @@ thead th{background:var(--bg);color:var(--muted)}
 /* ---------- 12. Photo inside an avatar: covers the initials, which show again if the photo cannot load ---------- */
 .avatar{position:relative;overflow:hidden}
 .avatar img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+
+/* ---------- 13. Messages after an action (payments/_messages.html) ---------- */
+.card.hc-msg{position:relative;padding:14px 16px 14px 44px;font-size:14px;font-weight:600;color:#244F7D;background:#EFF5FB;border-color:#D3E2F1}
+.hc-msg::before{position:absolute;top:14px;left:16px;width:18px;height:18px;border-radius:50%;background:#2A69B5;color:#FFFFFF;font-size:12px;font-weight:700;line-height:18px;text-align:center;content:"i"}
+.card.hc-msg.is-success{color:#0F6F59;background:var(--green-bg);border-color:#C5E6DB}
+.hc-msg.is-success::before{content:"✓";background:var(--green)}
+.card.hc-msg.is-error,.card.hc-msg.is-warning{color:#9B2F2F;background:var(--danger-bg)}
+.hc-msg.is-error::before,.hc-msg.is-warning::before{content:"!";background:var(--danger)}
+
+/* ---------- 14. Directions to a job (templates/jobs/_directions.html) ---------- */
+.go-there{display:inline-flex;align-items:center;gap:8px;min-height:40px;text-decoration:none}
+.go-there svg{flex-shrink:0;color:var(--orange)}
+.go-there-for{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.facts dd .go-there,.jd-head .go-there,.row .go-there{margin-top:8px}
+.req-actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
+.map-preview{display:block;width:100%;height:240px;margin-top:14px;border:1px solid var(--line);border-radius:12px;background:var(--tag)}
+@media (max-width:1023px){.go-there{min-height:44px}}
+
+/* ---------- 15. Leaving a job, and a job taken over at an agreed price ---------- */
+.content .btn-o.is-danger{color:var(--danger);border-color:var(--danger)}
+.content .btn-o.is-danger:hover{background:var(--danger-bg)}
+.content .btn.is-danger{background:var(--danger);border-color:var(--danger);color:#FFFFFF}
+.choices~textarea.in{height:auto;min-height:104px}
+.leave{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}
+.leave p{margin:0;flex:1 1 260px}
+.choices{display:flex;flex-direction:column;gap:8px;margin:0 0 16px;padding:0;border:0;min-width:0}
+.content .choices .choice{display:flex;align-items:center;gap:12px;min-height:48px;margin:0;padding:0 16px;font-size:14px;font-weight:400;border:1px solid var(--line);border-radius:8px;cursor:pointer}
+.choices .choice:hover{border-color:var(--navy)}
+.content .choices .choice:has(input:checked){border-color:var(--navy);box-shadow:0 0 0 1px var(--navy);font-weight:600}
+.choices .choice input{width:18px;height:18px;margin:0;accent-color:var(--navy)}
+.next-list{display:flex;flex-direction:column;gap:14px;margin:0;padding:0;list-style:none;font-size:14px;line-height:1.5;color:var(--muted)}
+.next-list li{padding-left:16px;border-left:3px solid var(--line)}
+.next-list strong{display:block;color:var(--ink)}
+.fixed-price{padding:16px;border:1px solid #C5E6DB;border-radius:12px;background:var(--green-bg)}
+.fixed-top{display:flex;justify-content:space-between;flex-wrap:wrap;gap:12px 24px;margin-bottom:12px}
+.fixed-top>div:first-child{flex:1 1 260px}.fixed-top h3{margin:0 0 4px}.fixed-top p{margin:0}
+.fixed-sum span{display:block;font-size:12px;color:var(--muted)}.fixed-sum strong{font-size:22px;color:#0F6F59}
+.fixed-items{margin:8px 0 0;padding-left:18px;font-size:13px}
+.rq-undo{margin-top:6px;font-size:13px}.rq-undo summary{display:inline-flex;align-items:center;min-height:32px;color:var(--danger);font-weight:600;cursor:pointer}
+.rq-undo form{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;margin-top:6px}

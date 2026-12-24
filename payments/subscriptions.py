@@ -1,22 +1,25 @@
-"""Handyman subscriptions: a monthly or yearly fee, paid offline, invoiced automatically.
+"""Handyman subscriptions: a fee for a plan of one or more months, paid offline, invoiced automatically.
 
 How it fits together
   * A subscription is paid through the normal Invoice -> InvoicePayment -> Receipt flow (invoice type
     'subscription', numbers SUB-2026-0001). Clearing the payment extends `expires_on`.
-  * `expires_on` is the LAST day that is paid for. A handyman is listed and may take new requests only
-    while expires_on >= today. There is no grace period.
+  * `expires_on` is the LAST day that is paid for. Two different questions follow from it:
+      - is today paid for?            is_paid_on(day)     Decides where the next paid period starts.
+      - may they be listed and work?  has_access_on(day)  Paid, or in the grace period after it.
+  * Grace period: SUBSCRIPTION_GRACE_DAYS (7) days after expires_on, read only through grace_days(). Paying during it
+    continues from the old end date, so it is not free time. Nobody who cancelled or never paid gets it.
+  * After it only NEW requests are blocked. Jobs already accepted, Earnings and Billing stay open.
   * Cancelling is allowed at any time. There is no refund; access continues until expires_on.
   * Only an approved handyman whose account is active and not suspended gets an invoice: see why_not_invoiced().
   * `run_daily()` (management command `run_subscriptions`) issues the next invoice before expiry and
     sends the reminders. Run it once a day. Running it again, or twice at the same time, repeats nothing.
   * Other code asks: has_active_subscription(user), subscribed_handymen(), @subscription_required.
-Prices are in settings.py: SUBSCRIPTION_MONTHLY_FEE and SUBSCRIPTION_YEARLY_FEE (MUR).
+The plans (name, price, length) are in the database: see plans.py. An administrator edits them.
 """
 import calendar
 import logging
 import time
 from datetime import date, timedelta
-from decimal import Decimal
 from functools import wraps
 
 from django.conf import settings
@@ -25,49 +28,33 @@ from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.core.mail import send_mail
 from django.db import IntegrityError, OperationalError, models, transaction
+from django.db.models import Q
 from django.shortcuts import redirect
 from django.urls import reverse
 from django.utils import timezone
 
+from .plans import MONTHLY, default_plan, get_plan, plan_options, plan_price  # noqa: F401  (others import them from here)
+
 logger = logging.getLogger(__name__)
 
-MONTHLY, YEARLY = 'monthly', 'yearly'
-PLAN_CHOICES = [(MONTHLY, 'Monthly'), (YEARLY, 'Yearly')]
-PLAN_MONTHS = {MONTHLY: 1, YEARLY: 12}
-
 ACTIVE, CANCELLING, AWAITING, LAPSED, CANCELLED, NEW = 'active', 'cancelling', 'awaiting', 'lapsed', 'cancelled', 'new'
+GRACE = 'grace'
+CAN_WORK = (ACTIVE, CANCELLING, GRACE)        # the states in which a handyman is listed and may take new requests
 STATE_LABELS = {
     ACTIVE: 'Active', CANCELLING: 'Active, ends at expiry', AWAITING: 'Awaiting payment',
-    LAPSED: 'Lapsed', CANCELLED: 'Cancelled', NEW: 'Not subscribed',
+    LAPSED: 'Lapsed', CANCELLED: 'Cancelled', NEW: 'Not subscribed', GRACE: 'In grace period',
 }
 # CSS class for the status pill (dashboard: approved = green, pending = amber, rejected = red, declined = grey)
 STATE_TONES = {ACTIVE: 'approved', CANCELLING: 'pending', AWAITING: 'pending', LAPSED: 'rejected',
-               CANCELLED: 'declined', NEW: 'declined'}
+               CANCELLED: 'declined', NEW: 'declined', GRACE: 'pending'}
 
 REMINDER_DAYS = (7, 3, 1, 0)          # days before expiry when a reminder is sent
 
 
-# ------------------------------------------------------------------ prices and settings
-def plan_price(plan):
-    """Fee in MUR for a plan. Override with SUBSCRIPTION_MONTHLY_FEE / SUBSCRIPTION_YEARLY_FEE."""
-    if plan not in PLAN_MONTHS:
-        raise ValidationError("Choose the monthly or the yearly plan.")
-    defaults = {MONTHLY: '1500.00', YEARLY: '15300.00'}              # yearly = 15% off 12 months
-    names = {MONTHLY: 'SUBSCRIPTION_MONTHLY_FEE', YEARLY: 'SUBSCRIPTION_YEARLY_FEE'}
-    return Decimal(str(getattr(settings, names[plan], defaults[plan])))
-
-
-def plan_options():
-    """The plans as the 'choose a plan' cards need them."""
-    monthly_total = plan_price(MONTHLY) * PLAN_MONTHS[YEARLY]
-    options = []
-    for code, label in PLAN_CHOICES:
-        price = plan_price(code)
-        full = plan_price(MONTHLY) * PLAN_MONTHS[code]
-        options.append({'code': code, 'label': label, 'price': price, 'months': PLAN_MONTHS[code],
-                        'per_month': (price / PLAN_MONTHS[code]).quantize(Decimal('0.01')),
-                        'saving': max(full - price, Decimal('0'))})
-    return options
+# ------------------------------------------------------------------ settings
+def grace_days():
+    """Days a handyman can go on working after the paid period ends. The only place that reads the setting."""
+    return max(0, int(getattr(settings, 'SUBSCRIPTION_GRACE_DAYS', 7)))
 
 
 def invoice_days_before():
@@ -78,6 +65,14 @@ def invoice_days_before():
 def first_due_days():
     """Days to pay the first invoice (and any invoice after a lapse). Nothing is listed until it is paid."""
     return int(getattr(settings, 'SUBSCRIPTION_FIRST_DUE_DAYS', 3))
+
+
+def _months_of(code, default):
+    """The months of a plan, or default for an older invoice whose plan code is empty or no longer exists."""
+    try:
+        return get_plan(code).months
+    except ValidationError:
+        return default
 
 
 def add_months(d, months):
@@ -112,10 +107,11 @@ class HandymanSubscription(models.Model):
 
     handyman = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='subscription',
                                     limit_choices_to={'role': 'handyman'})
-    plan = models.CharField(max_length=10, choices=PLAN_CHOICES, default=MONTHLY)
+    plan = models.CharField(max_length=30, default=MONTHLY, help_text='The code of a SubscriptionPlan.')
     expires_on = models.DateField(null=True, blank=True, help_text='Last day that is paid for. Empty = never paid.')
     auto_renew = models.BooleanField(default=True, help_text='Off once the handyman cancels.')
-    cancelled_at = models.DateTimeField(null=True, blank=True)
+    cancelled_at = models.DateTimeField(null=True, blank=True)      # kept when they subscribe again after the end,
+                                                                    # until they pay: no grace period before that
     admin_note = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -123,31 +119,151 @@ class HandymanSubscription(models.Model):
     emails_failed = 0           # not saved: lets the daily job report emails that could not be sent
 
     def __str__(self):
-        return f"{self.handyman} - {self.get_plan_display()} - {self.state_label}"
+        return f"{self.handyman} - {self.plan_name} - {self.state_label}"
+
+    # ---- plan
+    @property
+    def plan_now(self):
+        """The plan as it is today, read once per object. A list page sets it itself: sub.plan_now = plans[sub.plan]."""
+        if getattr(self, '_plan_now', None) is None or self._plan_now.code != self.plan:
+            self._plan_now = get_plan(self.plan)
+        return self._plan_now
+
+    @plan_now.setter
+    def plan_now(self, plan):
+        self._plan_now = plan
+
+    @property
+    def plan_name(self):
+        return self.plan_now.name
+
+    @property
+    def price(self):
+        """What the next invoice will be."""
+        return self.plan_now.price
+
+    def next_plan(self):
+        """The plan of the next invoice: their own, or the first one on offer when theirs was switched off before
+        they ever paid for it. Read now, because the price may have changed since the page was opened."""
+        plan = get_plan(self.plan)
+        return plan if self._keeps_plan(plan) else default_plan()
+
+    def paid_invoice(self, day=None):
+        """The paid invoice of the period that runs on that day (default today). In the grace period: the last one.
+        None when nothing was paid, or the period comes from a free extension only."""
+        from .models import Invoice
+        day = day or timezone.localdate()
+        paid = getattr(self, '_paid_invoices', None)          # set by with_paid_invoices() for a list page
+        if paid is None:
+            paid = list(self.invoices.filter(status=Invoice.PAID, period_end__isnull=False).order_by('-period_end', '-pk'))
+        return (next((i for i in paid if i.period_start and i.period_start <= day <= i.period_end), None)
+                or next((i for i in paid if self.expires_on and i.period_end == self.expires_on), None))
+
+    @property
+    def paid_plan(self):
+        """What the handyman paid for, for the period that runs now: {code, name, price, length}, from the invoice,
+        so a plan changed or chosen since does not change it. None when nothing was paid."""
+        if getattr(self, '_paid_plan', 0) == 0:
+            invoice = self.paid_invoice()
+            until = invoice.period_end if invoice is not None else self.expires_on
+            if invoice is None and self.expires_on is not None:
+                invoice = self._last_paid_invoice()             # extended for free: still the plan last paid for
+            if invoice is not None:
+                months = invoice.plan_months or _months_of(invoice.subscription_plan, self.plan_now.months)
+                self._paid_plan = {'code': invoice.subscription_plan or self.plan, 'name': invoice.plan_label,
+                                   'price': invoice.total_amount, 'length': type(self.plan_now)(months=months).length,
+                                   'until': until}
+            elif self.expires_on is not None:                  # a free period only, never paid: their plan of today
+                self._paid_plan = {'code': self.plan, 'name': self.plan_name, 'price': self.price,
+                                   'length': self.plan_now.length, 'until': self.expires_on}
+            else:
+                self._paid_plan = None
+        return self._paid_plan
+
+    def _last_paid_invoice(self):
+        from .models import Invoice
+        paid = getattr(self, '_paid_invoices', None)
+        if paid is None:
+            paid = list(self.invoices.filter(status=Invoice.PAID, period_end__isnull=False).order_by('-period_end', '-pk')[:1])
+        return paid[0] if paid else None
+
+    @property
+    def changes_at_renewal(self):
+        """True when the next invoice is for another plan than the one paid for now (the handyman switched)."""
+        paid = self.paid_plan
+        return bool(paid and self.auto_renew and paid['code'] != self.plan)
+
+    def refresh_from_db(self, *args, **kwargs):
+        self.__dict__.pop('_paid_plan', None)               # worked out again from the invoices
+        self.__dict__.pop('_paid_invoices', None)
+        return super().refresh_from_db(*args, **kwargs)
+
+    def save(self, *args, **kwargs):
+        self.__dict__.pop('_paid_plan', None)
+        return super().save(*args, **kwargs)
+
+    def _keeps_plan(self, plan):
+        """A plan that is switched off stays with the handymen who already pay for it."""
+        return plan.is_active or (plan.code == self.plan and self.expires_on is not None and self.auto_renew)
 
     # ---- state
-    @staticmethod
-    def compute_state(expires_on, auto_renew, has_open_invoice, today=None):
+    def state_with(self, has_open_invoice, today=None):
+        """The state, for a list page that already knows whether there is an unpaid invoice."""
         today = today or timezone.localdate()
-        if expires_on is not None and expires_on >= today:
-            return ACTIVE if auto_renew else CANCELLING
-        if not auto_renew:
+        if self.is_paid_on(today):
+            return ACTIVE if self.auto_renew else CANCELLING
+        if self.has_access_on(today):
+            return GRACE
+        if not self.auto_renew:
             return CANCELLED
         if has_open_invoice:
             return AWAITING
-        return LAPSED if expires_on else NEW
+        return LAPSED if self.expires_on else NEW
 
-    def is_active_on(self, day):
+    def is_paid_on(self, day):
         return self.expires_on is not None and self.expires_on >= day
 
     @property
+    def access_ends_on(self):
+        """The last day they are listed and may take new requests. None when they never paid."""
+        if self.expires_on is None:
+            return None
+        has_grace = self.auto_renew and self.cancelled_at is None
+        return self.expires_on + timedelta(days=grace_days()) if has_grace else self.expires_on
+
+    def has_access_on(self, day):
+        return self.expires_on is not None and self.access_ends_on >= day
+
+    @staticmethod
+    def access_filter(day, prefix=''):
+        """has_access_on() as a database filter. Keep the two the same."""
+        paid = Q(**{f'{prefix}expires_on__gte': day})
+        in_grace = Q(**{f'{prefix}expires_on__gte': day - timedelta(days=grace_days()),
+                        f'{prefix}auto_renew': True, f'{prefix}cancelled_at__isnull': True})
+        return paid | in_grace
+
+    @property
     def is_active(self):
-        return self.is_active_on(timezone.localdate())
+        """Listed and may take new requests today: paid, or in the grace period."""
+        return self.has_access_on(timezone.localdate())
+
+    @property
+    def is_paid(self):
+        return self.is_paid_on(timezone.localdate())
+
+    @property
+    def in_grace(self):
+        return self.is_active and not self.is_paid
 
     @property
     def days_left(self):
-        """Days until the last paid day (0 = last day is today). None when not active."""
-        return (self.expires_on - timezone.localdate()).days if self.is_active else None
+        """Days until the last paid day (0 = last day is today). None when today is not paid for."""
+        return (self.expires_on - timezone.localdate()).days if self.is_paid else None
+
+    @property
+    def grace_days_left(self):
+        """Days until the last day of the grace period (0 = today). None outside it."""
+        return (self.access_ends_on - timezone.localdate()).days if self.in_grace else None
 
     @property
     def open_invoice(self):
@@ -155,7 +271,7 @@ class HandymanSubscription(models.Model):
 
     @property
     def state(self):
-        return self.compute_state(self.expires_on, self.auto_renew, self.open_invoice is not None)
+        return self.state_with(self.open_invoice is not None)
 
     @property
     def state_label(self):
@@ -164,10 +280,6 @@ class HandymanSubscription(models.Model):
     @property
     def state_tone(self):
         return STATE_TONES[self.state]
-
-    @property
-    def price(self):
-        return plan_price(self.plan)
 
     # ---- who may act
     def _check_actor(self, by):
@@ -180,7 +292,9 @@ class HandymanSubscription(models.Model):
     def for_handyman(cls, user):
         if getattr(user, 'role', None) != 'handyman':
             raise ValidationError("Only handymen can subscribe.")
-        subscription, _ = cls.objects.get_or_create(handyman=user)
+        subscription = cls.objects.filter(handyman=user).first()
+        if subscription is None:
+            subscription, _ = cls.objects.get_or_create(handyman=user, defaults={'plan': default_plan().code})
         return subscription
 
     # ---- invoices
@@ -196,29 +310,44 @@ class HandymanSubscription(models.Model):
         if self.open_invoice is not None:
             raise ValidationError("An invoice for this subscription is already awaiting payment.")
         if due_date is None:
-            due_date = self.expires_on if self.is_active else timezone.localdate() + timedelta(days=first_due_days())
+            due_date = self.due_date_on(timezone.localdate())
         with transaction.atomic():
+            plan = self.next_plan()
+            if plan.code != self.plan:
+                self.plan = plan.code
+                self.save(update_fields=['plan', 'updated_at'])
             invoice = Invoice(
-                invoice_type=Invoice.SUBSCRIPTION, subscription=self, subscription_plan=self.plan,
-                total_amount=plan_price(self.plan), reason=f"{self.get_plan_display()} subscription",
+                invoice_type=Invoice.SUBSCRIPTION, subscription=self, subscription_plan=plan.code,
+                plan_name=plan.name, plan_months=plan.months,
+                total_amount=plan.price, reason=f"{plan.name} subscription",
                 payment_instructions=default_payment_instructions(), due_date=due_date, issued_by=by,
             )
             invoice.number = DocumentCounter.next_number(Invoice.PREFIXES[Invoice.SUBSCRIPTION])
             invoice.save()
         _notify(self, f"invoice:{invoice.number}",
                 f"Subscription invoice {invoice.number}",
-                f"Your {self.get_plan_display().lower()} HandyConnect subscription invoice {invoice.number} for "
+                f"Your HandyConnect subscription invoice {invoice.number} ({plan.name} plan) for "
                 f"{money(invoice.total_amount)} is ready. Pay by {invoice.due_date:%d/%m/%Y}.\n\n"
                 f"{invoice.payment_instructions}")
         return invoice
 
+    def due_date_on(self, today):
+        """The deadline of an invoice issued on that day: the last day before they would lose access."""
+        if self.is_paid_on(today):
+            return self.expires_on
+        return self.access_ends_on if self.has_access_on(today) else today + timedelta(days=first_due_days())
+
     def subscribe(self, plan, by=None):
         """Choose a plan. Returns the invoice to pay, or None if the new plan simply starts at the next renewal."""
         self._check_actor(by)
-        plan_price(plan)                                    # rejects an unknown plan
+        chosen = get_plan(plan)                             # rejects an unknown plan
+        if not self._keeps_plan(chosen):
+            raise ValidationError(f"The {chosen.name} plan is no longer offered. Choose another plan.")
         with transaction.atomic():
             if not self.auto_renew:                         # subscribing again after a cancellation
-                self.auto_renew, self.cancelled_at = True, None
+                self.auto_renew = True
+                if self.is_paid:                            # after the end it stays: no grace period until they pay
+                    self.cancelled_at = None
             invoice = self.open_invoice
             if invoice is not None and invoice.subscription_plan != plan:
                 if invoice.payments.exists():
@@ -231,15 +360,20 @@ class HandymanSubscription(models.Model):
             self.save()
             if invoice is not None:
                 return invoice
-            if self.is_active and self.days_left > invoice_days_before():
+            if self.is_paid and self.days_left > invoice_days_before():
                 return None                                 # already covered; the plan applies from the next renewal
             return self.issue_invoice(by=by)
 
     def cancel(self, by=None):
-        """Stop renewing. No refund; access continues until expires_on."""
+        """Stop renewing. No refund; access continues until expires_on. Cancelling in the grace period ends it."""
         self._check_actor(by)
         if not self.auto_renew:
             raise ValidationError("This subscription is already cancelled.")
+        invoice = self.open_invoice
+        if invoice is not None and invoice.pending_payments.exists():
+            # Cancelling would cancel the invoice and leave the reported transfer unanswered
+            raise ValidationError(f"You reported a transfer for invoice {invoice.number}. Wait until the administrator "
+                                  "confirms it, then cancel.")
         with transaction.atomic():
             self.auto_renew, self.cancelled_at = False, timezone.now()
             self.save()
@@ -248,13 +382,18 @@ class HandymanSubscription(models.Model):
                 invoice.status = invoice.CANCELLED
                 invoice.save(update_fields=['status'])
 
-    def activate_after_payment(self, plan=None):
-        """Called when a subscription invoice is cleared. Returns (first day, last day) now covered."""
+    def activate_after_payment(self, plan=None, months=None):
+        """Called when a subscription invoice is cleared. Returns (first day, last day) now covered.
+        months: the length the handyman paid for, copied on the invoice. The plan itself may be different by now."""
         today = timezone.localdate()
         plan = plan or self.plan
-        start = self.expires_on + timedelta(days=1) if self.is_active_on(today) else today
-        end = add_months(start, PLAN_MONTHS[plan]) - timedelta(days=1)
+        months = months or get_plan(plan).months
+        # In the grace period too the new period starts right after the old one, so the extra days are not free
+        start = self.expires_on + timedelta(days=1) if self.has_access_on(today) else today
+        end = add_months(start, months) - timedelta(days=1)
         self.expires_on, self.plan = end, plan
+        if self.auto_renew:
+            self.cancelled_at = None
         self.save()
         _notify(self, f"paid:{end}", "Your subscription is active",
                 f"Your payment was cleared. You are listed in search and can take new requests until {end:%d/%m/%Y}.")
@@ -267,7 +406,7 @@ class HandymanSubscription(models.Model):
         if not 1 <= days <= 366:
             raise ValidationError("Extend by between 1 and 366 days.")
         today = timezone.localdate()
-        base = self.expires_on if self.is_active_on(today) else today - timedelta(days=1)
+        base = self.expires_on if self.is_paid_on(today) else today - timedelta(days=1)
         self.expires_on = base + timedelta(days=days)
         stamp = f"{today:%d/%m/%Y}: extended by {days} days by {by.get_username()} (now valid until {self.expires_on:%d/%m/%Y})."
         self.admin_note = f"{self.admin_note}\n{stamp}".strip()
@@ -293,14 +432,14 @@ class SubscriptionReminder(models.Model):
 
 def _bell(user, title, message, url=''):
     """Show a message in the user's bell menu (the notifications app). Long messages are shortened to the
-    first paragraph; the full text, with the payment instructions, stays on the My Subscription page."""
+    first paragraph; the full text, with the payment instructions, stays on the Billing page."""
     from notifications.services import notify_user
     return notify_user(user, 'other', title[:150], message.split('\n\n')[0],
                        url=url or reverse('payments:my_subscription'))
 
 
 def _notify(subscription, kind, subject, message):
-    """Send a message once per kind: save it (shown on My Subscription), show it in the handyman's bell and
+    """Send a message once per kind: save it (shown on Billing), show it in the handyman's bell and
     email it."""
     reminder, created = SubscriptionReminder.objects.get_or_create(
         subscription=subscription, kind=kind, defaults={'subject': subject, 'message': message})
@@ -367,7 +506,8 @@ def _run_one(pk, today):
         user = get_user_model().objects.select_related('handyman_profile').get(pk=pk)
         if why_not_invoiced(user):
             return _result(not_eligible=1)
-        created = HandymanSubscription.objects.get_or_create(handyman=user)[1]
+        created = not HandymanSubscription.objects.filter(handyman=user).exists()
+        HandymanSubscription.for_handyman(user)
         subscription = HandymanSubscription.objects.select_for_update().get(handyman=user)
         subscription.handyman = user
         done = _result(subscriptions_created=int(created))
@@ -407,11 +547,11 @@ def _preview(pk, today):
                          'as it is: an administrator can decide what to do with it')
         return _result(not_eligible=1, lines=lines)
     would = _result(subscriptions_created=int(subscription is None))
-    subscription = subscription or HandymanSubscription(handyman=user)
+    subscription = subscription or HandymanSubscription(handyman=user, plan=default_plan().code)
     due_date = _invoice_due(subscription, today, invoice)
     if due_date:
         would.update(invoices_issued=1, messages_sent=1)
-        would['lines'].append(f'would get an invoice of {money(subscription.price)}, due {due_date:%d/%m/%Y}')
+        would['lines'].append(f'would get an invoice of {money(subscription.next_plan().price)}, due {due_date:%d/%m/%Y}')
     reminder = _reminder_due(subscription, today)
     if reminder and (invoice is not None or due_date) and not subscription.reminders.filter(kind=reminder[0]).exists():
         would['messages_sent'] += 1
@@ -425,9 +565,9 @@ def _invoice_due(subscription, today, open_invoice):
         return None                                         # cancelled: no more invoices
     if open_invoice is not None:
         return None                                         # one is already waiting to be paid
-    if not subscription.is_active_on(today):
-        return today + timedelta(days=first_due_days())
-    return subscription.expires_on if (subscription.expires_on - today).days <= invoice_days_before() else None
+    if subscription.is_paid_on(today) and (subscription.expires_on - today).days > invoice_days_before():
+        return None                                         # too early
+    return subscription.due_date_on(today)
 
 
 def _reminder_due(subscription, today):
@@ -438,32 +578,75 @@ def _reminder_due(subscription, today):
     if not subscription.auto_renew or subscription.expires_on is None:
         return None
     ends = subscription.expires_on
-    if not subscription.is_active_on(today):
+    if not subscription.has_access_on(today):
         return (f'lapsed:{ends}', 'Your HandyConnect subscription has lapsed',
                 f'Your subscription ended on {ends:%d/%m/%Y}. You are hidden from search and cannot take new requests '
-                'until you pay.')
+                'until you pay. You can still finish the jobs you already have.')
+    last = subscription.access_ends_on
+    if not subscription.is_paid_on(today):
+        if last == today:
+            return (f'grace-last:{ends}', 'Last day to renew your HandyConnect subscription',
+                    'Today is the last day of your grace period. From tomorrow you are hidden from search and cannot '
+                    'take new requests until you pay.')
+        return (f'grace:{ends}', 'Your HandyConnect subscription needs a payment',
+                f'Your subscription ended on {ends:%d/%m/%Y}. You can go on working as usual until {last:%d/%m/%Y}. '
+                'Pay before then to stay listed. The new period starts right after the old one.')
     days_left = (ends - today).days
     stages = [days for days in REMINDER_DAYS if days >= days_left]
     if not stages:
         return None
     when = 'today' if days_left == 0 else f"in {days_left} day{'s' if days_left != 1 else ''}"
+    after = (f'If it is not paid by then, you have until {last:%d/%m/%Y} before you are hidden from search and cannot '
+             'take new requests.' if last > ends else
+             'After that you are hidden from search and cannot take new requests.')
     return (f'expiring:{min(stages)}:{ends}', f'Your HandyConnect subscription ends {when}',
-            f'Your subscription ends {when}. After that you are hidden from search and cannot take new requests, '
-            'so please renew.')
+            f'Your subscription ends {when}. Please renew. {after}')
 
 
 # ------------------------------------------------------------------ helpers for the rest of the site
 def has_active_subscription(user):
-    """True for a handyman whose subscription is paid up today."""
+    """True for a handyman who may take new requests today: paid, or in the grace period."""
     if getattr(user, 'role', None) != 'handyman' or not user.is_authenticated:
         return False
-    return HandymanSubscription.objects.filter(handyman=user, expires_on__gte=timezone.localdate()).exists()
+    return HandymanSubscription.objects.filter(HandymanSubscription.access_filter(timezone.localdate()), handyman=user).exists()
 
 
 def subscribed_handymen():
     """Handymen who may be listed in search and offered new requests."""
-    return get_user_model().objects.filter(role='handyman', is_active=True,
-                                           subscription__expires_on__gte=timezone.localdate())
+    return get_user_model().objects.filter(
+        HandymanSubscription.access_filter(timezone.localdate(), prefix='subscription__'), role='handyman', is_active=True)
+
+
+def with_paid_invoices(subscriptions):
+    """The subscriptions, each with its paid invoices loaded, all in one query (for paid_plan on a list page)."""
+    from .models import Invoice
+    subscriptions = list(subscriptions)
+    paid = {sub.pk: [] for sub in subscriptions}
+    for invoice in (Invoice.objects.filter(subscription__in=subscriptions, status=Invoice.PAID, period_end__isnull=False)
+                    .order_by('-period_end', '-pk')):
+        paid[invoice.subscription_id].append(invoice)
+    for sub in subscriptions:
+        sub._paid_invoices = paid[sub.pk]
+    return subscriptions
+
+
+def subscribers_per_plan():
+    """{plan code: handymen who can work today and whose period runs on this plan}. A handyman who chose another plan
+    for the next renewal counts for the plan paid for now: renewals_per_plan() counts the switch."""
+    counts = {}
+    for sub in with_paid_invoices(HandymanSubscription.objects.filter(handyman__in=subscribed_handymen())):
+        code = (sub.paid_plan or {'code': sub.plan})['code']
+        counts[code] = counts.get(code, 0) + 1
+    return counts
+
+
+def renewals_per_plan():
+    """{plan code: handymen who renew on it next time, coming from another plan}."""
+    counts = {}
+    for sub in with_paid_invoices(HandymanSubscription.objects.filter(handyman__in=subscribed_handymen(), auto_renew=True)):
+        if sub.changes_at_renewal:
+            counts[sub.plan] = counts.get(sub.plan, 0) + 1
+    return counts
 
 
 def subscription_required(view):

@@ -4,7 +4,7 @@ Add 'payments.context.handyman_subscription' to TEMPLATES -> OPTIONS -> context_
 Other handyman pages can use it too, e.g. for the "Listing status" card:
     {% if hc_subscription.is_active %}Active{% else %}Not listed{% endif %}
 """
-from .subscriptions import ACTIVE, STATE_LABELS, HandymanSubscription, NEW, invoice_days_before
+from .subscriptions import ACTIVE, GRACE, NEW, STATE_LABELS, HandymanSubscription, invoice_days_before
 
 
 def handyman_subscription(request):
@@ -20,6 +20,11 @@ def handyman_subscription(request):
     title = text = ''
     if state == NEW:
         title, text = 'You are not subscribed yet.', 'Subscribe to be listed in search and to receive new requests.'
+    elif state == GRACE:
+        last = subscription.access_ends_on
+        title = 'Your subscription payment is late.'
+        text = (f"You can take new requests until {'the end of today' if subscription.grace_days_left == 0 else f'{last:%d/%m/%Y}'}. "
+                'Pay before then to stay listed.')
     elif not is_active:
         title = 'Your subscription is not active.'
         text = 'You are hidden from search and cannot take new requests until your payment is cleared.'
@@ -30,5 +35,6 @@ def handyman_subscription(request):
                 'You cancelled it, so it will not renew. Subscribe again to stay listed.')
     return {'hc_subscription': {
         'state': state, 'state_label': STATE_LABELS[state], 'is_active': is_active, 'expires_on': expires_on,
+        'in_grace': state == GRACE, 'access_ends_on': subscription.access_ends_on if subscription else None,
         'days_left': days_left, 'show_banner': bool(title), 'banner_title': title, 'banner_text': text,
     }}

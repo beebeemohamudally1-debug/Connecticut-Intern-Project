@@ -1,96 +1,180 @@
 {% extends "dashboard/handyman_base.html" %}
-{% block title %}My subscription | HandyConnect{% endblock %}
+{% load static archive_tags %}
+{% comment %}
+  Billing (handyman): the plan, what to pay and how, every invoice and receipt. View: payments.subscription_views.my_subscription
+  Context: sub, bill and plans (payments/billing.py; each plan has `mine`), invoices + invoice_pages,
+  receipts + receipt_pages, reminders. The two pop-ups and the Copy buttons: payments/js/handyman_billing.js.
+  Without JavaScript the forms are sent directly.
+{% endcomment %}
+{% block title %}Billing | HandyConnect{% endblock %}
 {% block page %}subscription{% endblock %}
+{% block crumbs %} › Billing{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'payments/css/handyman_billing.css' %}?v=2">{% endblock %}
 {% block content %}
-<h1 class="page-title">My subscription</h1>
-<p class="page-sub">Your subscription keeps you listed in search and lets you receive new requests. Pay monthly or yearly, offline.</p>
+<h1 class="page-title">Billing</h1>
+<p class="page-sub">Your subscription keeps you listed in search and lets you take new jobs. You pay by bank transfer.</p>
 {% include "payments/_messages.html" %}
 
-<div class="card">
-  <div class="job-top"><h2 style="margin:0">Status</h2><span class="pill {{ state_tone }}">{{ state_label }}</span></div>
-  <dl class="facts">
-    <div><dt>Plan</dt><dd>{% if sub %}{{ sub.get_plan_display }} · MUR {{ sub.price|floatformat:"2g" }}{% else %}Not chosen yet{% endif %}</dd></div>
-    <div><dt>Paid until</dt><dd>{% if sub.expires_on %}{{ sub.expires_on|date:"d/m/Y" }}{% else %}-{% endif %}</dd></div>
-    <div><dt>Listing</dt><dd>{% if sub.is_active %}Visible in search{% else %}Hidden, no new requests{% endif %}</dd></div>
-  </dl>
-  {% if state == 'cancelling' %}
-  <p class="muted small" style="margin:0">You cancelled, so it will not renew. You stay listed until {{ sub.expires_on|date:"d/m/Y" }}. No refund is given.</p>
-  {% elif state == 'cancelled' %}
-  <p class="muted small" style="margin:0">Your subscription ended. Choose a plan below to start again.</p>
-  {% endif %}
-</div>
-
-{% if invoice %}
-<div class="card">
-  <h2>Pay invoice {{ invoice.number }}</h2>
-  <p><a class="btn o" href="{% url 'payments:invoice_pdf' invoice.pk %}">View / save PDF</a></p>
-  <dl class="facts">
-    <div><dt>Amount</dt><dd>MUR {{ invoice.total_amount|floatformat:"2g" }}</dd></div>
-    <div><dt>Pay before</dt><dd>{{ invoice.due_date|date:"d/m/Y" }}{% if invoice.is_overdue %} (overdue){% endif %}</dd></div>
-    <div><dt>Reference</dt><dd>{{ invoice.number }}</dd></div>
-  </dl>
-  <p style="margin:0 0 8px">{{ invoice.payment_instructions|linebreaksbr }}</p>
-  <p class="muted small" style="margin:0">{% if sub.is_active %}Your subscription is extended{% else %}Your subscription starts{% endif %} once the administrator records your payment as cleared.</p>
+{% if bill.notice %}
+<div class="bl-notice is-{{ bill.notice.tone }}"{% if bill.notice.tone != 'info' %} role="alert"{% endif %}>
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4M12 17h.01"/><circle cx="12" cy="12" r="10"/></svg>
+  <div><strong>{{ bill.notice.title }}</strong><p>{{ bill.notice.text }}</p></div>
 </div>
 {% endif %}
 
-<div class="card">
-  <h2>{% if sub.is_active %}Plan{% else %}Choose a plan{% endif %}</h2>
-  {% for p in plans %}
-  <form method="post" action="{% url 'payments:subscription_subscribe' %}" class="req">
-    {% csrf_token %}<input type="hidden" name="plan" value="{{ p.code }}">
+{# ---------- The plan today ---------- #}
+<section class="card bl-now" aria-labelledby="now-title">
+  <div class="bl-plan">
+    <p class="bl-eyebrow" id="now-title">Your plan</p>
+    <div class="bl-plan-name"><strong>{% if bill.has_plan %}{{ bill.current.name }}{% else %}No plan yet{% endif %}</strong><span class="pill {{ bill.tone }}">{{ bill.label }}</span></div>
+    <p class="bl-plan-price">{% if bill.has_plan %}MUR {{ bill.current.price|floatformat:"2g" }} for {{ bill.current.length }}{% else %}Choose a plan below to be listed in search.{% endif %}</p>
+    {% if bill.next %}<p class="bl-next"><strong>Next renewal: {{ bill.next.name }}</strong> · MUR {{ bill.next.price|floatformat:"2g" }} for {{ bill.next.length }}, from {{ bill.next.starts|date:"j M Y" }}{% if bill.next.paid %}, already paid{% endif %}. Your {{ bill.current.name }} period continues until then.</p>{% endif %}
+    {% if bill.period %}
+    <div class="bl-bar" role="img" aria-label="{{ bill.period.percent }}% of the paid period has passed"><i style="width:{{ bill.period.percent }}%"></i></div>
+    <p class="bl-bar-text"><span>{{ bill.period.start|date:"j M Y" }}</span><b>{% if bill.period.days_left == 0 %}Last day today{% else %}{{ bill.period.days_left }} day{{ bill.period.days_left|pluralize }} left{% endif %}</b><span>{{ bill.period.end|date:"j M Y" }}</span></p>
+    {% endif %}
+  </div>
+  <dl class="bl-facts">
+    <div><dt>Amount due</dt><dd{% if bill.invoice %} class="is-due"{% endif %}>MUR {{ bill.amount_due|floatformat:"2g" }}</dd><dd class="bl-small">{% if bill.checking %}payment being checked{% elif bill.invoice %}invoice {{ bill.invoice.number }}{% elif sub.in_grace %}no invoice yet{% else %}nothing to pay now{% endif %}</dd></div>
+    <div><dt>Next payment</dt><dd>{{ bill.next_payment.date|date:"j M Y"|default:"None" }}</dd><dd class="bl-small">{{ bill.next_payment.text }}</dd></div>
+    <div><dt>Paid until</dt><dd>{{ sub.expires_on|date:"j M Y"|default:"Not paid yet" }}</dd><dd class="bl-small">{% if sub.in_grace %}new jobs until {{ sub.access_ends_on|date:"j M" }}{% elif sub.is_paid %}last paid day{% else %}&nbsp;{% endif %}</dd></div>
+    <div><dt>Listing</dt><dd>{% if sub.is_active %}Visible{% else %}Hidden{% endif %}</dd><dd class="bl-small">{% if sub.is_active %}you can take new jobs{% else %}no new jobs{% endif %}</dd></div>
+  </dl>
+</section>
+
+{# ---------- Pay ---------- #}
+{% if bill.invoice %}{% with invoice=bill.invoice %}
+<section class="card bl-pay" id="pay" aria-labelledby="pay-title">
+  <div class="bl-pay-head">
     <div>
-      <h3>{{ p.label }} · MUR {{ p.price|floatformat:"2g" }}</h3>
-      <p class="muted small">MUR {{ p.per_month|floatformat:"2g" }} per month{% if p.saving %} · you save MUR {{ p.saving|floatformat:"2g" }}{% endif %}</p>
+      <h2 id="pay-title">Pay invoice {{ invoice.number }}</h2>
+      <p class="muted">{{ invoice.plan_label }} plan · pay by {{ invoice.due_date|date:"j M Y" }}{% if invoice.is_overdue %} <span class="pill rejected">Overdue</span>{% endif %}</p>
     </div>
-    <div class="acts">
-      {% if invoice and invoice.subscription_plan == p.code %}<span class="pill pending">Invoice issued</span>
-      {% elif sub.is_active and sub.plan == p.code and sub.auto_renew %}<span class="pill approved">Current plan</span>
-      {% else %}<button class="btn" type="submit">{% if sub.is_active %}Use this plan{% else %}Subscribe {{ p.label|lower }}{% endif %}</button>{% endif %}
-    </div>
-  </form>
+    <p class="bl-total"><small>MUR</small> {{ invoice.total_amount|floatformat:"2g" }}</p>
+  </div>
+  {% if bill.checking %}<p class="bl-checking">The administrator is checking your transfer. You do not need to pay again.</p>{% endif %}
+  <ol class="bl-steps">
+    <li><strong>Make the transfer</strong><span>{{ invoice.payment_instructions|linebreaksbr }}</span></li>
+    <li><strong>Use this reference</strong><span class="bl-copy"><code id="pay-ref">{{ invoice.number }}</code><button class="btn-o s" type="button" data-copy="pay-ref" hidden>Copy</button></span></li>
+    <li><strong>Wait for the confirmation</strong><span>The administrator checks the bank account. You get a notification and a receipt.</span></li>
+  </ol>
+  <a class="btn" href="{% url 'payments:invoice_pdf' invoice.pk %}">View or save the invoice (PDF)</a>
+</section>
+{% endwith %}{% endif %}
+
+{# ---------- Plans ---------- #}
+<section class="card" id="plans" aria-labelledby="plans-title">
+  <h2 id="plans-title">{% if bill.has_plan and sub.is_active %}Change your plan{% else %}Choose a plan{% endif %}</h2>
+  <p class="muted bl-effect">{{ bill.plan_effect }}</p>
+  <ul class="bl-plans">
+  {% for p in plans %}
+    <li class="bl-option{% if p.mine %} is-mine{% endif %}{% if p.best %} is-best{% endif %}">
+      {% if p.best %}<span class="bl-ribbon">Best value</span>{% endif %}
+      <h3>{{ p.label }}</h3>
+      <p class="bl-price"><small>MUR</small> {{ p.price|floatformat:"2g" }}</p>
+      <p class="muted small">{{ p.length }} · MUR {{ p.per_month|floatformat:"2g" }} per month</p>
+      <p class="bl-saving">{% if p.saving %}You save MUR {{ p.saving|floatformat:"2g" }} ({{ p.saving_percent }}%){% else %}&nbsp;{% endif %}</p>
+      <p class="bl-desc">{{ p.description }}</p>
+      {% if p.mine == 'invoice' %}<span class="bl-mine is-wait">Waiting for your payment</span>
+      {% elif p.mine == 'current' %}<span class="bl-mine">Your plan{% if not p.is_active %} (no longer offered to others){% endif %}</span>
+      {% elif p.mine == 'next' %}<span class="bl-mine is-wait">Starts {{ p.starts|date:"j M Y" }}, at your next renewal</span>
+      {% else %}
+      <form method="post" action="{% url 'payments:subscription_subscribe' %}" data-ask="plan" data-plan="{{ p.label }}" data-verb="{% if p.mine == 'renew' %}Renew{% elif p.mine == 'ending' %}Keep{% elif sub.is_active %}Switch to{% else %}Choose{% endif %}" data-price="MUR {{ p.price|floatformat:'2g' }}">
+        {% csrf_token %}<input type="hidden" name="plan" value="{{ p.code }}">
+        {% if p.mine == 'ending' %}<span class="bl-mine">Your plan until {{ p.until|date:"j M Y" }}</span>{% endif %}
+        <button class="{% if p.mine or not sub.is_active %}btn{% else %}btn-o{% endif %}" type="submit">{% if p.mine == 'renew' %}Renew {{ p.label }}{% elif p.mine == 'ending' %}Keep {{ p.label }}{% elif sub.is_active %}Switch to {{ p.label }}{% else %}Choose {{ p.label }}{% endif %}</button>
+      </form>
+      {% endif %}
+    </li>
   {% endfor %}
-</div>
+  </ul>
+</section>
 
-{% if sub and sub.auto_renew and sub.expires_on or invoice and sub.auto_renew %}
-<div class="card">
-  <h2>Cancel subscription</h2>
-  <p class="muted small" style="margin:0 0 12px">You can cancel at any time. There are no refunds{% if sub.is_active %}; you stay listed until {{ sub.expires_on|date:"d/m/Y" }}{% endif %}, and no further invoices are issued.</p>
-  <form method="post" action="{% url 'payments:subscription_cancel' %}">{% csrf_token %}
-    <button class="btn o" type="submit" onclick="return confirm('Cancel your subscription? It will not renew and the fee is not refunded.')">Cancel subscription</button>
-  </form>
-</div>
-{% endif %}
-
-<div class="card" id="receipts">
-  <h2>Receipts</h2>
+{# ---------- Invoices and receipts ---------- #}
+<section class="card" id="invoices" aria-labelledby="invoices-title">
+  <h2 id="invoices-title">Invoices</h2>
+  {% if invoice_pages.total %}
   <div class="tw">
-    <table>
-      <thead><tr><th>Receipt</th><th>Plan</th><th>Period covered</th><th>Amount</th><th>Paid</th></tr></thead>
+    <table class="bl-table">
+      <thead><tr><th scope="col">Invoice</th><th scope="col">Plan</th><th scope="col">Period covered</th><th scope="col">Amount</th><th scope="col">Status</th><th scope="col">PDF</th></tr></thead>
       <tbody>
-      {% for r in receipts %}
+      {% for i in invoices %}
         <tr>
-          <th scope="row"><a href="{% url 'payments:subscription_receipt' r.pk %}">{{ r.number }}</a></th>
-          <td>{{ r.invoice.get_subscription_plan_display }}</td>
-          <td>{{ r.invoice.period_start|date:"d/m/Y" }} to {{ r.invoice.period_end|date:"d/m/Y" }}</td>
-          <td>MUR {{ r.payment.amount|floatformat:"2g" }}</td>
-          <td>{{ r.payment.cleared_at|date:"d/m/Y" }} · <a href="{% url 'payments:receipt_pdf' r.pk %}">PDF</a> {% load archive_tags %}{% archive_button 'invoices' r.invoice stay=True %}</td>
+          <th scope="row" data-label="Invoice">{{ i.number }}<small>{{ i.issued_at|date:"j M Y" }}</small></th>
+          <td data-label="Plan">{{ i.plan_label }}</td>
+          <td data-label="Period covered">{% if i.period_start %}{{ i.period_start|date:"j M Y" }} to {{ i.period_end|date:"j M Y" }}{% else %}Not paid{% endif %}</td>
+          <td data-label="Amount">MUR {{ i.total_amount|floatformat:"2g" }}</td>
+          <td data-label="Status">{% if i.status == 'paid' %}<span class="pill approved">Paid</span>{% elif i.status == 'cancelled' %}<span class="pill declined">Cancelled</span>{% elif i.is_overdue %}<span class="pill rejected">Overdue</span>{% else %}<span class="pill pending">To pay</span>{% endif %}</td>
+          <td data-label="PDF"><a class="bl-link" href="{% url 'payments:invoice_pdf' i.pk %}" aria-label="PDF of invoice {{ i.number }}">Open</a></td>
         </tr>
-      {% empty %}
-        <tr><td colspan="5" class="empty">No payments yet.</td></tr>
       {% endfor %}
       </tbody>
     </table>
   </div>
-  {% include "dashboard/_handyman_pagination.html" with pagination=receipt_pages pagination_label="Receipts pages" %}
+  {% include "dashboard/_handyman_pagination.html" with pagination=invoice_pages pagination_label="Invoice pages" %}
+  {% else %}<p class="empty">No invoices yet. You get one when you choose a plan above.</p>{% endif %}
+</section>
+
+<section class="card" id="receipts" aria-labelledby="receipts-title">
+  <h2 id="receipts-title">Receipts</h2>
+  {% if receipt_pages.total %}
+  <div class="tw">
+    <table class="bl-table">
+      <thead><tr><th scope="col">Receipt</th><th scope="col">Plan</th><th scope="col">Period covered</th><th scope="col">Amount</th><th scope="col">Confirmed</th><th scope="col">PDF</th></tr></thead>
+      <tbody>
+      {% for r in receipts %}
+        <tr>
+          <th scope="row" data-label="Receipt"><a class="bl-link" href="{% url 'payments:subscription_receipt' r.pk %}">{{ r.number }}</a></th>
+          <td data-label="Plan">{{ r.invoice.plan_label }}</td>
+          <td data-label="Period covered">{{ r.invoice.period_start|date:"j M Y" }} to {{ r.invoice.period_end|date:"j M Y" }}</td>
+          <td data-label="Amount">MUR {{ r.payment.amount|floatformat:"2g" }}</td>
+          <td data-label="Confirmed">{{ r.payment.cleared_at|date:"j M Y" }}</td>
+          <td data-label="PDF"><a class="bl-link" href="{% url 'payments:receipt_pdf' r.pk %}" aria-label="PDF of receipt {{ r.number }}">Open</a> {% archive_button 'invoices' r.invoice stay=True %}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% include "dashboard/_handyman_pagination.html" with pagination=receipt_pages pagination_label="Receipt pages" %}
+  {% else %}<p class="empty">No receipts yet. You get one each time a payment is confirmed.</p>{% endif %}
+</section>
+
+<div class="bl-two">
+  {% if reminders %}
+  <section class="card" aria-labelledby="messages-title">
+    <h2 id="messages-title">Recent messages</h2>
+    <ul class="bl-messages">
+      {% for m in reminders %}<li><details><summary>{{ m.subject }}<small>{{ m.created_at|date:"j M Y" }}</small></summary><p>{{ m.message|linebreaksbr }}</p></details></li>{% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+  {% if bill.can_cancel %}
+  <section class="card" aria-labelledby="cancel-title">
+    <h2 id="cancel-title">Cancel subscription</h2>
+    <p class="muted">You can stop at any time. There is no refund. {% if sub.is_paid %}You stay listed until {{ sub.expires_on|date:"j M Y" }}.{% elif sub.in_grace %}You would be hidden from search straight away.{% endif %}</p>
+    <form method="post" action="{% url 'payments:subscription_cancel' %}" data-ask="cancel">{% csrf_token %}
+      <button class="btn-o bl-danger" type="submit">Cancel subscription</button>
+    </form>
+  </section>
+  {% endif %}
 </div>
 
-{% if reminders %}
-<div class="card">
-  <h2>Recent messages</h2>
-  <ul class="notes">
-    {% for m in reminders %}<li><strong>{{ m.subject }}</strong><small>{{ m.created_at|date:"d/m/Y" }}</small></li>{% endfor %}
+<dialog class="modal bl-modal" id="ask-plan" aria-labelledby="ask-plan-title">
+  <h2 id="ask-plan-title"><span data-plan-verb>Choose</span> <span data-plan-name></span>?</h2>
+  <p><strong data-plan-price></strong></p>
+  <p>{{ bill.plan_effect }}</p>
+  <div class="bl-modal-acts"><button class="btn-o" type="button" data-close>Not now</button><button class="btn" type="button" data-confirm>Yes, continue</button></div>
+</dialog>
+<dialog class="modal bl-modal" id="ask-cancel" aria-labelledby="ask-cancel-title">
+  <h2 id="ask-cancel-title">Cancel your subscription?</h2>
+  <ul>
+    <li>{% if sub.is_paid %}You stay listed and can take new jobs until <strong>{{ sub.expires_on|date:"j M Y" }}</strong>.{% else %}You are <strong>hidden from search</strong> and cannot take new jobs.{% endif %}</li>
+    <li>It will not renew, and no more invoices are sent.{% if bill.invoice %} Invoice {{ bill.invoice.number }} is cancelled.{% endif %}</li>
+    <li>There is <strong>no refund</strong>.</li>
+    <li>You can subscribe again at any time.</li>
   </ul>
-</div>
-{% endif %}
+  <div class="bl-modal-acts"><button class="btn-o" type="button" data-close>Keep my subscription</button><button class="btn bl-danger-full" type="button" data-confirm>Cancel subscription</button></div>
+</dialog>
+<p class="bl-toast" role="status" aria-live="polite" data-toast></p>
+<script src="{% static 'payments/js/handyman_billing.js' %}?v=1" defer></script>
 {% endblock %}

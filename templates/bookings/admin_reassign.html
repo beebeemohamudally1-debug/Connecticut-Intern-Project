@@ -1,0 +1,60 @@
+{% extends "base_admin.html" %}
+{% load static %}
+{% comment %}
+  Reassign handyman. View: bookings.cancel_views.admin_reassign. Rules: bookings/cancellation.py.
+  Context: sr, current (the accepted offer, when the handyman is still on the job), left (the last one who left),
+  waiting (an offer nobody answered yet), handymen (who can take it), price (fixed, when the customer paid), reasons, sent, back
+{% endcomment %}
+{% block title %}Reassign {{ sr.reference }} | HandyConnect{% endblock %}
+{% block page %}requests{% endblock %}
+{% block crumb %}Reassign handyman{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="{% static 'bookings/css/admin_service_requests.css' %}?v=2">
+<link rel="stylesheet" href="{% static 'bookings/css/admin_reassign.css' %}">
+<a class="back" href="{{ back }}">&larr; Back to Service Request Details</a>
+<div class="bar"><div><h1>Reassign handyman</h1><p class="sub">{{ sr.reference }} &middot; {{ sr.service_category|default:"Service request" }} for {{ sr.customer.get_full_name|default:sr.customer.username }}</p></div></div>
+{% include "payments/_messages.html" %}
+<div class="ra-grid">
+  <section class="card" aria-labelledby="ra-h">
+    <h2 id="ra-h">Choose the new handyman</h2>
+    {% if handymen %}
+    <p class="ra-lead">They can accept or decline. Listed by {{ order }}. Handymen who were already asked are not shown.</p>
+    <form method="post" action="{% url 'bookings:admin_reassign' sr.pk %}">
+      {% csrf_token %}
+      <fieldset class="ra-set"><legend>Handyman</legend><div class="ra-options">
+        {% for h in handymen %}<label class="ra-option"><input type="radio" name="handyman" value="{{ h.id }}" required{% if sent.handyman == h.id %} checked{% endif %}>
+          <span class="ra-face" aria-hidden="true">{{ h.initials }}{% if h.photo %}<img src="{{ h.photo }}" alt="" loading="lazy" onerror="this.remove()">{% endif %}</span>
+          <span class="ra-who"><strong>{{ h.name }}</strong>
+            <span>{% if h.reviews %}★ {{ h.rating|floatformat:1 }} ({{ h.reviews }} review{{ h.reviews|pluralize }}){% else %}No reviews yet{% endif %}{% if h.jobs %} &middot; {{ h.jobs }} completed job{{ h.jobs|pluralize }}{% endif %} &middot; Usually works: {{ h.availability|lower }}{% if h.experience %} &middot; {{ h.experience }} year{{ h.experience|pluralize }} of experience{% endif %}</span>
+            <span>Covers {{ h.regions|join:", "|default:"no region yet" }}</span></span></label>{% endfor %}
+      </div></fieldset>
+      {% if current %}
+      <fieldset class="ra-set"><legend>Why is {{ current.handyman.get_full_name|default:current.handyman.username }} replaced?</legend><div class="ra-options">
+        {% for value, label in reasons %}<label class="ra-option"><input type="radio" name="reason" value="{{ value }}" required{% if sent.reason == value %} checked{% endif %}><span>{{ label }}</span></label>{% endfor %}
+      </div></fieldset>
+      <label for="ra-note">Note for the records <span class="mut">(needed for &ldquo;Another reason&rdquo;)</span></label>
+      <textarea class="in" id="ra-note" name="note" rows="2" maxlength="500">{{ sent.note }}</textarea>
+      {% endif %}
+      <div class="ra-btns"><button class="btn" type="submit">Send the offer</button><a class="btn o" href="{{ back }}">Keep it as it is</a></div>
+    </form>
+    {% else %}
+    <p class="ra-empty">No other handyman can take this job now. They need to be approved, have an active subscription, offer this service, and not have been asked before. You can come back later, or cancel the request and refund the customer.</p>
+    <div class="ra-btns"><a class="btn soft-red" href="{% url 'bookings:admin_cancel_request' sr.pk %}">Cancel and refund</a><a class="btn o" href="{{ back }}">Go back</a></div>
+    {% endif %}
+  </section>
+  <div class="ra-side">
+    <section class="card" aria-labelledby="ra-now"><h2 id="ra-now">Now</h2>
+      <ul class="ra-list">
+        {% if current %}<li><strong>{{ current.handyman.get_full_name|default:current.handyman.username }} is on this job</strong>They are told that they are no longer on it. Their visit is cancelled.</li>
+        {% elif left %}<li class="is-wait"><strong>{{ left.handyman.get_full_name|default:left.handyman.username }} left on {{ left.ended_at|date:"d M Y" }}</strong>{{ left.get_end_reason_display }}.{% if left.end_note %} {{ left.end_note }}{% endif %}</li>{% endif %}
+        {% if waiting %}<li class="is-wait"><strong>{{ waiting.handyman.get_full_name|default:waiting.handyman.username }} has not answered yet</strong>Asked on {{ waiting.sent_at|date:"d M Y, H:i" }}. A new offer takes this one back.</li>{% endif %}
+        <li><strong>{{ sr.service_address|default:"No address" }}</strong>{% if sr.preferred_date %}The customer prefers {{ sr.preferred_date|date:"d M Y" }}.{% endif %}</li>
+      </ul></section>
+    <section class="card" aria-labelledby="ra-price"><h2 id="ra-price">Price</h2>
+      {% if price %}<p class="ra-price">MUR {{ price.total|floatformat:"2g" }}</p><p class="ra-lead">The customer already paid or reported a transfer, so the price is fixed. The new handyman sees it before accepting: labour MUR {{ price.labour|floatformat:"2g" }}, and materials still to buy up to MUR {{ price.materials|floatformat:"2g" }}, repaid from his approved receipts.</p>
+      {% if price.bought %}<p class="ra-lead"><strong>Materials for MUR {{ price.bought|floatformat:"2g" }} of MUR {{ price.allowance|floatformat:"2g" }} were already bought.</strong> Each handyman is repaid his own approved receipts. The handyman who bought them is not on the job payout: repay him separately, and agree how the materials reach the customer.</p>{% endif %}
+      {% else %}<p class="ra-lead">Nothing is paid for the job. {% if current %}The quotation and unpaid invoices are cancelled, and the{% else %}The{% endif %} new handyman sends his own quotation.</p>{% endif %}
+    </section>
+  </div>
+</div>
+{% endblock %}

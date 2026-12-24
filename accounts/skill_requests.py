@@ -139,6 +139,21 @@ def _apply(request, profile, category):
         profile.skills.remove(current)
 
 
+def withdraw(request_id, handyman):
+    """The handyman takes back a request nobody has answered yet. Returns the skill's name. The attached
+    certificate stays with his documents."""
+    with transaction.atomic():
+        request = (Request.objects.select_for_update()
+                   .filter(pk=request_id, handyman=handyman, request_type=Request.TYPE_SKILL).first())
+        if request is None:
+            raise ValidationError('This request was not found.')
+        if request.status != Request.STATUS_PENDING:
+            raise ValidationError('This request was already answered, so it cannot be withdrawn.')
+        request.status, request.reviewed_at = Request.STATUS_WITHDRAWN, timezone.now()
+        request.save(update_fields=['status', 'reviewed_at'])
+    return skill_of(request)
+
+
 def decide(request_id, admin, decision, note='', category=''):
     """Approve or reject, once. The handyman is told. Returns the request."""
     note = (note or '').strip()

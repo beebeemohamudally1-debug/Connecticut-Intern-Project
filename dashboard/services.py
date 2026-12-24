@@ -221,6 +221,14 @@ def get_recent_activities(limit=10):
     return activities[:limit]
 
 
+def _jobs_to_reassign():
+    """Paid requests whose handyman left or declined, so the administrator has to find another one."""
+    from bookings.cancellation import needs_new_handyman, price_is_fixed
+    waiting = ServiceRequest.objects.filter(status=ServiceRequest.STATUS_REVIEWING,
+                                            handyman_responses__status='ended').distinct()
+    return sum(1 for sr in waiting if needs_new_handyman(sr) and price_is_fixed(sr))
+
+
 def get_admin_pending_tasks():
     """Return tasks that require administrator attention."""
 
@@ -234,6 +242,14 @@ def get_admin_pending_tasks():
             'text': 'Service requests waiting for review',
             'count': stats['new_service_requests'],
             'url': reverse('bookings:admin_requests'),
+        },
+        {
+            'key': 'requests',
+            'cat': 'reassign',
+            'title': 'Jobs Without a Handyman',
+            'text': 'Already paid: choose a new handyman or refund',
+            'count': _jobs_to_reassign(),
+            'url': reverse('bookings:admin_requests') + '?stage=declined',
         },
         {
             'key': 'appointments',

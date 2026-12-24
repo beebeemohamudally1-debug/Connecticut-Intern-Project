@@ -40,7 +40,7 @@ class Command(BaseCommand):
         with transaction.atomic():
             self.create(users['demo_aisha'], users['demo_marcus'], users['demo_admin'])
         self.stdout.write(self.style.SUCCESS('Done. Sign in as demo_aisha: her lists now have several pages. '
-                                             'demo_marcus has more receipts under My Subscription.'))
+                                             'demo_marcus has more invoices and receipts under Billing.'))
 
     def create(self, customer, handyman, admin):
         now, today = timezone.now(), timezone.localdate()
@@ -92,12 +92,12 @@ class Command(BaseCommand):
             for n in range(120) for kind, title in [KINDS[n % len(KINDS)]]])
 
     def receipt(self, handyman, admin, i, today):
-        """One paid month of the handyman's subscription, for the Receipts list of My Subscription."""
+        """One paid month of the handyman's subscription, for the lists on the Billing page."""
         sub = HandymanSubscription.for_handyman(handyman)
         start = today - timedelta(days=30 * (i + 2))
         invoice = Invoice.objects.create(
             number=f'PAGE-S{i + 1}-{handyman.pk}', invoice_type=Invoice.SUBSCRIPTION, subscription=sub, status=Invoice.PAID,
-            subscription_plan='monthly', period_start=start, period_end=start + timedelta(days=30),
+            subscription_plan='monthly', plan_name='Monthly', plan_months=1, period_start=start, period_end=start + timedelta(days=30),
             total_amount=Decimal(1500), issued_by=admin, due_date=start)
         payment = InvoicePayment.objects.create(invoice=invoice, amount=Decimal(1500), date_received=start,
                                                 status=InvoicePayment.CLEARED, cleared_at=timezone.now(), reference=MARK)

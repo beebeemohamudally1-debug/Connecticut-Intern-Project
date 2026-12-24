@@ -12,6 +12,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from bookings.models import Appointment, ServiceRequest, ServiceRequestAssignment
+from jobs.directions import directions_url
 from jobs.models import Job
 from payments import quotations as service_quotes
 from payments.models import LabourEstimate, MaterialPurchaseRequest, Quotation
@@ -259,9 +260,19 @@ class Work:
         return (self.job.address if self.job else '') or (self.sr.service_address if self.sr else '')
 
     @property
+    def directions_url(self):
+        return directions_url(self.address)
+
+    @property
     def can_use_payments(self):
         """Estimates and material requests need a request this handyman accepted (payments._handyman_has_accepted)."""
         return self.assignment is not None
+
+    @property
+    def can_withdraw(self):
+        """Same rule as bookings.cancellation.withdraw_issue: until the first clock-in."""
+        return (self.assignment is not None and self.sr.status not in ('cancelled', 'completed')
+                and (self.job is None or self.job.status == Job.ASSIGNED))
 
     @property
     def material_url(self):

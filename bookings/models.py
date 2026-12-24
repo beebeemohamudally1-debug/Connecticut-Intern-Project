@@ -58,6 +58,14 @@ class ServiceRequest(models.Model):
     status = models.CharField(max_length=20, choices=[('requested', 'Requested')] + STATUS_CHOICES, default='requested')
     materials_provider = models.CharField(max_length=10, choices=MATERIALS_CHOICES, blank=True)
 
+    # Filled when the request is cancelled. cancelled_at fills itself (see save); the other two are empty when
+    # the system or an older page cancelled it.
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+    cancelled_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='service_requests_cancelled',
+    )
+    cancel_reason = models.CharField(max_length=300, blank=True)
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -81,6 +89,10 @@ class ServiceRequest(models.Model):
 
     def save(self, *args, **kwargs):
         creating = self.pk is None
+        if self.status == self.STATUS_CANCELLED and self.cancelled_at is None:
+            self.cancelled_at = timezone.now()          # whichever page cancelled it
+            if kwargs.get('update_fields') is not None:
+                kwargs['update_fields'] = {*kwargs['update_fields'], 'cancelled_at'}
         super().save(*args, **kwargs)
         if creating and not self.reference:
             self.reference = f'SR-{1000 + self.pk}'
@@ -91,13 +103,26 @@ class ServiceRequestAssignment(models.Model):
     STATUS_SENT = 'sent'
     STATUS_ACCEPTED = 'accepted'
     STATUS_REJECTED = 'rejected'
-    STATUS_WITHDRAWN = 'withdrawn'
+    STATUS_WITHDRAWN = 'withdrawn'      # taken back before the handyman answered
+    STATUS_ENDED = 'ended'              # the handyman accepted, then left or was replaced, or the request was cancelled
     STATUS_CHOICES = [
         (STATUS_SENT, 'Sent'),
         (STATUS_ACCEPTED, 'Accepted'),
         (STATUS_REJECTED, 'Rejected'),
         (STATUS_WITHDRAWN, 'Withdrawn'),
+        (STATUS_ENDED, 'Ended after acceptance'),
     ]
+
+    # Why an accepted offer ended, and who ended it. The performance pages count these.
+    END_NO_SHOW, END_UNAVAILABLE, END_CUSTOMER_CANCELLED, END_OTHER = (
+        'no_show', 'unavailable', 'customer_cancelled', 'other')
+    END_REASON_CHOICES = [
+        (END_NO_SHOW, 'Did not show up'),
+        (END_UNAVAILABLE, 'Not available any more'),
+        (END_CUSTOMER_CANCELLED, 'Request cancelled'),
+        (END_OTHER, 'Other'),
+    ]
+    ENDED_BY_CHOICES = [('customer', 'Customer'), ('handyman', 'Handyman'), ('admin', 'Administrator')]
 
     service_request = models.ForeignKey(
         ServiceRequest,
@@ -121,6 +146,13 @@ class ServiceRequestAssignment(models.Model):
     sent_at = models.DateTimeField(auto_now_add=True)
     responded_at = models.DateTimeField(null=True, blank=True)
     response_note = models.TextField(blank=True)
+    ended_at = models.DateTimeField(null=True, blank=True)        # ended, or taken back before an answer
+    ended_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='+',
+    )
+    ended_by_role = models.CharField(max_length=10, choices=ENDED_BY_CHOICES, blank=True)
+    end_reason = models.CharField(max_length=20, choices=END_REASON_CHOICES, blank=True)
+    end_note = models.TextField(blank=True)
 
     class Meta:
         ordering = ['-sent_at']
@@ -314,10 +346,12 @@ class HandymanProfileRequest(models.Model):
     STATUS_PENDING = 'pending'
     STATUS_APPROVED = 'approved'
     STATUS_REJECTED = 'rejected'
+    STATUS_WITHDRAWN = 'withdrawn'      # taken back by the handyman before an answer
     STATUS_CHOICES = [
         (STATUS_PENDING, 'Pending'),
         (STATUS_APPROVED, 'Approved'),
         (STATUS_REJECTED, 'Rejected'),
+        (STATUS_WITHDRAWN, 'Withdrawn'),
     ]
 
     handyman = models.ForeignKey(

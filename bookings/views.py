@@ -23,6 +23,7 @@ from services.models import Service
 
 from . import stages
 from .forms import ServiceRequestForm
+from .cancellation import cancel_plan, price_is_fixed, reassign_issue
 from .handymen import forward_block as _forward_block, other_handymen as _other_handymen
 from .models import (Appointment, HandymanProfileRequest, InspectionRequest, ServiceRequest, ServiceRequestAssignment, ServiceRequestAttachment)
 from .stages import stage_of, timeline_of
@@ -38,6 +39,8 @@ STATES = {
     'forwarded': 'Forwarded',      # sent, waiting for the handyman's answer
     'accepted': 'Accepted',
     'rejected': 'Rejected',
+    'left': 'Handyman left',             # nothing paid: the customer chooses another one
+    'reassign': 'Needs a new handyman',  # already paid: the administrator finds one
     'booked': 'Booked',
     'completed': 'Completed',
     'cancelled': 'Cancelled',
@@ -60,7 +63,10 @@ def _state(sr, latest):
         return 'review'
     if latest is None or latest.status == ServiceRequestAssignment.STATUS_WITHDRAWN:
         return 'review'
-    return {ServiceRequestAssignment.STATUS_SENT: 'forwarded',
+    if latest.status in (ServiceRequestAssignment.STATUS_ENDED, ServiceRequestAssignment.STATUS_REJECTED) and price_is_fixed(sr):
+        return 'reassign'
+    return {ServiceRequestAssignment.STATUS_ENDED: 'left',
+            ServiceRequestAssignment.STATUS_SENT: 'forwarded',
             ServiceRequestAssignment.STATUS_ACCEPTED: 'accepted',
             ServiceRequestAssignment.STATUS_REJECTED: 'rejected'}[latest.status]
 
@@ -72,6 +78,19 @@ def _chosen(sr, latest):
     if latest and sr.status != ServiceRequest.STATUS_REVIEWING:
         return latest.handyman, False
     return sr.chosen_handyman, False
+
+
+def _asked(sr):
+    """Every handyman this request was sent to, newest first, with the answer and how it ended. Shown when there is
+    more than one, or when somebody left."""
+    tones = {'accepted': 'ok', 'sent': 'wait', 'rejected': 'bad', 'ended': 'bad'}
+    rows = [{
+        'name': _name(a.handyman), 'pk': a.handyman_id, 'label': a.get_status_display(), 'tone': tones.get(a.status, ''),
+        'sent': a.sent_at, 'answered': a.responded_at, 'ended': a.ended_at,
+        'note': a.end_note or a.response_note, 'no_show': a.end_reason == a.END_NO_SHOW,
+        'why': f'{a.get_end_reason_display()} ({a.get_ended_by_role_display().lower()})' if a.end_reason else '',
+    } for a in sr.responses]
+    return rows if len(rows) > 1 or any(r['ended'] for r in rows) else []
 
 
 def _preferred(sr):
@@ -213,10 +232,12 @@ def admin_request_detail(request, pk):
         'forwarded': "Waiting for the handyman's answer.",
         'accepted': 'Accepted the request.',
         'rejected': 'No reason given.',
+        'left': latest.end_note if latest else '', 'reassign': latest.end_note if latest else '',
         'cancelled': 'The request was cancelled.',
     }
     appointment = sr.appointments.exclude(status=Appointment.STATUS_CANCELLED).order_by('-appointment_date').first()
-    job = Job.objects.filter(service_request=sr).first()
+    job = Job.objects.filter(service_request=sr).exclude(status=Job.CANCELLED).first()
+    can_reassign = not reassign_issue(sr)
     sr.is_archived = is_archived('requests', sr, request.user)          # each portal has its own archive
     stage = stage_of(sr)
     page = {
@@ -235,10 +256,10 @@ def admin_request_detail(request, pk):
         'response': {
             'label': {'review': 'Not yet forwarded', 'forwarded': 'Waiting for answer', 'cancelled': 'Cancelled'}.get(state)
                      or (latest.get_status_display() if latest else 'Not yet forwarded'),
-            'tone': 'bad' if state == 'cancelled' else {'accepted': 'ok', 'rejected': 'bad'}.get(latest.status if latest else '', 'wait'),
+            'tone': 'bad' if state == 'cancelled' else {'accepted': 'ok', 'rejected': 'bad', 'ended': 'bad'}.get(latest.status if latest else '', 'wait'),
             # A cancelled request shows that instead of the handyman's last answer
-            'details': details['cancelled'] if state == 'cancelled' else (
-                latest.response_note if latest and latest.response_note else details.get(state, '')),
+            'details': (sr.cancel_reason or details['cancelled']) if state == 'cancelled' else (
+                latest.response_note if latest and latest.response_note and state not in ('left', 'reassign') else details.get(state, '')),
             'on': f'{timezone.localtime(latest.responded_at):%d %b %Y}' if latest and latest.responded_at and state != 'cancelled' else '',
         },
         'handyman_pk': handyman.pk if handyman else '',
@@ -248,7 +269,12 @@ def admin_request_detail(request, pk):
         'forward_url': reverse('bookings:admin_forward_request', args=[sr.pk]),
         'notify_url': reverse('bookings:admin_notify_rejection', args=[sr.pk]),
         # Decline: any time before a handyman accepts
-        'decline_url': reverse('bookings:admin_decline_request', args=[sr.pk]) if state in ('review', 'forwarded', 'rejected') else '',
+        'decline_url': reverse('bookings:admin_decline_request', args=[sr.pk]) if state in ('review', 'forwarded', 'rejected') and not can_reassign else '',
+        # Somebody accepted it before: give it to another handyman, or cancel it and refund
+        'reassign_url': reverse('bookings:admin_reassign', args=[sr.pk]) if can_reassign else '',
+        'cancel_url': reverse('bookings:admin_cancel_request', args=[sr.pk]) if can_reassign and cancel_plan(sr).allowed else '',
+        'asked': _asked(sr),
+        'cancelled': sr if sr.status == ServiceRequest.STATUS_CANCELLED else None,
         # Accepted: the next step is the labour estimate / service quotation
         'quotation_step': _quotation_step(sr) if state == 'accepted' else None,
         'appointment_url': reverse('accounts_admin:appointment_detail', args=[appointment.pk]) if appointment else '',

@@ -31,7 +31,7 @@
 {% block crumb %}Users{% endblock %}
 
 {% block content %}
-<link rel="stylesheet" href="{% static 'accounts/css/admin_user_detail.css' %}?v=7">
+<link rel="stylesheet" href="{% static 'accounts/css/admin_user_detail.css' %}?v=9">
 {% url 'accounts_admin:users' as users_url %}
 
 <a class="back" href="{{ users_url|default:'#' }}">&larr; Back to Manage Users</a>
@@ -113,6 +113,11 @@
     </ul>
     {% include "accounts/_pager.html" with pager=services_pager compact=True %}
   </section>
+
+  <div class="hp-perf" id="performance">
+    {% include "dashboard/_performance.html" with performance=handyman.performance title="Performance" %}
+    <p class="mut hp-rank">The handyman sees the same numbers. Handymen are listed by {{ handyman.ranking }}.</p>
+  </div>
 
   <section class="card hp-verify">
     <div>

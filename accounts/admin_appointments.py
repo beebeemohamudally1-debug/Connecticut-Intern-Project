@@ -17,6 +17,7 @@ from bookings.services import (
     create_appointment_proposal, latest_inspection,
     propose_reschedule, service_payment_readiness,
 )
+from bookings.slots import SLOT_HOURS, slot_text
 from dashboard.permissions import role_required
 from jobs.models import Job
 from payments.inspection_fee import covers_fee, fee_refunded, live_invoice
@@ -25,7 +26,7 @@ from payments.models import Invoice, Quotation, inspection_fee
 from .admin_views import _initials, _person_name
 from .paging import filter_rows, paginate
 
-SLOT_TIMES = {'morning': '08:00 - 12:00', 'afternoon': '13:00 - 17:00'}
+SLOT_TIMES = {slot: slot_text(slot, ' - ') for slot in SLOT_HOURS}
 TYPE_LABEL = {Appointment.TYPE_INSPECTION: 'Inspection', Appointment.TYPE_SERVICE: 'Service'}
 
 
@@ -50,12 +51,11 @@ def _payment_checks(sr):
     """Quotation and payment checks for a service appointment (FR-A-9 part C).
 
     The labour quotation must be accepted and paid; a material quotation, if there is one,
-    must be accepted and paid too.
+    must be accepted and paid too. The quotations are the ones bookings.services.service_payment_readiness
+    checks, so a Service Quotation (labour and materials together) counts as the service quotation here too.
     """
-    quotes = list(sr.quotations.exclude(status__in=[Quotation.CANCELLED, Quotation.DECLINED])
-                  .select_related('payment').order_by('-created_at')) if sr else []
-    labour = next((q for q in quotes if q.quotation_type == Quotation.LABOUR), None)
-    material = next((q for q in quotes if q.quotation_type == Quotation.MATERIAL), None)
+    readiness = service_payment_readiness(sr) if sr else {'labour': None, 'material': None, 'ready': False}
+    labour, material = readiness['labour'], readiness['material']
 
     def state(q, needed):
         if not q:
@@ -75,7 +75,7 @@ def _payment_checks(sr):
         ('Labour payment', *paid(labour, True)),
         ('Material payment', *paid(material, False)),
     ]
-    ready = service_payment_readiness(sr)['ready']
+    ready = readiness['ready']
     rows.append(('Full payment', 'Received' if ready else 'Not received', ready))
     return {'rows': [{'label': l, 'value': v, 'ok': ok} for l, v, ok in rows], 'ready': ready,
             'labour': labour, 'material': material}

@@ -26,7 +26,8 @@ from .paging import filter_rows, paginate
 REQ = HandymanProfileRequest
 # Words used on the pages for the request actions (the model says Add / Modify / Remove)
 ACTION_LABEL = {REQ.ACTION_ADD: 'Add', REQ.ACTION_MODIFY: 'Change', REQ.ACTION_REMOVE: 'Remove'}
-STATUS_TONE = {REQ.STATUS_PENDING: 'wait', REQ.STATUS_APPROVED: 'on', REQ.STATUS_REJECTED: 'bad'}
+STATUS_TONE = {REQ.STATUS_PENDING: 'wait', REQ.STATUS_APPROVED: 'on', REQ.STATUS_REJECTED: 'bad',
+               REQ.STATUS_WITHDRAWN: 'off'}
 PROFILE_TONE = {HandymanProfile.STATUS_ACTIVE: 'on', HandymanProfile.STATUS_PENDING: 'wait',
                 HandymanProfile.STATUS_REJECTED: 'bad'}
 PROFILE_LABEL = {HandymanProfile.STATUS_ACTIVE: 'Approved', HandymanProfile.STATUS_PENDING: 'Pending',

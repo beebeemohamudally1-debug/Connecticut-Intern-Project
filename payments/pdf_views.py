@@ -98,7 +98,7 @@ def invoice_pdf(request, pk):
         details.append(f'Service request: {invoice.request.reference}')
     if invoice.is_subscription:
         rows.append(('Handyman subscription', invoice.total_amount))
-        details.append(f'{invoice.get_subscription_plan_display() if invoice.subscription_plan else "Subscription"} plan')
+        details.append(f'{invoice.plan_label} plan')
         if invoice.period_start and invoice.period_end:
             details.append(f'Coverage period: {invoice.period_start:%d/%m/%Y} to {invoice.period_end:%d/%m/%Y}')
     elif invoice.is_inspection:

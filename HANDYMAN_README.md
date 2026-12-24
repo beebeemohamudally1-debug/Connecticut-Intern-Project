@@ -18,7 +18,7 @@ Job Completion	dashboard:job_completed	dashboard/handyman_job_completed.html
 My Estimates / Quotations	payments:my_estimates	payments/my_estimates.html
 My Materials	payments:my_materials	payments/my_materials.html
 Earnings	payments:my_earnings	payments/handyman_earnings.html
-My Subscription	payments:my_subscription	payments/my_subscription.html
+Billing	payments:my_subscription	payments/my_subscription.html
 Report Customer	dashboard:report_customer	dashboard/handyman_report_customer.html
 Notifications	dashboard:notifications	dashboard/handyman_notifs.html
 Profile	dashboard:handyman_profile	dashboard/handyman_profile.html

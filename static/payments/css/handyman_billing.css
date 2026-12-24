@@ -1,0 +1,116 @@
+/* Billing page (handyman). Loaded after handyman_theme.css, whose colours it uses. */
+.bl-small{font-size:12px;font-weight:400;color:var(--muted)}
+
+/* ---------- Notice: what to do now ---------- */
+.bl-notice{display:flex;gap:12px;align-items:flex-start;margin:0 0 24px;padding:16px;border:1px solid;border-radius:8px}
+.bl-notice svg{flex:none;margin-top:1px}
+.bl-notice p{margin:4px 0 0;font-size:14px;color:var(--ink)}
+.bl-notice.is-warn{color:var(--amber);background:var(--amber-bg);border-color:#F3DDB4}
+.bl-notice.is-bad{color:#9B2F2F;background:var(--danger-bg);border-color:#F3CCCF}
+.bl-notice.is-info{color:#244F7D;background:var(--info);border-color:#D3E2F1}
+
+/* ---------- The plan today ---------- */
+.bl-now{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);padding:0;overflow:hidden}
+.bl-plan{padding:24px;color:#FFFFFF;background:radial-gradient(120% 90% at 0 0,rgba(255,255,255,.14),rgba(255,255,255,0) 60%),linear-gradient(160deg,#24476E,var(--navy) 70%)}
+.bl-eyebrow{margin:0 0 8px;font-size:12px;font-weight:600;color:#C9D8E8}
+.bl-plan-name{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.bl-plan-name strong{font-size:26px;line-height:1.2;overflow-wrap:anywhere}
+.bl-plan-price{margin:6px 0 0;font-size:14px;color:#DCE7F2}
+.bl-bar{height:8px;margin:20px 0 8px;overflow:hidden;background:rgba(255,255,255,.2);border-radius:999px}
+.bl-bar i{display:block;height:100%;min-width:8px;background:var(--orange);border-radius:999px}
+.bl-bar-text{display:flex;justify-content:space-between;gap:8px;margin:0;font-size:12px;color:#C9D8E8}
+.bl-bar-text b{color:#FFFFFF}
+.bl-facts{display:grid;grid-template-columns:1fr 1fr;margin:0}
+.bl-facts div{padding:20px 24px;border-bottom:1px solid var(--line)}
+.bl-facts div:nth-child(odd){border-right:1px solid var(--line)}
+.bl-facts div:nth-last-child(-n+2){border-bottom:0}
+.bl-facts dt{font-size:12px;color:var(--muted)}
+.bl-facts dd{margin:4px 0 0;font-size:18px;font-weight:700;font-variant-numeric:tabular-nums}
+.bl-facts dd.bl-small{margin:2px 0 0;font-size:12px;font-weight:400}
+.bl-facts .is-due{color:var(--orange-dark)}
+
+/* ---------- Pay ---------- */
+.bl-pay{border-left:4px solid var(--orange)}
+.bl-pay-head{display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px 24px}
+.bl-pay-head h2{margin:0 0 4px}.bl-pay-head p{margin:0}
+.bl-total,.bl-price{margin:0;font-size:28px;font-weight:700;line-height:1.2;letter-spacing:-.02em;color:var(--navy);font-variant-numeric:tabular-nums}
+.bl-total small,.bl-price small{font-size:14px;font-weight:600;letter-spacing:0;color:var(--muted)}
+.bl-checking{margin:16px 0 0;padding:12px 16px;font-size:14px;background:var(--info);border-radius:8px}
+.bl-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;margin:20px 0;padding:20px 0 0;border-top:1px solid var(--line);list-style:none;counter-reset:step}
+.bl-steps li{position:relative;padding-left:40px;font-size:14px;counter-increment:step}
+.bl-steps li::before{position:absolute;top:0;left:0;width:28px;height:28px;font-size:13px;font-weight:700;line-height:28px;text-align:center;color:var(--navy);content:counter(step);background:var(--info);border-radius:50%}
+.bl-steps strong{display:block;margin-bottom:4px}
+.bl-steps span{color:var(--muted);overflow-wrap:anywhere}
+.bl-copy{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.bl-copy code{padding:6px 10px;font:600 14px/1.3 ui-monospace,Consolas,monospace;color:var(--ink);background:var(--bg);border:1px dashed var(--line-strong);border-radius:6px}
+
+/* ---------- Plans ---------- */
+.bl-effect{margin:4px 0 0;font-size:14px}
+.bl-plans{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;margin:24px 0 0;padding:0;list-style:none}
+.bl-option{position:relative;display:flex;flex-direction:column;max-width:420px;padding:20px;border:1px solid var(--line-strong);border-radius:12px;transition:border-color .15s,box-shadow .15s}
+.bl-option:hover{border-color:var(--navy);box-shadow:0 8px 22px rgba(20,45,72,.1)}
+.bl-option.is-best{border-color:var(--orange)}
+.bl-option.is-mine{background:#F8FBF9;border-color:var(--green)}
+.bl-option h3{margin:0 0 8px;font-size:16px;overflow-wrap:anywhere}
+.bl-option p{margin:0}.bl-option .bl-price{margin:0 0 4px;font-size:24px}
+.bl-ribbon{position:absolute;top:-11px;right:16px;padding:2px 10px;font-size:12px;font-weight:600;color:var(--navy);background:var(--orange);border-radius:999px}
+.bl-saving{margin-top:8px!important;font-size:13px;font-weight:600;color:var(--green)}
+.bl-desc{flex:1;margin:8px 0 16px!important;font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+.bl-option form .btn,.bl-option form .btn-o{width:100%;min-height:44px}
+.bl-mine{display:flex;align-items:center;justify-content:center;min-height:44px;padding:8px;font-size:14px;font-weight:600;text-align:center;color:var(--green);background:var(--green-bg);border-radius:8px}
+.bl-mine.is-wait{color:var(--amber);background:var(--amber-bg)}
+
+/* ---------- Lists ---------- */
+.bl-table{width:100%}
+.bl-table th small{display:block;font-size:12px;font-weight:400;color:var(--muted)}
+.bl-table td{color:var(--ink);font-variant-numeric:tabular-nums}
+.bl-link{display:inline-flex;align-items:center;min-height:32px;font-weight:600;color:var(--navy);text-decoration:underline;text-underline-offset:3px}
+.bl-two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:24px;align-items:start}
+.bl-two h2{margin-bottom:8px}
+.bl-messages{margin:0;padding:0;list-style:none}
+.bl-messages li{border-bottom:1px solid var(--line)}.bl-messages li:last-child{border:0}
+.bl-messages summary{display:flex;justify-content:space-between;gap:12px;padding:12px 0;font-size:14px;font-weight:600;cursor:pointer;list-style:none}
+.bl-messages summary::-webkit-details-marker{display:none}
+.bl-messages summary::after{order:3;flex:none;width:8px;height:8px;margin:5px 4px 0 0;content:"";border:solid var(--muted);border-width:0 2px 2px 0;transform:rotate(45deg);transition:transform .15s}
+.bl-messages details[open] summary::after{transform:rotate(225deg) translate(-3px,-3px)}
+.bl-messages small{margin-left:auto;font-weight:400;color:var(--muted);white-space:nowrap}
+.bl-messages p{margin:0 0 12px;font-size:13px;color:var(--muted)}
+.bl-danger{color:#A63B4B;border-color:#D9A2AB}
+.bl-danger:hover:not(:disabled){background:var(--danger-bg)!important;filter:none!important}
+
+/* ---------- Pop-ups and the small "copied" message ---------- */
+.bl-modal{color:var(--ink);border:0;border-radius:12px;box-shadow:0 20px 50px rgba(20,45,72,.3)}
+.bl-modal::backdrop{background:rgba(20,45,72,.55)}
+.bl-modal h2{margin:0 0 12px}.bl-modal p{margin:0 0 8px;font-size:14px}
+.bl-modal ul{margin:0;padding-left:20px;font-size:14px}.bl-modal li{margin-bottom:8px}
+.bl-modal-acts{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:12px;margin-top:24px}
+.bl-modal-acts button{min-height:44px}
+.btn.bl-danger-full,.btn.bl-danger-full:hover:not(:disabled){background:#B5404F;border-color:#B5404F}
+.bl-toast{position:fixed;bottom:24px;left:50%;z-index:70;margin:0;padding:10px 18px;font-size:14px;font-weight:600;color:#FFFFFF;pointer-events:none;background:var(--navy);border-radius:999px;opacity:0;transform:translate(-50%,8px);transition:opacity .2s,transform .2s}
+.bl-toast.is-on{opacity:1;transform:translate(-50%,0)}
+
+@media (max-width:1023px){
+  .bl-now{grid-template-columns:minmax(0,1fr)}
+  .bl-steps{grid-template-columns:minmax(0,1fr)}
+}
+@media (max-width:767px){
+  .bl-plan,.bl-facts div{padding:16px}
+  .bl-option{max-width:none}
+  .bl-copy .btn-o,.bl-link{min-height:44px}
+  .bl-pay .btn,.bl-two .btn-o,.bl-modal-acts button{width:100%}
+  .bl-modal-acts{flex-direction:column-reverse}
+  .bl-messages summary{min-height:44px}
+  /* each row becomes a small card with its labels */
+  .bl-table,.bl-table tbody,.bl-table tr{display:block;width:100%;min-width:0}
+  .bl-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .bl-table tr{padding:12px 0;border-bottom:1px solid var(--line)}
+  .bl-table th[scope=row],.bl-table td{display:flex;align-items:center;justify-content:space-between;gap:16px;height:auto;min-height:32px;padding:4px 0;text-align:right;border:0;background:none}
+  .bl-table th[scope=row]::before,.bl-table td::before{flex:none;font-size:12px;font-weight:600;color:var(--muted);text-align:left;content:attr(data-label)}
+  .bl-table th small{margin-left:8px}
+}
+@media (prefers-reduced-motion:reduce){.bl-option,.bl-toast,.bl-messages summary::after{transition:none}}
+
+/* fix-2: the plan chosen for the next renewal, under the plan paid for now */
+.bl-next{margin:10px 0 0;padding:8px 12px;font-size:13px;line-height:1.5;color:#DCE7F2;background:rgba(255,255,255,.08);border-radius:8px}
+.bl-next strong{color:#FFFFFF}
+.bl-option form .bl-mine{margin-bottom:8px}

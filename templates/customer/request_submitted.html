@@ -68,6 +68,11 @@
   </form>
 </section>
 {% endif %}
+{% if can_cancel or cancel_help_url %}
+<section class="cp-panel cp-slim" aria-labelledby="cp-cx-h"><div class="cp-panel-row"><div><h2 id="cp-cx-h">Need to cancel?</h2>
+  <p class="cp-text-muted">{% if can_cancel %}You can cancel until the work starts. You will see what happens to your money before you confirm.{% else %}Work has started, so we handle this with you. Tell us what happened and we will find a solution.{% endif %}</p></div>
+  {% if can_cancel %}<a class="cp-btn is-danger" href="{% url 'bookings:cancel_request' req.pk %}">Cancel this request</a>{% else %}<a class="cp-btn is-light" href="{{ cancel_help_url }}">Ask the Help Centre</a>{% endif %}</div></section>
+{% endif %}
 {% if requests %}
 <section class="cp-panel"><h2>Your other requests</h2><p class="cp-panel-sub">All your home projects, one clear view.</p>
   <div class="cp-table-wrap"><table class="cp-table is-stack"><thead><tr><th scope="col">Request</th><th scope="col">Service</th><th scope="col">Date requested</th><th scope="col">Status</th><th scope="col">Next step</th></tr></thead>

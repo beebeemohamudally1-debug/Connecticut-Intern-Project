@@ -1,0 +1,80 @@
+/* Manage plans (admin): the plan cards, the add / edit form with its live preview, and the "switch off" pop-up.
+   Colours and sizes come from css/style.css. */
+.pl-bar { flex-wrap: wrap; margin-bottom: 16px; }
+.pl-bar .btn { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; }
+
+/* ---------- Cards ---------- */
+.pl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 20px; margin: 0; padding: 0; list-style: none; }
+.pl-card { position: relative; display: flex; flex-direction: column; overflow: hidden; border-top: 3px solid var(--orange);
+  transition: box-shadow 0.18s ease, transform 0.18s ease; }
+.pl-card:hover { box-shadow: 0 10px 28px rgba(20, 45, 72, 0.1); transform: translateY(-2px); }
+.pl-card.is-off { background: #FAFBFD; border-top-color: var(--border); }
+.pl-card.is-off .pl-price, .pl-card.is-off h2 { color: var(--muted); }
+.pl-card.is-off .b::before { background: var(--muted); }
+.pl-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.pl-top h2 { margin: 0; overflow-wrap: anywhere; }
+.pl-top .b { flex-shrink: 0; }
+.pl-price { margin: 12px 0 4px; font-size: 30px; font-weight: 700; line-height: 1.15; letter-spacing: -0.02em; color: var(--navy);
+  font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.pl-price small { font-size: 14px; font-weight: 600; letter-spacing: 0; color: var(--muted); }
+.pl-desc { margin: 0 0 16px; font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
+.pl-facts { display: grid; gap: 0; margin: auto 0 0; }
+.pl-facts div { display: flex; justify-content: space-between; gap: 12px; padding: 9px 0; font-size: 14px; border-top: 1px solid var(--line); }
+.pl-facts dt { color: var(--muted); }
+.pl-facts dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.pl-changed { margin: 0; padding: 9px 0 14px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); }
+.pl-acts { display: flex; gap: 8px; }
+.pl-acts form { flex: 1; }
+.pl-acts .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; }
+.pl-acts > .btn, .pl-acts form .btn { flex: 1; width: 100%; }
+.pl-note { margin: 10px 0 0; font-size: 12px; color: var(--muted); }
+.pl-foot { margin-top: 20px; }
+.btn.soft-red { color: #A63B4B; background: #FEEDF0; border-color: #F3D3D9; }
+.btn.soft-green { color: #0F6F59; background: #E7F6F0; border-color: #C5E6DB; }
+.pl-help { display: flex; gap: 12px; align-items: flex-start; margin-top: 24px; padding: 14px 16px; font-size: 14px;
+  background: var(--light-blue); border-radius: 8px; }
+.pl-help .ico { margin-top: 3px; color: var(--blue); }
+.pl-help p { margin: 0; max-width: 90ch; }
+
+/* ---------- Form and preview ---------- */
+.pl-edit { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(280px, 1fr); gap: 24px; align-items: start; }
+.pl-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 20px 16px; }
+.pl-field.is-name, .pl-field.is-description { grid-column: 1 / -1; }
+.pl-field.is-sort_order { max-width: 100%; }
+.pl-field .in { height: 44px; }
+.pl-field.has-error .in { border-color: var(--red); background: #FFFAFA; }
+.pl-req, .pl-err { color: #B23B3B; }
+.pl-err { margin: 6px 0 0; font-size: 13px; font-weight: 600; }
+.pl-hint { margin: 6px 0 0; font-size: 12px; color: var(--muted); }
+.pl-alert { margin-bottom: 16px; padding: 12px 14px; font-size: 14px; font-weight: 600; color: #9B2F2F; background: #FDEBEC; border-radius: 8px; }
+.pl-form-acts { display: flex; justify-content: flex-end; gap: 12px; margin-top: 28px; padding-top: 20px; border-top: 1px solid var(--line); }
+.pl-form-acts .btn { min-height: 44px; }
+.pl-side { display: grid; gap: 20px; position: sticky; top: 84px; }
+.pl-preview { padding: 20px; border: 1px solid var(--line); border-radius: 12px; background: linear-gradient(180deg, #FFF8F4, var(--white) 55%); }
+.pl-preview p { margin-bottom: 0; }
+.pl-preview-name { margin: 0; font-size: 16px; font-weight: 700; overflow-wrap: anywhere; }
+.pl-preview-per, .pl-preview-desc { margin-top: 2px; font-size: 13px; color: var(--muted); }
+.pl-preview-desc { margin-top: 12px; overflow-wrap: anywhere; }
+.pl-preview-desc:empty { display: none; }
+.pl-saving { display: inline-block; margin-top: 12px; padding: 3px 10px; font-size: 12px; font-weight: 600; color: #0F6F59; background: #E7F6F0; border-radius: 999px; }
+.pl-impact p { margin: 12px 0 0; font-size: 14px; color: var(--muted); }
+
+/* ---------- Pop-up ---------- */
+.pl-modal { width: min(440px, calc(100% - 32px)); padding: 24px; color: var(--text); border: 0; border-radius: 12px; box-shadow: 0 20px 50px rgba(20, 45, 72, 0.3); }
+.pl-modal::backdrop { background: rgba(20, 45, 72, 0.55); }
+.pl-modal p { margin: 0 0 10px; font-size: 14px; }
+.pl-modal-acts { display: flex; justify-content: flex-end; gap: 12px; margin-top: 20px; }
+.pl-modal-acts .btn { min-height: 44px; }
+
+@media (max-width: 1023px) {
+  .pl-edit { grid-template-columns: minmax(0, 1fr); }
+  .pl-side { position: static; }
+}
+@media (max-width: 767px) {
+  .pl-grid { grid-template-columns: minmax(0, 1fr); }
+  .pl-fields { grid-template-columns: minmax(0, 1fr); }
+  .pl-acts .btn { min-height: 44px; }
+  .pl-form-acts, .pl-modal-acts { flex-direction: column-reverse; }
+  .pl-form-acts .btn, .pl-modal-acts .btn, .pl-bar > .btn { width: 100%; text-align: center; justify-content: center; }
+}
+@media (prefers-reduced-motion: reduce) { .pl-card { transition: none; } .pl-card:hover { transform: none; } }

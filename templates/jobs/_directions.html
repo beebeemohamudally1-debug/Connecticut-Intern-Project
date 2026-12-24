@@ -1,0 +1,7 @@
+{% comment %}
+  "Get directions" button. Parameters: url (jobs.directions.directions_url), for (what the route leads to, read
+  by screen readers), compact (icon and "Directions" only). Without an address: a short note instead of the button.
+  Styles: "Directions" in dashboard/css/handyman_theme.css.
+{% endcomment %}
+{% if url %}<a class="btn-o go-there{% if compact %} is-small{% endif %}" href="{{ url }}" target="_blank" rel="noopener noreferrer"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s7-6.1 7-11a7 7 0 1 0-14 0c0 4.9 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>{% if compact %}Directions{% else %}Get directions{% endif %}<span class="go-there-for"> to {{ for|default:"this job" }} (opens Google Maps)</span></a>
+{% else %}<span class="muted small">No address, so no directions. Ask the customer.</span>{% endif %}

@@ -22,7 +22,7 @@ from jobs.models import Job
 from notifications.models import Notification
 from payments.history import customer_payment_rows
 from payments.inspection_fee import fee_refunded
-from payments.models import Quotation, inspection_fee
+from payments.models import Quotation, Refund, inspection_fee
 from services.models import ServiceArea, ServiceCategory
 from django.db import transaction
 from bookings.attachments import check_photos, save_photos
@@ -34,12 +34,15 @@ from bookings.services import (
     can_answer_inspection, can_choose_another, latest_inspection, respond_to_appointment, send_request,
 )
 from bookings.services import can_answer_inspection, can_choose_another, latest_inspection, send_request
-from bookings.stages import CUSTOMER_STAGE_CHOICES, customer_stage, with_records as stage_records
+from bookings.slots import SLOT_OPTIONS
+from bookings.cancel_views import cancel_help_url
+from bookings.cancellation import cancel_plan, price_is_fixed
+from bookings.stages import CUSTOMER_STAGE_CHOICES, DECLINED, customer_stage, with_records as stage_records
 
 # ---------------------------------------------------------------- helpers
 _APPT = {'pending': ('Pending', 'warn'), 'confirmed': ('Scheduled', 'info'),
          'cancelled': ('Cancelled', 'bad'), 'completed': ('Completed', 'ok')}
-_SLOT = {'morning': 'Morning · 09–12', 'afternoon': 'Afternoon · 13–17'}
+_SLOT = dict(SLOT_OPTIONS)
 
 
 def _latest_offer(sr):
@@ -61,6 +64,10 @@ def _progress(sr, offer=None):
     """Stage label and tone (bookings/stages.py, the same stages the admin and handyman see).
     offer is not needed any more; it stays so the existing calls keep working."""
     stage = customer_stage(sr)
+    if stage.key == DECLINED and stage.waiting_on == 'Admin' and 'administrator finds' in stage.note:
+        return 'Finding a new handyman', 'warn'                       # paid: we find the next one (stages._handyman_left)
+    if stage.key == DECLINED and stage.left:
+        return 'Handyman left · choose another', 'bad'
     return stage.short, _STAGE_TONE[stage.tone]
 
 
@@ -84,14 +91,14 @@ def _row(req):
     q = _shown_quote(req)
     preparing = q is None and req.quotations.filter(status__in=['held', 'returned']).exists()
     higher = req.quotations.filter(quotation_type='extra', status='sent').first()   # higher material cost to answer
-    job = req.jobs.first()
+    job = req.jobs.exclude(status=Job.CANCELLED).first()
     inspection = latest_inspection(req) if q is None else None
     waiting = bool(inspection and can_answer_inspection(inspection))
     if can_choose_another(req) and not no_other_handyman(req):
         next_label, next_url = 'Choose another handyman', reverse('customer_portal:request_submitted', args=[req.pk]) + '#choose'
     elif higher:
         next_label, next_url = 'Review higher cost', reverse('payments:quotation_detail', args=[higher.pk])
-    elif q and q.status == 'sent':
+    elif q and q.status == 'sent' and req.status != 'cancelled':
         next_label, next_url = 'Review quotation', reverse('payments:quotation_detail', args=[q.pk])
     elif waiting:
         next_label, next_url = 'Answer inspection', reverse('customer_portal:request_submitted', args=[req.pk]) + '#inspection'
@@ -169,7 +176,7 @@ def new_request(request):
     cats = list(ServiceCategory.objects.filter(is_active=True).values_list('name', flat=True))
     areas = list(ServiceArea.objects.filter(is_active=True).values_list('name', flat=True))
     handymen = handyman_choices()
-    ctx = {'categories': cats, 'values': {}, 'errors': {}, 'service_areas': areas, 'handymen': handymen}
+    ctx = {'slots': SLOT_OPTIONS, 'categories': cats, 'values': {}, 'errors': {}, 'service_areas': areas, 'handymen': handymen}
     if request.method == 'POST':
         v = {k: request.POST.get(k, '').strip() for k in (
             'service_category', 'region', 'handyman', 'title', 'problem_description', 'service_address',
@@ -242,6 +249,9 @@ def request_submitted(request, pk):
     body = (sr.problem_description or '').split('\n\n', 1)
     text = body[1] if len(body) > 1 else body[0]
     notes = re.search(r'\nAccess notes: (.*)\Z', text, re.S)
+    plan = cancel_plan(sr)
+    replacing = bool(offer and offer.status in (Offer.STATUS_REJECTED, Offer.STATUS_ENDED)
+                     and sr.status != 'cancelled' and price_is_fixed(sr))
     chosen = sr.chosen_handyman
     name = (chosen.get_full_name() or chosen.username) if chosen else 'your handyman'
     choose = can_choose_another(sr)
@@ -259,24 +269,29 @@ def request_submitted(request, pk):
     region = request.user.region.name if request.user.region else ''
     return render(request, 'customer/request_submitted.html', {
         'req': req, 'record': sr, 'requests': [_row(r) for r in others],
-        'heading': _heading(sr, offer),
-        'banner': _banner(sr, offer, name, choose, request.GET.get('sent') == '1', inspection, stuck),
+        'heading': _heading(sr, offer, replacing),
+        'banner': _banner(sr, offer, name, choose, request.GET.get('sent') == '1', replacing, inspection, stuck),
         'inspection': inspection,
-        'steps': _steps(sr, offer, name, submitted),
+        'steps': _steps(sr, offer, name, submitted, replacing),
+        'can_cancel': plan.allowed, 'cancel_help_url': cancel_help_url(plan),
         'can_choose': choose and not stuck, 'no_other': stuck, 'waited': bool(choose and offer and offer.status == Offer.STATUS_SENT),
         'handymen': other_handymen(sr) if choose and not stuck else [], 'category': sr.service_category or 'Any',
         'regions': ServiceArea.objects.filter(is_active=True).values_list('name', flat=True), 'region': region,
         'response_hours': settings.HANDYMAN_RESPONSE_HOURS})
 
 
-def _heading(sr, offer):
+def _heading(sr, offer, replacing=False):
     """The page heading, matching where the request stands."""
     if sr.status == 'cancelled':
         return 'This request was cancelled.'
     if sr.status == 'completed':
         return 'This job is complete.'
+    if replacing:
+        return 'We are finding you another handyman.'
     if offer and offer.status == Offer.STATUS_REJECTED:
         return 'This handyman declined your request.'
+    if offer and offer.status == Offer.STATUS_ENDED:
+        return 'Your request needs another handyman.'
     return 'Your request is in good hands.'
 
 
@@ -303,12 +318,23 @@ def _inspection(sr):
                      {ask.ACCEPTED: 'Accepted', ask.DECLINED: 'Declined'}.get(ask.status, ask.get_status_display())}
 
 
-def _banner(sr, offer, name, choose, just_sent, inspection=None, stuck=False):
+def _banner(sr, offer, name, choose, just_sent, replacing=False, inspection=None, stuck=False):
     """The top message: tone ('ok' green, 'warn' amber, 'bad' red), icon, title, text."""
     if sr.status == 'cancelled':
-        return {'tone': 'bad', 'icon': 'i-x-circle', 'title': 'This request was cancelled', 'text': 'Start a new request whenever you are ready.'}
+        refunds = Refund.objects.filter(invoice__request=sr, reason=Refund.CANCELLED_JOB).exclude(status=Refund.CANCELLED)
+        text = 'Start a new request whenever you are ready.'
+        if refunds:
+            total = sum(r.amount for r in refunds)
+            sent = all(r.status == Refund.COMPLETED for r in refunds)
+            text = f'MUR {total:,.2f} was refunded to you.' if sent else f'Your refund of MUR {total:,.2f} is being processed.'
+        return {'tone': 'bad', 'icon': 'i-x-circle', 'title': 'This request was cancelled', 'text': text,
+                **({'action': ('See my refund', reverse('payments:payment_history'))} if refunds else {})}
     if sr.status == 'completed':
         return {'tone': 'ok', 'icon': 'i-check', 'title': 'Job completed', 'text': 'Thanks for using HandyConnect.'}
+    if replacing:
+        return {'tone': 'warn', 'icon': 'i-clock', 'title': 'We are finding you another handyman',
+                'text': f'{name} cannot do this job. Your payment is safe and the price stays the same. '
+                        'We will tell you as soon as someone accepts.'}
     if sr.status == 'booked':
         return {'tone': 'ok', 'icon': 'i-calendar', 'title': 'Your service is booked', 'text': 'See Appointments for the date and time.'}
     if offer and offer.status == Offer.STATUS_ACCEPTED:
@@ -329,6 +355,9 @@ def _banner(sr, offer, name, choose, just_sent, inspection=None, stuck=False):
     if offer and offer.status == Offer.STATUS_REJECTED:
         return {'tone': 'bad', 'icon': 'i-alert', 'title': f'{name} declined your request',
                 'text': 'Choose another handyman below and we will send it to them straight away.'}
+    if offer and offer.status == Offer.STATUS_ENDED:
+        return {'tone': 'warn', 'icon': 'i-alert', 'title': f'{name} can no longer do this job',
+                'text': 'You have paid nothing for the job. Choose another handyman below and we will send it to them straight away.'}
     if stuck:
         return {'tone': 'warn', 'icon': 'i-clock', 'title': f'No answer from {name} yet',
                 'text': f'No other handyman is available for this request yet, so it stays with {name}, who can still '
@@ -343,15 +372,18 @@ def _banner(sr, offer, name, choose, just_sent, inspection=None, stuck=False):
             'text': 'We will alert you as soon as they accept or decline.'}
 
 
-def _steps(sr, offer, name, submitted):
+def _steps(sr, offer, name, submitted, replacing=False):
     """The timeline. Each step: state 'done' | 'now' | 'todo' | 'bad', title, text."""
-    accepted = bool(offer and offer.status == Offer.STATUS_ACCEPTED) or sr.status in ('booked', 'completed')
+    accepted = (bool(offer and offer.status == Offer.STATUS_ACCEPTED) or sr.status in ('booked', 'completed')
+                or bool(offer and offer.status == Offer.STATUS_ENDED and sr.status == 'cancelled'))
     q = _shown_quote(sr)
     quoted = bool(q and q.status == 'accepted')
     if accepted:
         answer = ('done', f'{name} accepted', timezone.localtime(offer.responded_at).strftime('%B %d, %Y') if offer and offer.responded_at else 'Accepted')
     elif offer and offer.status == Offer.STATUS_REJECTED:
-        answer = ('bad', f'{name} declined', 'Choose another handyman.')
+        answer = ('bad', f'{name} declined', 'We are asking another handyman.' if replacing else 'Choose another handyman.')
+    elif offer and offer.status == Offer.STATUS_ENDED:
+        answer = ('bad', f'{name} left the job', 'We are asking another handyman.' if replacing else 'Choose another handyman.')
     else:
         answer = ('now', 'Handyman response', f'Waiting for {name} to accept or decline.')
     received = {'state': 'done', 'title': 'Request received', 'text': f'{submitted} · Your details are saved'}
@@ -363,7 +395,8 @@ def _steps(sr, offer, name, submitted):
         if quoted:
             steps.append({'state': 'done', 'title': 'Quotation accepted', 'text': 'Accepted.'})
         steps.append({'state': 'bad', 'title': 'Request cancelled',
-                      'text': f"{timezone.localtime(sr.updated_at).strftime('%B %d, %Y')} · No further steps."})
+                      'text': f"{timezone.localtime(sr.cancelled_at or sr.updated_at).strftime('%B %d, %Y')} · "
+                              + (sr.cancel_reason or 'No further steps.')})
         return steps
     return [
         received,
@@ -630,7 +663,7 @@ def history(request):
                          'feedback_label': 'Submitted privately' if rv else 'Share feedback',
                          'url': '' if rv else reverse('reviews:submit_review', args=[j.pk])})
     return render(request, 'customer/history.html', {
-        'f': f, 'service': service, 'services': services, 'filtered': bool(text or service or start or end),
+        'slots': SLOT_OPTIONS, 'f': f, 'service': service, 'services': services, 'filtered': bool(text or service or start or end),
         'wrong_dates': bool(start and end and end < start),
         'records': records, 'payments': payments, 'feedback': feedback,
         'records_pager': records_pager, 'payments_pager': payments_pager, 'feedback_pager': feedback_pager})

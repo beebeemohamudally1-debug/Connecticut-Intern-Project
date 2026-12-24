@@ -1,5 +1,5 @@
 """Transactional service-request and appointment workflow operations."""
-from datetime import datetime, time, timedelta
+from datetime import time, timedelta
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -17,6 +17,7 @@ from payments.models import Invoice, Quotation, inspection_fee
 
 from .handymen import forward_block
 from .models import Appointment, AppointmentEvent, InspectionRequest, ServiceRequest, ServiceRequestAssignment
+from .slots import slot_start
 
 
 def _require_admin(user):
@@ -118,19 +119,20 @@ def send_request(service_request, customer_url=''):
 
 
 def can_choose_another(service_request):
-    """True when the customer may pick someone else: the last handyman declined, or has not
-    answered within HANDYMAN_RESPONSE_HOURS."""
+    """True when the customer may pick someone else: the last handyman declined, left the job, or has not
+    answered within HANDYMAN_RESPONSE_HOURS. Never once the job is paid (bookings/cancellation.py)."""
     if service_request.status in (ServiceRequest.STATUS_CANCELLED, ServiceRequest.STATUS_COMPLETED,
                                   ServiceRequest.STATUS_BOOKED):
         return False
     latest = service_request.handyman_responses.order_by('-sent_at', '-pk').first()
     if latest is None:
         return False
-    if latest.status == ServiceRequestAssignment.STATUS_REJECTED:
-        return True
-    if latest.status != ServiceRequestAssignment.STATUS_SENT:
-        return False
-    return latest.sent_at <= timezone.now() - timedelta(hours=settings.HANDYMAN_RESPONSE_HOURS)
+    if latest.status == ServiceRequestAssignment.STATUS_SENT:
+        free = latest.sent_at <= timezone.now() - timedelta(hours=settings.HANDYMAN_RESPONSE_HOURS)
+    else:           # declined, or accepted and then left the job
+        free = latest.status in (ServiceRequestAssignment.STATUS_REJECTED, ServiceRequestAssignment.STATUS_ENDED)
+    from .cancellation import price_is_fixed
+    return free and not price_is_fixed(service_request)      # already paid: the administrator finds the next one
 
 
 @transaction.atomic
@@ -138,7 +140,7 @@ def change_handyman(service_request, handyman):
     """The customer picks another handyman. An unanswered offer is withdrawn and the new one is sent at once."""
     sr = ServiceRequest.objects.select_for_update().get(pk=service_request.pk)
     if not can_choose_another(sr):
-        raise ValidationError('You can choose another handyman after the current one declines, or has not '
+        raise ValidationError('You can choose another handyman after the current one declines or leaves, or has not '
                               f'answered within {settings.HANDYMAN_RESPONSE_HOURS} hours.')
     if sr.handyman_responses.filter(handyman=handyman).exists():
         raise ValidationError('That handyman has already received this request. Choose another one.')
@@ -155,8 +157,8 @@ def change_handyman(service_request, handyman):
 def _withdraw_open_offers(sr, message):
     """Withdraw every unanswered offer on this request and tell those handymen."""
     for offer in sr.handyman_responses.select_related('handyman').filter(status=ServiceRequestAssignment.STATUS_SENT):
-        offer.status = ServiceRequestAssignment.STATUS_WITHDRAWN
-        offer.save(update_fields=['status'])
+        offer.status, offer.ended_at = ServiceRequestAssignment.STATUS_WITHDRAWN, timezone.now()
+        offer.save(update_fields=['status', 'ended_at'])
         _notify(offer.handyman, 'service_request', 'Request withdrawn', message,
                 reverse('dashboard:job_requests'))
 
@@ -216,6 +218,9 @@ def respond_to_assignment(assignment, handyman, accept, note=''):
     sr = assignment.service_request
     sr.status = ServiceRequest.STATUS_ASSIGNED if accept else ServiceRequest.STATUS_REVIEWING
     sr.save(update_fields=['status', 'updated_at'])
+    from .cancellation import declined_paid_offer, take_over
+    if (take_over if accept else declined_paid_offer)(sr, assignment):
+        return assignment                        # the job was already paid: a new handyman at the same price
     if accept:
         _notify(
             sr.customer, 'service_request', 'Handyman accepted your request',
@@ -241,6 +246,9 @@ def notify_customer_rejection(service_request):
     latest = service_request.handyman_responses.select_related('handyman').order_by('-sent_at', '-pk').first()
     if not latest or latest.status != ServiceRequestAssignment.STATUS_REJECTED:
         raise ValidationError('There is no declined handyman response to notify about.')
+    from .cancellation import price_is_fixed
+    if price_is_fixed(service_request):
+        raise ValidationError('The customer already paid, so you choose the new handyman. Use Reassign handyman.')
     _notify(
         service_request.customer, 'service_request', 'Choose another handyman',
         f'The handyman declined {service_request.reference}. Please choose another handyman.',
@@ -257,11 +265,14 @@ def decline_request(service_request, admin_user, reason=''):
     if sr.status in (ServiceRequest.STATUS_CANCELLED, ServiceRequest.STATUS_COMPLETED, ServiceRequest.STATUS_BOOKED) \
             or sr.handyman_responses.filter(status=ServiceRequestAssignment.STATUS_ACCEPTED).exists():
         raise ValidationError('This request can only be declined before a handyman accepts it.')
+    from .cancellation import price_is_fixed
+    if price_is_fixed(sr):
+        raise ValidationError('The customer already paid. Use Cancel and refund, so the money goes back.')
     _withdraw_open_offers(sr, f'{sr.reference} was declined by the administrator.')
-    sr.status = ServiceRequest.STATUS_CANCELLED
-    sr.save(update_fields=['status', 'updated_at'])
-    cancel_unpaid_invoices(sr)         # e.g. an inspection fee already issued; money already paid is never touched
     reason = (reason or '').strip()[:300]
+    sr.status, sr.cancelled_by, sr.cancel_reason = ServiceRequest.STATUS_CANCELLED, admin_user, reason
+    sr.save(update_fields=['status', 'cancelled_by', 'cancel_reason', 'updated_at'])
+    cancel_unpaid_invoices(sr)         # e.g. an inspection fee already issued; money already paid is never touched
     _notify(
         sr.customer, 'service_request', 'Request declined',
         f'{sr.reference} was declined by the administrator.' + (f' Reason: {reason}' if reason else ''),
@@ -271,8 +282,7 @@ def decline_request(service_request, admin_user, reason=''):
 
 
 def _slot_start(appointment):
-    start = time(8, 0) if appointment.time_slot == ServiceRequest.SLOT_MORNING else time(13, 0)
-    return timezone.make_aware(datetime.combine(appointment.appointment_date, start))
+    return slot_start(appointment.appointment_date, appointment.time_slot)
 
 def _slot_has_passed(day, slot):
     """Today only: the morning is over at 13:00 and the afternoon at 18:00."""
@@ -583,7 +593,7 @@ def request_inspection(service_request, handyman, reason):
     if sr.status != ServiceRequest.STATUS_ASSIGNED or not sr.handyman_responses.filter(
             handyman=handyman, status=ServiceRequestAssignment.STATUS_ACCEPTED).exists():
         raise ValidationError('You can request an inspection only for a request you accepted and have not booked.')
-    if Quotation.objects.filter(request=sr).exists():
+    if Quotation.objects.filter(request=sr).exclude(status=Quotation.CANCELLED).exists():
         raise ValidationError('A quotation already exists for this request.')
     if sr.inspection_requests.filter(handyman=handyman).exists():
         raise ValidationError('You already requested an inspection for this request.')
@@ -673,6 +683,10 @@ def complete_inspection(visit, actor):
     by_handyman = actor.pk == visit.handyman_id
     if not by_handyman:
         _require_admin(actor)
+    elif not visit.service_request.handyman_responses.filter(
+            handyman=actor, status=ServiceRequestAssignment.STATUS_ACCEPTED).exists():
+        # A handyman who withdrew or was replaced keeps a read-only history (bookings/cancellation.py)
+        raise ValidationError('You are no longer on this request. An administrator can mark the visit.')
     if visit.status == Appointment.STATUS_COMPLETED:
         raise ValidationError('This visit is already marked as done.')
     if visit.status == Appointment.STATUS_CONFIRMED and _slot_start(visit) > timezone.now():

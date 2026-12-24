@@ -119,11 +119,12 @@ class ReminderTests(Base):
 
     def test_each_stage_is_sent_once_when_it_runs_every_day(self):
         sub = self.sub(10)
-        for day in range(13):
+        for day in range(20):
             run_daily(today=self.today + timedelta(days=day))
         start = 'Your HandyConnect subscription '
         self.assertEqual(self.reminders(sub), [start + 'ends in 7 days', start + 'ends in 3 days', start + 'ends in 1 day',
-                                               start + 'ends today', start + 'has lapsed'])
+                                               start + 'ends today', start + 'needs a payment',
+                                               'Last day to renew your HandyConnect subscription', start + 'has lapsed'])
         self.assertEqual(sub.invoices.count(), 1)
 
     def test_a_skipped_stage_is_not_sent_after_a_later_one(self):

@@ -21,7 +21,7 @@
     <div class="row"><span class="mut">Reason</span><span>{{ invoice.reason }}</span></div>
     <div class="row t"><span>Inspection fee</span><span>MUR {{ invoice.total_amount|floatformat:"2g" }}</span></div>
     <div class="row"><span class="mut">Confirmed so far</span><span>MUR {{ confirmed|floatformat:"2g" }}</span></div>
-    <div class="row t"><span>Still to pay</span><span>MUR {{ balance|floatformat:"2g" }}</span></div>
+    {% if not invoice.request_cancelled %}<div class="row t"><span>Still to pay</span><span>MUR {{ balance|floatformat:"2g" }}</span></div>{% endif %}
   </div>
   <div class="card">
     {% if inspection_money %}{# nothing left to pay: what happened to the money instead of how to pay #}
@@ -31,6 +31,9 @@
     {% if inspection_money.processing %}<div class="row"><span class="mut">Refund being processed</span><span>MUR {{ inspection_money.processing|floatformat:"2g" }}</span></div>{% endif %}
     {% if inspection_money.refunded %}<div class="row"><span class="mut">Refunded</span><span>MUR {{ inspection_money.refunded|floatformat:"2g" }}</span></div>{% endif %}
     <p class="sub" style="margin:16px 0 0">{{ inspection_note }}</p>
+    {% elif invoice.request_cancelled %}
+    <h2>Nothing to pay</h2>
+    <p class="sub" style="margin:0">This job was cancelled, so you owe nothing. If you already sent money, we check it and contact you about the refund.</p>
     {% else %}
     <h2>How to pay</h2>
     <p style="font-size:14px;margin:0 0 12px">{{ invoice.payment_instructions|linebreaksbr }}</p>

@@ -1,47 +1,81 @@
 {% extends "base_admin.html" %}
+{% load static %}
+{% comment %}
+  Subscriptions (administrator). View: payments.subscription_views.subscription_list
+  Context: rows (handyman, sub, invoice, state, status, label, price), filters (key, label, count), counts,
+  plan_choices, pager, any_rows. The cards are links that filter the list (?status=); the form does the same
+  with a search and the plan (static/js/admin_filters.js).
+{% endcomment %}
 {% block title %}Admin · Subscriptions | HandyConnect{% endblock %}
 {% block page %}fees{% endblock %}
 {% block crumb %}Subscriptions{% endblock %}
 {% block content %}
+<link rel="stylesheet" href="{% static 'payments/css/admin_subscriptions.css' %}?v=1">
 {% include "payments/_messages.html" %}
-<div class="bar">
+<div class="bar sl-bar">
   <div>
     <div class="lab">Admin · Subscriptions</div>
     <h1>Handyman subscriptions</h1>
-    <p class="sub">Handymen are listed in search and can take new requests only while their subscription is paid.
-      {{ counts.active }} active · {{ counts.awaiting }} awaiting payment · {{ counts.lapsed }} lapsed.</p>
+    <p class="sub">Handymen are listed in search and can take new requests only while their subscription is paid or in its grace period.</p>
   </div>
+  <a class="btn" href="{% url 'payments:plan_list' %}">Manage plans</a>
 </div>
+
+<nav class="sl-cards" aria-label="Filter by status">
+  {% for f in filters %}
+  <a class="card sl-card is-{{ f.key }}" href="{% if request.GET.status == f.key %}?{% else %}?status={{ f.key }}{% endif %}"{% if request.GET.status == f.key %} aria-current="true"{% endif %}>
+    <span>{{ f.label }}</span><strong>{{ f.count }}</strong></a>
+  {% endfor %}
+</nav>
+
 <div class="card">
-  <table class="tb">
-    <thead><tr><th>Handyman</th><th>Plan</th><th>Fee (MUR)</th><th>Paid until</th><th>Status</th><th>Actions</th></tr></thead>
+  <form class="sl-tools" method="get" data-filters>
+    <label><span class="sr-only">Search by name or email</span>
+      <input class="in" type="search" name="q" value="{{ request.GET.q }}" placeholder="Search by name or email..."></label>
+    <label><span class="sr-only">Filter by status</span>
+      <select class="in" name="status">
+        <option value="">All statuses</option>
+        {% for f in filters %}<option value="{{ f.key }}"{% if request.GET.status == f.key %} selected{% endif %}>{{ f.label }}</option>{% endfor %}
+      </select></label>
+    <label><span class="sr-only">Filter by plan</span>
+      <select class="in" name="plan">
+        <option value="">All plans</option>
+        {% for code, name in plan_choices %}<option value="{{ code }}"{% if request.GET.plan == code %} selected{% endif %}>{{ name }}</option>{% endfor %}
+      </select></label>
+    <a class="btn o" href="{{ request.path }}">Clear Filters</a>
+  </form>
+  <table class="tb sl-table">
+    <thead><tr><th>Handyman</th><th>Plan</th><th>Next fee (MUR)</th><th>Paid until</th><th>Status</th><th>Actions</th></tr></thead>
     <tbody>
     {% for r in rows %}
       <tr>
-        <td>{{ r.handyman.get_full_name|default:r.handyman.username }}</td>
-        <td>{% if r.sub %}{{ r.sub.get_plan_display }}{% else %}-{% endif %}</td>
-        <td>{{ r.price|floatformat:"2g" }}</td>
-        <td>{{ r.sub.expires_on|date:"d/m/Y"|default:"-" }}</td>
-        <td><span class="b {% if r.state == 'active' %}gr{% elif r.state == 'lapsed' %}re{% elif r.state == 'awaiting' or r.state == 'cancelling' %}ye{% endif %}">{{ r.label }}</span></td>
-        <td>
+        <td data-label="Handyman"><span><b>{{ r.name }}</b><small>{{ r.email }}</small></span></td>
+        <td data-label="Plan">{% if r.sub %}{{ r.plan_name }}{% if r.next_plan %}<br><small class="mut">{{ r.next_plan }} from {{ r.next_from|date:"j M" }}</small>{% endif %}{% else %}-{% endif %}</td>
+        <td data-label="Next fee (MUR)">{{ r.price|floatformat:"2g" }}</td>
+        <td data-label="Paid until"><span>{{ r.sub.expires_on|date:"j M Y"|default:"-" }}{% if r.state == 'grace' %}<small>can work until {{ r.sub.access_ends_on|date:"j M Y" }}</small>{% endif %}</span></td>
+        <td data-label="Status"><span class="b {% if r.state == 'active' %}gr{% elif r.state == 'lapsed' %}re{% elif r.state == 'awaiting' or r.state == 'grace' or r.state == 'cancelling' %}ye{% endif %}">{{ r.label }}</span></td>
+        <td data-label="Actions">
+          <div class="sl-acts">
           {% if r.invoice %}
             <a class="btn s" href="{% url 'payments:invoice_record_payment' r.invoice.pk %}">Record payment</a>
           {% elif not r.sub or r.sub.auto_renew %}
-            <form method="post" action="{% url 'payments:subscription_issue_invoice' r.handyman.pk %}" style="display:inline">{% csrf_token %}
+            <form method="post" action="{% url 'payments:subscription_issue_invoice' r.handyman.pk %}">{% csrf_token %}
               <button class="btn s" type="submit">Issue invoice</button>
             </form>
           {% endif %}
-          <form method="post" action="{% url 'payments:subscription_extend' r.handyman.pk %}" style="display:inline-flex;gap:6px;align-items:center;margin-left:8px">{% csrf_token %}
-            <input class="in" type="number" name="days" value="30" min="1" max="366" style="width:70px;margin:0" aria-label="Days to extend">
-            <button class="btn o s" type="submit">Extend</button>
+          <form class="sl-extend" method="post" action="{% url 'payments:subscription_extend' r.handyman.pk %}">{% csrf_token %}
+            <input class="in" type="number" name="days" value="30" min="1" max="366" required aria-label="Free days for {{ r.name }}"><span class="mut">days</span>
+            <button class="btn o s" type="submit" title="Give free days">Extend</button>
           </form>
+          </div>
         </td>
       </tr>
     {% empty %}
-      <tr><td colspan="6" class="mut">No handymen yet.</td></tr>
+      <tr><td colspan="6" class="mut">{% if any_rows %}No handyman matches these filters. <a href="{{ request.path }}">Clear the filters</a>{% else %}No handymen yet. They appear here once they register.{% endif %}</td></tr>
     {% endfor %}
     </tbody>
   </table>
   {% include "accounts/_pager.html" %}
 </div>
 {% endblock %}
+{% block page_js %}<script src="{% static 'js/admin_filters.js' %}?v=2"></script>{% endblock %}

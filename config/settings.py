@@ -216,8 +216,18 @@ LOGIN_URL = 'accounts:login'
 # choose a new one, confirmed by a one-time code, on their first sign-in at /admin-portal/login.
 ADMIN_DEFAULT_PASSWORD = 'demo12345'
 
+# Optional map preview on the handyman's job page (jobs/directions.py). Empty = only the directions button
+GOOGLE_MAPS_EMBED_KEY = os.environ.get('GOOGLE_MAPS_EMBED_KEY', '').strip()
+
 # After this many hours without an answer, the customer may choose another handyman.
 HANDYMAN_RESPONSE_HOURS = 24
+
+# The order of handymen in lists: 'stars' = star rating first. 'score' = a combined score of rating, response rate and
+# on-time arrival (dashboard/ranking.py). Keep 'stars' until there is enough data for the score to be fair.
+HANDYMAN_RANKING_MODE = 'stars'
+
+# Days a handyman can go on working after the paid subscription period ends. 0 = no grace period
+SUBSCRIPTION_GRACE_DAYS = 7
 
 # A handyman who has not answered after this many hours is reminded once (spec leaves the hours open).
 UNANSWERED_REMINDER_HOURS = 12

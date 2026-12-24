@@ -1464,6 +1464,9 @@ def invoice_record_payment(request, pk):
                     messages.success(request, f'Payment of MUR {payment.amount:,.2f} confirmed. '
                                               f'Receipt {receipt.number} issued. Still to pay: {left}.')
                     payment_notices.payment_confirmed(payment)       # spec 3.6: the customer (and the handyman) are told
+                    if invoice.request_id and invoice.request.status == 'cancelled':
+                        messages.warning(request, f'{invoice.request.reference} is cancelled, so this money has to go back.')
+                        return redirect('payments:refund_create', pk=invoice.pk)
                 else:
                     messages.info(request, f'This payment was already confirmed (receipt {receipt.number}). Nothing was added twice.')
                 invoice.refresh_from_db()
@@ -1568,8 +1571,10 @@ def refund_action(request, pk):
 @require_POST
 def invoice_cancel(request, pk):
     invoice = get_object_or_404(Invoice, pk=pk)
-    _run(request, lambda: invoice.cancel(request.user), f'Invoice {invoice.number} cancelled.')
-    return redirect('payments:invoice_list')
+    no_money = request.POST.get('no_money_received') == '1'      # the admin checked: a reported transfer never came
+    if _run(request, lambda: invoice.cancel(request.user, no_money_received=no_money), f'Invoice {invoice.number} cancelled.'):
+        return redirect('payments:invoice_list')
+    return redirect('payments:invoice_record_payment', pk=invoice.pk)
 
 
 # ======================================================= customer: invoices
@@ -1595,7 +1600,8 @@ def invoice_detail(request, pk):
         pk=pk, request__customer=request.user)          # customers only ever see their own
     form = None
     from .inspection_fee import has_open_visit                # a cancelled visit takes no more transfers
-    if invoice.status == Invoice.ISSUED and not (invoice.is_inspection and not has_open_visit(invoice.request)):
+    if (invoice.status == Invoice.ISSUED and not invoice.request_cancelled
+            and not (invoice.is_inspection and not has_open_visit(invoice.request))):
         # The customer may tell us about a transfer they made (reference and, optionally, proof)
         form = TransferReportForm(request.POST or None, request.FILES or None, invoice=invoice)
         if request.method == 'POST' and form.is_valid():
@@ -1636,7 +1642,8 @@ def receipt_detail(request, pk):
     role = getattr(request.user, 'role', None)
     receipts = Receipt.objects.select_related(
         'invoice', 'invoice__request', 'invoice__request__customer',
-        'invoice__labour_quotation', 'invoice__material_quotation', 'payment', 'payment__recorded_by')
+        'invoice__labour_quotation', 'invoice__material_quotation', 'invoice__subscription__handyman',
+        'payment', 'payment__recorded_by')
     if role == 'admin':
         receipt = get_object_or_404(receipts, pk=pk)
     elif role == 'customer':
@@ -1646,6 +1653,7 @@ def receipt_detail(request, pk):
     invoice = receipt.invoice
     return render(request, 'payments/customer_receipt.html', {
         'receipt': receipt, 'invoice': invoice, 'is_admin': role == 'admin',
+        'payer': invoice.subscription.handyman if invoice.is_subscription else invoice.request.customer,
         'base_template': 'base_admin.html' if role == 'admin' else 'base_customer.html',
         'all_receipts': invoice.receipts.order_by('issued_at', 'pk')})
 
@@ -1665,7 +1673,8 @@ def transfer_proof(request, pk):
 
 @role_required('admin')
 def penalty_list(request):
-    form = PenaltyForm(request.POST or None)
+    # A no-show on a service request opens this page with the person and the request already chosen
+    form = PenaltyForm(request.POST or None, initial={k: request.GET.get(k) for k in ('user', 'request') if request.GET.get(k, '').isdigit()})
     if request.method == 'POST' and form.is_valid():
         penalty = form.save(commit=False)
         penalty.amount = settings.PENALTY_AMOUNT

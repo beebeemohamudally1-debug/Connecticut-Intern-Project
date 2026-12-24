@@ -18,13 +18,15 @@ Visits (time logs). A visit is valid when it has a clock-in and a clock-out that
   On-time arrival       the FIRST visit of the job, found over all its visits before the period is applied. The job
                         counts in the period in which that first arrival happened. On time = clocked in no later
                         than the booked slot start plus settings.ARRIVAL_GRACE_MINUTES (default 15). Slots start at
-                        08:00 and 13:00, as bookings.services sets the job's scheduled start. Jobs with no booked
+                        09:00 and 13:00 (bookings/slots.py), as bookings.services sets the job's scheduled start. Jobs with no booked
                         start are left out.
 Responses (request assignments).
   Average response time sent to answered, over answers given in the period. Answers with no sent or answer time, or
                         answered before they were sent, are left out of the average.
   Acceptance rate       accepted / (accepted + declined) among answers given in the period. An answer with no
-                        answer time cannot be placed in a period and is left out.
+                        answer time cannot be placed in a period and is left out. A request the handyman accepted and
+                        then left (withdrew, replaced, or the request was cancelled) is still an acceptance: it stays
+                        in the acceptance rate and the response time of the period he answered in.
   Response rate         of the requests offered in the period (by their sent time, which is always recorded, and not
                         withdrawn by the office), the share that has been answered, whether or not the answer time
                         was recorded (so a missing answer time does not make an answered request look unanswered).
@@ -32,6 +34,9 @@ Cancellation rate       of the jobs given to the handyman in the period (job cre
                         is cancelled now. The denominator is every job given in the period, whatever became of it;
                         a job cancelled later still counts against the period it was given in. The job record does
                         not say who cancelled, so customer and office cancellations are included.
+                        Withdrawals (spec 6.8) count too: a request the handyman accepted and then withdrew from
+                        (ended_by_role 'handyman', in the period of ended_at) is one cancelled piece of work. When it
+                        also had a job given in the period, that job is counted once, not twice.
 Reviews                 approved reviews written in the period. Upheld complaints: complaints against the handyman
                         resolved in the period with an outcome in settings.UPHELD_COMPLAINT_OUTCOMES (default rework
                         and refund).
@@ -140,11 +145,13 @@ def performance_for(handyman, period='week', today=None):
     arrivals = on_time + late
 
     # Responses given in the period
+    # ENDED: he accepted, then left or the request ended. Still an acceptance (review of 23 Dec)
+    took = (ServiceRequestAssignment.STATUS_ACCEPTED, ServiceRequestAssignment.STATUS_ENDED)
     answers = ServiceRequestAssignment.objects.filter(
-        handyman=handyman, status__in=(ServiceRequestAssignment.STATUS_ACCEPTED, ServiceRequestAssignment.STATUS_REJECTED))
+        handyman=handyman, status__in=took + (ServiceRequestAssignment.STATUS_REJECTED,))
     answered = list(answers.filter(responded_at__gte=start, responded_at__lt=end))
     untimed_answers = answers.filter(responded_at__isnull=True).count()     # answered, but when is not recorded
-    accepted = sum(a.status == ServiceRequestAssignment.STATUS_ACCEPTED for a in answered)
+    accepted = sum(a.status in took for a in answered)
     gaps = [a.responded_at - a.sent_at for a in answered if a.sent_at and a.responded_at >= a.sent_at]
     bad_gaps = len(answered) - len(gaps)
     avg_gap = sum(gaps, timedelta()) / len(gaps) if gaps else None
@@ -158,6 +165,14 @@ def performance_for(handyman, period='week', today=None):
     given = jobs.filter(created_at__gte=start, created_at__lt=end)
     given_n = given.count()
     cancelled_n = given.filter(status=Job.CANCELLED).count()
+    # Withdrawals in the period: each is one cancelled piece of work, unless its job is already counted above
+    withdrew = ServiceRequestAssignment.objects.filter(
+        handyman=handyman, status=ServiceRequestAssignment.STATUS_ENDED, ended_by_role='handyman',
+        ended_at__gte=start, ended_at__lt=end)
+    withdrawals = withdrew.count()
+    extra = withdrew.exclude(service_request_id__in=given.values('service_request_id')).count()
+    given_n += extra
+    cancelled_n += extra
 
     reviews = Review.objects.filter(job__handyman=handyman, status=Review.APPROVED,
                                     created_at__gte=start, created_at__lt=end)
@@ -182,6 +197,7 @@ def performance_for(handyman, period='week', today=None):
         'acceptance_rate': _pct(accepted, len(answered)), 'accepted': accepted, 'answered': len(answered),
         'untimed_answers': untimed_answers,
         'cancellation_rate': _pct(cancelled_n, given_n), 'cancelled': cancelled_n, 'jobs_given': given_n,
+        'withdrawals': withdrawals,
         'average_rating': round(rating, 1) if rating is not None else None, 'review_count': reviews.count(),
         'upheld_complaints': upheld, 'upheld_text': ' or '.join(upheld_outcomes()),
     }

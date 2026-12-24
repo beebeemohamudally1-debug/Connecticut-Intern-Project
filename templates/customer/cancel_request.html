@@ -1,0 +1,36 @@
+{% extends "base_customer.html" %}
+{% comment %}
+  CANCEL A REQUEST (confirmation page). View: bookings.cancel_views.cancel_request. Rules: bookings/cancellation.py.
+  CONTEXT: sr, plan (CancelPlan: refunds, refund_total, to_check, kept, cancelled, key), form, handyman, back, other
+{% endcomment %}
+{% block title %}Cancel {{ sr.reference }} | HandyConnect{% endblock %}
+{% block page %}customer-cancel-request{% endblock %}
+{% block content %}
+<div class="cp-head"><div><h1>Cancel this request?</h1><p>{{ sr.reference }} · {{ sr.service_category|default:"Service request" }}. Nothing is cancelled until you press the red button.</p></div></div>
+<div class="cp-cols is-main-side">
+  <form method="post" class="cp-panel" novalidate aria-labelledby="cx-why">{% csrf_token %}
+    <input type="hidden" name="seen" value="{{ plan.key }}">
+    <h2 id="cx-why">Why are you cancelling?</h2>
+    <fieldset class="cp-options"{% if form.reason.errors %} aria-describedby="cx-reason-e"{% endif %}><legend class="cp-sr">Reason</legend>
+      {% for radio in form.reason %}<label class="cp-option"><input type="radio" name="reason" value="{{ radio.data.value }}" required{% if radio.data.selected %} checked{% endif %}><span>{{ radio.choice_label }}</span></label>
+      {% endfor %}
+    </fieldset>
+    {% for e in form.reason.errors %}<p class="cp-error" id="cx-reason-e">{{ e }}</p>{% endfor %}
+    <div class="cp-field"><label for="cx-details">Details <span class="cp-small">(needed only for &ldquo;Another reason&rdquo;)</span></label>
+      <textarea class="cp-textarea" id="cx-details" name="details" rows="3" maxlength="250"{% if form.details.errors %} aria-invalid="true" aria-describedby="cx-details-e"{% endif %}>{{ form.details.value|default:"" }}</textarea>
+      {% for e in form.details.errors %}<p class="cp-error" id="cx-details-e">{{ e }}</p>{% endfor %}</div>
+    <div class="cp-actions"><button class="cp-btn is-danger-solid" type="submit">Cancel this request</button><a class="cp-btn is-light" href="{{ back }}">Keep my request</a></div>
+  </form>
+  <section class="cp-panel" aria-labelledby="cx-next"><h2 id="cx-next">What happens next</h2>
+    {% if plan.refunds %}<div class="cp-refund"><span>To be refunded</span><strong>MUR {{ plan.refund_total|floatformat:"2g" }}</strong></div>{% endif %}
+    <div class="cp-timeline">
+      <div class="cp-mile is-bad"><svg class="cp-ic" aria-hidden="true"><use href="#i-x-circle"/></svg><div><strong>Your request stops</strong><span>{% if handyman %}{{ handyman.get_full_name|default:handyman.username }} is told not to come.{% else %}No handyman works on it any more.{% endif %} Visits that are planned are cancelled.</span></div></div>
+      {% if plan.nothing_paid %}<div class="cp-mile is-done"><svg class="cp-ic" aria-hidden="true"><use href="#i-check-circle"/></svg><div><strong>It is free</strong><span>You have paid nothing.{% if plan.cancelled %} Your unpaid invoice{{ plan.cancelled|length|pluralize }} ({% for i in plan.cancelled %}{{ i.number }}{% if not forloop.last %}, {% endif %}{% endfor %}) {{ plan.cancelled|length|pluralize:"is,are" }} cancelled too.{% endif %}</span></div></div>{% endif %}
+      {% for invoice, amount in plan.refunds %}<div class="cp-mile"><svg class="cp-ic" aria-hidden="true"><use href="#i-receipt"/></svg><div><strong>MUR {{ amount|floatformat:"2g" }} to be refunded</strong><span>What you paid on {{ invoice.number }}. We send it by bank transfer and you can follow it on Payments.</span></div></div>{% endfor %}
+      {% for text, _ in plan.to_check %}<div class="cp-mile is-now"><svg class="cp-ic" aria-hidden="true"><use href="#i-clock"/></svg><div><strong>We check this first</strong><span>{{ text }}</span></div></div>{% endfor %}
+      {% for text in plan.kept %}<div class="cp-mile"><svg class="cp-ic" aria-hidden="true"><use href="#i-info"/></svg><div><strong>Not refunded</strong><span>{{ text }}</span></div></div>{% endfor %}
+    </div>
+    <p class="cp-small">This cannot be undone. You can always send a new request.</p>
+  </section>
+</div>
+{% endblock %}

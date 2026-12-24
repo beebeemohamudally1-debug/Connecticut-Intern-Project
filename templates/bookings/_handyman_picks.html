@@ -2,7 +2,7 @@
           <input type="radio" name="handyman" value="{{ h.id }}"{% if values.handyman == h.id %} checked{% endif %}>
           <span class="cp-avatar is-lg" aria-hidden="true">{{ h.initials }}{% if h.photo %}<img src="{{ h.photo }}" alt="" loading="lazy" onerror="this.remove()">{% endif %}</span>
           <span class="cp-pick-text"><strong>{{ h.name }}</strong>
-            <span class="cp-small">{% if h.reviews %}★ {{ h.rating|floatformat:1 }} · {{ h.reviews }} review{{ h.reviews|pluralize }}{% else %}No reviews yet{% endif %} · {{ h.categories|join:", " }}</span>
+            <span class="cp-small">{% if h.reviews %}★ {{ h.rating|floatformat:1 }} · {{ h.reviews }} review{{ h.reviews|pluralize }}{% else %}No reviews yet{% endif %}{% if h.jobs %} · {{ h.jobs }} completed job{{ h.jobs|pluralize }}{% endif %} · {{ h.categories|join:", " }}</span>
             <span class="cp-small">Usually works: {{ h.availability|lower }}{% if h.experience %} · {{ h.experience }} year{{ h.experience|pluralize }} of experience{% endif %}</span>
             {% if h.bio %}<span class="cp-small">{{ h.bio|truncatechars:110 }}</span>{% endif %}</span></label>
         {% endfor %}

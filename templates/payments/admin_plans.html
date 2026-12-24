@@ -1,0 +1,75 @@
+{% extends "base_admin.html" %}
+{% load static %}
+{% comment %}
+  Manage plans. View: payments.plan_views.plan_list
+  Context: plans (SubscriptionPlan, each with subscribers and is_last), offered, total_subscribers, pager.
+  "Switch off" asks first in the pop-up below (payments/js/admin_plans.js). Without JavaScript it is sent directly.
+{% endcomment %}
+{% block title %}Admin · Manage plans | HandyConnect{% endblock %}
+{% block page %}fees{% endblock %}
+{% block crumb %}Manage plans{% endblock %}
+
+{% block content %}
+<link rel="stylesheet" href="{% static 'payments/css/admin_plans.css' %}?v=1">
+<a class="back" href="{% url 'payments:subscription_list' %}">&larr; Back to Subscriptions</a>
+{% include "payments/_messages.html" %}
+<div class="bar pl-bar">
+  <div>
+    <div class="lab">Admin · Subscriptions</div>
+    <h1>Manage plans</h1>
+    <p class="sub">The plans a handyman can choose. {{ offered }} on offer · {{ total_subscribers }} active subscriber{{ total_subscribers|pluralize }}. Each is counted on the plan they paid for now.</p>
+  </div>
+  <a class="btn" href="{% url 'payments:plan_add' %}">
+    <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add plan</a>
+</div>
+
+<ul class="pl-grid">
+{% for plan in plans %}
+  <li class="card pl-card{% if not plan.is_active %} is-off{% endif %}">
+    <div class="pl-top">
+      <h2>{{ plan.name }}</h2>
+      <span class="b {% if plan.is_active %}gr{% endif %}">{% if plan.is_active %}On offer{% else %}Off{% endif %}</span>
+    </div>
+    <p class="pl-price"><small>MUR</small> {{ plan.price|floatformat:"2g" }}</p>
+    <p class="pl-desc">{{ plan.description|default:"No description." }}</p>
+    <dl class="pl-facts">
+      <div><dt>Length</dt><dd>{{ plan.length }}</dd></div>
+      <div><dt>Per month</dt><dd>MUR {{ plan.per_month|floatformat:"2g" }}</dd></div>
+      <div><dt>Subscribers</dt><dd>{{ plan.subscribers }}{% if plan.renewing %} <small class="mut">+ {{ plan.renewing }} from their next renewal</small>{% endif %}</dd></div>
+    </dl>
+    <p class="pl-changed">{% if plan.updated_by %}Changed {{ plan.updated_at|date:"j M Y" }} by {% firstof plan.updated_by.get_full_name plan.updated_by.username %}{% else %}Not changed yet{% endif %}</p>
+    <div class="pl-acts">
+      <a class="btn o s" href="{% url 'payments:plan_edit' plan.pk %}" aria-label="Edit {{ plan.name }}">Edit</a>
+      <form method="post" action="{% url 'payments:plan_switch' plan.pk %}"
+            {% if plan.is_active %}data-plan-off="{{ plan.name }}" data-subscribers="{{ plan.subscribers }}"{% endif %}>{% csrf_token %}
+        <input type="hidden" name="on" value="{% if plan.is_active %}0{% else %}1{% endif %}">
+        {% if plan.is_active %}
+        <button class="btn s soft-red" type="submit" aria-label="Switch off {{ plan.name }}"{% if plan.is_last %} disabled{% endif %}>Switch off</button>
+        {% else %}
+        <button class="btn s soft-green" type="submit" aria-label="Offer {{ plan.name }} again">Offer again</button>
+        {% endif %}
+      </form>
+    </div>
+    {% if plan.is_last %}<p class="pl-note">The only plan on offer, so it has to stay on.</p>{% endif %}
+  </li>
+{% endfor %}
+</ul>
+{% if pager.has_pages %}<div class="pl-foot">{% include "accounts/_pager.html" %}</div>{% endif %}
+
+<div class="pl-help">
+  <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+  <p><strong>Good to know.</strong> A change to the price or the length counts from the next invoice. Invoices that were already sent stay the same. Plans are switched off, never deleted, so old invoices always keep their plan.</p>
+</div>
+
+<dialog class="pl-modal" id="plan-off" aria-labelledby="plan-off-title">
+  <h2 id="plan-off-title">Switch off <span data-name></span>?</h2>
+  <p>New handymen will no longer see this plan.</p>
+  <p data-keep hidden><strong data-count></strong> already on it can keep it and renew it. They can also move to another plan.</p>
+  <p class="mut">You can offer it again at any time.</p>
+  <div class="pl-modal-acts">
+    <button class="btn o" type="button" data-close>Keep it on offer</button>
+    <button class="btn soft-red" type="button" data-confirm>Switch off</button>
+  </div>
+</dialog>
+{% endblock %}
+{% block page_js %}<script src="{% static 'payments/js/admin_plans.js' %}?v=2" defer></script>{% endblock %}

@@ -11,9 +11,10 @@ from notifications.services import notify_admins
 from .models import Invoice, InvoicePayment
 
 
-def cancel_unpaid_invoices(service_request):
+def cancel_unpaid_invoices(service_request, notify=True):
     """Cancel every unpaid invoice of the request. Returns (cancelled, kept): the invoices cancelled and the
-    awaiting-payment invoices left alone because money was confirmed or reported on them."""
+    awaiting-payment invoices left alone because money was confirmed or reported on them.
+    notify=False: the caller tells the administrators about the kept ones itself (bookings/cancellation.py)."""
     cancelled, kept = [], []
     with transaction.atomic():
         invoices = (Invoice.objects.select_for_update()
@@ -25,7 +26,7 @@ def cancel_unpaid_invoices(service_request):
             invoice.status = Invoice.CANCELLED
             invoice.save(update_fields=['status'])
             cancelled.append(invoice)
-    if kept:
+    if kept and notify:
         ref = service_request.reference
         notify_admins('other', f"Check the money on cancelled request {ref}",
                       f"{ref} was cancelled, but " + ', '.join(i.number for i in kept)

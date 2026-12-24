@@ -12,13 +12,23 @@ from accounts.models import HandymanProfile
 from notifications.models import Notification
 
 from .models import Invoice
+from .plans import SubscriptionPlan
 from .subscriptions import (HandymanSubscription, SubscriptionReminder, add_months, has_active_subscription,
-                            plan_options, plan_price, run_daily, subscribed_handymen)
+                            plan_options, plan_price, run_daily)
 from .test_invoicing import PASSWORD, make_user
+
+
+def first_plans():
+    """The two plans migration 0022 creates. A TransactionTestCase empties every table, so it needs them again."""
+    for order, (code, name, months, price) in enumerate([('monthly', 'Monthly', 1, '1500.00'),
+                                                         ('yearly', 'Yearly', 12, '15300.00')], start=1):
+        SubscriptionPlan.objects.get_or_create(code=code, defaults={'name': name, 'months': months,
+                                                                    'price': Decimal(price), 'sort_order': order})
 
 
 def make_handyman(username, email='', status=HandymanProfile.STATUS_ACTIVE):
     """A handyman who may be invoiced: approved, unless another status is given."""
+    first_plans()
     user = make_user(username, 'handyman')
     HandymanProfile.objects.create(user=user, status=status)
     if email:
@@ -91,22 +101,12 @@ class SubscriptionRulesTests(TestCase):
         self.assertEqual(self.sub.expires_on, add_months(old_end + timedelta(days=1), 1) - timedelta(days=1))
 
     def test_a_lapsed_handyman_restarts_from_today(self):
-        self.sub.expires_on = self.today - timedelta(days=5)
+        self.sub.expires_on = self.today - timedelta(days=8)                # after the 7 days of grace
         self.sub.save()
         invoice = self.sub.subscribe('monthly', by=self.handyman)
         self.pay(invoice)
         self.sub.refresh_from_db()
         self.assertEqual(self.sub.expires_on, add_months(self.today, 1) - timedelta(days=1))
-
-    def test_no_grace_period(self):
-        self.sub.expires_on = self.today - timedelta(days=1)
-        self.sub.save()
-        self.assertFalse(has_active_subscription(self.handyman))
-        self.assertNotIn(self.handyman, subscribed_handymen())
-        self.sub.expires_on = self.today                       # the last paid day still counts
-        self.sub.save()
-        self.assertTrue(has_active_subscription(self.handyman))
-        self.assertIn(self.handyman, subscribed_handymen())
 
     def test_already_covered_handyman_only_changes_the_plan(self):
         self.subscribe_and_pay('monthly')
@@ -220,7 +220,7 @@ class DailyJobTests(TestCase):
         self.assertEqual(SubscriptionReminder.objects.filter(subscription=sub, kind__startswith='expiring:3:').count(), 1)
 
     def test_lapsed_handyman_gets_an_invoice_and_a_lapsed_message(self):
-        sub = self.paid_sub(-1)
+        sub = self.paid_sub(-8)
         run_daily()
         self.assertEqual(sub.invoices.filter(status='issued').count(), 1)
         self.assertTrue(SubscriptionReminder.objects.filter(subscription=sub, kind__startswith='lapsed:').exists())

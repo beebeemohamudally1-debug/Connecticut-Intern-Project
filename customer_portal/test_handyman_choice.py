@@ -75,7 +75,7 @@ class ChooseHandymanTests(TestCase):
         self.assertEqual(note.url, reverse('bookings:admin_request_detail', args=[sr.pk]))
 
     def test_old_request_page_sends_and_lists_only_eligible_handymen(self):
-        self.handyman('lapsed', days=-1)
+        self.handyman('lapsed', days=-8)
         url = reverse('bookings:create_request')
         listed = self.client.get(url).context['form'].fields['chosen_handyman'].queryset
         self.assertEqual({u.username for u in listed}, {'anna', 'bruno'})
@@ -92,7 +92,7 @@ class ChooseHandymanTests(TestCase):
 
     def test_unapproved_unsubscribed_or_suspended_cannot_be_chosen(self):
         pending = self.handyman('pending', status=HandymanProfile.STATUS_PENDING)
-        lapsed = self.handyman('lapsed', days=-1)
+        lapsed = self.handyman('lapsed', days=-8)
         self.bruno.is_suspended = True
         self.bruno.save()
         listed = [h['name'] for h in self.client.get(self.url).context['handymen']]

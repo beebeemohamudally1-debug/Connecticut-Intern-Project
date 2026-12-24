@@ -138,7 +138,9 @@
                     <li>
                         <div class="rq"><strong>{% if r.action == 'modify' %}Change {{ r.current }} to {{ r.skill }}{% elif r.action == 'remove' %}Remove {{ r.skill }}{% else %}{{ r.skill }}{% endif %}</strong>
                             <small class="muted">{{ r.ref }} &middot; {{ r.submitted|date:"j M Y" }}</small>
-                            {% if r.note %}<small class="rq-note"><b>Administrator:</b> {{ r.note }}</small>{% endif %}</div>
+                            {% if r.note %}<small class="rq-note"><b>Administrator:</b> {{ r.note }}</small>{% endif %}
+                            {% if r.pending %}<details class="rq-undo"><summary>Withdraw</summary>
+                                <form method="post" action="{% url 'dashboard:skill_withdraw' r.pk %}">{% csrf_token %}<span>Take back this request?</span><button class="btn-o is-danger" type="submit">Yes, withdraw it</button></form></details>{% endif %}</div>
                         <span class="b {{ r.tone }}">{{ r.status }}</span>
                     </li>
                     {% empty %}<li class="mut">No skill requests yet.</li>{% endfor %}
@@ -212,14 +214,15 @@
 <!-- ================= Subscription ================= -->
 <section id="tab-plan" role="tabpanel" aria-labelledby="t-plan"{% if tab != 'plan' %} hidden{% endif %}>
     {# Subscription comes from the payments app (teammate module): status from the hc_subscription context, #}
-    {# plans, invoices and payment on the existing My Subscription page. Nothing is changed here. #}
+    {# plans, invoices and payment are on the Billing page. This is only a short summary. #}
     <section class="card">
         <div class="card-head"><h2>Subscription</h2><span class="b {% if hc_subscription.is_active %}gr{% else %}ye{% endif %}">{{ hc_subscription.state_label|default:"Not subscribed" }}</span></div>
         <div class="row"><span>Listing</span><strong>{% if hc_subscription.is_active %}Visible in search{% else %}Hidden, no new requests{% endif %}</strong></div>
         <div class="row"><span>Paid until</span><strong>{% if hc_subscription.expires_on %}{{ hc_subscription.expires_on|date:"j M Y" }}{% else %}&ndash;{% endif %}</strong></div>
+        {% if hc_subscription.in_grace %}<div class="row"><span>Can take new jobs until</span><strong>{{ hc_subscription.access_ends_on|date:"j M Y" }}</strong></div>{% endif %}
         {% if hc_subscription.days_left is not None %}<div class="row"><span>Days left</span><strong>{{ hc_subscription.days_left }}</strong></div>{% endif %}
         {% if hc_subscription.show_banner %}<p class="muted small">{{ hc_subscription.banner_title }} {{ hc_subscription.banner_text }}</p>{% endif %}
-        <a class="btn big" href="{% url 'payments:my_subscription' %}">Open my subscription</a>
+        <a class="btn big" href="{% url 'payments:my_subscription' %}">Open Billing</a>
     </section>
 </section>
 
