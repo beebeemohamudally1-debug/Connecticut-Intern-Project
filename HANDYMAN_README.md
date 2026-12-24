@@ -53,7 +53,7 @@ Required: handyman date/morning-afternoon proposal, customer acceptance or rejec
 7. Estimates and Service Quotations (2.1–2.10)
 Partial. payments/views.py, payments/forms.py, payments/models.py and payments/quotations.py implement submission, revision, detail, legacy estimates and structured Service Quotations. The current quotation list includes waiting requests, latest non-replaced service quotations and legacy estimates. Service quotations include labour, material lines and a platform fee on labour; revisions retain prior versions. The system sends passing quotations or holds them for administrator review; held quotations may be approved or returned with a reason.
 
-Current check_quotation() checks missing work/parts details, minimum description length, service price range and keyword matching. This is a heuristic, not semantic verification. The complete v4 estimated-hours requirement, hours-to-price check and global high-value threshold require further implementation/verification. Fee rates and price limits must follow agreed configuration, not new hard-coded assumptions.
+Current check_quotation() checks missing work/parts details, minimum description length, service price range and keyword matching. It also checks that estimated hours were given, labour per hour against the hourly rate range, and the total against the hold amount (both on the admin Settings page). This is a heuristic, not semantic verification. Fee rates and price limits must follow agreed configuration, not new hard-coded assumptions.
 
 Relevant actions: payments:estimate_submit, estimate_resubmit, handyman_quotation_detail, handyman_quotation_revise. Customers approve, decline or request revision through their portal. Quotation validity and withdrawal/replacement rules require agreement. The approved version remains the agreed commercial record; later increases require approval.
 
@@ -191,7 +191,7 @@ HM8 location	Event GPS, travel, directions, absence review and capture warnings 
 BRN, availability, quota	Pending full requirements
 Inspection	Existing appointment/invoice pieces; handyman request flow pending
 Scheduling	Admin confirmation remains; automatic proposal workflow pending
-Quotation checks	Partial; hours/threshold and full rules outstanding
+Quotation checks	Implemented: details, length, hours, hourly rate, price range, hold amount, keywords; the amounts need a team decision
 Materials	Verify hold/resume, receipt review, refund/credit and customer materials proof
 Completion	Customer confirmation, dispute and financial eligibility pending
 Payout	Per-job implementation; grouped cycle and bank-only enforcement outstanding

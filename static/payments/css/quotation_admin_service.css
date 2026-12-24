@@ -28,6 +28,15 @@
 .qd-pill.is-held,.qd-pill.is-returned{background:#FFEFE6;color:#B4471A}
 .qs-higher td:first-child,.qs-higher .n{white-space:nowrap}
 .qs-higher td:last-child{text-align:left}
+.qd-pill.is-expired{background:#FEEDF0;color:#B74555}
+/* Who provides the materials (held quotations), and the items the customer supplies */
+.qs-provider{margin-top:14px;max-width:460px}
+.qs-provider-row{display:flex;gap:10px}
+.qs-provider-row .in{flex:1;min-width:0}
+.qs-items{list-style:none;margin:10px 0 0;padding:0}
+.qs-items li{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:10px 0;border-top:1px solid #e3e9f0;font-size:14px}
+.qs-items li>span:first-child{min-width:0;overflow-wrap:anywhere}
+.qs-items img{display:block;width:64px;height:64px;object-fit:cover;border-radius:8px;border:1px solid #d8dee8}
 
 /* Keep on-site decisions inside the card, independently of the wide quotation table. */
 #higher-cost{min-width:0;max-width:100%;box-sizing:border-box}

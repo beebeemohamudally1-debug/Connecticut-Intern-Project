@@ -21,6 +21,7 @@
 .sr-st.is-accepted, .sr-st.is-completed { color: #11836D; background: #E6F6EF; }
 .sr-st.is-booked    { color: #5A4FC4; background: #EFEDFC; }
 .sr-st.is-rejected  { color: #B74555; background: #FEEDF0; }
+.sr-st.is-released  { color: #B4471A; background: #FFEFE6; }
 .sr-st.is-cancelled { color: #718199; background: #F4F7FA; }
 /* Request stages (bookings/stages.py): done, stopped, someone must act, in hand */
 .sr-st.tone-ok   { color: #11836D; background: #E6F6EF; }

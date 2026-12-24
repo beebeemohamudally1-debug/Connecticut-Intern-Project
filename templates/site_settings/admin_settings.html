@@ -132,6 +132,14 @@
       {% include "site_settings/_field.html" with f=form.processing_fee_percent type="number" step="0.01" min="0" max="50" ph=saved.processing_fee_percent help="Added to labour only, between 0 and 50." %}
       {% include "site_settings/_field.html" with f=form.inspection_fee type="number" step="0.01" min="0.01" ph=saved.inspection_fee help="Charged when an inspection visit is booked." %}
       {% include "site_settings/_field.html" with f=form.quotation_hold_amount type="number" step="0.01" min="0.01" ph="No limit" help="A quotation above this waits for admin approval. Empty: no limit." %}
+      {% include "site_settings/_field.html" with f=form.quotation_valid_days type="number" step="1" min="1" max="365" ph=saved.quotation_valid_days help="An unanswered quotation expires after this. The customer can then choose another handyman." %}
+      {% include "site_settings/_field.html" with f=form.hourly_rate_min type="number" step="0.01" min="0.01" ph="No limit" help="Labour divided by the estimated hours. Below this, the quotation waits for admin approval." %}
+      {% include "site_settings/_field.html" with f=form.hourly_rate_max type="number" step="0.01" min="0.01" ph="No limit" help="Above this, the quotation waits for admin approval. Empty: no limit." %}
+      <div class="st-field">
+        <span class="st-label">Who provides the materials</span>
+        <label class="st-check"><input type="checkbox" name="{{ form.confirm_materials_provider.html_name }}" id="{{ form.confirm_materials_provider.id_for_label }}"{% if form.confirm_materials_provider.value %} checked{% endif %}> An administrator confirms it before the quotation is sent</label>
+        <p class="st-help">Off: the customer's answer on the request stands.</p>
+      </div>
     </div>
   </div>
 

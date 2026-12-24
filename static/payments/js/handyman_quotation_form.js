@@ -12,6 +12,8 @@
   var template = document.querySelector('[data-row-template]');
   var feePercent = parseFloat(form.getAttribute('data-fee')) || 0;
   var labourInput = form.querySelector('[name="labour_amount"]');
+  var hoursInput = form.querySelector('[name="estimated_hours"]');
+  var rateLine = form.querySelector('[data-rate]');
   var base = parseFloat(form.getAttribute('data-base'));
   var onSite = form.getAttribute('data-on-site') === 'true';
 
@@ -59,6 +61,12 @@
     set('labour', labour);
     set('fee', fee);
 
+    if (rateLine) {
+      var hours = num(hoursInput);
+      rateLine.hidden = !(labour > 0 && hours > 0);
+      if (!rateLine.hidden) rateLine.querySelector('[data-rate-value]').textContent = money(labour / hours);
+    }
+
     if (onSite && !isNaN(base)) {
       var newTotal = round2(base + materials);
 
@@ -105,6 +113,24 @@
 
     update();
   });
+
+  /* Items the customer supplies: add and remove rows, no prices */
+  var supplies = form.querySelector('[data-supply-rows]');
+  if (supplies) {
+    var clear = function (row) { row.querySelectorAll('input').forEach(function (input) { input.value = ''; }); };
+    form.querySelector('[data-add-supply]').addEventListener('click', function () {
+      var row = supplies.querySelector('[data-row]').cloneNode(true);
+      clear(row);
+      supplies.appendChild(row);
+      row.querySelector('input').focus();
+    });
+    supplies.addEventListener('click', function (event) {
+      var button = event.target.closest('[data-remove]');
+      if (!button) return;
+      var row = button.closest('[data-row]');
+      if (supplies.querySelectorAll('[data-row]').length > 1) row.remove(); else clear(row);
+    });
+  }
 
   form.addEventListener('input', update);
 

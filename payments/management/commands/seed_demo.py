@@ -24,10 +24,12 @@ from bookings.services import request_inspection
 from complaints.models import Complaint, ComplaintEvidence, ComplaintLog, ComplaintMessage
 from jobs.models import Job, ProgressReport, TimeLog, WorkEvidence
 from reviews.models import Review
-from payments.models import (AdditionalMaterialEvidence, Invoice, InvoicePayment, LabourEstimate, MaterialPurchaseRequest, MaterialReceipt,
-                             Payment, Penalty, Quotation, Receipt, Refund)
-from payments.quotations import (answer_higher_cost, return_held, revise_service_quotation,
-                                 send_higher_cost, submit_service_quotation)
+from payments.models import (AdditionalMaterialEvidence, Invoice, InvoicePayment, LabourEstimate,
+                             MaterialPurchaseRequest, MaterialReceipt, Payment, Penalty, Quotation, Receipt, Refund)
+from payments.auto_invoice import issue_if_ready
+from payments.quotations import (answer_higher_cost, decline_service_quotation, expire_quotation, return_held,
+                                 revise_service_quotation, send_final_if_ready, send_higher_cost,
+                                 submit_service_quotation)
 from services.models import Service
 
 User = get_user_model()
@@ -71,6 +73,11 @@ class Command(BaseCommand):
         self.print_links()
 
     # ------------------------------------------------------------------ helpers
+    @staticmethod
+    def hours(labour):
+        """Demo estimated hours: about MUR 600 of labour an hour, to the nearest half hour."""
+        return max(Decimal(round(Decimal(labour) / 300)) / 2, Decimal('0.5'))
+
     def user(self, username, role, first, last, phone='', active=True):
         # The admin portal pages also need is_staff (dashboard.permissions.role_required)
         u, made = User.objects.get_or_create(
@@ -241,19 +248,20 @@ class Command(BaseCommand):
                 continue
             materials = [{'description': d, 'quantity': q, 'unit_price': p} for d, q, p in items]
             quote = submit_service_quotation(handymen[h], req, work_to_do=work, parts_or_areas=parts,
-                                             labour_amount=labour, materials=materials)
+                                             labour_amount=labour, materials=materials,
+                                             estimated_hours=self.hours(labour))
             if stage in ('changes', 'revised'):
                 quote.request_revision(customers[c], changes[key])
             if stage == 'revised':
                 quote = revise_service_quotation(handymen[h], quote, work_to_do='Sand the deck and apply one coat of stain',
-                                                 parts_or_areas=parts, labour_amount='3200',
+                                                 parts_or_areas=parts, labour_amount='3200', estimated_hours=self.hours('3200'),
                                                  materials=[{'description': 'Deck stain (4 L)', 'quantity': 1, 'unit_price': 950},
                                                             {'description': 'Sanding pack', 'quantity': 1, 'unit_price': 500}],
                                                  note='One coat, finished by Thursday.')
             if stage in ('accepted', 'paid'):
                 quote.accept(customers[c])
             elif stage == 'declined':
-                quote.decline(customers[c])
+                decline_service_quotation(customers[c], quote)
             elif stage == 'cancelled':
                 quote.cancel(admin)
             purchase = MaterialPurchaseRequest.objects.filter(request=req).first()
@@ -275,6 +283,7 @@ class Command(BaseCommand):
                 quote.refresh_from_db()
             self.ids[key]['quotation'] = quote.pk
         self.held_quotations(admin, customers, handymen)
+        self.quotation_details(admin, customers, handymen)
         self.higher_costs(admin, customers, handymen)
 
         # Private feedback: completed jobs with customer reviews (pending, approved, rejected)
@@ -846,6 +855,8 @@ class Command(BaseCommand):
         rows = [('held_price', 'Plumbing', 'Tap replacement', 0, 0, '6000',
                  'Replace the kitchen mixer tap and both isolating valves', 'Kitchen sink'),
                 ('held_short', 'Electrical', 'Socket and switch repair', 1, 1, '900', 'Fix socket', 'Kitchen'),
+                ('held_hours', 'Plumbing', 'Tap replacement', 1, 0, '1200',
+                 'Replace the leaking bathroom tap and test for leaks', 'Bathroom basin'),
                 ('held_mismatch', 'Plumbing', 'Pipe leak repair', 2, 0, '1500',
                  'Paint the bedroom walls with two coats of emulsion', 'Bedroom'),
                 ('returned', 'Electrical', 'Light fitting installation', 3, 1, '350',
@@ -862,10 +873,40 @@ class Command(BaseCommand):
             ServiceRequestAssignment.objects.create(service_request=req, handyman=handymen[h],
                                                     status='accepted', sent_by=admin, responded_at=timezone.now())
             quote = submit_service_quotation(handymen[h], req, work_to_do=work, parts_or_areas=parts,
-                                             labour_amount=labour, service=svc)
+                                             labour_amount=labour, service=svc,
+                                             estimated_hours=None if key == 'held_hours' else self.hours(labour))
             if key == 'returned' and quote.status == 'held':
                 return_held(admin, quote, 'The price looks too low for a new light. Please check the labour and '
                                           'add the fitting if you are supplying it.')
+            self.ids[key] = {'request': req.pk, 'quotation': quote.pk}
+
+    def quotation_details(self, admin, customers, handymen):
+        """A quotation with items the customer supplies (approved: demo_aisha adds the photos), and one that expired
+        before the customer answered, so the request is open for another handyman."""
+        rows = [('customer_supplies', 'Plumbing', 0, 'customer', '1800',
+                 'Fit the customer\'s mixer tap and hoses and test for leaks', 'Kitchen sink',
+                 [('Mixer tap, 1/2 inch', 1), ('Flexible hose, 40 cm', 2), ('PTFE tape', 1)]),
+                ('expired', 'Plumbing', 3, 'handyman', '1500', 'Clear the blocked drain pipe and test the flow', 'Kitchen drain', [])]
+        for key, category, c, provider, labour, work, parts, items in rows:
+            req = ServiceRequest.objects.create(
+                customer=customers[c], chosen_handyman=handymen[0], service_category=category,
+                problem_description=f'Demo request: {work}.',
+                service_address='12 Royal Road, Port Louis', contact_name=customers[c].get_full_name(),
+                contact_phone='5 123 4567', preferred_date=date(2026, 11, 25), preferred_slot='morning',
+                status='assigned', materials_provider=provider)
+            ServiceRequestAssignment.objects.create(service_request=req, handyman=handymen[0],
+                                                    status='accepted', sent_by=admin, responded_at=timezone.now())
+            quote = submit_service_quotation(
+                handymen[0], req, work_to_do=work, parts_or_areas=parts, labour_amount=labour,
+                estimated_hours=self.hours(labour),
+                customer_materials=[{'description': d, 'quantity': q} for d, q in items])
+            if key == 'expired':
+                Quotation.objects.filter(pk=quote.pk).update(valid_until=timezone.localdate() - timedelta(days=1))
+                quote.refresh_from_db()
+                expire_quotation(quote)
+            else:
+                quote.accept(customers[c])
+                issue_if_ready(req)
             self.ids[key] = {'request': req.pk, 'quotation': quote.pk}
 
     def higher_costs(self, admin, customers, handymen):

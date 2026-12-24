@@ -37,6 +37,18 @@ class SiteSettings(models.Model):
         'Quotation hold amount (MUR)', max_digits=12, decimal_places=2, null=True, blank=True,
         validators=[MinValueValidator(Decimal('0.01'))])
 
+    # Quotation checks (payments/quotations.py): labour divided by the estimated hours must be in this range
+    hourly_rate_min = models.DecimalField(
+        'Lowest hourly rate (MUR)', max_digits=10, decimal_places=2, null=True, blank=True,
+        validators=[MinValueValidator(Decimal('0.01'))])
+    hourly_rate_max = models.DecimalField(
+        'Highest hourly rate (MUR)', max_digits=10, decimal_places=2, null=True, blank=True,
+        validators=[MinValueValidator(Decimal('0.01'))])
+    quotation_valid_days = models.PositiveSmallIntegerField(
+        'Quotation valid for (days)', null=True, blank=True,
+        validators=[MinValueValidator(1), MaxValueValidator(365)])
+    confirm_materials_provider = models.BooleanField('Admin confirms who provides the materials', default=False)
+
     # Record
     updated_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,
                                    on_delete=models.SET_NULL, related_name='+')

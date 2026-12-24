@@ -33,6 +33,7 @@ QUOTE_LABEL = {
     Quotation.DRAFT: 'Draft', Quotation.SENT: 'Awaiting customer', Quotation.REVISION_REQUESTED: 'Changes requested',
     Quotation.REVISED: 'Revised, not sent', Quotation.ACCEPTED: 'Accepted', Quotation.DECLINED: 'Declined',
     Quotation.CANCELLED: 'Cancelled', Quotation.REPLACED: 'Replaced',
+    Quotation.EXPIRED: 'Expired',
 }
 
 
@@ -185,7 +186,7 @@ def payment_status(request, request_id):
                 'title': title, 'ref': q.number, 'amount': _money(q.total_amount) + ' more',
                 'status': status, 'tone': tone, 'paid_on': paid_on,
                 # A higher cost the customer declined (or that was withdrawn) leaves nothing to pay
-                'closed': q.status in (Quotation.DECLINED, Quotation.CANCELLED, Quotation.REPLACED),
+                'closed': q.status in (Quotation.DECLINED, Quotation.CANCELLED, Quotation.REPLACED, Quotation.EXPIRED),
                 'url': reverse('payments:quotation_detail_admin', args=[q.extra_for_id]) + '#higher-cost',
             })
             continue

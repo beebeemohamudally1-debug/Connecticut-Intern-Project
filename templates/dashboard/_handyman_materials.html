@@ -9,7 +9,9 @@
             {% endif %}
         </div>
     </div>
-
+    {% if w.customer_items %}
+    <p class="small"><strong>The customer supplies {{ w.customer_items|length }} item{{ w.customer_items|length|pluralize }}:</strong> {{ w.customer_photos }} of {{ w.customer_items|length }} with a photo. <a href="{% url 'payments:handyman_quotation_detail' w.service_quotation.pk %}#customer-materials">See the list and photos</a></p>
+    {% endif %}
     {% if not readonly and w.job.status != 'completed' %}
     <ol class="steps" aria-label="Before you buy">
         <li class="on">

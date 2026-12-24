@@ -6,7 +6,7 @@ archiving or unarchiving in one portal never changes the other two. The administ
 What can be archived:
     request         completed or cancelled. Its jobs, appointments, quotations and paid invoices go with it
     appointment     completed or cancelled
-    quotation       declined or cancelled, or its request is finished. Replaced versions are never in the lists
+    quotation       declined, expired or cancelled, or its request is finished. Replaced versions are never in the lists
     invoice         paid
     complaint       resolved
     ticket          closed
@@ -257,7 +257,8 @@ def _finished(kind):
     if kind == APPOINTMENTS:
         return Q(status__in=[Appointment.STATUS_COMPLETED, Appointment.STATUS_CANCELLED])
     if kind == QUOTATIONS:          # an accepted one is needed until the work is over
-        return Q(status__in=[Quotation.DECLINED, Quotation.CANCELLED]) | Q(request__status__in=FINISHED)
+        return (Q(status__in=[Quotation.DECLINED, Quotation.CANCELLED, Quotation.EXPIRED])
+                | Q(request__status__in=FINISHED))
     if kind == JOBS:
         return Q(status__in=[Job.COMPLETED, Job.CANCELLED])
     return Q(status=Invoice.PAID)
@@ -274,7 +275,8 @@ def is_finished(kind, record):
         return record.status in FINISHED
     if kind == QUOTATIONS:
         return record.status != Quotation.REPLACED and (
-            record.status in (Quotation.DECLINED, Quotation.CANCELLED) or record.request.status in FINISHED)
+            record.status in (Quotation.DECLINED, Quotation.CANCELLED, Quotation.EXPIRED)
+            or record.request.status in FINISHED)
     return record.status in {
         APPOINTMENTS: (Appointment.STATUS_COMPLETED, Appointment.STATUS_CANCELLED), JOBS: (Job.COMPLETED, Job.CANCELLED),
         COMPLAINTS: (Complaint.RESOLVED,), TICKETS: (Ticket.CLOSED,), INVOICES: (Invoice.PAID,)}[kind]

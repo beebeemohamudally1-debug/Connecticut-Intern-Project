@@ -12,7 +12,8 @@ TABS = {
     'company': ['company_name', 'address', 'phone', 'email', 'support_hours'],
     'documents': ['logo', 'remove_logo', 'brn', 'vat_number'],
     'payments': ['bank_name', 'account_number', 'processing_fee_percent', 'inspection_fee',
-                 'quotation_hold_amount'],
+                 'quotation_hold_amount', 'hourly_rate_min', 'hourly_rate_max', 'quotation_valid_days',
+                 'confirm_materials_provider'],
 }
 
 
@@ -57,6 +58,21 @@ class SiteSettingsForm(forms.ModelForm):
     def clean_quotation_hold_amount(self):
         return self._amount('quotation_hold_amount', Decimal('0.01'), None,
                             'Enter an amount above 0, or leave it empty for no limit.')
+
+    def clean_hourly_rate_min(self):
+        return self._amount('hourly_rate_min', Decimal('0.01'), None,
+                            'Enter an amount above 0, or leave it empty for no limit.')
+
+    def clean_hourly_rate_max(self):
+        highest = self._amount('hourly_rate_max', Decimal('0.01'), None,
+                               'Enter an amount above 0, or leave it empty for no limit.')
+        lowest = self.cleaned_data.get('hourly_rate_min')
+        if lowest is not None and highest is not None and highest < lowest:
+            raise forms.ValidationError('The highest rate must be the same as or above the lowest rate.')
+        return highest
+
+    def clean_quotation_valid_days(self):
+        return self._amount('quotation_valid_days', 1, 365, 'Enter a number of days between 1 and 365.')
 
     def tab_with_error(self):
         for tab, names in TABS.items():

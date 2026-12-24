@@ -4,10 +4,13 @@
   Service Quotation form (handyman): new (payments:estimate_submit) or a new version after the customer asked
   for changes or the administrator returned it (payments:handyman_quotation_revise). The quotation checks run
   when it is saved: it is sent, or held for the administrator.
-  Context: form (ServiceQuotationForm: service, work_to_do, parts_or_areas, labour_amount, note), rows (material rows:
-  description, quantity, unit_price), service_request, quotation (the version being revised, or None),
+  Context: form (ServiceQuotationForm: service, work_to_do, parts_or_areas, labour_amount,
+  estimated_hours, note), rows (material rows: description, quantity, unit_price), supplies (items the customer
+  supplies: description, quantity), customer_supplies (show that list: not when the handyman buys the materials),
+  service_request, quotation (the version being revised, or None),
   fee_percent (added to labour only).
-  POST: the form fields plus material_description, material_quantity, material_unit_price (one per row).
+  POST: the form fields plus material_description, material_quantity, material_unit_price, and
+  supply_description, supply_quantity (one per row).
   The totals on the page are a preview worked out in the browser (handyman_quotation_form.js); the server
   works them out again when the quotation is saved.
 {% endcomment %}
@@ -36,11 +39,12 @@
       {% for field in form %}{% if field.name != 'note' %}
       <label for="{{ field.id_for_label }}">{{ field.label }}</label>
       {{ field }}
+      {% if field.help_text %}<p class="muted small hq-help">{{ field.help_text }}</p>{% endif %}
       {% if field.errors %}<ul class="errorlist">{% for e in field.errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
       {% endif %}{% endfor %}
     </section>
 
-    <section class="card">
+    <section class="card"{% if not handyman_materials %} style="display:none"{% endif %}>
       <div class="hq-head"><h2>Materials</h2><span class="muted small">Only if you are providing them. At cost, no fee.</span></div>
       <table class="hq-rows">
         <thead><tr><th>Item</th><th class="n">Quantity</th><th class="n">Unit price (MUR)</th><th class="n">Total</th><th><span class="sr-only">Remove</span></th></tr></thead>
@@ -59,6 +63,26 @@
       <button class="btn-o s" type="button" data-add>+ Add item</button>
     </section>
 
+    {% if customer_supplies %}
+    <section class="card" data-supplies>
+      <div class="hq-head"><h2>The customer supplies</h2><span class="muted small">{% if service_request.materials_provider == 'customer' %}This customer provides the materials.{% else %}Only if the customer provides them.{% endif %} Not in the price.</span></div>
+      <p class="muted small">List what they must have ready. After they approve, they add a photo of each item so you can check it.</p>
+      <table class="hq-rows hq-supplies">
+        <thead><tr><th>Item</th><th class="n">Quantity</th><th><span class="sr-only">Remove</span></th></tr></thead>
+        <tbody data-supply-rows>
+          {% for row in supplies %}
+          <tr data-row>
+            <td><input class="in" name="supply_description" maxlength="200" value="{{ row.description|default:'' }}" placeholder="e.g. Mixer tap, 1/2 inch" aria-label="Item the customer supplies"></td>
+            <td class="n"><input class="in" name="supply_quantity" type="number" min="1" step="1" placeholder="Qty" value="{{ row.quantity|default:'' }}" inputmode="numeric" aria-label="Quantity"></td>
+            <td><button class="hq-x" type="button" data-remove aria-label="Remove this item">&times;</button></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      <button class="btn-o s" type="button" data-add-supply>+ Add item</button>
+    </section>
+    {% endif %}
+
     <section class="card">
       <label for="{{ form.note.id_for_label }}">{{ form.note.label }}</label>
       {{ form.note }}
@@ -73,6 +97,7 @@
       <div><dt>Materials (at cost)</dt><dd data-sum="materials">MUR 0.00</dd></div>
       <div class="hq-total"><dt>Total</dt><dd data-sum="total">MUR 0.00</dd></div>
     </dl>
+    <p class="muted small" data-rate hidden>Your labour is <strong data-rate-value></strong> an hour.</p>
     <p class="muted small">The fee is added to labour only. You receive the labour amount; materials are reimbursed from approved receipts.</p>
     <button class="btn hq-send" type="submit">{% if quotation %}Send new version{% else %}Send to customer{% endif %}</button>
     <a class="btn-o hq-send" href="{% if quotation %}{% url 'payments:handyman_quotation_detail' quotation.pk %}{% else %}{% url 'payments:my_estimates' %}{% endif %}">Cancel</a>

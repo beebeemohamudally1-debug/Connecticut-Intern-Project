@@ -13,17 +13,19 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
+from site_settings.values import current as current_settings
 from .material_navigation import material_request_url as _material_request_url
 from accounts.paging import paginate
 from archive.services import in_lists, materials_in_lists
 from bookings.models import ServiceRequest, ServiceRequestAssignment
+from bookings.services import can_choose_another
 from notifications.services import notify_admins, notify_user
 
 from .forms import (InspectionInvoiceForm, InvoiceIssueForm, InvoicePaymentForm, LabourEstimateForm,
                     MaterialReceiptForm, MaterialRequestForm, NoteForm, PaymentForm, PenaltyForm, QuotationForm,
                     RefundForm, ServiceQuotationForm, TransferReportForm)
 from .history import customer_payment_rows
-from .models import (BANK_TRANSFER, Invoice, InvoicePayment, LabourEstimate, MaterialPurchaseRequest, MaterialReceipt,
+from .models import (BANK_TRANSFER, CustomerMaterial, Invoice, InvoicePayment, LabourEstimate, MaterialPurchaseRequest, MaterialReceipt,
                      Payment, Penalty, Quotation, QuotationLine, Receipt, Refund, inspection_fee, invoice_amounts,
                      invoice_quotations, processing_fee_percent, request_payment_state)
 from .alerts import handyman_for, handyman_notified_on
@@ -211,6 +213,9 @@ def _service_quotation_admin(request, quotation):
         'higher_costs': list(quotation.extra_costs.order_by('-created_at')),
         'approved_materials': service_quotes.approved_materials(quotation),
         'from_materials': request.GET.get('from') == 'materials',
+        'customer_materials': list(quotation.customer_materials.all()),
+        'confirm_provider': quotation.status == Quotation.HELD and current_settings().confirm_materials_provider,
+        'provider_choices': ServiceRequest.MATERIALS_CHOICES,
     })
 
 
@@ -247,6 +252,23 @@ def quotation_check(request, pk):
     except ValidationError as error:
         messages.error(request, ' '.join(error.messages))
 
+    return redirect('payments:quotation_detail_admin', pk=pk)
+
+
+@role_required('admin')
+@require_POST
+def quotation_confirm_provider(request, pk):
+    """The administrator confirms, or corrects, who provides the materials for a held quotation."""
+    quotation = get_object_or_404(Quotation, pk=pk, quotation_type=Quotation.SERVICE)
+    try:
+        changed = service_quotes.confirm_materials_provider(request.user, quotation, request.POST.get('provider', ''))
+        messages.success(request, 'Materials provider changed. The customer and the handyman were told.'
+                         if changed else 'Materials provider confirmed.')
+        quotation.refresh_from_db()
+        if quotation.status == Quotation.RETURNED:
+            messages.info(request, 'The quotation no longer matched, so it was returned to the handyman.')
+    except ValidationError as error:
+        messages.error(request, ' '.join(error.messages))
     return redirect('payments:quotation_detail_admin', pk=pk)
 
 
@@ -665,6 +687,12 @@ def _material_rows(post):
         post.getlist('material_description'), post.getlist('material_quantity'), post.getlist('material_unit_price'))]
 
 
+def _customer_material_rows(post):
+    """The items the customer supplies, posted by the quotation form (supply_description, supply_quantity lists)."""
+    return [{'description': d, 'quantity': q} for d, q in zip(
+        post.getlist('supply_description'), post.getlist('supply_quantity'))]
+
+
 def _sent_or_held_message(request, quotation):
     version = f'Version {quotation.revision_number}' if quotation.previous_id else 'Quotation'
     if quotation.status == Quotation.HELD:
@@ -674,9 +702,15 @@ def _sent_or_held_message(request, quotation):
         messages.success(request, f'{version} sent to the customer: MUR {quotation.total_amount:,.2f}.')
 
 
-def _quotation_form_page(request, service_request, *, form, rows, quotation=None):
+def _quotation_form_page(request, service_request, *, form, rows, supplies=(), quotation=None):
     return render(request, 'payments/handyman_quotation_form.html', {
-        'form': form, 'rows': rows or [{}], 'service_request': service_request, 'quotation': quotation,
+        'form': form, 'rows': rows or [{}], 'supplies': list(supplies) or [{}],
+        # The customer's own list: not when the handyman buys the materials (unless rows are already filled in)
+        # The handyman's priced materials: not when the customer provides them (unless rows are already filled in)
+        'handyman_materials': (service_request.materials_provider != ServiceRequest.MATERIALS_CUSTOMER
+                               or any(row.get('description') for row in rows)),
+        'customer_supplies': (service_request.materials_provider != ServiceRequest.MATERIALS_HANDYMAN
+                              or any(row.get('description') for row in supplies)), 'service_request': service_request, 'quotation': quotation,
         'fee_percent': processing_fee_percent(),
     })
 
@@ -694,16 +728,17 @@ def estimate_submit(request, request_id):
         return redirect('payments:my_estimates')
     form = ServiceQuotationForm(request.POST or None, services=service_quotes.services_for(service_request))
     rows = _material_rows(request.POST) if request.method == 'POST' else []
+    supplies = _customer_material_rows(request.POST) if request.method == 'POST' else []
     if request.method == 'POST' and form.is_valid():
         try:
             quotation = service_quotes.submit_service_quotation(request.user, service_request, materials=rows,
-                                                                **form.cleaned_data)
+                                                                customer_materials=supplies, **form.cleaned_data)
         except ValidationError as error:
             _form_error(form, error)
         else:
             _sent_or_held_message(request, quotation)
             return redirect('payments:handyman_quotation_detail', pk=quotation.pk)
-    return _quotation_form_page(request, service_request, form=form, rows=rows)
+    return _quotation_form_page(request, service_request, form=form, rows=rows, supplies=supplies)
 
 
 @role_required('handyman')
@@ -714,6 +749,7 @@ def handyman_quotation_detail(request, pk):
     return render(request, 'payments/handyman_quotation_detail.html', {
         'quotation': quotation, 'lines': quotation.lines.all(),
         'versions': service_quotes.versions(quotation), 'latest': service_quotes.latest_version(quotation),
+        'customer_materials': list(quotation.customer_materials.all()),
     })
 
 
@@ -729,17 +765,21 @@ def handyman_quotation_revise(request, pk):
     est = quotation.labour_estimate
     form = ServiceQuotationForm(request.POST or None, services=service_quotes.services_for(quotation.request), initial={
         'service': quotation.service_id or '', 'work_to_do': est.work_to_do, 'parts_or_areas': est.parts_or_areas,
-        'labour_amount': quotation.labour_amount, 'note': quotation.handyman_note})
+        'labour_amount': quotation.labour_amount, 'estimated_hours': quotation.estimated_hours, 'note': quotation.handyman_note})
     rows = _material_rows(request.POST) if request.method == 'POST' else service_quotes.material_lines_for_form(quotation)
+    supplies = (_customer_material_rows(request.POST) if request.method == 'POST'
+                else service_quotes.customer_materials_for_form(quotation))
     if request.method == 'POST' and form.is_valid():
         try:
-            new = service_quotes.revise_service_quotation(request.user, quotation, materials=rows, **form.cleaned_data)
+            new = service_quotes.revise_service_quotation(request.user, quotation, materials=rows,
+                                                          customer_materials=supplies, **form.cleaned_data)
         except ValidationError as error:
             _form_error(form, error)
         else:
             _sent_or_held_message(request, new)
             return redirect('payments:handyman_quotation_detail', pk=new.pk)
-    return _quotation_form_page(request, quotation.request, form=form, rows=rows, quotation=quotation)
+    return _quotation_form_page(request, quotation.request, form=form, rows=rows, supplies=supplies,
+                                quotation=quotation)
 
 
 @role_required('handyman')
@@ -1214,12 +1254,27 @@ def quotation_detail(request, pk):
     if request.method == 'POST':
         done = False
 
-        if 'accept' in request.POST:
+        if quotation.past_validity and service_quotes.expire_quotation(quotation):     # the daily command has not run yet
+            if can_choose_another(quotation.request):
+                messages.info(request, 'This quotation has expired. You can choose another handyman.')
+            else:
+                messages.info(request, 'This quotation has expired. Our team will contact you about the next step.')
+
+        elif 'accept' in request.POST:
             done = _run(
                 request,
                 lambda: quotation.accept(request.user),
                 'You accepted the quotation.',
             )
+
+        elif 'decline' in request.POST and quotation.is_service:
+            done = _run(
+                request,
+                lambda: service_quotes.decline_service_quotation(request.user, quotation),
+                'You declined the quotation.',
+            )
+            if done and can_choose_another(quotation.request):
+                messages.info(request, 'You can now choose another handyman.')
 
         elif 'decline' in request.POST:
             done = _run(
@@ -1342,6 +1397,13 @@ def _customer_quotation_context(quotation):
         latest = seen[0] if seen else quotation
         context['latest'] = latest if latest.pk != quotation.pk else None
         context['final_quotation'] = getattr(quotation, 'final_material', None)
+        if quotation.valid_until:
+            context['valid_until'] = quotation.valid_until.strftime('%d %b %Y')
+        context['customer_materials'] = list(quotation.customer_materials.all())
+        context['can_add_photos'] = not service_quotes.photo_issue(quotation)
+        context['can_choose'] = can_choose_another(quotation.request)
+        if quotation.status in (Quotation.DECLINED, Quotation.EXPIRED):
+            context['status_tone'] = 'bad'
         context['higher_cost'] = (_customer_visible(quotation.extra_costs.all())
                                   .exclude(status=Quotation.REPLACED).order_by('-created_at', '-pk').first())
         context['job_invoice'] = (quotation.request.invoices.filter(invoice_type=Invoice.JOB)
@@ -1662,6 +1724,38 @@ def transfer_proof(request, pk):
     if not payment.proof:
         raise Http404
     return FileResponse(payment.proof.open('rb'))
+
+
+@role_required('customer')
+@require_POST
+def customer_material_upload(request, pk):
+    """The customer adds, or replaces, the photo of one item they supply."""
+    item = get_object_or_404(CustomerMaterial.objects.select_related('quotation__request', 'quotation__labour_estimate'),
+                             pk=pk, quotation__request__customer=request.user)
+    _run(request, lambda: service_quotes.save_material_photo(request.user, item, request.FILES.get('photo')),
+         f'Photo saved for {item.description}.')
+    return redirect(reverse('payments:quotation_detail', args=[item.quotation_id]) + '#your-materials')
+
+
+@login_required
+def customer_material_photo(request, pk):
+    """The photo of an item the customer supplies. Only that customer, the handyman who made the quotation and
+    administrators may open it. Everyone else gets a 404."""
+    item = get_object_or_404(CustomerMaterial.objects.select_related('quotation__request', 'quotation__labour_estimate'), pk=pk)
+    user, quotation = request.user, item.quotation
+    allowed = (user.role == 'admin'
+               or (user.role == 'customer' and quotation.request.customer_id == user.pk)
+               or (user.role == 'handyman' and quotation.handyman == user))
+    if not allowed or not item.photo:
+        raise Http404
+    try:
+        response = FileResponse(item.photo.open('rb'))
+    except FileNotFoundError:
+        raise Http404
+    response['X-Content-Type-Options'] = 'nosniff'
+    response['Cache-Control'] = 'private, no-store'
+    return response
+
 
 @role_required('admin')
 def penalty_list(request):

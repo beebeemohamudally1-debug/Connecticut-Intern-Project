@@ -225,7 +225,7 @@ def job_requests(request):
             a.status == ServiceRequestAssignment.STATUS_ACCEPTED
             and sr.status == ServiceRequest.STATUS_ASSIGNED
             and a.inspection is None
-            and not sr.quotations.all()
+            and all(q.status in ('declined', 'expired') for q in sr.quotations.all())   # an earlier handyman's
         )
         # the inspection visit (not a cancelled one), and whether it can be marked as done
         a.visit = max((v for v in sr.appointments.all() if v.handyman_id == request.user.id

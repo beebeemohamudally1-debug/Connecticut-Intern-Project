@@ -17,6 +17,9 @@
     higher_cost     Service Quotation only: its latest higher material cost, else None
     extras_note / extras_amount / subtotal
     valid_until, prepared_at, prepared_by
+    customer_materials Service Quotation only: items the customer supplies (CustomerMaterial). can_add_photos: the
+                    quotation is approved, so a photo of each can be added (payments:customer_material_upload)
+    can_choose      the request was reopened (declined or expired): the customer can choose another handyman
     provider        {name, initials, role_line, experience, completed_jobs, license, verified}
     appointment     {date, session, estimate, address, status_label}
     other_quotations [{reference, service, total, status, status_tone, url}], other_note
@@ -68,6 +71,8 @@
 {% elif quotation.status == 'cancelled' %}
 <div class="cp-notice"><svg class="cp-ic" aria-hidden="true"><use href="#i-file"/></svg><div><strong>Withdrawn by your handyman</strong><p>The materials stay at MUR {{ higher.before }}, as in your quotation.</p></div></div>
 {% endif %}
+{% elif quotation.past_validity %}
+<div class="cp-notice is-warn" data-hook="state-expired"><svg class="cp-ic" aria-hidden="true"><use href="#i-clock"/></svg><div><strong>This quotation has expired</strong><p>It was valid until {{ valid_until }}, so it can no longer be accepted. You can choose another handyman for the same request.</p></div></div>
 {% elif quotation.status == 'sent' %}
 <div class="cp-notice" data-hook="state-pending"><svg class="cp-ic" aria-hidden="true"><use href="#i-file"/></svg><div><strong>Your quote is ready to review</strong><p>{% if prepared_at %}Prepared {{ prepared_at }}{% endif %}{% if valid_until %} · Valid until {{ valid_until }}{% endif %}{% if prepared_at or valid_until %}. {% endif %}No work starts without your approval.</p></div></div>
 {% elif quotation.status == 'accepted' and higher_cost.status == 'sent' %}
@@ -84,7 +89,9 @@
 <div class="cp-notice is-warn" data-hook="state-revision"><svg class="cp-ic" aria-hidden="true"><use href="#i-clock"/></svg><div><strong>Revision requested</strong><p>You asked: “{{ quotation.customer_note }}”. {% if quotation.is_service %}Your handyman will send a new version.{% else %}The administrator will send a new quotation.{% endif %}</p></div></div>
 {% elif quotation.status == 'replaced' %}
 <div class="cp-notice"><svg class="cp-ic" aria-hidden="true"><use href="#i-file"/></svg><div><strong>This is an earlier version</strong><p>{% if latest %}It was replaced by version {{ latest.revision_number }}. <a class="cp-link" href="{% url 'payments:quotation_detail' latest.pk %}">Open the latest version</a>{% else %}Your handyman is preparing a new version. You will be told when it is ready.{% endif %}</p></div></div>
-{% elif quotation.status == 'declined' or quotation.status == 'cancelled' %}
+{% elif can_choose and quotation.status == 'declined' or can_choose and quotation.status == 'expired' %}
+<div class="cp-notice is-warn" data-hook="state-choose"><svg class="cp-ic" aria-hidden="true"><use href="#i-alert"/></svg><div><strong>{% if quotation.status == 'expired' %}This quotation expired{% else %}You declined this quotation{% endif %}</strong><p>{% if quotation.status == 'expired' %}It was valid until {{ valid_until }}. {% endif %}Your request {{ quotation.request.reference }} is still open. <a class="cp-link" href="{% url 'customer_portal:request_submitted' quotation.request.pk %}#choose">Choose another handyman</a></p></div></div>
+{% elif quotation.status == 'declined' or quotation.status == 'cancelled' or quotation.status == 'expired' %}
 <div class="cp-notice is-bad"><svg class="cp-ic" aria-hidden="true"><use href="#i-x-circle"/></svg><div><strong>This quotation is {{ quotation.get_status_display|lower }}</strong><p>You can still request new help at any time.</p></div></div>
 {% endif %}
 
@@ -114,6 +121,7 @@
       </div>
       {% if not quotation.is_service and not quotation.is_final and not quotation.is_extra %}<p class="cp-text-muted">{{ quotation.work_description|linebreaksbr }}</p>{% endif %}
       {% if quotation.handyman_note %}<p class="cp-small"><strong>{% if quotation.is_extra and quotation.on_site %}Reason for additional materials:{% elif quotation.is_extra %}Why it costs more:{% else %}Note from your handyman:{% endif %}</strong> {{ quotation.handyman_note|linebreaksbr }}</p>{% endif %}
+      {% if quotation.estimated_hours %}<p class="cp-small"><strong>Estimated time:</strong> {{ quotation.hours_text }}</p>{% endif %}
       {% if quotation.is_extra and quotation.on_site %}
       <hr class="cp-divider">
       <h3>Additional material report</h3><p class="cp-small">{{ quotation.on_site_report|linebreaksbr }}</p>
@@ -205,11 +213,16 @@
         <div class="cp-field"><label for="note">Ask for a change</label><textarea class="cp-textarea" id="note" name="note" rows="3" placeholder="e.g. Use a cheaper brand" required></textarea></div>
         <div style="margin-top:12px"><button class="cp-btn is-light" name="revision" value="1" type="submit">Ask for changes</button></div>
       </form>
+      {% elif quotation.past_validity %}
+      <form method="post" class="cp-actions" data-hook="expired">
+        {% csrf_token %}
+        <button class="cp-btn is-primary" name="decline" value="1" type="submit">Continue to choose another handyman</button>
+      </form>
       {% elif quotation.status == 'sent' and not quotation.is_final %}
       <form method="post" class="cp-actions" data-hook="decision">
         {% csrf_token %}
         <button class="cp-btn is-primary" name="accept" value="1" type="submit" data-cp-confirm="Accept this quotation for MUR {{ quotation.total_amount }}? You will then get an invoice to pay by bank transfer.">Accept quotation</button>
-        <button class="cp-btn is-light" name="decline" value="1" type="submit" data-cp-confirm="Decline this quotation? You can request help again later.">Decline quotation</button>
+        <button class="cp-btn is-light" name="decline" value="1" type="submit" data-cp-confirm="Decline this quotation?{% if quotation.is_service %} This handyman is released and you can choose another one for the same request. If you only want a change, use Request revision instead.{% else %} You can request help again later.{% endif %}">Decline quotation</button>
       </form>
       <hr class="cp-divider">
       <form method="post" data-hook="revision">
@@ -219,6 +232,28 @@
       </form>
       {% endif %}
     </section>
+
+    {% if customer_materials %}
+    <section class="cp-panel" id="your-materials" aria-labelledby="cp-sup-h" data-hook="customer-materials"><h2 id="cp-sup-h">Materials you supply</h2>
+      <p class="cp-panel-sub">Not included in the price. {% if can_add_photos %}Add a photo of each item, so your handyman can check it before the job. JPG or PNG, up to 10 MB.{% elif quotation.status == 'sent' %}Once you approve the quotation, you add a photo of each item here.{% endif %}</p>
+      <ul class="cp-supplies">
+        {% for item in customer_materials %}
+        <li>
+          {% if item.photo %}<a href="{% url 'payments:customer_material_photo' item.pk %}" target="_blank" rel="noopener"><img src="{% url 'payments:customer_material_photo' item.pk %}?v={{ item.photo_at|date:'U' }}" alt="Photo of {{ item.description }}" loading="lazy"></a>
+          {% else %}<span class="cp-supply-blank" aria-hidden="true"><svg class="cp-ic"><use href="#i-image"/></svg></span>{% endif %}
+          <div class="cp-supply-text"><strong>{{ item.quantity }} x {{ item.description }}</strong><span class="cp-tiny">{% if item.photo %}Photo added {{ item.photo_at|date:"d M Y" }}{% else %}No photo yet{% endif %}</span></div>
+          {% if can_add_photos %}
+          <form method="post" action="{% url 'payments:customer_material_upload' item.pk %}" enctype="multipart/form-data">
+            {% csrf_token %}
+            <input type="file" id="photo-{{ item.pk }}" name="photo" accept="image/jpeg,image/png" required aria-label="Photo of {{ item.description }}">
+            <button class="cp-btn is-light" type="submit">{% if item.photo %}Replace photo{% else %}Add photo{% endif %}</button>
+          </form>
+          {% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+    </section>
+    {% endif %}
 
     {% if earlier_versions %}
     <section class="cp-panel" data-hook="versions"><h2>Other versions</h2>
