@@ -1,0 +1,13 @@
+/* Reschedule panel (customer Appointments and handyman Assigned Jobs). Theme orange, wraps on small screens. */
+.rs-box { margin: 12px 0; padding: 12px 14px; border: 1px solid #e2e8f0; border-radius: 12px; background: #fff; overflow-wrap: anywhere; }
+.rs-open { background: #fff4ed; border-radius: 8px; padding: 10px 12px; }
+.rs-box p { margin: 0 0 6px; }
+.rs-small { color: #64748b; font-size: 13px; }
+.rs-ask summary { cursor: pointer; font-weight: 600; color: #c2410c; }
+.rs-form { display: grid; gap: 6px; margin-top: 10px; max-width: 420px; }
+.rs-form label { font-size: 13px; color: #475569; }
+.rs-in { padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 14px; width: 100%; box-sizing: border-box; }
+.rs-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.rs-btn { padding: 8px 14px; border-radius: 8px; border: 1px solid #F47939; font-weight: 600; cursor: pointer; font-size: 14px; }
+.rs-main { background: #F47939; color: #fff; }
+.rs-light { background: #fff; color: #c2410c; }

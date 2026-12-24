@@ -118,6 +118,8 @@
         </section>
         {% endif %}
 
+        {% if w.appointment and w.job %}{% load reschedule_tags %}{% reschedule_panel w.appointment %}{% endif %}
+
         {% if w.job %}
         <section class="sec" aria-labelledby="start-h">
             <h3 id="start-h">Start the job</h3>

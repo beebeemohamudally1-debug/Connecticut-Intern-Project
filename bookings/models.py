@@ -8,6 +8,7 @@ from django.utils import timezone
 from django.urls import reverse
 
 from .thread_models import RequestMessage, WorkReminder  # noqa: F401  (they live in thread_models.py)
+from .reschedule_models import RescheduleRequest  # noqa: F401  (it lives in reschedule_models.py)
 
 class ServiceRequest(models.Model):
     SLOT_MORNING = 'morning'
