@@ -353,15 +353,26 @@ def _release(sr, offer, *, role, by, reason, note, why):
     else:
         cancel_unpaid_invoices(sr, notify=False)
         _close_quotations(sr)
+    # His inspection request nobody answered goes with him: only the handyman on the job can ask for a visit
+    sr.inspection_requests.filter(handyman=offer.handyman, status='requested').update(status='closed')
     sr.status = ServiceRequest.STATUS_REVIEWING
     sr.save(update_fields=['status', 'updated_at'])
     return fixed
 
 
 def _materials_note(sr):
+    """For the administrator: who bought what, and who is repaid for it."""
     bought = materials_bought(sr)
-    return (f' Materials for {mur(bought)} were already bought: agree with the handyman who left how they reach the '
-            'customer and how he is repaid.') if bought else ''
+    if not bought:
+        return ''
+    buyers = (MaterialReceipt.objects.filter(purchase_request__request=sr).exclude(status=MaterialReceipt.REJECTED)
+              .values('uploaded_by__first_name', 'uploaded_by__last_name', 'uploaded_by__username')
+              .annotate(total=Sum('amount_spent')).order_by())
+    who = ', '.join(f"{(' '.join(filter(None, [b['uploaded_by__first_name'], b['uploaded_by__last_name']])) or b['uploaded_by__username'])}"
+                    f" {mur(b['total'])}" for b in buyers)
+    return (f' Materials for {mur(bought)} were already bought ({who}). Each handyman is repaid his own approved '
+            'receipts; the previous one is not on the job payout, so repay him separately. Agree how the materials '
+            'reach the customer.')
 
 
 @transaction.atomic
@@ -474,8 +485,11 @@ def replacements(sr):
 
 # ------------------------------------------------------------------ the fixed price
 def agreed_price(sr):
-    """What a new handyman is offered for a job that is already paid: {labour, materials, total, work, items},
-    or None when he prices the job himself. labour is without the processing fee, which is not his."""
+    """What a new handyman is offered for a job that is already paid: {labour, materials, allowance, bought, total,
+    work, items}, or None when he prices the job himself. labour is without the processing fee, which is not his.
+    materials: what is still to buy, the allowance less what the first handyman already bought (receipts not
+    rejected). It is a ceiling, not a payout: each handyman is repaid his own approved receipts
+    (payments.payouts.suggested_amounts), so nothing is counted twice."""
     if not price_is_fixed(sr):
         return None
     quotation = (sr.quotations.filter(quotation_type__in=[Quotation.SERVICE, Quotation.LABOUR],
@@ -493,20 +507,25 @@ def agreed_price(sr):
         labour = estimate.amount if estimate else quotation.total_amount
         materials, items = (material.total_amount if material else Decimal('0')), []
     bought = materials_bought(sr)
-    if bought:
-        materials, items = Decimal('0'), []              # the first handyman bought them and is repaid for them
-    return {'labour': labour, 'materials': materials, 'total': labour + materials, 'items': items,
-            'work': quotation.work_description, 'bought': bought}
+    allowance = materials
+    materials = max(allowance - bought, Decimal('0'))   # the rest is still to buy
+    return {'labour': labour, 'materials': materials, 'allowance': allowance, 'total': labour + materials,
+            'items': items, 'work': quotation.work_description, 'bought': bought}
 
 
 def take_over(sr, offer):
     """The new handyman accepted a paid job: he continues on the same quotation and invoice. The work and the
     materials to buy move to him, so he is the one who is paid. Quotation.created_by still says who priced it.
-    Materials the previous handyman bought stay his, with his receipts. Returns True when the price was fixed."""
+    The purchase request moves to him too, so he can buy what is still missing. Receipts keep who uploaded them:
+    the previous handyman is repaid his own receipts, the new one his. Returns True when the price was fixed."""
     if not price_is_fixed(sr):
         return False
     LabourEstimate.objects.filter(request=sr, quotations__status=Quotation.ACCEPTED).update(handyman=offer.handyman)
-    MaterialPurchaseRequest.objects.filter(request=sr, receipts__isnull=True).update(handyman=offer.handyman)
+    price = agreed_price(sr)
+    purchases = MaterialPurchaseRequest.objects.filter(request=sr)
+    purchases.update(handyman=offer.handyman)
+    if price and price['materials'] > 0:            # something is still to buy: receipts can be uploaded again
+        purchases.update(receipts_done_at=None, no_materials_purchased=False)
     notify_user(sr.customer, 'service_request', 'Your new handyman accepted',
                 f'{_name(offer.handyman)} takes over {sr.reference} at the same price. The date comes next.',
                 url=_customer_url(sr))

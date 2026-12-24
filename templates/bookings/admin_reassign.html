@@ -51,8 +51,8 @@
         <li><strong>{{ sr.service_address|default:"No address" }}</strong>{% if sr.preferred_date %}The customer prefers {{ sr.preferred_date|date:"d M Y" }}.{% endif %}</li>
       </ul></section>
     <section class="card" aria-labelledby="ra-price"><h2 id="ra-price">Price</h2>
-      {% if price %}<p class="ra-price">MUR {{ price.total|floatformat:"2g" }}</p><p class="ra-lead">The customer already paid or reported a transfer, so the price is fixed. The new handyman sees it before accepting: labour MUR {{ price.labour|floatformat:"2g" }}, materials MUR {{ price.materials|floatformat:"2g" }}.</p>
-      {% if price.bought %}<p class="ra-lead"><strong>Materials for MUR {{ price.bought|floatformat:"2g" }} were already bought.</strong> Agree with the handyman who bought them how they reach the customer and how he is repaid.</p>{% endif %}
+      {% if price %}<p class="ra-price">MUR {{ price.total|floatformat:"2g" }}</p><p class="ra-lead">The customer already paid or reported a transfer, so the price is fixed. The new handyman sees it before accepting: labour MUR {{ price.labour|floatformat:"2g" }}, and materials still to buy up to MUR {{ price.materials|floatformat:"2g" }}, repaid from his approved receipts.</p>
+      {% if price.bought %}<p class="ra-lead"><strong>Materials for MUR {{ price.bought|floatformat:"2g" }} of MUR {{ price.allowance|floatformat:"2g" }} were already bought.</strong> Each handyman is repaid his own approved receipts. The handyman who bought them is not on the job payout: repay him separately, and agree how the materials reach the customer.</p>{% endif %}
       {% else %}<p class="ra-lead">Nothing is paid for the job. {% if current %}The quotation and unpaid invoices are cancelled, and the{% else %}The{% endif %} new handyman sends his own quotation.</p>{% endif %}
     </section>
   </div>

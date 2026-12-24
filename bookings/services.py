@@ -683,6 +683,10 @@ def complete_inspection(visit, actor):
     by_handyman = actor.pk == visit.handyman_id
     if not by_handyman:
         _require_admin(actor)
+    elif not visit.service_request.handyman_responses.filter(
+            handyman=actor, status=ServiceRequestAssignment.STATUS_ACCEPTED).exists():
+        # A handyman who withdrew or was replaced keeps a read-only history (bookings/cancellation.py)
+        raise ValidationError('You are no longer on this request. An administrator can mark the visit.')
     if visit.status == Appointment.STATUS_COMPLETED:
         raise ValidationError('This visit is already marked as done.')
     if visit.status == Appointment.STATUS_CONFIRMED and _slot_start(visit) > timezone.now():

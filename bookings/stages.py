@@ -77,12 +77,16 @@ class Stage:
     note: str = ''          # a short reason, e.g. "A complaint is open on the job."
     unanswered: bool = False    # the Declined stage, reached because the handyman did not answer in time
     no_other: bool = False      # ...and nobody else can be offered the request, so it stays with that handyman
+    left: str = ''          # the handyman who had accepted is gone: 'withdrew' (he left) or 'replaced' (an administrator
+                            # gave the job to someone else). Never 'declined': he had accepted (review of 23 Dec).
     money: str = ''         # a cancelled request: 'refund' (to be refunded), 'decide' (the administrator decides),
                             # 'kept' (kept for a reason, nothing to do) or '' (nothing paid). See _cancelled_stage.
 
     @property
     def short(self):
         """The label for small badges."""
+        if self.key == DECLINED and self.left:
+            return {'withdrew': 'Handyman withdrew', 'replaced': 'Handyman replaced'}[self.left]
         if self.key == CANCELLED and self.money in ('refund', 'decide'):
             return {'refund': 'Cancelled · refund due', 'decide': 'Cancelled · to decide'}[self.money]
         if self.key == DECLINED:
@@ -101,9 +105,10 @@ class Stage:
         return 'wait'
 
 
-def make(key, note='', waiting_on=None, label=None, unanswered=False, no_other=False, money=''):
+def make(key, note='', waiting_on=None, label=None, unanswered=False, no_other=False, money='', left=''):
     number, default_label, default_waiting = STAGES[key]
-    return Stage(key, label or default_label, number, waiting_on or default_waiting, note, unanswered, no_other, money)
+    return Stage(key, label or default_label, number, waiting_on or default_waiting, note, unanswered, no_other, left,
+                 money)
 
 
 # ------------------------------------------------------------------ loading
@@ -365,10 +370,14 @@ def _handyman_left(rec):
     paid = rec.payment_state() in ('paid', 'partial') or rec.payment_to_check()
     if latest.status == Offer.STATUS_SENT:
         return make(SUBMITTED, 'Offered to a new handyman at the agreed price.' if paid else '')
+    if latest.status == Offer.STATUS_ENDED:
+        left = 'withdrew' if latest.ended_by_role == 'handyman' else 'replaced'
+        gone = 'The handyman withdrew from the job.' if left == 'withdrew' else 'The handyman was taken off the job.'
+    else:                                               # the next handyman asked declined: a real decline
+        left, gone = '', 'The new handyman declined the job.'
     if paid:
-        return make(DECLINED, 'The handyman left the job. An administrator finds a new handyman at the same price.',
-                    'Admin')
-    return make(DECLINED, 'The handyman left the job. The customer chooses another handyman.')
+        return make(DECLINED, f'{gone} An administrator finds a new handyman at the same price.', 'Admin', left=left)
+    return make(DECLINED, f'{gone} The customer chooses another handyman.', left=left)
 
 
 def _fee_refunded(rec):

@@ -51,12 +51,11 @@ def _payment_checks(sr):
     """Quotation and payment checks for a service appointment (FR-A-9 part C).
 
     The labour quotation must be accepted and paid; a material quotation, if there is one,
-    must be accepted and paid too.
+    must be accepted and paid too. The quotations are the ones bookings.services.service_payment_readiness
+    checks, so a Service Quotation (labour and materials together) counts as the service quotation here too.
     """
-    quotes = list(sr.quotations.exclude(status__in=[Quotation.CANCELLED, Quotation.DECLINED])
-                  .select_related('payment').order_by('-created_at')) if sr else []
-    labour = next((q for q in quotes if q.quotation_type == Quotation.LABOUR), None)
-    material = next((q for q in quotes if q.quotation_type == Quotation.MATERIAL), None)
+    readiness = service_payment_readiness(sr) if sr else {'labour': None, 'material': None, 'ready': False}
+    labour, material = readiness['labour'], readiness['material']
 
     def state(q, needed):
         if not q:
@@ -76,7 +75,7 @@ def _payment_checks(sr):
         ('Labour payment', *paid(labour, True)),
         ('Material payment', *paid(material, False)),
     ]
-    ready = service_payment_readiness(sr)['ready']
+    ready = readiness['ready']
     rows.append(('Full payment', 'Received' if ready else 'Not received', ready))
     return {'rows': [{'label': l, 'value': v, 'ok': ok} for l, v, ok in rows], 'ready': ready,
             'labour': labour, 'material': material}

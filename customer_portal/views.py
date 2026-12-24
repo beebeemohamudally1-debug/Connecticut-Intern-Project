@@ -64,9 +64,9 @@ def _progress(sr, offer=None):
     """Stage label and tone (bookings/stages.py, the same stages the admin and handyman see).
     offer is not needed any more; it stays so the existing calls keep working."""
     stage = customer_stage(sr)
-    if stage.key == DECLINED and 'left the job' in stage.note:      # bookings/stages.py: _handyman_left
-        if stage.waiting_on == 'Admin':                                # paid: we find the next handyman
-            return 'Finding a new handyman', 'warn'
+    if stage.key == DECLINED and stage.waiting_on == 'Admin' and 'administrator finds' in stage.note:
+        return 'Finding a new handyman', 'warn'                       # paid: we find the next one (stages._handyman_left)
+    if stage.key == DECLINED and stage.left:
         return 'Handyman left · choose another', 'bad'
     return stage.short, _STAGE_TONE[stage.tone]
 

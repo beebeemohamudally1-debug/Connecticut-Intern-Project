@@ -363,7 +363,8 @@ def suggested_amounts(job):
     """(labour, materials) the handyman should receive. labour is None when no estimate is linked.
 
     labour    = the handyman's approved labour estimate behind the labour quotation
-    materials = the total of his approved material receipts on the request
+    materials = the total of his approved material receipts on the request: the ones he uploaded himself, so after
+                a reassignment each handyman is repaid what he bought (bookings/cancellation.py take_over)
     """
     from .models import Invoice, MaterialReceipt
     labour = None
@@ -373,7 +374,7 @@ def suggested_amounts(job):
         if estimate.status == 'approved':
             labour = estimate.amount
     spent = MaterialReceipt.objects.filter(
-        purchase_request__request_id=job.service_request_id, purchase_request__handyman_id=job.handyman_id,
+        purchase_request__request_id=job.service_request_id, uploaded_by_id=job.handyman_id,
         status=MaterialReceipt.APPROVED).aggregate(total=Sum('amount_spent'))['total']
     return labour, _money(spent)
 

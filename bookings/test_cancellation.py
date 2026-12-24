@@ -500,7 +500,9 @@ class ReassignTests(Base):
         self.told(self.anna, 'no longer on')
         page = self.page(self.bruno, 'dashboard:job_requests')
         self.assertContains(page, 'The price is already agreed')
-        self.assertContains(page, 'MUR 1,500.00')                     # 1000 labour + 500 materials, without the fee
+        self.assertContains(page, 'MUR 1,000.00')                     # his labour, without the fee
+        self.assertContains(page, 'Materials still to buy, up to')    # 500, repaid from his receipts
+        self.assertContains(page, 'MUR 500.00')
         services.respond_to_assignment(offer, self.bruno, True)
         self.refresh()
         quote.refresh_from_db()
@@ -564,12 +566,15 @@ class ReassignTests(Base):
 
     def test_materials_bought_by_the_first_handyman_stay_his(self):
         quote, _ = self.paid()
-        self.buy(quote)
+        self.buy(quote)                                               # 480 of the 500 allowance
         self.reassign(reason='no_show')
-        self.assertEqual(agreed_price(self.sr)['total'], Decimal('1000.00'))
+        price = agreed_price(self.sr)
+        self.assertEqual((price['materials'], price['bought'], price['total']), (Decimal('20.00'), Decimal('480'), Decimal('1020.00')))
         services.respond_to_assignment(Offer.objects.get(handyman=self.bruno), self.bruno, True)
-        self.assertEqual(MaterialPurchaseRequest.objects.get().handyman, self.anna)
-        self.told(self.admin, 'Materials for MUR 480.00 were already bought')
+        # Review 23 Dec: the new handyman can buy what is missing; the receipts stay anna's, so she is repaid them
+        self.assertEqual(MaterialPurchaseRequest.objects.get().handyman, self.bruno)
+        self.assertEqual(MaterialReceipt.objects.get().uploaded_by, self.anna)
+        self.told(self.admin, 'Materials for MUR 480.00 were already bought (Anna MUR 480.00)')
 
     def test_rules(self):
         self.paid()
