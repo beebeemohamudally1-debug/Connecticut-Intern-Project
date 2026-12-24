@@ -1,0 +1,2 @@
+{% load static %}<link rel="stylesheet" href="{% static 'bookings/css/thread.css' %}">
+<a class="rt-btn" href="{{ url }}" aria-label="Messages for {{ reference }}{% if count %}, {{ count }} message{{ count|pluralize }}{% endif %}{% if waiting %}, waiting for your reply{% endif %}">Messages{% if count %} ({{ count }}){% endif %}{% if waiting %} <span class="rt-dot" title="Waiting for your reply"></span>{% endif %}</a>

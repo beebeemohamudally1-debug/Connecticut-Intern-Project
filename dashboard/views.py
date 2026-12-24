@@ -115,6 +115,7 @@ def handyman_dashboard(request):
     from jobs.models import Job
     from payments.payouts import handyman_earnings
     from .handyman_work import work_for
+    from .performance import performance_for
 
     works = work_for(request.user)
     new_requests = (ServiceRequestAssignment.objects
@@ -159,6 +160,7 @@ def handyman_dashboard(request):
     return render(request, 'dashboard/handyman_dashboard.html', {
         'stats': {'new': new_requests.count(), 'active': len(active), 'in_progress': len(in_progress),
                   'done_month': len(done_month)},
+        'performance': performance_for(request.user, request.GET.get('period', 'week')),
         'todo': todo[:8],
         'upcoming': upcoming[:4],
         'materials': [(w, p) for w in works if not w.job or w.job.is_open for p in w.purchases][-6:],
@@ -169,7 +171,12 @@ def handyman_dashboard(request):
 
 @role_required('handyman')
 def job_requests(request):
-    from bookings.models import ServiceRequestAssignment, ServiceRequest
+    # Links from earlier message notifications (?request=<id>&thread=<id>) now open the conversation page
+    if request.GET.get('request', '').isdigit() and 'thread' in request.GET:
+        return redirect('bookings:thread_page', pk=int(request.GET['request']))
+    from bookings.models import Appointment, ServiceRequestAssignment, ServiceRequest
+    from bookings.services import can_complete_inspection
+    from payments.inspection_fee import fee_refunded
 
     assignments = (
         ServiceRequestAssignment.objects
@@ -178,7 +185,8 @@ def job_requests(request):
             'service_request',
             'service_request__customer'
         )
-        .prefetch_related('service_request__attachments', 'service_request__inspection_requests','service_request__quotations')
+        .prefetch_related('service_request__attachments', 'service_request__inspection_requests','service_request__quotations',
+                          'service_request__appointments')
         .order_by('-sent_at', '-pk')
     )
 
@@ -221,6 +229,13 @@ def job_requests(request):
             and a.inspection is None
             and not sr.quotations.all()
         )
+        # the inspection visit (not a cancelled one), and whether it can be marked as done
+        a.visit = max((v for v in sr.appointments.all() if v.handyman_id == request.user.id
+                       and v.appointment_type == Appointment.TYPE_INSPECTION
+                       and v.status != Appointment.STATUS_CANCELLED), key=lambda v: v.pk, default=None)
+        a.visit_can_be_done = bool(a.visit and can_complete_inspection(a.visit))
+        a.fee_refunded = bool(a.inspection and a.inspection.status == 'accepted' and fee_refunded(sr))
+        a.can_quote_now = sr.status == ServiceRequest.STATUS_ASSIGNED and not sr.quotations.all()
 
     return render(
         request,
@@ -247,6 +262,9 @@ def assigned_jobs(request):
     )
 
     context = paginate_work(request, works, anchor='assigned-jobs')
+    if context['current'] and context['current'].job:
+        from jobs.visits import visit_context
+        context.update(visit_context(context['current'].job))
 
     return render(
         request,
@@ -255,6 +273,39 @@ def assigned_jobs(request):
     )
 
 
+@role_required('handyman')
+def propose_date(request, request_id):
+    from datetime import date
+    from django.contrib import messages
+    from django.core.exceptions import ValidationError
+    from django.shortcuts import get_object_or_404, redirect
+    from django.utils.http import url_has_allowed_host_and_scheme
+    from bookings.models import Appointment, ServiceRequest
+    from bookings.services import create_appointment_proposal
+
+    if request.method != 'POST':
+        return redirect('dashboard:assigned_jobs')
+    sr = get_object_or_404(ServiceRequest, pk=request_id)
+    nxt = request.POST.get('next', '')
+    if not (nxt and url_has_allowed_host_and_scheme(nxt, allowed_hosts={request.get_host()},
+                                                    require_https=request.is_secure())):
+        nxt = reverse('dashboard:assigned_jobs')
+    try:
+        day = date.fromisoformat(request.POST.get('date', ''))
+    except ValueError:
+        messages.error(request, 'Choose a valid date.')
+        return redirect(nxt)
+    try:
+        create_appointment_proposal(
+            service_request=sr, handyman=request.user, appointment_type=Appointment.TYPE_SERVICE,
+            day=day, slot=request.POST.get('slot', ''), notes=request.POST.get('notes', '').strip()[:500],
+            actor=request.user,
+        )
+    except ValidationError as error:
+        messages.error(request, ' '.join(error.messages))
+    else:
+        messages.success(request, 'Date sent to the customer. The job is booked as soon as they accept.')
+    return redirect(nxt)
 
 @role_required('handyman')
 def job_in_progress(request):
@@ -272,6 +323,8 @@ def job_in_progress(request):
     if current:
         extras = job_extras(current.job)
         ctx.update(extras)
+        from jobs.visits import visit_context
+        ctx.update(visit_context(current.job))
         ctx['report_form'] = ProgressReportForm(
             instance=extras['today_report']
         )
@@ -312,6 +365,8 @@ def job_completed(request):
 
     if current:
         ctx.update(job_extras(current.job))
+        from jobs.visits import visit_context
+        ctx.update(visit_context(current.job))
 
         from django.core.exceptions import ObjectDoesNotExist
 

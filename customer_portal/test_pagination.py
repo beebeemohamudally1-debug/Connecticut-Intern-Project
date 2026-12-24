@@ -201,7 +201,7 @@ class AppointmentTabTests(Records):
         self.appointments(2, self.other, day=day(20))
 
     def refs(self, *appointments):
-        return [f'AP-{a.pk}' for a in appointments]
+        return [a.reference for a in appointments]
 
     def test_each_tab_is_filtered_and_sorted_before_it_is_cut_into_pages(self):
         coming, past = [self.today_am, self.today_pm, self.far], [self.cancelled, self.recent, self.old]
@@ -318,7 +318,7 @@ class HistoryTests(Records):
                                           status=Quotation.SENT, quotation_type=Quotation.EXTRA)
         self.assertEqual(second.number, f'{quote.number}-2')
         for text in (r.reference, 'case 04', quote.number, quote.number.lower().replace('-', ' '), second.number,
-                     f'AP-{visit.pk}', f'TRF-{pay.pk}', 'bank04', job.reference):
+                     f'AP-{visit.pk}', visit.reference, f'TRF-{pay.pk}', 'bank04', job.reference):
             with self.subTest(text=text):
                 self.assertEqual(self.totals(q=text), (1, 1, 1))
                 self.assertEqual(self.client.get(self.url, {'q': text}).context['records'][0]['request_ref'], r.reference)

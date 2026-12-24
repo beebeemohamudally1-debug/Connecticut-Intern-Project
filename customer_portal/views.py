@@ -21,14 +21,18 @@ from dashboard.permissions import role_required
 from jobs.models import Job
 from notifications.models import Notification
 from payments.history import customer_payment_rows
-from payments.models import Quotation
+from payments.inspection_fee import fee_refunded
+from payments.models import Quotation, inspection_fee
 from services.models import ServiceArea, ServiceCategory
 from django.db import transaction
 from bookings.attachments import check_photos, save_photos
 from bookings.handymen import available_on, handyman_choices, job_limit_reached, other_handymen
 from bookings.models import ServiceRequestAssignment as Offer
 from django.conf import settings
-from bookings.services import can_choose_another, send_request
+from bookings.services import (
+    can_answer_inspection, can_choose_another, latest_inspection, respond_to_appointment, send_request,
+)
+from bookings.services import can_answer_inspection, can_choose_another, latest_inspection, send_request
 from bookings.stages import CUSTOMER_STAGE_CHOICES, customer_stage, with_records as stage_records
 
 # ---------------------------------------------------------------- helpers
@@ -80,12 +84,16 @@ def _row(req):
     preparing = q is None and req.quotations.filter(status__in=['held', 'returned']).exists()
     higher = req.quotations.filter(quotation_type='extra', status='sent').first()   # higher material cost to answer
     job = req.jobs.first()
+    inspection = latest_inspection(req) if q is None else None
+    waiting = bool(inspection and can_answer_inspection(inspection))
     if can_choose_another(req):
         next_label, next_url = 'Choose another handyman', reverse('customer_portal:request_submitted', args=[req.pk]) + '#choose'
     elif higher:
         next_label, next_url = 'Review higher cost', reverse('payments:quotation_detail', args=[higher.pk])
     elif q and q.status == 'sent':
         next_label, next_url = 'Review quotation', reverse('payments:quotation_detail', args=[q.pk])
+    elif waiting:
+        next_label, next_url = 'Answer inspection', reverse('customer_portal:request_submitted', args=[req.pk]) + '#inspection'
     elif job:
         next_label, next_url = 'View job', reverse('jobs:detail', args=[job.pk])
     else:
@@ -100,12 +108,22 @@ def _appt_row(a):
     label, tone = _APPT.get(a.status, (a.get_status_display(), 'info'))
     req = a.service_request
     job = req.jobs.first()
-    return {'record': a, 'reference': f'AP-{a.pk}', 'service': _title(req), 'title': _title(req), 'date': a.appointment_date.strftime('%a, %b %d'),
+    waiting = a.status == 'pending' and a.customer_response == 'pending'
+    declined = a.status == 'pending' and a.customer_response == 'rejected'
+    if declined:
+        label, tone = 'You declined this date', 'bad'
+    elif waiting:
+        label, tone = 'Waiting for your answer', 'warn'
+    return {'pk': a.pk, 'record': a, 'can_respond': waiting,
+            'respond_url': reverse('customer_portal:appointment_respond', args=[a.pk]),
+            'reference': a.reference, 'service': _title(req), 'title': _title(req),
+            'date': a.appointment_date.strftime('%a, %b %d'),
             'session': _SLOT.get(a.time_slot, a.get_time_slot_display()), 'address': req.service_address,
-            'provider_name': a.handyman.get_full_name() or a.handyman.username, 'provider_initials': _initials(a.handyman),
+            'provider_name': a.handyman.get_full_name() or a.handyman.username,
+            'provider_initials': _initials(a.handyman), 'note': (a.notes or '').strip(),
             'status_label': label, 'status_tone': tone, 'status': a.status,
-            'url': reverse('jobs:detail', args=[job.pk]) if job else ''}
-
+            'url': reverse('jobs:detail', args=[job.pk]) if job else '',
+            'is_inspection': a.appointment_type == Appointment.TYPE_INSPECTION}
 
 def _kind(n):
     if n.notification_type == 'ticket':
@@ -244,11 +262,13 @@ def request_submitted(request, pk):
             'answer_note': offer.response_note if offer and offer.status == Offer.STATUS_REJECTED else '',
             'preferred_visit': f"{_fmt(sr.preferred_date)} · {_SLOT.get(sr.preferred_slot, '')}" if sr.preferred_date else ''}
     others = ServiceRequest.objects.filter(customer=request.user).exclude(pk=sr.pk)[:5]
+    inspection = _inspection(sr)
     region = request.user.region.name if request.user.region else ''
     return render(request, 'customer/request_submitted.html', {
         'req': req, 'record': sr, 'requests': [_row(r) for r in others],
         'heading': _heading(sr, offer),
-        'banner': _banner(sr, offer, name, choose, request.GET.get('sent') == '1'),
+        'banner': _banner(sr, offer, name, choose, request.GET.get('sent') == '1', inspection),
+        'inspection': inspection,
         'steps': _steps(sr, offer, name, submitted),
         'can_choose': choose, 'waited': bool(choose and offer and offer.status == Offer.STATUS_SENT),
         'handymen': other_handymen(sr) if choose else [], 'category': sr.service_category or 'Any',
@@ -267,7 +287,30 @@ def _heading(sr, offer):
     return 'Your request is in good hands.'
 
 
-def _banner(sr, offer, name, choose, just_sent):
+def _inspection(sr):
+    """The Inspection box: what the handyman asked for, and the customer's answer. None when there is nothing to show."""
+    ask = latest_inspection(sr)
+    if ask is None:
+        return None
+    name = ask.handyman.get_full_name() or ask.handyman.username
+    can_answer = can_answer_inspection(ask)
+    if ask.status == ask.REQUESTED and not can_answer:
+        return None                                  # cancelled or already quoted before the customer answered
+    visited = sr.appointments.filter(appointment_type=Appointment.TYPE_INSPECTION, status=Appointment.STATUS_COMPLETED).exists()
+    tone, note = {
+        ask.REQUESTED: ('warn', f'{name} needs to see the job before giving you a price.'),
+        ask.ACCEPTED: ('ok', 'You accepted this visit and its fee.' + (' The visit is done.' if visited else
+                       ' The fee was refunded, so there will be no visit.' if fee_refunded(sr) else '')),
+        ask.DECLINED: ('info', 'You declined this visit.' + (f' {name} can still send you a quotation without it.' if not _shown_quote(sr) else '')),
+        ask.CLOSED: ('info', f'The visit is not needed any more: {name} can price the job without it.'),
+    }[ask.status]
+    return {'pk': ask.pk, 'reason': ask.reason, 'can_answer': can_answer, 'status': ask.status,
+            'fee': inspection_fee() if ask.fee is None else ask.fee, 'tone': tone, 'note': note,
+            'label': 'Waiting for your answer' if can_answer else
+                     {ask.ACCEPTED: 'Accepted', ask.DECLINED: 'Declined'}.get(ask.status, ask.get_status_display())}
+
+
+def _banner(sr, offer, name, choose, just_sent, inspection=None):
     """The top message: tone ('ok' green, 'warn' amber, 'bad' red), icon, title, text."""
     if sr.status == 'cancelled':
         return {'tone': 'bad', 'icon': 'i-x-circle', 'title': 'This request was cancelled', 'text': 'Start a new request whenever you are ready.'}
@@ -285,6 +328,9 @@ def _banner(sr, offer, name, choose, just_sent):
             return {'tone': 'ok', 'icon': 'i-check', 'title': 'Quotation accepted',
                     'text': 'Next, pay offline and we will confirm your appointment.',
                     'action': ('View quotation', reverse('payments:quotation_detail', args=[q.pk]))}
+        if inspection and inspection['can_answer']:
+            return {'tone': 'warn', 'icon': 'i-alert', 'title': f'{name} asks for an inspection visit',
+                    'text': 'Accept or decline it below.', 'action': ('Answer now', '#inspection')}
         return {'tone': 'ok', 'icon': 'i-check', 'title': f'{name} accepted your request',
                 'text': 'Your fixed MUR quotation comes next. We will alert you when it is ready.'}
     if offer and offer.status == Offer.STATUS_REJECTED:
@@ -354,6 +400,31 @@ def appointments(request):
     return render(request, 'customer/appointments.html', {
         'appointments': [_appt_row(a) for a in pager.rows], 'pager': pager, 'show': show,
         'tabs': [('all', 'All'), ('upcoming', 'Upcoming'), ('past', 'Past')]})
+
+@role_required('customer')
+@require_POST
+def appointment_respond(request, pk):
+    appointment = get_object_or_404(Appointment, pk=pk, service_request__customer=request.user)
+    action = request.POST.get('action')
+    if action not in ('accept', 'reject'):
+        messages.error(request, 'Choose accept or decline.')
+    else:
+        try:
+            done = respond_to_appointment(appointment, request.user, action == 'accept')
+        except ValidationError as error:
+            messages.error(request, ' '.join(error.messages))
+        else:
+            inspection = done.appointment_type == Appointment.TYPE_INSPECTION
+            if action == 'reject':
+                messages.success(request, 'You declined this date. The administrator will arrange another one.'
+                                 if inspection else 'You declined this date. The handyman can propose another one.')
+            elif done.status == 'confirmed':
+                messages.success(request, 'Date accepted. Your appointment is confirmed.')
+            elif inspection:
+                messages.success(request, 'Date accepted. Pay the inspection fee to confirm the visit.')
+            else:
+                messages.success(request, 'Date accepted. HandyConnect will confirm it shortly.')
+    return redirect('customer_portal:appointments')
 
 
 # ---------------------------------------------------------------- notifications
@@ -475,6 +546,16 @@ def _quotation_number(text):
     found = re.fullmatch(r'QT[-\s]?(\d{1,20}(?:-\d{1,9})?)', text, re.I)
     return f'QT-{found.group(1)}' if found else None
 
+def _appointment_ids(text):
+    """Appointment ids a search text points to: the card reference (APT-1024) or the older AP-24."""
+    ids = []
+    old = _id_in(text, 'AP')
+    new = _id_in(text, 'APT')
+    if old:
+        ids.append(old)
+    if new and new > 1000:
+        ids.append(new - 1000)
+    return ids
 
 def _requests_about(user, text):
     """The customer's requests that a search is about: its words, a quotation number, or an appointment or job ID."""
@@ -482,7 +563,7 @@ def _requests_about(user, text):
                   .exclude(status__in=['draft', 'held', 'returned']))          # not sent to the customer yet
     return (Q(reference__icontains=text) | Q(service_category__icontains=text) | Q(problem_description__icontains=text)
             | Q(pk__in=quotations.values('request'))
-            | Q(pk__in=Appointment.objects.filter(pk=_id_in(text, 'AP') or 0).values('service_request'))
+            | Q(pk__in=Appointment.objects.filter(pk__in=_appointment_ids(text)).values('service_request'))
             | Q(pk__in=Job.objects.filter(reference__iexact=text, service_request__isnull=False).values('service_request')))
 
 
@@ -533,10 +614,11 @@ def history(request):
                               order='Newest first', param='feedback_page', anchor='history-feedback')
     records = []
     for r in records_pager.rows:
-        a = r.appointments.order_by('-appointment_date').first()
+        visits = r.appointments.order_by('-appointment_date', '-pk')
+        a = visits.exclude(status='cancelled').first() or visits.first()
         row = _row(r)
         records.append({'request_ref': r.reference, 'service': _title(r), 'url': row['url'], 'quotation_label': row['quote_label'],
-                        'appointment_label': f"AP-{a.pk} · {a.appointment_date.strftime('%b %d')} {'AM' if a.time_slot == 'morning' else 'PM'}" if a else 'Not confirmed',
+                        'appointment_label': f"{a.reference} · {a.appointment_date.strftime('%b %d')} {'AM' if a.time_slot == 'morning' else 'PM'}" if a else 'Not confirmed',
                         'progress_label': row['status_label']})
 
     payments = [{'job_ref': f'{r.request_reference} · {r.code}', 'amount': f'{r.amount:,.0f}',

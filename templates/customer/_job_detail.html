@@ -1,10 +1,15 @@
 {% comment %} Customer view of jobs/job_detail.html ("Job in progress"). Same context as the shared view:
    job, reports, evidence, time_logs, role.  OPTIONAL extras: quote {reference, total}, paid_summary {amount_text, note, status}, access_notes, eta_text, steps_text {% endcomment %}
+{% load static %}
+{% if visit_attempts %}<link rel="stylesheet" href="{% static 'jobs/css/visit_updates.css' %}">{% endif %}
 {% url 'jobs:list' as u_list %}{% url 'complaints:create' as u_complaint %}
 <div class="cp-head"><div><h1>{% if job.status == 'completed' %}All done. Thank you for trusting us.{% elif job.status == 'cancelled' %}This job was cancelled.{% else %}A lasting fix is underway.{% endif %}</h1>
   <p>{{ job.reference }} · {{ job.service_name }}{% if job.scheduled_start %} · {{ job.scheduled_start|date:"l, F j, Y" }}{% endif %}</p></div>
   <div class="cp-head-actions"><a class="cp-btn is-light" href="{{ u_list }}"><svg class="cp-ic" aria-hidden="true"><use href="#i-arrow-left"/></svg>All jobs</a></div></div>
-{% if job.status == 'in_progress' %}<div class="cp-notice" data-hook="state-in-progress"><svg class="cp-ic" aria-hidden="true"><use href="#i-wrench"/></svg><div><strong>{{ job.handyman.get_full_name|default:"Your professional" }} is on site</strong><p>{% if eta_text %}{{ eta_text }}{% else %}Your professional is working on your request. You’ll receive a completion summary.{% endif %}</p></div></div>
+{% if job.is_open and pending_visit %}<div class="cp-notice" role="status"><div><strong>Unsuccessful visit reported</strong><p>Your professional reported that access was unavailable. The administrator will review the attempt and provide instructions.</p></div></div>
+{% elif travel_visit %}<div class="cp-notice" role="status"><div><strong>Your professional is on the way</strong><p>Departure recorded {{ travel_visit.departed_at|date:"d M, H:i" }}.</p></div></div>
+{% elif job.status == 'in_progress' and open_log %}<div class="cp-notice" data-hook="state-in-progress"><svg class="cp-ic" aria-hidden="true"><use href="#i-wrench"/></svg><div><strong>{{ job.handyman.get_full_name|default:"Your professional" }} is on site</strong><p>{% if eta_text %}{{ eta_text }}{% else %}Your professional is working on your request. You’ll receive a completion summary.{% endif %}</p></div></div>
+{% elif job.status == 'in_progress' %}<div class="cp-notice" role="status"><div><strong>Work in progress</strong><p>Your professional is not currently clocked in.</p></div></div>
 {% elif job.status == 'completed' %}<div class="cp-notice is-ok"><svg class="cp-ic" aria-hidden="true"><use href="#i-check-circle"/></svg><div><strong>Completed {{ job.completed_at|date:"M d, g:i A" }}</strong><p>{{ job.completion_notes }}</p></div></div>{% endif %}
 <div class="cp-cols is-main-side">
   <div class="cp-stack">
@@ -18,6 +23,7 @@
         <div class="cp-mile{% if job.status == 'completed' %} is-done{% endif %}"><svg class="cp-ic" aria-hidden="true"><use href="#i-{% if job.status == 'completed' %}check-circle{% else %}circle{% endif %}"/></svg><div><strong>Completion &amp; feedback</strong><span>{% if job.status == 'completed' %}{{ job.completed_at|date:"M d, g:i A" }}{% else %}You’ll receive a completion summary.{% endif %}</span></div></div>
       </div>
     </section>
+    {% if visit_attempts %}<section class="cp-panel">{% include "jobs/_visit_history.html" with visit_job=job show_private=False %}</section>{% endif %}
     <section class="cp-panel"><h2>Your approved job brief</h2>
       <p class="cp-text-muted">{{ job.description|linebreaksbr }}</p>
       <dl class="cp-details">

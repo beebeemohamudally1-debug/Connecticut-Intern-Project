@@ -13,11 +13,13 @@ from django.views.decorators.http import require_POST
 from archive.services import in_lists
 from bookings.models import Appointment, AppointmentEvent, ServiceRequest, ServiceRequestAssignment
 from bookings.services import (
-    cancel_appointment, confirm_appointment, create_appointment_proposal,
+    can_complete_inspection, cancel_appointment, complete_inspection, confirm_appointment,
+    create_appointment_proposal, latest_inspection,
     propose_reschedule, service_payment_readiness,
 )
 from dashboard.permissions import role_required
 from jobs.models import Job
+from payments.inspection_fee import covers_fee, fee_refunded, live_invoice
 from payments.models import Invoice, Quotation, inspection_fee
 
 from .admin_views import _initials, _person_name
@@ -28,7 +30,7 @@ TYPE_LABEL = {Appointment.TYPE_INSPECTION: 'Inspection', Appointment.TYPE_SERVIC
 
 
 def _ref(a):
-    return f'APT-{1000 + a.pk}'
+    return a.reference
 
 
 def _when(a):
@@ -197,14 +199,17 @@ def _history(a):
 def _inspection_fee(sr, back):
     """The inspection fee invoice (payments team) of a request: one check row plus the buttons.
     back = the page the invoice pages return to after saving (?next=)."""
-    fee = inspection_fee()
+    ask = latest_inspection(sr) if sr else None
+    fee = ask.fee if ask and ask.fee is not None else inspection_fee()       # the fee the customer agreed to
     inv = (Invoice.objects.filter(request=sr, invoice_type=Invoice.INSPECTION).exclude(status=Invoice.CANCELLED)
            .prefetch_related('receipts').order_by('-pk').first()) if sr else None
     nxt = '?' + urlencode({'next': back})
-    row = {'label': f'Inspection fee (MUR {fee:,.2f})', 'ok': False, 'value': 'No invoice yet'}
+    row = {'label': f'Inspection fee (MUR {inv.total_amount if inv else fee:,.2f})', 'ok': False, 'value': 'No invoice yet'}
     out = {'row': row, 'issue_url': '', 'pay_url': ''}
     if not inv:
         out['issue_url'] = reverse('payments:inspection_invoice_issue', args=[sr.pk]) + nxt if sr else ''
+    elif inv.status == Invoice.PAID and not covers_fee(inv):
+        row['value'] = f'{inv.number} partly refunded'
     elif inv.status == Invoice.PAID:
         receipt = getattr(inv, 'receipt', None)
         row.update(ok=True, value=f'Paid · {receipt.number}' if receipt else 'Paid')
@@ -255,6 +260,7 @@ def appointment_detail(request, pk):
                         and not conflict and (not checks or checks['ready'])
                         and (not fee or fee['row']['ok'])),
         'show_confirmed': request.GET.get('confirmed') == '1' and a.status == Appointment.STATUS_CONFIRMED,
+        'done_url': reverse('accounts_admin:appointment_done', args=[a.pk]) if can_complete_inspection(a) else '',
         'confirm_url': reverse('accounts_admin:appointment_confirm', args=[a.pk]),
         'cancel_url': reverse('accounts_admin:appointment_cancel', args=[a.pk]),
         'reschedule_url': reverse('accounts_admin:appointment_reschedule', args=[a.pk]),
@@ -283,7 +289,9 @@ def _eligible_requests(kind):
                 continue          # no accepted service quotation yet
             out.append((sr, checks['ready']))
         else:
-            out.append((sr, True))
+            ask = latest_inspection(sr)
+            if ask and ask.status == ask.ACCEPTED and not fee_refunded(sr):   # asked for and accepted, fee not refunded
+                out.append((sr, True))
     return out
 
 
@@ -318,11 +326,24 @@ def appointment_schedule(request, kind):
     blocked = bool(checks and not checks['ready'])
     # Inspection: the visit can be proposed now; it is confirmed once the fee invoice is paid (payments team's rule)
     fee = _inspection_fee(sr, request.get_full_path()) if sr and kind == Appointment.TYPE_INSPECTION else None
-    fee_due = bool(fee and not fee['row']['ok'])
+    ask = latest_inspection(sr) if fee else None
+    # Why this request cannot have an inspection now ('' = it can)
+    not_ready = ''
+    if fee and not existing and ask and ask.status == ask.ACCEPTED and fee_refunded(sr):
+        not_ready = 'The inspection fee was refunded, so a new visit cannot be scheduled. The handyman can quote without a visit.'
+    elif fee and not existing and not (ask and ask.status == ask.ACCEPTED):
+        not_ready = (
+            'This request is closed.' if sr.status in ('cancelled', 'completed') else
+            'The handyman has not asked for an inspection.' if ask is None else
+            'Waiting for the customer to accept or decline the inspection.' if ask.status == ask.REQUESTED else
+            'The customer declined the inspection. The handyman can quote without a visit.' if ask.status == ask.DECLINED else
+            'The handyman sent a quotation without waiting for the visit.')
     form = {'handyman': '', 'date': '', 'slot': '', 'notes': ''}
     conflict = None
 
-    if request.method == 'POST' and sr and not blocked and not existing:
+    if request.method == 'POST' and not_ready:
+        messages.error(request, not_ready)
+    elif request.method == 'POST' and sr and not blocked and not existing:
         form = {k: request.POST.get(k, '').strip() for k in form}
         handyman = next((h for h in handymen if str(h.pk) == form['handyman']), None)
         try:
@@ -347,7 +368,9 @@ def appointment_schedule(request, kind):
                 except ValidationError as error:
                     messages.error(request, ' '.join(error.messages))
                 else:
-                    messages.success(request, 'Appointment proposal sent to the customer and handyman.')
+                    invoice = live_invoice(sr) if kind == Appointment.TYPE_INSPECTION else None
+                    messages.success(request, f'Visit sent. Fee invoice {invoice.number}: {invoice.get_status_display().lower()}.' if invoice
+                                     else 'Appointment proposal sent to the customer and handyman.')
                     return redirect('accounts_admin:appointment_detail', pk=appointment.pk)
 
     page = {
@@ -366,8 +389,8 @@ def appointment_schedule(request, kind):
         'busy': _busy(handymen),
         'existing': {'ref': _ref(existing), 'status': existing.get_status_display(),
                      'url': reverse('accounts_admin:appointment_detail', args=[existing.pk])} if existing else None,
-        'checks': checks, 'blocked': blocked and not existing, 'locked': blocked or bool(existing), 'form': form, 'conflict': conflict,
-        'fee': fee, 'fee_due': fee_due,
+        'checks': checks, 'blocked': blocked and not existing, 'locked': blocked or bool(existing) or bool(not_ready), 'form': form, 'conflict': conflict,
+        'fee': fee, 'inspection': ask, 'not_ready': not_ready,
         'slots': [(k, f'{k.title()} ({v})') for k, v in SLOT_TIMES.items()],
         'today': timezone.localdate().isoformat(),
         'list_url': reverse('accounts_admin:appointments'),
@@ -435,6 +458,18 @@ def appointment_confirm(request, pk):
         messages.error(request, ' '.join(error.messages))
         return redirect('accounts_admin:appointment_detail', pk=pk)
     return redirect(reverse('accounts_admin:appointment_detail', args=[pk]) + '?confirmed=1')
+
+
+@role_required('admin')
+@require_POST
+def appointment_done(request, pk):
+    """Mark an inspection visit as done when the handyman has not (services use the job's own completion)."""
+    try:
+        complete_inspection(get_object_or_404(Appointment, pk=pk), request.user)
+        messages.success(request, 'Visit marked as done.')
+    except ValidationError as error:
+        messages.error(request, ' '.join(error.messages))
+    return redirect('accounts_admin:appointment_detail', pk=pk)
 
 
 @role_required('admin')

@@ -45,7 +45,8 @@
             <div><dt>Customer</dt><dd>{{ w.customer_name }}{% if w.sr.contact_phone %} &middot; {{ w.sr.contact_phone }}{% endif %}</dd></div>
             <div><dt>Address</dt><dd>{{ w.address|default:"Not given" }}</dd></div>
             <div><dt>{% if w.job.scheduled_start %}Booked for{% else %}Customer prefers{% endif %}</dt>
-                <dd>{% if w.job.scheduled_start %}{{ w.job.scheduled_start|date:"j M Y, H:i" }}{% elif w.appointment %}{{ w.appointment.appointment_date|date:"j M Y" }} &middot; {{ w.appointment.get_time_slot_display }}{% elif w.sr.preferred_date %}{{ w.sr.preferred_date|date:"j M Y" }}{% if w.sr.preferred_slot %} &middot; {{ w.sr.get_preferred_slot_display }}{% endif %}{% else %}Not set{% endif %}</dd></div>
+                <dd>{% if w.job.scheduled_start %}{{ w.job.scheduled_start|date:"j M Y, H:i" }}{% elif w.appointment and not w.date_declined %}{{ w.appointment.appointment_date|date:"j M Y" }} &middot; {{ w.appointment.get_time_slot_display }}{% elif w.sr.preferred_date %}{{ w.sr.preferred_date|date:"j M Y" }}{% if w.sr.preferred_slot %} &middot; {{ w.sr.get_preferred_slot_display }}{% endif %}{% else %}Not set{% endif %}</dd></div>
+            {% if w.sr and not w.job %}{% with text=w.inspection_text %}{% if text %}<div><dt>Inspection</dt><dd>{{ text }}</dd></div>{% endif %}{% endwith %}{% endif %}
             {% if w.job.due_date %}<div><dt>Due</dt><dd>{{ w.job.due_date|date:"j M Y" }}</dd></div>{% endif %}
         </dl>
         <p class="desc">{% if w.job %}{{ w.job.description }}{% else %}{{ w.sr.problem_description }}{% endif %}</p>
@@ -62,6 +63,8 @@
                 {% if q.status == 'revision_requested' and q.customer_note %}<p><strong>Customer:</strong> {{ q.customer_note }}</p>{% endif %}
                 {% if q.status == 'returned' and q.admin_note %}<p><strong>Admin:</strong> {{ q.admin_note }}</p>{% endif %}
             </div>
+            {% elif w.inspection_first %}
+            <p class="muted small">The inspection visit comes first. Mark it as done on <a href="{% url 'dashboard:job_requests' %}">Job Requests</a> after your visit, then send your quotation.</p>
             {% else %}
             <p class="muted small">Price the work and any materials you will buy in one quotation. It goes to the customer, unless the admin has to check it first.</p>
             {% endif %}
@@ -94,17 +97,43 @@
 
         {% include "dashboard/_handyman_materials.html" with back=request.get_full_path %}
 
+                {% if w.can_propose_date %}
+        <section class="sec" aria-labelledby="date-h">
+            <h3 id="date-h">Propose a date</h3>
+            {% if w.date_declined %}<div class="notice"><strong>The customer declined the last date</strong><p>Propose another day and time.</p></div>{% endif %}
+            <p class="muted small">The labour and materials are paid. Choose the day and time of the visit. When the customer accepts, the job is booked automatically.</p>
+             <form class="wk-form" method="post" action="{{ w.propose_url }}">
+                {% csrf_token %}
+                <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                <label for="pd-date">Date</label>
+                <input class="in" id="pd-date" type="date" name="date" required min="{{ w.today_iso }}" max="{{ w.max_iso }}" value="{{ w.default_date_iso }}">
+                <label for="pd-slot">Time</label>
+                <select id="pd-slot" name="slot" required>
+                    {% for value, label in w.slot_choices %}<option value="{{ value }}"{% if value == w.sr.preferred_slot %} selected{% endif %}>{{ label }}</option>{% endfor %}
+                </select>
+                <label for="pd-note">Note for the customer (optional)</label>
+                <input class="in" id="pd-note" type="text" name="notes" maxlength="500" placeholder="e.g. I will bring the parts">
+                <div class="btns"><button class="btn" type="submit">Send date to the customer</button></div>
+            </form>
+        </section>
+        {% endif %}
+
         {% if w.job %}
         <section class="sec" aria-labelledby="start-h">
             <h3 id="start-h">Start the job</h3>
             {% if w.materials_waiting %}<div class="notice"><strong>Materials are not approved yet</strong><p>Do not buy materials before the customer approves them. You can still start work that needs no new materials.</p></div>{% endif %}
+            {% include "jobs/_visit_actions.html" with visit_job=w.job here=request.get_full_path %}
+            {% if not pending_visit and not visit_before_booking %}
             <p class="muted small">Clock in when you arrive on site. Your arrival time is saved and the job moves to Job In Progress.</p>
-            <form method="post" action="{% url 'jobs:clock_in' w.job.pk %}" class="btns" data-capture-location>
+            <form method="post" action="{% url 'jobs:clock_in' w.job.pk %}" class="btns" data-capture-location
+                  data-location-issue-url="{% url 'jobs:location_issue' w.job.pk %}" data-location-action="clock_in">
                 {% csrf_token %}
                 <input type="hidden" name="next" value="{% url 'dashboard:job_in_progress' %}?job={{ w.key }}">
+                <input type="hidden" name="error_next" value="{{ request.get_full_path }}">
                 <button class="btn" type="submit">I'm on site: clock in</button>
                 <p class="muted small" data-location-status role="status" aria-live="polite" style="margin:6px 0 0"></p>
             </form>
+            {% endif %}
         </section>
         {% else %}
         <p class="muted small sec">The job is created once the customer has paid and confirmed the date. You will be notified.</p>

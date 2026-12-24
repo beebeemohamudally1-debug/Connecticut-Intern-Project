@@ -49,11 +49,13 @@ urlpatterns = [
     path('appointments/<int:pk>/reschedule/', appointments.appointment_reschedule, name='appointment_reschedule'),
     path('payments/<int:request_id>/', payments.payment_status, name='payment_status'),
     path('appointments/<int:pk>/confirm/', appointments.appointment_confirm, name='appointment_confirm'),
+    path('appointments/<int:pk>/done/', appointments.appointment_done, name='appointment_done'),
     path('appointments/<int:pk>/cancel/', appointments.appointment_cancel, name='appointment_cancel'),
     path('skills/', skills.skills, name='skills'),
     path('skills/add/', skills.skill_form, name='skill_add'),
     path('skills/<int:pk>/', skills.skill_detail, name='skill_detail'),
     path('skills/<int:pk>/edit/', skills.skill_form, name='skill_edit'),
+    path('skills/<int:pk>/availability/', skills.skill_availability, name='skill_availability'),
     path('skills/requests/', skills.skill_requests, name='skill_requests'),
     path('skills/requests/<int:pk>/', skills.skill_request_detail, name='skill_request_detail'),
 ]

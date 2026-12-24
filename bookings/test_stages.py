@@ -106,6 +106,11 @@ class EarlyStageTests(StageBase):
     def test_inspection_requested_then_scheduled_then_done(self):
         sr = self.request('assigned', 'accepted')
         InspectionRequest.objects.create(service_request=sr, handyman=self.handyman, reason='Need to see the roof')
+        self.assertEqual((self.stage(sr).key, self.stage(sr).waiting_on), (stages.INSPECTION, 'Customer'))
+        InspectionRequest.objects.update(status=InspectionRequest.DECLINED)
+        self.assertEqual((self.stage(sr).key, self.stage(sr).waiting_on), (stages.ASSIGNED, 'Handyman'))
+        self.assertIn('declined the inspection', self.stage(sr).note)
+        InspectionRequest.objects.update(status=InspectionRequest.ACCEPTED)
         self.assertEqual((self.stage(sr).key, self.stage(sr).waiting_on), (stages.INSPECTION, 'Admin'))
         visit = self.appointment(sr, Appointment.TYPE_INSPECTION, Appointment.STATUS_PENDING)
         self.assertEqual(self.stage(sr).key, stages.INSPECTION)
@@ -664,12 +669,10 @@ class TimelineDateTests(StageBase):
         visit = services.create_appointment_proposal(service_request=sr, handyman=self.handyman, day=d1, slot='morning',
                                                      notes='', appointment_type=Appointment.TYPE_SERVICE, actor=self.admin)
         services.respond_to_appointment(visit, self.customer, True)
-        services.confirm_appointment(visit, self.admin)
         services.propose_reschedule(visit, day=d2, slot='afternoon', notes=f'Not {d1:%Y-%m-%d} morning', actor=self.admin)
         services.respond_to_appointment(visit, self.customer, False)
         services.propose_reschedule(visit, day=d3, slot='morning', notes='', actor=self.admin)
         services.respond_to_appointment(visit, self.customer, True)
-        services.confirm_appointment(visit, self.admin)
         f = '%d %b %Y'
         self.assertEqual(self.texts(sr), [
             f'Service date proposed for {d1:{f}}', 'Service date accepted by the customer', f'Service booked for {d1:{f}}',

@@ -228,3 +228,15 @@ ARCHIVE_AFTER_DAYS = 30
 ARCHIVE_EVERY_DAYS = 30
 ARCHIVE_BATCH = 500             # the most records one visit archives; the next visits do the rest
 ARCHIVE_AUTOMATIC = 'test' not in sys.argv      # the tests start it themselves
+
+# Work-date reminders: how many days before the work date the customer and handyman are reminded
+# (the spec does not say how early, so it is a setting). See SCHEDULING.md.
+WORK_REMINDER_DAYS_BEFORE = 1
+
+# Performance measures: how many minutes after the start of the booked slot a handyman can clock in and still count
+# as on time (the spec gives no grace time, so it is a setting).
+ARRIVAL_GRACE_MINUTES = 15
+
+# Performance measures: the complaint outcomes that count as "upheld" against a handyman (the team still has to
+# confirm this definition against the spec). Values are the outcome_type of a resolved complaint.
+UPHELD_COMPLAINT_OUTCOMES = ('rework', 'refund')
