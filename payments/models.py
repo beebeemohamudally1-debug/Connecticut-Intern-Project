@@ -1256,9 +1256,20 @@ class Invoice(models.Model):
         self.refresh_from_db()
         return payment, True
 
+    REFUND_CLOSED_MESSAGE = ("A refund was recorded on this invoice, so it takes no more payments. If the payment "
+                             "should count, cancel the refund first; if it was already completed, return the money "
+                             "to the customer.")
+
+    @property
+    def closed_by_refund(self):
+        """Not paid in full, but a refund was recorded: money is going back, so no more payments are taken."""
+        return self.status == self.ISSUED and self.refunds.exclude(status=Refund.CANCELLED).exists()
+
     def _confirm(self, by, amount, date_received, reference, token, submission):
         if self.status != self.ISSUED:
             raise ValidationError("A payment can only be confirmed for an invoice that is awaiting payment.")
+        if self.closed_by_refund:
+            raise ValidationError(self.REFUND_CLOSED_MESSAGE)
         if amount is None or amount <= 0:
             raise ValidationError("The amount must be greater than zero.")
         if amount.as_tuple().exponent < -2:
@@ -1305,6 +1316,8 @@ class Invoice(models.Model):
         _require_role(by, 'admin', "Only an administrator can record a payment.")
         if self.status != self.ISSUED:
             raise ValidationError("A payment can only be recorded for an invoice that is awaiting payment.")
+        if self.closed_by_refund:
+            raise ValidationError(self.REFUND_CLOSED_MESSAGE)
         return InvoicePayment.objects.create(invoice=self, amount=amount, date_received=date_received,
                                              method=BANK_TRANSFER, reference=reference, status=InvoicePayment.PENDING)
 

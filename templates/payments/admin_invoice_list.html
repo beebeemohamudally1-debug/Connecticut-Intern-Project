@@ -31,7 +31,7 @@
         {% if invoice.refunded_total %}<span class="mut">· MUR {{ invoice.refunded_total|floatformat:"2g" }} refunded</span>{% endif %}
       </span>
       <span style="display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end">
-        {% if invoice.status == 'issued' %}<a class="btn" style="padding:6px 14px;font-size:13px" href="{% url 'payments:invoice_record_payment' invoice.pk %}">Confirm payment</a>{% endif %}
+        {% if invoice.status == 'issued' and not invoice.closed_by_refund %}<a class="btn" style="padding:6px 14px;font-size:13px" href="{% url 'payments:invoice_record_payment' invoice.pk %}">Confirm payment</a>{% endif %}
         {% if invoice.confirmed_total and not invoice.is_subscription %}<a class="btn o" style="padding:6px 14px;font-size:13px" href="{% url 'payments:refund_create' invoice.pk %}">Refund / credit</a>{% endif %}
         <a class="btn o" style="padding:6px 14px;font-size:13px" href="{% url 'payments:invoice_pdf' invoice.pk %}">PDF</a>
         {% load archive_tags %}{% archive_button 'invoices' invoice stay=True %}

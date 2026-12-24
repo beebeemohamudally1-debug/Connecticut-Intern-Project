@@ -6,7 +6,7 @@
   <div class="row">
     <span>MUR {{ p.amount|floatformat:"2g" }} <span class="mut">· {{ p.date_received|date:"d/m/Y" }} · reference {{ p.reference }}</span></span>
     <span>{% if p.receipt %}<a href="{% url 'payments:receipt_detail' p.receipt.pk %}">Receipt {{ p.receipt.number }}</a>
-      <span class="mut">· MUR {{ p.receipt.balance_after|floatformat:"2g" }} left after this payment</span>{% endif %}</span>
+      {% if not closed_by_refund %}<span class="mut">· MUR {{ p.receipt.balance_after|floatformat:"2g" }} left after this payment</span>{% endif %}{% endif %}</span>
   </div>
   {% endfor %}
   {% for p in pending %}

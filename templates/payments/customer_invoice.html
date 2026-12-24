@@ -8,7 +8,7 @@
     <div class="lab">Your invoice</div>
     <h1>Invoice {{ invoice.number }}</h1>
     <p class="sub">Quotation accepted on {{ invoice.labour_quotation.responded_at|date:"d/m/Y" }}.
-      {% if invoice.status == 'paid' %}This invoice has been paid in full.{% elif confirmed %}Part of this invoice is paid. Pay the remaining balance before the deadline.{% else %}Pay by bank transfer before the deadline. You can pay in more than one transfer.{% endif %}</p>
+      {% if invoice.status == 'paid' %}This invoice has been paid in full.{% elif closed_by_refund %}A refund was recorded on this invoice, so nothing more is due.{% elif confirmed %}Part of this invoice is paid. Pay the remaining balance before the deadline.{% else %}Pay by bank transfer before the deadline. You can pay in more than one transfer.{% endif %}</p>
   </div>
   <a class="btn o" href="{% url 'payments:invoice_pdf' invoice.pk %}">View / save PDF</a>
   <span class="b{% if inspection_badge != 'Paid' %} ye{% endif %}">{{ inspection_badge }}</span>
@@ -32,6 +32,7 @@
     {% endif %}
     <div class="row t"><span>Invoice total</span><span>MUR {{ invoice.total_amount|floatformat:"2g" }}</span></div>
     <div class="row"><span class="mut">Confirmed so far</span><span>MUR {{ confirmed|floatformat:"2g" }}</span></div>
+    {% if closed_by_refund %}<div class="row"><span class="mut">Refunded or being refunded</span><span>MUR {{ refunded|floatformat:"2g" }}</span></div>{% endif %}
     <div class="row t"><span>Still to pay</span><span>MUR {{ balance|floatformat:"2g" }}</span></div>
   </div>
   <div class="card">

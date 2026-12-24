@@ -1445,6 +1445,9 @@ def invoice_record_payment(request, pk):
     if invoice.status != Invoice.ISSUED:
         messages.error(request, 'This invoice is not awaiting payment.')
         return redirect('payments:invoice_list')
+    if invoice.closed_by_refund:                 # money is going back (the model refuses it too)
+        messages.error(request, Invoice.REFUND_CLOSED_MESSAGE)
+        return redirect('payments:invoice_list')
     if request.method == 'POST':
         form = InvoicePaymentForm(request.POST)
         if form.is_valid():
@@ -1634,7 +1637,10 @@ def invoice_detail(request, pk):
         badge, note = customer_badge(invoice), ''
         money = customer_money(invoice)
     return render(request, template, {
-        'inspection_badge': badge, 'inspection_note': note, 'inspection_money': money, 'invoice': invoice, 'form': form, 'confirmed': invoice.confirmed_total, 'balance': invoice.balance,
+        'inspection_badge': badge, 'inspection_note': note, 'inspection_money': money, 'invoice': invoice, 'form': form, 'confirmed': invoice.confirmed_total,
+        # nothing more is due once a refund is recorded on an unpaid or partly paid invoice
+        'balance': 0 if invoice.closed_by_refund else invoice.balance, 'refunded': invoice.refunded_total,
+        'closed_by_refund': invoice.closed_by_refund,
         'cleared': invoice.cleared_payments.select_related('receipt'), 'pending': invoice.pending_payments,
         'proof_required': bool(getattr(settings, 'PAYMENT_PROOF_REQUIRED', False))})
 
