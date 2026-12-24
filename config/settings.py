@@ -229,6 +229,9 @@ HANDYMAN_RANKING_MODE = 'stars'
 # Days a handyman can go on working after the paid subscription period ends. 0 = no grace period
 SUBSCRIPTION_GRACE_DAYS = 7
 
+# A handyman who has not answered after this many hours is reminded once (spec leaves the hours open).
+UNANSWERED_REMINDER_HOURS = 12
+
 # Material purchase requests up to this amount (MUR) go straight to the customer for approval;
 # larger ones are held for the administrator first (payments.models.material_review_limit).
 MATERIAL_REVIEW_LIMIT = '10000.00'

@@ -239,8 +239,9 @@ def admin_request_detail(request, pk):
     job = Job.objects.filter(service_request=sr).exclude(status=Job.CANCELLED).first()
     can_reassign = not reassign_issue(sr)
     sr.is_archived = is_archived('requests', sr, request.user)          # each portal has its own archive
+    stage = stage_of(sr)
     page = {
-        'stage': stage_of(sr), 'timeline': timeline_of(sr),
+        'stage': stage, 'unanswered': stage.unanswered, 'no_other_handyman': stage.no_other, 'timeline': timeline_of(sr),
         'photos': sr.attachments.all(),
         'inspections': sr.inspection_requests.select_related('handyman'),
         'pk': sr.pk, 'ref': sr.reference, 'service': sr.service_category or 'Service request',

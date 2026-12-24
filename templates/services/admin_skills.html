@@ -6,10 +6,10 @@
   Data comes from the view as `page`:
     page.stats      -> total, active, inactive, pending (handyman skill requests waiting)
     page.rows       -> name, category, handymen (number of handyman profiles with the skill),
-                       active, view_url, edit_url
+                       active, updated_at (nullable), view_url, edit_url
     page.categories -> category names (the trades) for the Category filter
-  Skills have no description or dates in the backend (services.Skill): the Description column
-  is left out and Updated shows "—" until an updated date exists.
+  Skills have no description in the backend (services.Skill). The Updated column shows
+  the recorded catalogue save date; older skills without one display "—".
   page.rows is one page (pager: accounts/paging.py, 5 per page). The search (q) and the category
   (?category=, '-' = no category) and status filters are done by the server (a get form sent by
   static/js/admin_filters.js).
@@ -106,8 +106,7 @@
         <td data-label="Skill"><strong>{{ s.name }}</strong></td>
         <td data-label="Category">{% if s.category %}{{ s.category }}{% else %}<span class="mut">No category</span>{% endif %}</td>
         <td data-label="Handymen">{{ s.handymen }}</td>
-        {# BACKEND (services): Skill has no updated date yet. Show it here once it exists (e.g. updated_at). #}
-        <td data-label="Updated"><span class="mut" title="Not recorded yet">—</span></td>
+        <td data-label="Updated">{% if s.updated_at %}<time datetime="{{ s.updated_at|date:'c' }}" title="{{ s.updated_at|date:'d M Y, H:i' }}">{{ s.updated_at|date:"d M Y" }}</time>{% else %}<span class="mut" title="Not recorded yet">—</span>{% endif %}</td>
         <td data-label="Status">{% if s.active %}<span class="b sk-st is-on">Active</span>{% else %}<span class="b sk-st is-off">Inactive</span>{% endif %}</td>
         <td data-label="" class="sk-acts">
           <a class="btn o s" href="{{ s.view_url }}">View</a>

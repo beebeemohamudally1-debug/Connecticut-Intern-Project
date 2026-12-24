@@ -136,6 +136,7 @@
       {% if page.state == 'review' and page.handyman_block == 'subscription' %}{{ page.handyman }}'s subscription is not active, so they cannot take new requests. Forward it once they have paid, or the customer chooses another handyman. <a href="{{ page.subscriptions_url }}">View Subscriptions</a>
       {% elif page.state == 'review' and page.handyman_block == 'approval' %}{{ page.handyman }} is not an approved handyman, so the request cannot be forwarded. The customer chooses another handyman.
       {% elif page.state == 'review' %}Forward the request to the selected handyman.
+      {% elif page.state == 'forwarded' and page.unanswered %}{{ page.handyman }} has not answered in time.{% if page.no_other_handyman %} No other eligible handyman exists for this request, so the customer has been told the office has been informed. You can wait for {{ page.handyman }} to answer, or decline the request.{% else %} The customer has been told they can choose another handyman; {{ page.handyman }} can still answer until then.{% endif %}
       {% elif page.state == 'forwarded' %}Waiting for {{ page.handyman }} to accept or reject the request.
       {% elif page.state == 'accepted' %}{{ page.quotation_step.0 }}
       {% elif page.state == 'rejected' %}The customer has been told to choose another handyman.

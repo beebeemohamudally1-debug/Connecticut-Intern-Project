@@ -29,25 +29,44 @@ def base_for(user):
 @require_http_methods(['GET'])
 def ticket_list(request):
     qs = visible_tickets(request.user)
-    status = request.GET.get('status', 'open')
+    is_admin = get_role(request.user) == 'admin'
+    extra = {}
 
-    if status == 'closed':
-        qs = qs.filter(status=Ticket.CLOSED)
+    if is_admin:
+        # Administrators see every status at once, with counts, search and filters (spec 6.7).
+        from . import admin_list
+        counts = admin_list.status_counts(qs)
+        qs, filters = admin_list.apply_filters(qs, request.GET)
+        status = filters['status'] or 'all'
+        from urllib.parse import quote_plus
+        keep = '&'.join(f'{k}={quote_plus(v)}' for k, v in filters.items() if v)
+        extra = {
+            'filters': filters, 'count_tabs': [(k, l, counts.get(k, 0)) for k, l in admin_list.STATUS_TABS], 'counts_total': sum(counts.values()),
+            'status_options': admin_list.STATUS_FILTERS, 'who_options': admin_list.OPENED_BY,
+            'filters_active': any(filters.values()), 'filter_query': keep,
+        }
+        page_size = admin_list.PAGE_SIZE
     else:
-        status = 'open'
-        qs = qs.exclude(status=Ticket.CLOSED)
+        status = request.GET.get('status', 'open')
+        if status == 'closed':
+            qs = qs.filter(status=Ticket.CLOSED)
+        else:
+            status = 'open'
+            qs = qs.exclude(status=Ticket.CLOSED)
+        page_size = 10
 
     return render(
         request,
         'helpdesk/list.html',
         {
             'base': base_for(request.user),
-            'page_obj': Paginator(qs, 10).get_page(
+            'page_obj': Paginator(qs, page_size).get_page(
                 request.GET.get('page')
             ),
             'status': status,
-            'is_admin': get_role(request.user) == 'admin',
+            'is_admin': is_admin,
             'is_handyman': get_role(request.user) == 'handyman',
+            **extra,
         }
     )
 
