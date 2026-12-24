@@ -67,6 +67,14 @@ def first_due_days():
     return int(getattr(settings, 'SUBSCRIPTION_FIRST_DUE_DAYS', 3))
 
 
+def _months_of(code, default):
+    """The months of a plan, or default for an older invoice whose plan code is empty or no longer exists."""
+    try:
+        return get_plan(code).months
+    except ValidationError:
+        return default
+
+
 def add_months(d, months):
     """The same day `months` later; the day is clamped for short months (31 Jan + 1 month = 28 Feb)."""
     index = d.month - 1 + months
@@ -139,6 +147,60 @@ class HandymanSubscription(models.Model):
         they ever paid for it. Read now, because the price may have changed since the page was opened."""
         plan = get_plan(self.plan)
         return plan if self._keeps_plan(plan) else default_plan()
+
+    def paid_invoice(self, day=None):
+        """The paid invoice of the period that runs on that day (default today). In the grace period: the last one.
+        None when nothing was paid, or the period comes from a free extension only."""
+        from .models import Invoice
+        day = day or timezone.localdate()
+        paid = getattr(self, '_paid_invoices', None)          # set by with_paid_invoices() for a list page
+        if paid is None:
+            paid = list(self.invoices.filter(status=Invoice.PAID, period_end__isnull=False).order_by('-period_end', '-pk'))
+        return (next((i for i in paid if i.period_start and i.period_start <= day <= i.period_end), None)
+                or next((i for i in paid if self.expires_on and i.period_end == self.expires_on), None))
+
+    @property
+    def paid_plan(self):
+        """What the handyman paid for, for the period that runs now: {code, name, price, length}, from the invoice,
+        so a plan changed or chosen since does not change it. None when nothing was paid."""
+        if getattr(self, '_paid_plan', 0) == 0:
+            invoice = self.paid_invoice()
+            until = invoice.period_end if invoice is not None else self.expires_on
+            if invoice is None and self.expires_on is not None:
+                invoice = self._last_paid_invoice()             # extended for free: still the plan last paid for
+            if invoice is not None:
+                months = invoice.plan_months or _months_of(invoice.subscription_plan, self.plan_now.months)
+                self._paid_plan = {'code': invoice.subscription_plan or self.plan, 'name': invoice.plan_label,
+                                   'price': invoice.total_amount, 'length': type(self.plan_now)(months=months).length,
+                                   'until': until}
+            elif self.expires_on is not None:                  # a free period only, never paid: their plan of today
+                self._paid_plan = {'code': self.plan, 'name': self.plan_name, 'price': self.price,
+                                   'length': self.plan_now.length, 'until': self.expires_on}
+            else:
+                self._paid_plan = None
+        return self._paid_plan
+
+    def _last_paid_invoice(self):
+        from .models import Invoice
+        paid = getattr(self, '_paid_invoices', None)
+        if paid is None:
+            paid = list(self.invoices.filter(status=Invoice.PAID, period_end__isnull=False).order_by('-period_end', '-pk')[:1])
+        return paid[0] if paid else None
+
+    @property
+    def changes_at_renewal(self):
+        """True when the next invoice is for another plan than the one paid for now (the handyman switched)."""
+        paid = self.paid_plan
+        return bool(paid and self.auto_renew and paid['code'] != self.plan)
+
+    def refresh_from_db(self, *args, **kwargs):
+        self.__dict__.pop('_paid_plan', None)               # worked out again from the invoices
+        self.__dict__.pop('_paid_invoices', None)
+        return super().refresh_from_db(*args, **kwargs)
+
+    def save(self, *args, **kwargs):
+        self.__dict__.pop('_paid_plan', None)
+        return super().save(*args, **kwargs)
 
     def _keeps_plan(self, plan):
         """A plan that is switched off stays with the handymen who already pay for it."""
@@ -307,6 +369,11 @@ class HandymanSubscription(models.Model):
         self._check_actor(by)
         if not self.auto_renew:
             raise ValidationError("This subscription is already cancelled.")
+        invoice = self.open_invoice
+        if invoice is not None and invoice.pending_payments.exists():
+            # Cancelling would cancel the invoice and leave the reported transfer unanswered
+            raise ValidationError(f"You reported a transfer for invoice {invoice.number}. Wait until the administrator "
+                                  "confirms it, then cancel.")
         with transaction.atomic():
             self.auto_renew, self.cancelled_at = False, timezone.now()
             self.save()
@@ -550,10 +617,36 @@ def subscribed_handymen():
         HandymanSubscription.access_filter(timezone.localdate(), prefix='subscription__'), role='handyman', is_active=True)
 
 
+def with_paid_invoices(subscriptions):
+    """The subscriptions, each with its paid invoices loaded, all in one query (for paid_plan on a list page)."""
+    from .models import Invoice
+    subscriptions = list(subscriptions)
+    paid = {sub.pk: [] for sub in subscriptions}
+    for invoice in (Invoice.objects.filter(subscription__in=subscriptions, status=Invoice.PAID, period_end__isnull=False)
+                    .order_by('-period_end', '-pk')):
+        paid[invoice.subscription_id].append(invoice)
+    for sub in subscriptions:
+        sub._paid_invoices = paid[sub.pk]
+    return subscriptions
+
+
 def subscribers_per_plan():
-    """{plan code: number of handymen who can work with it today}."""
-    return dict(HandymanSubscription.objects.filter(handyman__in=subscribed_handymen()).order_by()
-                .values_list('plan').annotate(models.Count('pk')))
+    """{plan code: handymen who can work today and whose period runs on this plan}. A handyman who chose another plan
+    for the next renewal counts for the plan paid for now: renewals_per_plan() counts the switch."""
+    counts = {}
+    for sub in with_paid_invoices(HandymanSubscription.objects.filter(handyman__in=subscribed_handymen())):
+        code = (sub.paid_plan or {'code': sub.plan})['code']
+        counts[code] = counts.get(code, 0) + 1
+    return counts
+
+
+def renewals_per_plan():
+    """{plan code: handymen who renew on it next time, coming from another plan}."""
+    counts = {}
+    for sub in with_paid_invoices(HandymanSubscription.objects.filter(handyman__in=subscribed_handymen(), auto_renew=True)):
+        if sub.changes_at_renewal:
+            counts[sub.plan] = counts.get(sub.plan, 0) + 1
+    return counts
 
 
 def subscription_required(view):

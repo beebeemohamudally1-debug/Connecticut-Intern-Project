@@ -1434,11 +1434,16 @@ class Invoice(models.Model):
                                          amount=amount, note=(note or '').strip(), created_by=by)
 
     @transaction.atomic
-    def cancel(self, by):
+    def cancel(self, by, no_money_received=False):
+        """no_money_received: the administrator checked the bank and the transfers reported on this invoice never
+        arrived. They are then closed, and whoever reported them is told. Without it, a reported transfer blocks
+        the cancellation, so it is never left unanswered on a cancelled invoice."""
         _require_role(
             by, 'admin',
             "Only an administrator can cancel an invoice."
         )
+        locked = type(self).objects.select_for_update().get(pk=self.pk)     # a payment recorded at this moment
+        self.status = locked.status
 
         if self.status != self.ISSUED:
             raise ValidationError(
@@ -1452,6 +1457,22 @@ class Invoice(models.Model):
                 "so it cannot be cancelled. Handle the paid amount "
                 "as a refund or credit first."
             )
+
+        reported = list(self.pending_payments)
+        if reported and not no_money_received:
+            raise ValidationError(
+                f"A transfer of MUR {reported[0].amount:,.2f} was reported on this invoice and is not checked yet. "
+                "Check the bank first. If the money arrived, record the payment and refund it. If it did not, "
+                "tick \"No money arrived\" and cancel again."
+            )
+        for payment in reported:
+            payment.status = InvoicePayment.CLOSED
+            payment.save(update_fields=['status'])
+            if payment.submitted_by_id:
+                from notifications.services import notify_user          # local import avoids a circular import
+                notify_user(payment.submitted_by, 'other', f'Transfer for {self.number} closed',
+                            f'The transfer of MUR {payment.amount:,.2f} you reported for invoice {self.number} '
+                            'did not arrive, so it was closed and the invoice was cancelled. Contact us if you did pay.')
 
         self.status = self.CANCELLED
         self.save(update_fields=['status'])
@@ -1489,8 +1510,9 @@ class InvoicePayment(models.Model):
 
     PENDING  = the customer reported a transfer (reference and optional proof); nobody has checked the bank yet.
     CLEARED  = an administrator checked the bank and confirmed the amount actually received.
-    CLOSED   = a report that was still waiting when the invoice was paid in full by other transfers. It is kept
-               for the record, but it no longer needs checking and it does not count towards the balance."""
+    CLOSED   = a report that was still waiting when the invoice was paid in full by other transfers, or when an
+               administrator cancelled the invoice after checking that the money never arrived. It is kept for the
+               record, but it no longer needs checking and it does not count towards the balance."""
 
     PENDING, CLEARED, CLOSED = 'pending', 'cleared', 'closed'
     STATUS_CHOICES = [(PENDING, 'Awaiting verification'), (CLEARED, 'Confirmed'), (CLOSED, 'Closed')]

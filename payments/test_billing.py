@@ -67,7 +67,9 @@ class BillingPageTests(GraceBase):
     def test_in_grace(self):
         self.ended(5)
         page = self.page()
-        self.assertContains(page, 'Your payment is late. 2 days left to pay.')
+        # Review 23 Dec: no invoice exists yet, so nothing is late; the handyman is asked to renew
+        self.assertContains(page, '2 days left to renew.')
+        self.assertNotContains(page, 'Your payment is late')
         self.assertEqual(self.cards(page), {'monthly': 'renew', 'yearly': ''})           # never a dead end
         self.client.post(reverse('payments:subscription_subscribe'), {'plan': 'monthly'})
         page = self.page()

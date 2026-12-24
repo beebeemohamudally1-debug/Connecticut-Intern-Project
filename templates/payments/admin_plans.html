@@ -17,7 +17,7 @@
   <div>
     <div class="lab">Admin · Subscriptions</div>
     <h1>Manage plans</h1>
-    <p class="sub">The plans a handyman can choose. {{ offered }} on offer · {{ total_subscribers }} active subscriber{{ total_subscribers|pluralize }}.</p>
+    <p class="sub">The plans a handyman can choose. {{ offered }} on offer · {{ total_subscribers }} active subscriber{{ total_subscribers|pluralize }}. Each is counted on the plan they paid for now.</p>
   </div>
   <a class="btn" href="{% url 'payments:plan_add' %}">
     <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add plan</a>
@@ -35,7 +35,7 @@
     <dl class="pl-facts">
       <div><dt>Length</dt><dd>{{ plan.length }}</dd></div>
       <div><dt>Per month</dt><dd>MUR {{ plan.per_month|floatformat:"2g" }}</dd></div>
-      <div><dt>Subscribers</dt><dd>{{ plan.subscribers }}</dd></div>
+      <div><dt>Subscribers</dt><dd>{{ plan.subscribers }}{% if plan.renewing %} <small class="mut">+ {{ plan.renewing }} from their next renewal</small>{% endif %}</dd></div>
     </dl>
     <p class="pl-changed">{% if plan.updated_by %}Changed {{ plan.updated_at|date:"j M Y" }} by {% firstof plan.updated_by.get_full_name plan.updated_by.username %}{% else %}Not changed yet{% endif %}</p>
     <div class="pl-acts">
@@ -72,4 +72,4 @@
   </div>
 </dialog>
 {% endblock %}
-{% block page_js %}<script src="{% static 'payments/js/admin_plans.js' %}?v=1" defer></script>{% endblock %}
+{% block page_js %}<script src="{% static 'payments/js/admin_plans.js' %}?v=2" defer></script>{% endblock %}

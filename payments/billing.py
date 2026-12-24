@@ -22,9 +22,35 @@ def billing_summary(sub):
         'next_payment': _next_payment(sub, state, invoice), 'period': _period(sub, today),
         'notice': _notice(sub, state, today), 'plan_effect': _plan_effect(sub, state, invoice, today),
         'has_plan': sub is not None and (sub.expires_on is not None or invoice is not None),
+        # the plan paid for now, and the one the next invoice is for when the handyman switched
+        'current': _current(sub, invoice), 'next': _next_plan(sub, invoice),
         'can_cancel': bool(sub and sub.auto_renew and (sub.expires_on or invoice)),
         'grace_days': grace_days(),
     }
+
+
+def _current(sub, invoice):
+    """{name, price, length}: the plan the page calls "Your plan". The paid one while a period runs, else the plan of
+    the open invoice, else the chosen plan."""
+    if sub is None:
+        return None
+    if sub.paid_plan and sub.has_access_on(timezone.localdate()):
+        return sub.paid_plan
+    if invoice is not None:
+        return {'code': invoice.subscription_plan, 'name': invoice.plan_label, 'price': invoice.total_amount,
+                'length': type(sub.plan_now)(months=invoice.plan_months or sub.plan_now.months).length, 'until': None}
+    return {'code': sub.plan, 'name': sub.plan_name, 'price': sub.price, 'length': sub.plan_now.length, 'until': None}
+
+
+def _next_plan(sub, invoice):
+    """{name, price, length, starts}: the plan chosen for the next renewal, when it differs from the paid one."""
+    if sub is None or not sub.changes_at_renewal or not sub.has_access_on(timezone.localdate()):
+        return None
+    if invoice is not None and invoice.subscription_plan == sub.paid_plan['code']:
+        return None
+    return {'code': sub.plan, 'name': sub.plan_name, 'price': invoice.total_amount if invoice else sub.price,
+            'length': sub.plan_now.length, 'starts': sub.paid_plan['until'] + timedelta(days=1),
+            'paid': sub.expires_on > sub.paid_plan['until']}             # the next period is already paid for
 
 
 def _next_payment(sub, state, invoice):
@@ -44,11 +70,19 @@ def _next_payment(sub, state, invoice):
 
 def plan_cards(sub, invoice, options):
     """Add `mine` to each plan card: 'invoice' = its invoice waits for payment, 'current' = paid for now and nothing to
-    do yet, 'renew' = their plan, and it is time for the next invoice. '' = another plan."""
+    do yet, 'renew' = their plan, and it is time for the next invoice, 'next' = chosen for the next renewal (another
+    plan is paid for now), 'ending' = paid for now, but the next renewal is another plan (the button keeps it).
+    '' = another plan. `starts`: when a 'next' plan starts."""
+    switched = bool(sub and sub.changes_at_renewal and sub.is_active)
     for card in options:
-        card['mine'] = ''
+        card['mine'], card['starts'] = '', None
+        card['until'] = sub.paid_plan['until'] if switched else None
         if invoice is not None and invoice.subscription_plan == card['code']:
             card['mine'] = 'invoice'
+        elif switched and card['code'] == sub.plan:
+            card['mine'], card['starts'] = 'next', sub.paid_plan['until'] + timedelta(days=1)
+        elif switched and card['code'] == sub.paid_plan['code']:
+            card['mine'] = 'ending'
         elif sub and sub.plan == card['code'] and sub.auto_renew and sub.is_active:
             card['mine'] = 'current' if sub.is_paid and sub.days_left > invoice_days_before() else 'renew'
             if invoice is not None:
@@ -73,10 +107,17 @@ def _notice(sub, state, today):
     """The message above everything else, when the handyman has to do something."""
     if state == GRACE:
         left = sub.grace_days_left
-        when = 'Today is the last day' if left == 0 else f"{left} day{'s' if left != 1 else ''} left to pay"
+        days = 'Today is the last day' if left == 0 else f"{left} day{'s' if left != 1 else ''} left"
+        starts = _day(sub.expires_on + timedelta(days=1))
+        if sub.open_invoice is None:                         # no invoice yet: nothing can be late
+            when = 'Today is the last day to renew' if left == 0 else f'{days} to renew'
+            return {'tone': 'warn', 'title': f'Your paid period ended on {_day(sub.expires_on)}. {when}.',
+                    'text': f'Renew below to get your invoice. You can take new jobs until {_day(sub.access_ends_on)}. '
+                            f'The new period starts on {starts}, right after the old one.'}
+        when = days if left == 0 else f'{days} to pay'
         return {'tone': 'warn', 'title': f'Your payment is late. {when}.',
                 'text': f'You can take new jobs until {_day(sub.access_ends_on)}. When you pay, the new period starts on '
-                        f'{_day(sub.expires_on + timedelta(days=1))}, right after the old one.'}
+                        f'{starts}, right after the old one.'}
     if state == LAPSED or (state == AWAITING and sub.expires_on):
         return {'tone': 'bad', 'title': 'You are hidden from search and cannot take new jobs.',
                 'text': f'Your subscription ended on {_day(sub.expires_on)}. Pay to be listed again. You can still finish '

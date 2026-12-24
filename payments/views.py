@@ -1571,8 +1571,10 @@ def refund_action(request, pk):
 @require_POST
 def invoice_cancel(request, pk):
     invoice = get_object_or_404(Invoice, pk=pk)
-    _run(request, lambda: invoice.cancel(request.user), f'Invoice {invoice.number} cancelled.')
-    return redirect('payments:invoice_list')
+    no_money = request.POST.get('no_money_received') == '1'      # the admin checked: a reported transfer never came
+    if _run(request, lambda: invoice.cancel(request.user, no_money_received=no_money), f'Invoice {invoice.number} cancelled.'):
+        return redirect('payments:invoice_list')
+    return redirect('payments:invoice_record_payment', pk=invoice.pk)
 
 
 # ======================================================= customer: invoices

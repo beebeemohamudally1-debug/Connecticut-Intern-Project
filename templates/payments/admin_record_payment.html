@@ -63,6 +63,7 @@
 
     {% if not confirmed %}
     <form method="post" action="{% url 'payments:invoice_cancel' invoice.pk %}" style="margin-top:16px">{% csrf_token %}
+      {% if invoice.pending_payments %}<label class="sub" style="display:flex;gap:8px;align-items:flex-start;margin-bottom:10px"><input type="checkbox" name="no_money_received" value="1" style="margin-top:3px"> No money arrived: I checked the bank. The reported transfer is closed and its sender is told.</label>{% endif %}
       <button class="btn o" type="submit" onclick="return confirm('Cancel invoice {{ invoice.number }}?')">Cancel invoice</button>
     </form>
     {% else %}

@@ -10,7 +10,7 @@ from accounts.paging import paginate
 
 from .models import Invoice
 from .plans import MAX_MONTHS, SubscriptionPlan
-from .subscriptions import subscribers_per_plan
+from .subscriptions import renewals_per_plan, subscribers_per_plan
 from .views import role_required
 
 
@@ -66,11 +66,12 @@ def _handymen(count):
 
 @role_required('admin')
 def plan_list(request):
-    subscribers = subscribers_per_plan()
+    subscribers, renewing = subscribers_per_plan(), renewals_per_plan()
     plans = list(SubscriptionPlan.objects.select_related('updated_by'))
     offered = sum(plan.is_active for plan in plans)
     for plan in plans:
         plan.subscribers = subscribers.get(plan.code, 0)
+        plan.renewing = renewing.get(plan.code, 0)          # switching to it at their next renewal
         plan.is_last = plan.is_active and offered == 1
     pager = paginate(request, plans, noun='plan', per_page=6)
     return render(request, 'payments/admin_plans.html', {'plans': pager.rows, 'pager': pager, 'offered': offered,

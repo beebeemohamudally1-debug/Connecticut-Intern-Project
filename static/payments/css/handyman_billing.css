@@ -109,3 +109,8 @@
   .bl-table th small{margin-left:8px}
 }
 @media (prefers-reduced-motion:reduce){.bl-option,.bl-toast,.bl-messages summary::after{transition:none}}
+
+/* fix-2: the plan chosen for the next renewal, under the plan paid for now */
+.bl-next{margin:10px 0 0;padding:8px 12px;font-size:13px;line-height:1.5;color:#DCE7F2;background:rgba(255,255,255,.08);border-radius:8px}
+.bl-next strong{color:#FFFFFF}
+.bl-option form .bl-mine{margin-bottom:8px}

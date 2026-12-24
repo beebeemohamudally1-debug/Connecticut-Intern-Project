@@ -45,13 +45,13 @@
     <a class="btn o" href="{{ request.path }}">Clear Filters</a>
   </form>
   <table class="tb sl-table">
-    <thead><tr><th>Handyman</th><th>Plan</th><th>Fee (MUR)</th><th>Paid until</th><th>Status</th><th>Actions</th></tr></thead>
+    <thead><tr><th>Handyman</th><th>Plan</th><th>Next fee (MUR)</th><th>Paid until</th><th>Status</th><th>Actions</th></tr></thead>
     <tbody>
     {% for r in rows %}
       <tr>
         <td data-label="Handyman"><span><b>{{ r.name }}</b><small>{{ r.email }}</small></span></td>
-        <td data-label="Plan">{% if r.sub %}{{ r.sub.plan_name }}{% else %}-{% endif %}</td>
-        <td data-label="Fee (MUR)">{{ r.price|floatformat:"2g" }}</td>
+        <td data-label="Plan">{% if r.sub %}{{ r.plan_name }}{% if r.next_plan %}<br><small class="mut">{{ r.next_plan }} from {{ r.next_from|date:"j M" }}</small>{% endif %}{% else %}-{% endif %}</td>
+        <td data-label="Next fee (MUR)">{{ r.price|floatformat:"2g" }}</td>
         <td data-label="Paid until"><span>{{ r.sub.expires_on|date:"j M Y"|default:"-" }}{% if r.state == 'grace' %}<small>can work until {{ r.sub.access_ends_on|date:"j M Y" }}</small>{% endif %}</span></td>
         <td data-label="Status"><span class="b {% if r.state == 'active' %}gr{% elif r.state == 'lapsed' %}re{% elif r.state == 'awaiting' or r.state == 'grace' or r.state == 'cancelling' %}ye{% endif %}">{{ r.label }}</span></td>
         <td data-label="Actions">

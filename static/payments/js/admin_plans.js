@@ -60,7 +60,8 @@
     var basePrice = parseFloat(card.dataset.basePrice) || 0, baseMonths = parseInt(card.dataset.baseMonths, 10) || 0;
     var less = baseMonths && months > baseMonths && price > 0 ? basePrice / baseMonths * months - price : 0;
     saving.hidden = less < 0.01;
-    if (!saving.hidden) saving.textContent = 'Saves MUR ' + money.format(less);
+    var full = basePrice / baseMonths * months;           // rounded like payments/plans.py saving_percent
+    if (!saving.hidden) saving.textContent = 'Saves MUR ' + money.format(less) + ' (' + Math.round(less * 100 / full) + '%)';
   }
 
   document.addEventListener('input', function (event) {

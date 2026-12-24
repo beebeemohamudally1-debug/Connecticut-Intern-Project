@@ -7,7 +7,7 @@ How a plan is used
   * A plan is never deleted. Switched off, it is hidden from new subscribers; handymen who pay for it keep it.
   * At least one plan is always on, so a new handyman can always subscribe.
 """
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -139,6 +139,14 @@ def plan_price(code):
     return get_plan(code).price
 
 
+def saving_percent(saving, full):
+    """The saving as a whole percentage, rounded to the nearest: MUR 100 off MUR 1,500 is 7% (6.67), not 6%.
+    static/payments/js/admin_plans.js rounds the same way."""
+    if not saving or not full:
+        return 0
+    return int((saving * 100 / full).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
+
+
 def plan_options(keep=''):
     """The plans as the "choose a plan" cards need them. keep: the code of a plan to show although it is switched off."""
     plans = [plan for plan in SubscriptionPlan.objects.all() if plan.is_active or plan.code == keep]
@@ -151,7 +159,7 @@ def plan_options(keep=''):
         options.append({'code': plan.code, 'label': plan.name, 'price': plan.price, 'months': plan.months,
                         'length': plan.length, 'per_month': plan.per_month, 'description': plan.description,
                         'is_active': plan.is_active, 'saving': saving,
-                        'saving_percent': int(saving * 100 / full) if saving else 0})
+                        'saving_percent': saving_percent(saving, full)})
     best = max(options, key=lambda option: option['saving'], default=None)
     for option in options:
         option['best'] = bool(option is best and option['saving'] and option['is_active'])

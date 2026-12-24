@@ -9,7 +9,7 @@
 {% block title %}Billing | HandyConnect{% endblock %}
 {% block page %}subscription{% endblock %}
 {% block crumbs %} › Billing{% endblock %}
-{% block extra_head %}<link rel="stylesheet" href="{% static 'payments/css/handyman_billing.css' %}?v=1">{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'payments/css/handyman_billing.css' %}?v=2">{% endblock %}
 {% block content %}
 <h1 class="page-title">Billing</h1>
 <p class="page-sub">Your subscription keeps you listed in search and lets you take new jobs. You pay by bank transfer.</p>
@@ -26,15 +26,16 @@
 <section class="card bl-now" aria-labelledby="now-title">
   <div class="bl-plan">
     <p class="bl-eyebrow" id="now-title">Your plan</p>
-    <div class="bl-plan-name"><strong>{% if bill.has_plan %}{{ sub.plan_name }}{% else %}No plan yet{% endif %}</strong><span class="pill {{ bill.tone }}">{{ bill.label }}</span></div>
-    <p class="bl-plan-price">{% if bill.has_plan %}MUR {{ sub.price|floatformat:"2g" }} for {{ sub.plan_now.length }}{% else %}Choose a plan below to be listed in search.{% endif %}</p>
+    <div class="bl-plan-name"><strong>{% if bill.has_plan %}{{ bill.current.name }}{% else %}No plan yet{% endif %}</strong><span class="pill {{ bill.tone }}">{{ bill.label }}</span></div>
+    <p class="bl-plan-price">{% if bill.has_plan %}MUR {{ bill.current.price|floatformat:"2g" }} for {{ bill.current.length }}{% else %}Choose a plan below to be listed in search.{% endif %}</p>
+    {% if bill.next %}<p class="bl-next"><strong>Next renewal: {{ bill.next.name }}</strong> · MUR {{ bill.next.price|floatformat:"2g" }} for {{ bill.next.length }}, from {{ bill.next.starts|date:"j M Y" }}{% if bill.next.paid %}, already paid{% endif %}. Your {{ bill.current.name }} period continues until then.</p>{% endif %}
     {% if bill.period %}
     <div class="bl-bar" role="img" aria-label="{{ bill.period.percent }}% of the paid period has passed"><i style="width:{{ bill.period.percent }}%"></i></div>
     <p class="bl-bar-text"><span>{{ bill.period.start|date:"j M Y" }}</span><b>{% if bill.period.days_left == 0 %}Last day today{% else %}{{ bill.period.days_left }} day{{ bill.period.days_left|pluralize }} left{% endif %}</b><span>{{ bill.period.end|date:"j M Y" }}</span></p>
     {% endif %}
   </div>
   <dl class="bl-facts">
-    <div><dt>Amount due</dt><dd{% if bill.invoice %} class="is-due"{% endif %}>MUR {{ bill.amount_due|floatformat:"2g" }}</dd><dd class="bl-small">{% if bill.checking %}payment being checked{% elif bill.invoice %}invoice {{ bill.invoice.number }}{% else %}nothing to pay now{% endif %}</dd></div>
+    <div><dt>Amount due</dt><dd{% if bill.invoice %} class="is-due"{% endif %}>MUR {{ bill.amount_due|floatformat:"2g" }}</dd><dd class="bl-small">{% if bill.checking %}payment being checked{% elif bill.invoice %}invoice {{ bill.invoice.number }}{% elif sub.in_grace %}no invoice yet{% else %}nothing to pay now{% endif %}</dd></div>
     <div><dt>Next payment</dt><dd>{{ bill.next_payment.date|date:"j M Y"|default:"None" }}</dd><dd class="bl-small">{{ bill.next_payment.text }}</dd></div>
     <div><dt>Paid until</dt><dd>{{ sub.expires_on|date:"j M Y"|default:"Not paid yet" }}</dd><dd class="bl-small">{% if sub.in_grace %}new jobs until {{ sub.access_ends_on|date:"j M" }}{% elif sub.is_paid %}last paid day{% else %}&nbsp;{% endif %}</dd></div>
     <div><dt>Listing</dt><dd>{% if sub.is_active %}Visible{% else %}Hidden{% endif %}</dd><dd class="bl-small">{% if sub.is_active %}you can take new jobs{% else %}no new jobs{% endif %}</dd></div>
@@ -76,10 +77,12 @@
       <p class="bl-desc">{{ p.description }}</p>
       {% if p.mine == 'invoice' %}<span class="bl-mine is-wait">Waiting for your payment</span>
       {% elif p.mine == 'current' %}<span class="bl-mine">Your plan{% if not p.is_active %} (no longer offered to others){% endif %}</span>
+      {% elif p.mine == 'next' %}<span class="bl-mine is-wait">Starts {{ p.starts|date:"j M Y" }}, at your next renewal</span>
       {% else %}
-      <form method="post" action="{% url 'payments:subscription_subscribe' %}" data-ask="plan" data-plan="{{ p.label }}" data-verb="{% if p.mine == 'renew' %}Renew{% elif sub.is_active %}Switch to{% else %}Choose{% endif %}" data-price="MUR {{ p.price|floatformat:'2g' }}">
+      <form method="post" action="{% url 'payments:subscription_subscribe' %}" data-ask="plan" data-plan="{{ p.label }}" data-verb="{% if p.mine == 'renew' %}Renew{% elif p.mine == 'ending' %}Keep{% elif sub.is_active %}Switch to{% else %}Choose{% endif %}" data-price="MUR {{ p.price|floatformat:'2g' }}">
         {% csrf_token %}<input type="hidden" name="plan" value="{{ p.code }}">
-        <button class="{% if p.mine or not sub.is_active %}btn{% else %}btn-o{% endif %}" type="submit">{% if p.mine == 'renew' %}Renew {{ p.label }}{% elif sub.is_active %}Switch to {{ p.label }}{% else %}Choose {{ p.label }}{% endif %}</button>
+        {% if p.mine == 'ending' %}<span class="bl-mine">Your plan until {{ p.until|date:"j M Y" }}</span>{% endif %}
+        <button class="{% if p.mine or not sub.is_active %}btn{% else %}btn-o{% endif %}" type="submit">{% if p.mine == 'renew' %}Renew {{ p.label }}{% elif p.mine == 'ending' %}Keep {{ p.label }}{% elif sub.is_active %}Switch to {{ p.label }}{% else %}Choose {{ p.label }}{% endif %}</button>
       </form>
       {% endif %}
     </li>

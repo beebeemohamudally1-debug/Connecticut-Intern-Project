@@ -1,4 +1,6 @@
 
+from datetime import timedelta
+
 from django.contrib import messages
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
@@ -14,7 +16,7 @@ from .billing import billing_summary, plan_cards
 from .models import Invoice, Receipt
 from .plans import default_plan, plan_choices, plan_options, plans_by_code
 from .subscriptions import (ACTIVE, AWAITING, CANCELLED, CANCELLING, GRACE, LAPSED, NEW, STATE_LABELS,
-                            HandymanSubscription)
+                            HandymanSubscription, with_paid_invoices)
 from .views import role_required
 
 User = get_user_model()
@@ -40,7 +42,7 @@ STATUS_FILTERS = [(ACTIVE, 'Active'), (GRACE, 'In grace period'), (AWAITING, 'Aw
 @role_required('admin')
 def subscription_list(request):
     handymen = User.objects.filter(role='handyman', is_active=True).order_by('first_name', 'last_name', 'username')
-    subscriptions = {s.handyman_id: s for s in HandymanSubscription.objects.all()}
+    subscriptions = {s.handyman_id: s for s in with_paid_invoices(HandymanSubscription.objects.all())}
     open_invoices = {i.subscription_id: i for i in Invoice.objects.filter(invoice_type=Invoice.SUBSCRIPTION, status=Invoice.ISSUED)}
     plans, first_plan = plans_by_code(), default_plan()
     rows, counts = [], {key: 0 for key, _ in STATUS_FILTERS}
@@ -54,7 +56,12 @@ def subscription_list(request):
         counts[key] += 1
         rows.append({'handyman': handyman, 'sub': sub, 'invoice': invoice, 'state': state, 'status': key,
                      'name': handyman.get_full_name() or handyman.username, 'email': handyman.email,
-                     'label': STATE_LABELS[state], 'plan': sub.plan if sub else '',
+                     'label': STATE_LABELS[state],
+                     # the plan of the period that runs now; the plan chosen for the next renewal, when another one
+                     'plan': (sub.paid_plan or {'code': sub.plan})['code'] if sub else '',
+                     'plan_name': (sub.paid_plan or {'name': sub.plan_name})['name'] if sub else '',
+                     'next_plan': sub.plan_name if sub and sub.changes_at_renewal else '',
+                     'next_from': sub.paid_plan['until'] + timedelta(days=1) if sub and sub.changes_at_renewal else None,
                      'price': sub.price if sub else first_plan.price})
     shown = filter_rows(request, rows, search=('name', 'email'), exact={'status': 'status', 'plan': 'plan'})
     pager = paginate(request, shown, noun=('handyman', 'handymen'))                    # 5 per page (accounts/paging.py)
