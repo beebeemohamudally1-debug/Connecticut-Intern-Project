@@ -27,6 +27,7 @@ from services.models import ServiceArea, ServiceCategory
 from django.db import transaction
 from bookings.attachments import check_photos, save_photos
 from bookings.handymen import handyman_choices, other_handymen
+from bookings.unanswered import no_other_handyman
 from bookings.models import ServiceRequestAssignment as Offer
 from django.conf import settings
 from bookings.services import (
@@ -86,7 +87,7 @@ def _row(req):
     job = req.jobs.first()
     inspection = latest_inspection(req) if q is None else None
     waiting = bool(inspection and can_answer_inspection(inspection))
-    if can_choose_another(req):
+    if can_choose_another(req) and not no_other_handyman(req):
         next_label, next_url = 'Choose another handyman', reverse('customer_portal:request_submitted', args=[req.pk]) + '#choose'
     elif higher:
         next_label, next_url = 'Review higher cost', reverse('payments:quotation_detail', args=[higher.pk])
@@ -244,6 +245,7 @@ def request_submitted(request, pk):
     chosen = sr.chosen_handyman
     name = (chosen.get_full_name() or chosen.username) if chosen else 'your handyman'
     choose = can_choose_another(sr)
+    stuck = bool(choose and no_other_handyman(sr))        # unanswered, and nobody else can be offered it
     submitted = timezone.localtime(sr.created_at).strftime('%B %d, %Y at %I:%M %p')
     req = { 'pk': sr.pk, 'photos': sr.attachments.all(), 'handyman': name if chosen else '',
             'access_notes': notes.group(1) if notes else '',
@@ -258,11 +260,11 @@ def request_submitted(request, pk):
     return render(request, 'customer/request_submitted.html', {
         'req': req, 'record': sr, 'requests': [_row(r) for r in others],
         'heading': _heading(sr, offer),
-        'banner': _banner(sr, offer, name, choose, request.GET.get('sent') == '1', inspection),
+        'banner': _banner(sr, offer, name, choose, request.GET.get('sent') == '1', inspection, stuck),
         'inspection': inspection,
         'steps': _steps(sr, offer, name, submitted),
-        'can_choose': choose, 'waited': bool(choose and offer and offer.status == Offer.STATUS_SENT),
-        'handymen': other_handymen(sr) if choose else [], 'category': sr.service_category or 'Any',
+        'can_choose': choose and not stuck, 'no_other': stuck, 'waited': bool(choose and offer and offer.status == Offer.STATUS_SENT),
+        'handymen': other_handymen(sr) if choose and not stuck else [], 'category': sr.service_category or 'Any',
         'regions': ServiceArea.objects.filter(is_active=True).values_list('name', flat=True), 'region': region,
         'response_hours': settings.HANDYMAN_RESPONSE_HOURS})
 
@@ -301,7 +303,7 @@ def _inspection(sr):
                      {ask.ACCEPTED: 'Accepted', ask.DECLINED: 'Declined'}.get(ask.status, ask.get_status_display())}
 
 
-def _banner(sr, offer, name, choose, just_sent, inspection=None):
+def _banner(sr, offer, name, choose, just_sent, inspection=None, stuck=False):
     """The top message: tone ('ok' green, 'warn' amber, 'bad' red), icon, title, text."""
     if sr.status == 'cancelled':
         return {'tone': 'bad', 'icon': 'i-x-circle', 'title': 'This request was cancelled', 'text': 'Start a new request whenever you are ready.'}
@@ -327,6 +329,10 @@ def _banner(sr, offer, name, choose, just_sent, inspection=None):
     if offer and offer.status == Offer.STATUS_REJECTED:
         return {'tone': 'bad', 'icon': 'i-alert', 'title': f'{name} declined your request',
                 'text': 'Choose another handyman below and we will send it to them straight away.'}
+    if stuck:
+        return {'tone': 'warn', 'icon': 'i-clock', 'title': f'No answer from {name} yet',
+                'text': f'No other handyman is available for this request yet, so it stays with {name}, who can still '
+                        'answer it. The office has been told.'}
     if choose:
         return {'tone': 'warn', 'icon': 'i-clock', 'title': f'No answer from {name} yet',
                 'text': 'You can wait, or choose another handyman below.'}

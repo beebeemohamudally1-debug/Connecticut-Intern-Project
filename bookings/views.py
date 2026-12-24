@@ -1,6 +1,4 @@
 """Service request and appointment workflows."""
-import dataclasses
-
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError, PermissionDenied
@@ -221,15 +219,8 @@ def admin_request_detail(request, pk):
     job = Job.objects.filter(service_request=sr).first()
     sr.is_archived = is_archived('requests', sr, request.user)          # each portal has its own archive
     stage = stage_of(sr)
-    no_other = False
-    if stage.unanswered and not _other_handymen(sr):
-        # Back with the customer, but nobody else can be offered it: say what the administrator can actually do.
-        no_other = True
-        who = (handyman.get_full_name() or handyman.username) if handyman else 'The handyman'
-        stage = dataclasses.replace(stage, note=f'{who} has not answered, and no other eligible handyman exists for '
-                                                'this request. They can still answer it, or you can decline it.')
     page = {
-        'stage': stage, 'unanswered': stage.unanswered, 'no_other_handyman': no_other, 'timeline': timeline_of(sr),
+        'stage': stage, 'unanswered': stage.unanswered, 'no_other_handyman': stage.no_other, 'timeline': timeline_of(sr),
         'photos': sr.attachments.all(),
         'inspections': sr.inspection_requests.select_related('handyman'),
         'pk': sr.pk, 'ref': sr.reference, 'service': sr.service_category or 'Service request',

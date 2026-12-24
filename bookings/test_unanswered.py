@@ -194,21 +194,56 @@ class UnansweredRequestTests(TestCase):
         self.assertContains(page, 'decline the request')
         self.assertNotContains(page, 'the customer can choose another')
         self.assertContains(page, 'Decline Request')
-        with mock.patch('bookings.views._other_handymen', return_value=[{'id': '9'}]):
+        history = self.client.get(reverse('bookings:admin_requests'))
+        self.assertContains(history, 'Waiting on handyman')
+        self.assertNotContains(history, 'Waiting on customer')
+        with mock.patch('bookings.handymen.other_handymen', return_value=[{'id': '9'}]):
             page = self.client.get(reverse('bookings:admin_request_detail', args=[self.sr.pk]))
         self.assertContains(page, 'told they can choose another handyman')
         self.assertNotContains(page, 'No other eligible handyman exists')
 
     def test_stage_after_the_expiry_is_back_with_the_customer(self):
-        self.assertEqual(stage_of(self.sr).key, SUBMITTED)
-        self.age(23)
-        self.assertEqual(stage_of(ServiceRequest.objects.get(pk=self.sr.pk)).key, SUBMITTED)
-        self.age(25)
-        stage = stage_of(ServiceRequest.objects.get(pk=self.sr.pk))
+        with mock.patch('bookings.handymen.other_handymen', return_value=[{'id': '9'}]):
+            self.assertEqual(stage_of(self.sr).key, SUBMITTED)
+            self.age(23)
+            self.assertEqual(stage_of(ServiceRequest.objects.get(pk=self.sr.pk)).key, SUBMITTED)
+            self.age(25)
+            stage = stage_of(ServiceRequest.objects.get(pk=self.sr.pk))
         self.assertEqual(stage.key, DECLINED)
         self.assertEqual(stage.waiting_on, 'Customer')
         self.assertEqual(stage.short, 'Handyman not answered')
         self.assertIn('did not answer', stage.label)
+        self.assertFalse(stage.no_other)
+
+    def test_stage_waits_on_the_handyman_when_nobody_else_can_be_offered(self):
+        self.age(25)
+        stage = stage_of(ServiceRequest.objects.get(pk=self.sr.pk))
+        self.assertEqual((stage.key, stage.waiting_on, stage.no_other), (DECLINED, 'Handyman', True))
+        self.assertEqual(stage.short, 'Handyman not answered')
+        self.assertNotIn('can choose another', stage.note)
+
+    def test_customer_page_offers_no_choice_when_nobody_else_is_available(self):
+        from django.urls import reverse
+        self.age(25)
+        self.client.force_login(self.customer)
+        url = reverse('customer_portal:request_submitted', args=[self.sr.pk])
+        page = self.client.get(url)
+        self.assertContains(page, 'No other handyman is available for this request yet')
+        self.assertNotContains(page, 'choose another handyman below')
+        self.assertNotContains(page, 'id="choose"')
+        self.assertFalse(page.context['can_choose'])
+        listing = self.client.get(reverse('customer_portal:requests'))
+        self.assertNotContains(listing, 'Choose another handyman')
+
+    def test_customer_page_still_offers_the_choice_when_someone_else_exists(self):
+        from django.urls import reverse
+        self.age(25)
+        self.client.force_login(self.customer)
+        with mock.patch('customer_portal.views.other_handymen', return_value=[]), \
+                mock.patch('bookings.unanswered.other_handymen', return_value=[{'id': '9'}]):
+            page = self.client.get(reverse('customer_portal:request_submitted', args=[self.sr.pk]))
+        self.assertContains(page, 'choose another handyman below')
+        self.assertTrue(page.context['can_choose'])
 
     def test_a_declined_request_still_reads_declined(self):
         ServiceRequestAssignment.objects.filter(pk=self.offer.pk).update(status='rejected')

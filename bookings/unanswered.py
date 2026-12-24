@@ -63,6 +63,15 @@ def _already(offer, title, reference, recipient=None):
     return any(pattern.search(message) for message in found.values_list('message', flat=True))
 
 
+def no_other_handyman(sr):
+    """True when the request is past the handyman's response time and nobody else can be offered it (the customer
+    has nobody to choose, so the pages must not offer a choice)."""
+    from .services import can_choose_another
+    latest = sr.handyman_responses.order_by('-sent_at', '-pk').first()
+    return bool(latest is not None and latest.status == ServiceRequestAssignment.STATUS_SENT
+                and can_choose_another(sr) and not other_handymen(sr))
+
+
 def _unanswered_offers():
     """The latest offer of every open request, when it is still waiting for an answer."""
     offers = ServiceRequestAssignment.objects.filter(status=ServiceRequestAssignment.STATUS_SENT) \
