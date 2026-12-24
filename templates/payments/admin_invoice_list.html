@@ -26,7 +26,7 @@
     <span style="display:flex;flex-direction:column;align-items:flex-end;gap:8px">
       <span>MUR {{ invoice.total_amount|floatformat:"2g" }}
         <span class="b{% if invoice.status == 'issued' %} ye{% endif %}">{{ invoice.status_label }}</span>
-        {% if invoice.status == 'issued' and invoice.payment_state == 'partial' %}<span class="mut">· MUR {{ invoice.balance|floatformat:"2g" }} left</span>{% endif %}
+        {% if invoice.status == 'issued' and invoice.payment_state == 'partial' and not invoice.closed_by_refund %}<span class="mut">· MUR {{ invoice.balance|floatformat:"2g" }} left</span>{% endif %}
         {% for receipt in invoice.receipts.all %}<a href="{% url 'payments:receipt_detail' receipt.pk %}">{{ receipt.number }}</a> {% endfor %}
         {% if invoice.refunded_total %}<span class="mut">· MUR {{ invoice.refunded_total|floatformat:"2g" }} refunded</span>{% endif %}
       </span>

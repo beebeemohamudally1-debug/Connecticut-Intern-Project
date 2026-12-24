@@ -171,3 +171,58 @@ class RefundClosesPaymentsTests(InvoiceBase):
         Refund.objects.update(status=Refund.PENDING)
         self.assertTrue(Invoice.objects.get(pk=self.invoice.pk).closed_by_refund)
         self.assertContains(self.client.get(self.page), 'nothing more is due')
+
+
+class RefundClosedReminderTests(InvoiceBase):
+    """Third review: no overdue reminders or balances on an invoice closed by a refund."""
+
+    def setUp(self):
+        super().setUp()
+        Invoice.objects.filter(pk=self.invoice.pk).update(due_date=date.today() - timedelta(days=3))
+        self.invoice.refresh_from_db()
+        self.pay('2000')
+        self.refund_obj = self.refund('2000')                    # pending, as in the review
+
+    def remind(self):
+        from notifications.models import Notification
+        from .overdue import CUSTOMER_TITLE, remind_overdue
+        remind_overdue()
+        return Notification.objects.filter(recipient=self.customer, title=CUSTOMER_TITLE)
+
+    def test_no_reminder_while_a_refund_is_recorded(self):
+        self.assertFalse(self.remind().exists())
+        Refund.objects.filter(pk=self.refund_obj.pk).update(status=Refund.COMPLETED)
+        self.assertFalse(self.remind().exists())
+
+    def test_cancelled_refund_brings_reminders_back(self):
+        Refund.objects.filter(pk=self.refund_obj.pk).update(status=Refund.CANCELLED)
+        notes = self.remind()
+        self.assertEqual(notes.count(), 1)
+        self.assertIn('MUR 3,000.00', notes.get().message)
+
+    def test_balance_and_overdue(self):
+        invoice = Invoice.objects.get(pk=self.invoice.pk)
+        self.assertEqual((invoice.closed_by_refund, invoice.is_overdue), (True, False))
+        self.assertNotEqual(invoice.status_label, 'Overdue')
+        Refund.objects.update(status=Refund.CANCELLED)
+        invoice = Invoice.objects.get(pk=self.invoice.pk)
+        self.assertEqual((invoice.closed_by_refund, invoice.is_overdue), (False, True))
+
+    def test_admin_list_and_pdf(self):
+        self.client.force_login(self.admin)
+        page = self.client.get(reverse('payments:invoice_list')).content.decode()
+        self.assertNotIn('MUR 3,000.00 left', page)
+        self.assertNotIn('Overdue', page.split(self.invoice.number)[1][:400])
+        self.client.force_login(self.customer)
+        pdf = self.client.get(reverse('payments:invoice_pdf', args=[self.invoice.pk]))
+        self.assertEqual(pdf.status_code, 200)
+
+    def test_finished_request_can_be_archived(self):
+        from archive import services
+        self.sr.status = 'cancelled'
+        self.sr.save(update_fields=['status'])
+        Refund.objects.update(status=Refund.COMPLETED)
+        self.assertNotEqual(services.blocker(services.REQUESTS, self.sr, self.customer, 'customer'),
+                            'an invoice is not paid')
+        Refund.objects.update(status=Refund.CANCELLED)
+        self.assertEqual(services.blocker(services.REQUESTS, self.sr, self.customer, 'customer'), 'an invoice is not paid')

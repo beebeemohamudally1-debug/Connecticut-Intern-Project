@@ -201,7 +201,8 @@ def _open_work(user, role):
             invoice_type__in=[Invoice.JOB, Invoice.ADDITIONAL],
         ).exclude(pk__in=Refund.objects.exclude(status=Refund.CANCELLED).values('invoice'))
         rows += [
-            ('an invoice is not paid', Exists(Invoice.objects.filter(request=this, status=Invoice.ISSUED))),
+            ('an invoice is not paid', Exists(Invoice.objects.filter(request=this, status=Invoice.ISSUED)
+                                              .exclude(pk__in=Refund.objects.exclude(status=Refund.CANCELLED).values('invoice')))),
             ('a payment is waiting to be checked', Exists(InvoicePayment.objects.filter(
                 invoice__request=this, status=InvoicePayment.PENDING))),
             ('a refund or credit is being processed', Exists(Refund.objects.filter(
@@ -232,7 +233,8 @@ def _open_job(user, role):
                      | Exists(HandymanPayout.objects.filter(job=OuterRef('pk')).exclude(status=HandymanPayout.CONFIRMED))))
     if role != 'handyman':
         rows.append(('an invoice is not paid', Exists(Invoice.objects.filter(
-            request=OuterRef('service_request'), status=Invoice.ISSUED))))
+            request=OuterRef('service_request'), status=Invoice.ISSUED)
+            .exclude(pk__in=Refund.objects.exclude(status=Refund.CANCELLED).values('invoice')))))
     return rows
 
 

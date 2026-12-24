@@ -1027,7 +1027,7 @@ class Invoice(models.Model):
 
     @property
     def is_overdue(self):
-        return self.status == self.ISSUED and self.due_date < timezone.localdate()
+        return self.status == self.ISSUED and self.due_date < timezone.localdate() and not self.closed_by_refund
 
     @property
     def processing_fee(self):

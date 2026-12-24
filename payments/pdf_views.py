@@ -130,8 +130,11 @@ def invoice_pdf(request, pk):
     confirmed = invoice.confirmed_total
     if confirmed:
         rows.append(('Payments confirmed', confirmed))
-    rows.append(('Balance due', invoice.balance))
-    details.append(f'Payment due by: {invoice.due_date:%d/%m/%Y}')
+    if invoice.closed_by_refund:                # money is going back: no balance or deadline
+        rows.append(('Refunded or being refunded', invoice.refunded_total))
+    rows.append(('Balance due', 0 if invoice.closed_by_refund else invoice.balance))
+    if not invoice.closed_by_refund:
+        details.append(f'Payment due by: {invoice.due_date:%d/%m/%Y}')
     if invoice.payment_instructions:
         details.append(f'Payment instructions: {invoice.payment_instructions}')
     return payment_document_pdf(

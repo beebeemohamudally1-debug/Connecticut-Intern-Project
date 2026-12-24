@@ -228,8 +228,9 @@ def payment_status(request, request_id):
             'tone': 'paid' if invoice.status == Invoice.PAID else ('late' if invoice.is_overdue else 'wait'),
             'state': invoice.status_label,
             'due': f'{invoice.due_date:%d %b %Y}', 'overdue': invoice.is_overdue,
-            'saved': (f'{_money(saved.amount)} reported by the customer, awaiting verification' if saved else ''),
-            'confirmed': _money(invoice.confirmed_total), 'balance': _money(invoice.balance),
+            'saved': (f'{_money(saved.amount)} reported by the customer, awaiting verification' if saved else
+                      'A refund was recorded, so no more payments are taken.' if invoice.closed_by_refund else ''),
+            'confirmed': _money(invoice.confirmed_total), 'balance': _money(0 if invoice.closed_by_refund else invoice.balance),
             
             'receipt': receipt.number if receipt else '',
             # View Receipt pop-up (the payments team's receipt page is for customers only)
@@ -240,7 +241,7 @@ def payment_status(request, request_id):
                 'by': receipt.payment.recorded_by.get_full_name() or receipt.payment.recorded_by.username,
             } if receipt else None),
             'pay_url': (reverse('payments:invoice_record_payment', args=[invoice.pk]) + back
-                        if invoice.status == Invoice.ISSUED else ''),
+                        if invoice.status == Invoice.ISSUED and not invoice.closed_by_refund else ''),
         }
 
     page = {
