@@ -96,7 +96,7 @@ class CompletedAndTimeTests(Base):
         self.assertIsNone(p['avg_time'])
         self.assertEqual(p['time_excluded'], 1)
         self.client.force_login(self.h)
-        url = reverse('dashboard:handyman_dashboard')
+        url = reverse('dashboard:performance')                  # this card is on the Performance page
         r = self.client.get(url)
         r = self.client.get(url) if r.status_code == 302 else r
         self.assertContains(r, 'missing or invalid time')
@@ -240,7 +240,7 @@ class ResponseTests(Base):
         a = A.objects.create(service_request=self.sr(), handyman=self.h, status=A.STATUS_ACCEPTED)
         A.objects.filter(pk=a.pk).update(sent_at=self.in_week + timedelta(hours=1), responded_at=self.in_week)
         self.client.force_login(self.h)
-        url = reverse('dashboard:handyman_dashboard')
+        url = reverse('dashboard:performance')                  # this card is on the Performance page
         r = self.client.get(url)
         r = self.client.get(url) if r.status_code == 302 else r
         self.assertContains(r, 'has a missing or invalid time')
@@ -300,7 +300,7 @@ class RatingAndComplaintTests(Base):
 class PageTests(Base):
     def get(self, query=''):
         self.client.force_login(self.h)
-        url = reverse('dashboard:handyman_dashboard') + query
+        url = reverse('dashboard:performance') + query      # all measures; the dashboard shows four (review 23 Dec)
         r = self.client.get(url)
         return self.client.get(url) if r.status_code == 302 else r
 
@@ -325,7 +325,7 @@ class PageTests(Base):
 class WordingTests(Base):
     def page(self):
         self.client.force_login(self.h)
-        url = reverse('dashboard:handyman_dashboard')
+        url = reverse('dashboard:performance')
         r = self.client.get(url)
         return self.client.get(url) if r.status_code == 302 else r
 
