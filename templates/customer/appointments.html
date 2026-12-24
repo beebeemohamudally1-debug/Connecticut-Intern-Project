@@ -23,6 +23,7 @@
       <button class="cp-btn is-light" type="submit" name="action" value="reject">Decline</button>
     </form>
     {% endif %}
+    {% load reschedule_tags %}{% reschedule_panel a.record %}
     {% if a.url %}<a class="cp-btn is-light" href="{{ a.url }}">View appointment</a>{% endif %}
     {% load archive_tags %}{% archive_button 'appointments' a.record stay=True %}
   </article>
