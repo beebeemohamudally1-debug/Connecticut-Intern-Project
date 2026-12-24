@@ -168,9 +168,36 @@ class UnansweredRequestTests(TestCase):
             self.run_it()
         message = Notification.objects.get(recipient=self.customer, title=EXPIRED_CUSTOMER_TITLE).message
         self.assertNotIn('choose another handyman', message)
-        self.assertIn('No other handyman is available', message)
+        self.assertIn('no other handyman is available', message)
+        self.assertNotIn('will help you', message)
         admin_message = Notification.objects.get(title=EXPIRED_ADMIN_TITLE).message
-        self.assertIn('please reassign it or contact the customer', admin_message)
+        self.assertIn('use Decline Request', admin_message)
+        self.assertNotIn('reassign', admin_message)
+        # the handyman's late reminder says what the customer was told
+        reminder = Notification.objects.get(recipient=self.handyman, title=REMINDER_TITLE).message
+        self.assertIn('no other handyman is available', reminder)
+        self.assertNotIn('choose another handyman', reminder)
+
+    def test_late_reminder_when_another_handyman_can_be_chosen(self):
+        self.age(25)
+        with mock.patch('bookings.unanswered.other_handymen', return_value=[{'id': '9'}]):
+            self.run_it()
+        reminder = Notification.objects.get(recipient=self.handyman, title=REMINDER_TITLE).message
+        self.assertIn('can choose another handyman', reminder)
+
+    def test_admin_page_matches_when_nobody_else_can_be_offered(self):
+        from django.urls import reverse
+        self.age(25)
+        self.client.force_login(self.admin)
+        page = self.client.get(reverse('bookings:admin_request_detail', args=[self.sr.pk]))
+        self.assertContains(page, 'No other eligible handyman exists')
+        self.assertContains(page, 'decline the request')
+        self.assertNotContains(page, 'the customer can choose another')
+        self.assertContains(page, 'Decline Request')
+        with mock.patch('bookings.views._other_handymen', return_value=[{'id': '9'}]):
+            page = self.client.get(reverse('bookings:admin_request_detail', args=[self.sr.pk]))
+        self.assertContains(page, 'told they can choose another handyman')
+        self.assertNotContains(page, 'No other eligible handyman exists')
 
     def test_stage_after_the_expiry_is_back_with_the_customer(self):
         self.assertEqual(stage_of(self.sr).key, SUBMITTED)

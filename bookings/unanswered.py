@@ -83,29 +83,35 @@ def send_unanswered_reminders(now=None):
         sr, waited = offer.service_request, now - offer.sent_at
         ref = sr.reference
         expired = waited >= expire_after
+        others = bool(other_handymen(sr)) if expired else True
         if waited >= remind_after and not _already(offer, REMINDER_TITLE, ref, offer.handyman):
-            when = ('The customer has been told they can choose another handyman. You can still answer it.' if expired
-                    else f'The customer may choose another handyman after {response_hours()} hours.')
+            if not expired:
+                when = f'The customer may choose another handyman after {response_hours()} hours.'
+            elif others:
+                when = 'The customer has been told they can choose another handyman. You can still answer it.'
+            else:
+                when = 'The customer has been told no other handyman is available, so your answer is needed. You can still answer it.'
             sent = notify_user(offer.handyman, 'service_request', REMINDER_TITLE,
                                f'{ref} was sent to you and has not been answered yet. {when}', reverse('dashboard:job_requests'))
             if sent is not None:                            # None: the handyman's account is inactive
                 reminded.append(sr)
         if expired:
-            others = bool(other_handymen(sr))
             fresh = False
+            who = _name(offer.handyman)
             if not _already(offer, EXPIRED_CUSTOMER_TITLE, ref, sr.customer):
                 text = (f'{ref} was not answered within {response_hours()} hours. You can choose another handyman.'
                         if others else
-                        f'{ref} was not answered within {response_hours()} hours. No other handyman is available for '
-                        'it yet; the office has been told and will help you.')
+                        f'{ref} was not answered within {response_hours()} hours, and no other handyman is available '
+                        f'for it yet. {who} can still answer it, and the office has been told.')
                 if notify_user(sr.customer, 'service_request', EXPIRED_CUSTOMER_TITLE, text,
                                reverse('customer_portal:request_submitted', args=[sr.pk]) + '#choose') is not None:
                     fresh = True
             if not _already(offer, EXPIRED_ADMIN_TITLE, ref):
                 notify_admins('service_request', EXPIRED_ADMIN_TITLE,
-                              f'{ref} was not answered by {_name(offer.handyman)} within {response_hours()} hours. '
+                              f'{ref} was not answered by {who} within {response_hours()} hours. '
                               + ('The customer was told to choose another handyman.' if others else
-                                 'No other eligible handyman exists for it: please reassign it or contact the customer.'),
+                                 f'No other eligible handyman exists for it. {who} can still answer; if the request '
+                                 'cannot be filled, open it and use Decline Request.'),
                               reverse('bookings:admin_request_detail', args=[sr.pk]))
                 fresh = True
             if fresh:
