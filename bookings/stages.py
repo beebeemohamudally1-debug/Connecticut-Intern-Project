@@ -77,10 +77,14 @@ class Stage:
     note: str = ''          # a short reason, e.g. "A complaint is open on the job."
     unanswered: bool = False    # the Declined stage, reached because the handyman did not answer in time
     no_other: bool = False      # ...and nobody else can be offered the request, so it stays with that handyman
+    money: str = ''         # a cancelled request: 'refund' (to be refunded), 'decide' (the administrator decides),
+                            # 'kept' (kept for a reason, nothing to do) or '' (nothing paid). See _cancelled_stage.
 
     @property
     def short(self):
         """The label for small badges."""
+        if self.key == CANCELLED and self.money in ('refund', 'decide'):
+            return {'refund': 'Cancelled · refund due', 'decide': 'Cancelled · to decide'}[self.money]
         if self.key == DECLINED:
             return 'Handyman not answered' if self.unanswered else 'Handyman declined'
         return self.label
@@ -97,9 +101,9 @@ class Stage:
         return 'wait'
 
 
-def make(key, note='', waiting_on=None, label=None, unanswered=False, no_other=False):
+def make(key, note='', waiting_on=None, label=None, unanswered=False, no_other=False, money=''):
     number, default_label, default_waiting = STAGES[key]
-    return Stage(key, label or default_label, number, waiting_on or default_waiting, note, unanswered, no_other)
+    return Stage(key, label or default_label, number, waiting_on or default_waiting, note, unanswered, no_other, money)
 
 
 # ------------------------------------------------------------------ loading
@@ -182,6 +186,27 @@ class _Records:
         unpaid = any(q.status == Quotation.ACCEPTED and q.quotation_type != Quotation.EXTRA
                      and getattr(q, 'payment', None) is None for q in self.quotations)
         return unpaid and not any(i.invoice_type == Invoice.JOB and i.status == Invoice.ISSUED for i in self.invoices)
+
+    def cancelled_money(self):
+        """A cancelled request: (to be refunded, for the administrator to decide, kept for a reason), in MUR.
+        To be refunded: refunds recorded and not sent yet. Kept: an inspection fee, once the visit was marked done
+        (Visit Done). To decide: any other checked money not refunded, and transfers reported but not checked."""
+        from payments.models import Invoice, InvoicePayment, Refund
+        from .models import Appointment
+        refund = decide = kept = Decimal('0')
+        visit_done = any(a.status == Appointment.STATUS_COMPLETED for a in self.inspections())
+        for invoice in self.invoices:
+            cleared = sum((p.amount for p in invoice.payments.all() if p.status == InvoicePayment.CLEARED), Decimal('0'))
+            refunds = [r for r in invoice.refunds.all() if r.status != Refund.CANCELLED]
+            refund += sum((r.amount for r in refunds if r.status == Refund.PENDING), Decimal('0'))
+            left = max(cleared - sum((r.amount for r in refunds), Decimal('0')), Decimal('0'))
+            if invoice.invoice_type == Invoice.INSPECTION and visit_done:
+                kept += left
+            else:
+                decide += left
+            if invoice.status != Invoice.CANCELLED:
+                decide += sum((p.amount for p in invoice.payments.all() if p.status == InvoicePayment.PENDING), Decimal('0'))
+        return refund, decide, kept
 
     def refund_owed(self):
         """Checked money on the request that has not been refunded yet (recorded refunds not sent count too)."""
@@ -382,6 +407,20 @@ def _visit_stage(rec, visit):
     return make(INSPECTION, 'Waiting for the customer to pay the inspection fee.', 'Customer')
 
 
+def _cancelled_stage(rec):
+    """Cancelled: what happens to the money (review of 23 Dec). A refund due, money the administrator still has to
+    decide on, and money kept for a reason are three different things."""
+    refund, decide, kept = rec.cancelled_money()
+    if refund > 0:
+        extra = f' MUR {decide:,.2f} more to decide on.' if decide > 0 else ''
+        return make(CANCELLED, f'To be refunded: MUR {refund:,.2f}.{extra}', 'Admin', money='refund')
+    if decide > 0:
+        return make(CANCELLED, f'The administrator decides what happens to MUR {decide:,.2f}.', 'Admin', money='decide')
+    if kept > 0:
+        return make(CANCELLED, f'MUR {kept:,.2f} inspection fee kept: the visit took place.', money='kept')
+    return make(CANCELLED)
+
+
 def stage_of(sr):
     """Where this service request has got to. See the module notes."""
     from jobs.models import Job
@@ -392,10 +431,7 @@ def stage_of(sr):
         return make(ARCHIVED)
     rec = _Records(sr)
     if sr.status == ServiceRequest.STATUS_CANCELLED:
-        owed = rec.refund_owed()
-        if owed > 0:
-            return make(CANCELLED, f'Refund to send: MUR {owed:,.2f}.', 'Admin')
-        return make(CANCELLED)
+        return _cancelled_stage(rec)
     live_jobs = [j for j in rec.jobs if j.status != Job.CANCELLED]
     if live_jobs:
         stage = _job_stage(rec, live_jobs[-1])

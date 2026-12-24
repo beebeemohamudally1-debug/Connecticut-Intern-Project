@@ -13,7 +13,8 @@ The money rules (decisions D10 to D15 of the build prompt):
   * a transfer was reported, not checked  the invoice is kept and an administrator checks the bank
   * paid, work not started                a pending refund of what is left on each job invoice
   * paid, materials already bought        an administrator decides
-  * inspection fee                        refunded only when the visit did not take place
+  * inspection fee                        kept once the visit is marked done (Visit Done); refunded when nobody
+                                          came; an administrator decides when its time passed but nobody marked it
   * work started                          nobody can cancel with a button; the Help Centre takes over
 """
 from dataclasses import dataclass, field
@@ -66,10 +67,17 @@ def materials_bought(sr):
 
 
 def inspection_visit(sr):
-    """The inspection that took place: marked completed, or confirmed and its time has passed. Else None."""
-    for visit in sr.appointments.filter(appointment_type=Appointment.TYPE_INSPECTION,
-                                        status__in=[Appointment.STATUS_CONFIRMED, Appointment.STATUS_COMPLETED]):
-        if visit.status == Appointment.STATUS_COMPLETED or _slot_start(visit) <= timezone.now():
+    """The inspection that took place: the handyman or an administrator marked it done (Visit Done, #159). A visit
+    whose time has passed is not enough: the handyman may never have come. Else None."""
+    return (sr.appointments.filter(appointment_type=Appointment.TYPE_INSPECTION, status=Appointment.STATUS_COMPLETED)
+            .order_by('-appointment_date', '-pk').first())
+
+
+def inspection_unmarked(sr):
+    """A confirmed inspection whose time has passed but that nobody marked done: an administrator checks whether
+    the handyman came before the fee is kept or refunded. Else None."""
+    for visit in sr.appointments.filter(appointment_type=Appointment.TYPE_INSPECTION, status=Appointment.STATUS_CONFIRMED):
+        if _slot_start(visit) <= timezone.now():
             return visit
     return None
 
@@ -111,10 +119,16 @@ class CancelPlan:
     def nothing_paid(self):
         return not (self.refunds or self.to_check or self.kept)
 
+    detail: list = field(default_factory=list)          # every invoice, payment and refund the plan was built from
+
     @property
     def key(self):
-        """Changes when the money changes, so a page left open cannot confirm something else."""
-        return f'{self.refund_total}-{len(self.to_check)}-{len(self.kept)}-{len(self.cancelled)}'
+        """Changes when any invoice, payment, refund or decision changes, so a page left open cannot confirm
+        something else (review of 23 Dec: the total and the number of lines were not enough)."""
+        import hashlib
+        parts = [('refund', i.pk, str(a)) for i, a in self.refunds] + [('cancel', i.pk) for i in self.cancelled]
+        parts += [('check', c, a) for c, a in self.to_check] + [('kept', k) for k in self.kept] + self.detail
+        return hashlib.sha256(repr(parts).encode()).hexdigest()[:20]
 
 
 def cancel_plan(sr):
@@ -130,10 +144,14 @@ def cancel_plan(sr):
     if plan.blocked:
         return plan
 
-    bought, visit = materials_bought(sr), inspection_visit(sr)
+    bought, visit, unmarked = materials_bought(sr), inspection_visit(sr), inspection_unmarked(sr)
+    plan.detail.append(('bought', str(bought), visit and visit.pk, unmarked and unmarked.pk))
     for invoice in sr.invoices.exclude(status=Invoice.CANCELLED).order_by('pk'):
         money = invoice.refundable
         reported = invoice.pending_payments.aggregate(total=Sum('amount'))['total']
+        plan.detail.append(('invoice', invoice.pk, invoice.status, str(invoice.total_amount), str(money),
+                            sorted((p.pk, p.status, str(p.amount)) for p in invoice.payments.all()),
+                            sorted((r.pk, r.status, str(r.amount)) for r in invoice.refunds.all())))
         if reported:
             plan.to_check.append((
                 f'You told us about a transfer of {mur(reported)} for {invoice.number}. We check the bank account '
@@ -143,6 +161,12 @@ def cancel_plan(sr):
             if invoice.is_inspection and visit:
                 plan.kept.append(f'The inspection fee of {mur(money)} is not refunded, because the visit took place '
                                  f'on {visit.appointment_date:%d %b %Y}.')
+            elif invoice.is_inspection and unmarked:
+                plan.to_check.append((
+                    f'Your inspection was booked for {unmarked.appointment_date:%d %b %Y}, but it is not marked as done. '
+                    f'We check with the handyman, then refund the {mur(money)} fee if nobody came.',
+                    f'{invoice.number}: the inspection of {unmarked.appointment_date:%d %b %Y} is not marked done. Check '
+                    f'whether the handyman came, then refund the {mur(money)} fee or keep it.'))
             elif not invoice.is_inspection and bought:
                 plan.to_check.append((
                     f'Your handyman already bought materials for {mur(bought)}. We look at the receipts and contact '
@@ -178,16 +202,14 @@ def _end(offer, *, role, by, reason, note=''):
 
 
 def _cancel_visits(sr, *, by, why, missed=False):
-    """Cancel the visits still to come and the job that has not started. An inspection that took place is marked
-    completed instead, unless the handyman never came (missed)."""
+    """Cancel the visits still to come and the job that has not started. Nothing is marked done here: only Visit Done
+    does that (#159). A confirmed inspection whose time has passed stays as it is, unless the handyman never came
+    (missed), so the handyman or an administrator can still mark it done and the fee follows the facts."""
     visits = sr.appointments.select_for_update().filter(
         status__in=[Appointment.STATUS_PENDING, Appointment.STATUS_CONFIRMED])
-    done = None if missed else inspection_visit(sr)
     for visit in visits:
-        if done is not None and visit.pk == done.pk:
-            visit.status = Appointment.STATUS_COMPLETED
-            visit.save(update_fields=['status', 'updated_at'])
-            AppointmentEvent.objects.create(appointment=visit, event_type=AppointmentEvent.COMPLETED, actor=by)
+        if (not missed and visit.appointment_type == Appointment.TYPE_INSPECTION
+                and visit.status == Appointment.STATUS_CONFIRMED and _slot_start(visit) <= timezone.now()):
             continue
         visit.status, visit.cancellation_reason = Appointment.STATUS_CANCELLED, why[:300]
         visit.save(update_fields=['status', 'cancellation_reason', 'updated_at'])
@@ -220,6 +242,18 @@ def close_handyman_side(sr, by, why):
     _cancel_visits(sr, by=by, why=why)
 
 
+def _lock_work_and_money(sr):
+    """Lock the request's jobs, invoices, payments and refunds before anything is decided (review of 23 Dec). A
+    handyman clocking in (jobs.views.clock_in locks the job), or an administrator recording a payment or a refund
+    (Invoice.record_payment / record_refund lock the invoice) then waits, and the plan is worked out again from what
+    is true once they are done: no cancellation of a job that started, no refund twice."""
+    list(Job.objects.select_for_update().filter(service_request=sr).values_list('pk', flat=True))
+    list(Invoice.objects.select_for_update().filter(request=sr).values_list('pk', flat=True))
+    from payments.models import InvoicePayment
+    list(InvoicePayment.objects.select_for_update().filter(invoice__request=sr).values_list('pk', flat=True))
+    list(Refund.objects.select_for_update().filter(invoice__request=sr).values_list('pk', flat=True))
+
+
 def _admin_url(sr):
     return reverse('bookings:admin_request_detail', args=[sr.pk])
 
@@ -238,6 +272,7 @@ def cancel_request(service_request, by, reason, *, role, seen=None):
         _require_admin(by)
     elif role != CUSTOMER or sr.customer_id != by.pk:
         raise ValidationError('Only the customer who made this request can cancel it.')
+    _lock_work_and_money(sr)
     plan = cancel_plan(sr)
     if not plan.allowed:
         raise ValidationError(plan.blocked)
@@ -334,6 +369,7 @@ def withdraw(offer, handyman, note, reason=Offer.END_UNAVAILABLE):
     """The handyman leaves a job he accepted, before the first clock-in. Returns True when the price is fixed."""
     sr = ServiceRequest.objects.select_for_update().select_related('customer').get(pk=offer.service_request_id)
     offer = Offer.objects.select_for_update().select_related('handyman', 'service_request').get(pk=offer.pk)
+    _lock_work_and_money(sr)                          # a clock-in at this moment waits, then withdraw_issue sees it
     if offer.handyman_id != handyman.pk:
         raise ValidationError('You can only withdraw from your own jobs.')
     issue = withdraw_issue(offer)
@@ -389,6 +425,7 @@ def reassign(service_request, admin, handyman, *, reason='', note=''):
     an offer nobody answered is taken back. Returns the new offer."""
     _require_admin(admin)
     sr = ServiceRequest.objects.select_for_update().select_related('customer').get(pk=service_request.pk)
+    _lock_work_and_money(sr)
     issue = reassign_issue(sr)
     if issue:
         raise ValidationError(issue)

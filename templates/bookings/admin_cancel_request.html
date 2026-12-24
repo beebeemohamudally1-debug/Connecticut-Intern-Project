@@ -24,7 +24,7 @@
     <div class="ra-btns"><button class="btn soft-red" type="submit">Cancel the request</button><a class="btn o" href="{{ back }}">Keep the request</a></div>
   </form>
   <section class="card" aria-labelledby="ac-next"><h2 id="ac-next">What happens</h2>
-    {% if plan.refunds %}<p class="ra-price">MUR {{ plan.refund_total|floatformat:"2g" }}</p><p class="ra-lead">to refund to the customer</p>{% endif %}
+    {% if plan.refunds %}<p class="ra-price">MUR {{ plan.refund_total|floatformat:"2g" }}</p><p class="ra-lead">to be refunded to the customer</p>{% endif %}
     <ul class="ra-list">
       <li><strong>Visits and the job are cancelled</strong>{% if offer %}{{ offer.handyman.get_full_name|default:offer.handyman.username }} is told not to come.{% else %}Nobody is on this job now.{% endif %}</li>
       {% for invoice, amount in plan.refunds %}<li class="is-ok"><strong>{{ invoice.number }}: MUR {{ amount|floatformat:"2g" }}</strong>A refund is created as &ldquo;being processed&rdquo;. Send it from Refunds and credits.</li>{% endfor %}

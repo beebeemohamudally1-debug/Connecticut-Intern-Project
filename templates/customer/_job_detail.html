@@ -43,5 +43,6 @@
     {% include "payments/_completion_card.html" %}
     {% if paid_summary %}<section class="cp-panel"><h2>Offline payment {{ paid_summary.status|default:"verified" }}</h2><div class="cp-money-lg">MUR {{ paid_summary.amount_text }}</div><p class="cp-small">{{ paid_summary.note }}</p></section>{% endif %}
     {% if u_complaint %}<a class="cp-btn is-light is-block" href="{{ u_complaint }}?job={{ job.pk }}">Get help with this job</a>{% endif %}
+    {% if job.is_open %}<a class="cp-btn is-light is-block" href="{% url 'helpdesk:new' %}?category=cancellation&amp;job={{ job.pk }}">Ask to cancel this job</a>{% endif %}
   </aside>
 </div>

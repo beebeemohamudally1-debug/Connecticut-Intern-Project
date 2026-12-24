@@ -418,9 +418,13 @@ class ReviewFixTests(StageBase):
         ServiceRequest.objects.filter(pk=sr.pk).update(status='cancelled')
         stage = self.stage(sr)
         self.assertEqual((stage.key, stage.waiting_on), (stages.CANCELLED, 'Admin'))
-        self.assertIn(f'Refund to send: MUR {invoice.total_amount:,.2f}', stage.note)
+        # Review 23 Dec: paid money with no refund recorded is for the administrator to decide, not a refund due
+        self.assertEqual((stage.money, stage.short), ('decide', 'Cancelled · to decide'))
+        self.assertIn(f'decides what happens to MUR {invoice.total_amount:,.2f}', stage.note)
         refund = Refund.objects.create(invoice=invoice, reason=Refund.OTHER, amount=invoice.total_amount)
-        self.assertEqual(self.stage(sr).waiting_on, 'Admin')                     # recorded, not sent yet
+        stage = self.stage(sr)                                                    # recorded, not sent yet
+        self.assertEqual((stage.waiting_on, stage.money, stage.short), ('Admin', 'refund', 'Cancelled · refund due'))
+        self.assertIn(f'To be refunded: MUR {invoice.total_amount:,.2f}', stage.note)
         Refund.objects.filter(pk=refund.pk).update(status=Refund.COMPLETED, completed_at=timezone.now())
         stage = self.stage(sr)
         self.assertEqual((stage.waiting_on, stage.note), ('Nobody', ''))

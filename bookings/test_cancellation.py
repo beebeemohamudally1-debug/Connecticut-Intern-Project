@@ -213,7 +213,7 @@ class RefundRulesTests(Base):
     def test_inspection_fee_kept_when_the_visit_took_place(self):
         fee = Invoice.issue_inspection(self.admin, self.sr, timezone.localdate(), 'Look first')
         self.pay(fee)
-        visit = self.inspection(days=-1)
+        visit = self.inspection(days=-1, status='completed')              # marked with Visit Done (#159)
         plan = self.cancel()
         visit.refresh_from_db()
         self.assertFalse(Refund.objects.exists())
