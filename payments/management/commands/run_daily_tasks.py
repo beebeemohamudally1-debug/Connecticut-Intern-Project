@@ -15,6 +15,7 @@ from django.core.management.base import BaseCommand, CommandError
 
 TASKS = [
     ('send_work_reminders', False),
+    ('send_unanswered_reminders', False),
     ('send_overdue_reminders', False),
     ('run_subscriptions', False),
     ('confirm_completed_jobs', False),
@@ -24,7 +25,7 @@ TASKS = [
 
 
 class Command(BaseCommand):
-    help = ('Run the daily tasks: work reminders, overdue reminders, subscriptions, job auto-confirmation, '
+    help = ('Run the daily tasks: work reminders, unanswered-request reminders, overdue reminders, subscriptions, job auto-confirmation, '
             'quotation expiry and ticket archive.')
 
     def handle(self, *args, **options):
