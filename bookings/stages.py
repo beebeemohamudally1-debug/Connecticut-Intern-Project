@@ -19,10 +19,12 @@ queries, and a single request loads each kind of record once.
 """
 import re
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
+from django.conf import settings
 from django.db.models import Prefetch
+from django.utils import timezone
 
 SUBMITTED = 'submitted'
 DECLINED = 'declined'
@@ -73,11 +75,14 @@ class Stage:
     number: int
     waiting_on: str
     note: str = ''          # a short reason, e.g. "A complaint is open on the job."
+    unanswered: bool = False    # the Declined stage, reached because the handyman did not answer in time
 
     @property
     def short(self):
         """The label for small badges."""
-        return 'Handyman declined' if self.key == DECLINED else self.label
+        if self.key == DECLINED:
+            return 'Handyman not answered' if self.unanswered else 'Handyman declined'
+        return self.label
 
     @property
     def tone(self):
@@ -91,9 +96,9 @@ class Stage:
         return 'wait'
 
 
-def make(key, note='', waiting_on=None):
-    number, label, default_waiting = STAGES[key]
-    return Stage(key, label, number, waiting_on or default_waiting, note)
+def make(key, note='', waiting_on=None, label=None, unanswered=False):
+    number, default_label, default_waiting = STAGES[key]
+    return Stage(key, label or default_label, number, waiting_on or default_waiting, note, unanswered)
 
 
 # ------------------------------------------------------------------ loading
@@ -417,6 +422,12 @@ def stage_of(sr):
         return make(ASSIGNED, "Waiting for the handyman's quotation.")
     if latest is None or latest.status == ServiceRequestAssignment.STATUS_WITHDRAWN:
         return make(SUBMITTED, 'Not sent to a handyman yet.', 'Admin')
+    if latest.status == ServiceRequestAssignment.STATUS_SENT and latest.sent_at <= (
+            timezone.now() - timedelta(hours=settings.HANDYMAN_RESPONSE_HOURS)):
+        # No answer in time: the request is back with the customer (bookings.unanswered), like a declined one.
+        return make(DECLINED, f'The handyman did not answer within {settings.HANDYMAN_RESPONSE_HOURS} hours; '
+                    'the customer can choose another.', label='Handyman did not answer / choosing another',
+                    unanswered=True)
     return make(SUBMITTED)
 
 

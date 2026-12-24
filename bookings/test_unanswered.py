@@ -5,11 +5,13 @@ from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.test import TestCase, override_settings
 from django.utils import timezone
+from unittest import mock
 
 from notifications.models import Notification
 
 from .models import ServiceRequest, ServiceRequestAssignment
 from .services import can_choose_another
+from .stages import DECLINED, SUBMITTED, stage_of
 from .unanswered import (EXPIRED_ADMIN_TITLE, EXPIRED_CUSTOMER_TITLE, REMINDER_TITLE, send_unanswered_reminders)
 
 User = get_user_model()
@@ -54,14 +56,16 @@ class UnansweredRequestTests(TestCase):
     def test_after_the_response_hours_customer_and_admin_are_told_once(self):
         self.age(25)
         reminded, returned = self.run_it()
-        self.assertEqual(reminded, [])
+        self.assertEqual([sr.pk for sr in reminded], [self.sr.pk])     # a once-a-day run still reminds him, once
         self.assertEqual([sr.pk for sr in returned], [self.sr.pk])
+        self.assertEqual(self.titles(self.handyman), [REMINDER_TITLE])
         self.assertEqual(self.titles(self.customer), [EXPIRED_CUSTOMER_TITLE])
         self.assertIn(EXPIRED_ADMIN_TITLE, self.titles(self.admin))
         note = Notification.objects.get(recipient=self.customer)
         self.assertTrue(note.url.endswith('#choose'))
         self.assertEqual(self.run_it(), ([], []))
         self.assertEqual(Notification.objects.filter(recipient=self.customer).count(), 1)
+        self.assertEqual(Notification.objects.filter(recipient=self.handyman).count(), 1)
 
     def test_reminder_then_expiry_on_later_days(self):
         self.age(13)
@@ -128,8 +132,71 @@ class UnansweredRequestTests(TestCase):
     def test_inactive_handyman_is_not_notified_and_does_not_break(self):
         User.objects.filter(pk=self.handyman.pk).update(is_active=False)
         self.age(13)
-        self.run_it()
+        reminded, _ = self.run_it()
         self.assertEqual(self.titles(self.handyman), [])
+        self.assertEqual(reminded, [])                      # nothing was sent, so nothing is counted
+        out = StringIO()
+        call_command('send_unanswered_reminders', stdout=out)
+        self.assertIn('0 reminder(s)', out.getvalue())
+
+    def test_a_reference_that_starts_the_same_is_not_mistaken_for_it(self):
+        self.age(13)
+        other = ServiceRequest.objects.create(customer=self.customer, problem_description='Other',
+                                              status=ServiceRequest.STATUS_ASSIGNED)
+        ServiceRequest.objects.filter(pk=other.pk).update(reference=self.sr.reference + '7')
+        for title, who in ((REMINDER_TITLE, self.handyman), (EXPIRED_CUSTOMER_TITLE, self.customer),
+                           (EXPIRED_ADMIN_TITLE, self.admin)):
+            Notification.objects.create(recipient=who, notification_type='service_request', title=title,
+                                        message=f'{self.sr.reference}7 was sent to you.')
+        self.assertEqual(len(self.run_it()[0]), 1)           # SR-xxx7's notice does not hide SR-xxx's reminder
+        self.age(25)
+        self.assertEqual(len(self.run_it()[1]), 1)
+        self.assertEqual(Notification.objects.filter(title=EXPIRED_CUSTOMER_TITLE, message__startswith=self.sr.reference + ' ').count(), 1)
+
+    def test_wording_when_another_handyman_can_be_chosen(self):
+        self.age(25)
+        with mock.patch('bookings.unanswered.other_handymen', return_value=[{'id': '9'}]):
+            self.run_it()
+        self.assertIn('You can choose another handyman',
+                      Notification.objects.get(recipient=self.customer, title=EXPIRED_CUSTOMER_TITLE).message)
+        self.assertIn('told to choose another',
+                      Notification.objects.get(title=EXPIRED_ADMIN_TITLE).message)
+
+    def test_wording_when_no_other_handyman_exists(self):
+        self.age(25)
+        with mock.patch('bookings.unanswered.other_handymen', return_value=[]):
+            self.run_it()
+        message = Notification.objects.get(recipient=self.customer, title=EXPIRED_CUSTOMER_TITLE).message
+        self.assertNotIn('choose another handyman', message)
+        self.assertIn('No other handyman is available', message)
+        admin_message = Notification.objects.get(title=EXPIRED_ADMIN_TITLE).message
+        self.assertIn('please reassign it or contact the customer', admin_message)
+
+    def test_stage_after_the_expiry_is_back_with_the_customer(self):
+        self.assertEqual(stage_of(self.sr).key, SUBMITTED)
+        self.age(23)
+        self.assertEqual(stage_of(ServiceRequest.objects.get(pk=self.sr.pk)).key, SUBMITTED)
+        self.age(25)
+        stage = stage_of(ServiceRequest.objects.get(pk=self.sr.pk))
+        self.assertEqual(stage.key, DECLINED)
+        self.assertEqual(stage.waiting_on, 'Customer')
+        self.assertEqual(stage.short, 'Handyman not answered')
+        self.assertIn('did not answer', stage.label)
+
+    def test_a_declined_request_still_reads_declined(self):
+        ServiceRequestAssignment.objects.filter(pk=self.offer.pk).update(status='rejected')
+        stage = stage_of(ServiceRequest.objects.get(pk=self.sr.pk))
+        self.assertEqual((stage.key, stage.short), (DECLINED, 'Handyman declined'))
+
+    def test_the_customer_and_admin_pages_show_the_new_stage(self):
+        self.age(25)
+        self.client.force_login(self.customer)
+        from django.urls import reverse
+        page = self.client.get(reverse('customer_portal:request_submitted', args=[self.sr.pk]))
+        self.assertContains(page, 'Handyman not answered')
+        self.client.force_login(self.admin)
+        self.assertContains(self.client.get(reverse('bookings:admin_request_detail', args=[self.sr.pk])),
+                            'Handyman not answered')
 
     def test_command_and_daily_runner(self):
         self.age(13)
