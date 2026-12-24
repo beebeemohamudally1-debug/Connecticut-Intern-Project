@@ -1,9 +1,9 @@
 @echo off
 rem The daily jobs, for Windows Task Scheduler. It works from any folder. Setup: docs/DAILY_JOBS.md
-rem To add a job, add its command name to JOBS, for example:
-rem   set JOBS=run_subscriptions send_overdue_reminders confirm_completed_jobs archive_tickets
+rem It runs run_daily_tasks, the central daily runner (payments/management/commands/run_daily_tasks.py).
+rem A new daily task is added there, not here.
 setlocal
-set JOBS=run_subscriptions
+set JOBS=run_daily_tasks
 
 cd /d "%~dp0.." || exit /b 1
 if not defined PYTHON set "PYTHON=.venv\Scripts\python.exe"

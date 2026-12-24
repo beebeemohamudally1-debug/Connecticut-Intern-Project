@@ -1,6 +1,7 @@
 """Check that the website can send email, and explain in plain words why it cannot.
 
-    python manage.py check_email                          which service is used, and is anything missing in .env
+    python manage.py check_email                          which service and mail backend are used, and is anything
+                                                          missing in .env
     python manage.py check_email --to you@example.com     the same, and send one test email
 
 The password and the key are never shown. Setup steps: docs/EMAIL_SETUP.md
@@ -11,7 +12,7 @@ import ssl
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.core.mail import send_mail
+from django.core.mail import get_connection, send_mail
 from django.core.management.base import BaseCommand, CommandError
 from django.core.validators import validate_email
 
@@ -23,6 +24,31 @@ def provider():
     if settings.GMAIL_ADDRESS and settings.GMAIL_APP_PASSWORD:
         return GMAIL
     return RESEND if settings.RESEND_API_KEY else TERMINAL
+
+
+# Mail backends that never deliver a real email, and where the message goes instead
+NOT_SENT = {
+    'console': 'printed in the terminal',
+    'locmem': 'kept in memory (automated tests)',
+    'filebased': 'written to a file',
+    'dummy': 'thrown away',
+}
+
+
+def backend():
+    """The mail backend Django really uses, whatever set it: (dotted path, where it delivers). The second part is
+    'smtp.gmail.com:587' for SMTP, or a NOT_SENT text."""
+    connection = get_connection()
+    path = f'{type(connection).__module__}.{type(connection).__qualname__}'
+    kind = type(connection).__module__.rsplit('.', 1)[-1]
+    if kind == 'smtp':
+        return path, f'{connection.host}:{connection.port}'
+    return path, NOT_SENT.get(kind, 'a custom backend')
+
+
+def is_real(where):
+    """True when the backend sends over SMTP, so a real email leaves this computer."""
+    return where not in NOT_SENT.values() and where != 'a custom backend'
 
 
 def setup_problems():
@@ -37,6 +63,12 @@ def setup_problems():
             problems.append('GMAIL_APP_PASSWORD should be the 16 letters of an app password, not your normal Gmail password.')
         if settings.RESEND_API_KEY:
             problems.append('Gmail and Resend are both set. Gmail is used, and RESEND_API_KEY is ignored.')
+    path, where = backend()
+    expected = {GMAIL: 'smtp.gmail.com', RESEND: 'smtp.resend.com'}.get(provider())
+    if expected and not where.startswith(expected + ':'):
+        problems.append(f'.env is set for {provider()}, but the website uses {path} ({where}). Something else sets the '
+                        'mail backend, for example a development override in config/settings.py. No email goes to '
+                        f'{provider()}.')
     if provider() == RESEND and 'onboarding@resend.dev' in settings.DEFAULT_FROM_EMAIL:
         problems.append('No verified sender is set (DEFAULT_FROM_EMAIL). Resend then only delivers to the email address of '
                         'your own Resend account.')
@@ -85,13 +117,15 @@ class Command(BaseCommand):
         self.stdout.write({
             GMAIL: 'Service: Gmail (smtp.gmail.com, port 587)', RESEND: 'Service: Resend (smtp.resend.com, port 587)',
             TERMINAL: 'Service: none. Emails are only printed in the terminal.'}[service])
+        path, where = backend()
+        self.stdout.write(f'Backend: {path} ({where})')
         self.stdout.write(f'Sender:  {settings.DEFAULT_FROM_EMAIL}')
         for problem in setup_problems():
             self.stdout.write(self.style.WARNING(f'Check:   {problem}'))
         if service == TERMINAL:
             self.stdout.write('To send real emails, fill in .env. The steps are in docs/EMAIL_SETUP.md.')
         if not to:
-            if service != TERMINAL:
+            if is_real(where):
                 self.stdout.write('Nothing was sent. Add --to with your own address to send a test.')
             return
         try:
@@ -103,8 +137,8 @@ class Command(BaseCommand):
         except Exception as error:
             what, todo = explain(error, service)
             raise CommandError(f'{what}\nWhat to do: {todo}\nTechnical: {self._technical(error)}')
-        if service == TERMINAL:
-            self.stdout.write(self.style.WARNING('The test was printed above. No real email was sent.'))
+        if not is_real(where):
+            self.stdout.write(self.style.WARNING(f'The test was {where}. No real email was sent.'))
         else:
             self.stdout.write(self.style.SUCCESS(f'Sent to {to}. Check the inbox, and the spam folder.'))
 

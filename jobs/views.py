@@ -9,7 +9,7 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
 from accounts.paging import paginate
-from .directions import directions_url, map_preview_url
+from .directions import map_preview_url
 from archive.services import in_lists, is_archived
 from .forms import (
     CompletionForm,
@@ -84,10 +84,9 @@ def job_detail(request, pk):
     }
     context.update(visit_context(job))
     if role == 'handyman' and job.is_open:
+        context['show_directions'] = True             # the link itself is in jobs/_visit_actions.html
         offer = job.service_request and job.service_request.handyman_responses.filter(handyman=request.user).first()
         context['withdraw_offer'] = offer if offer and not withdraw_issue(offer) else None
-        context['show_directions'] = True
-        context['directions_url'] = directions_url(job.address)
         context['map_preview_url'] = map_preview_url(job.address)
         today = job.reports.filter(report_date=timezone.localdate()).first()
         context['report_form'] = ProgressReportForm(instance=today)

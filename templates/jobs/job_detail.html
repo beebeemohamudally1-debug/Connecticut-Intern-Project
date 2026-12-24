@@ -19,7 +19,7 @@
 <div class="stack">
   <div class="card"><h2>Job details</h2>
     <div class="row"><span class="mut">Description</span><span>{{ job.description }}</span></div>
-    <div class="row"><span class="mut">Address</span><span>{{ job.address }}{% if show_directions %}<br>{% include "jobs/_directions.html" with url=directions_url for=job.reference %}{% endif %}</span></div>
+    <div class="row"><span class="mut">Address</span><span>{{ job.address }}{% if show_directions and not job.address %}{% include "jobs/_directions.html" with url="" %}{% endif %}</span></div>
     <div class="row"><span class="mut">Customer</span><span>{{ job.customer.get_full_name|default:job.customer.username }}{% if role != 'customer' %} · {{ job.customer.phone }}{% endif %}</span></div>
     <div class="row"><span class="mut">Handyman</span><span>{{ job.handyman.get_full_name|default:job.handyman.username }}{% if role == 'customer' %} · {{ job.handyman.phone }}{% endif %}</span></div>
     <div class="row"><span class="mut">Appointment</span><span>{{ job.scheduled_start|date:"d/m/Y H:i"|default:"-" }}</span></div>

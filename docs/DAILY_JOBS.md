@@ -1,18 +1,23 @@
 # Daily jobs
 
-One command has to run once a day:
+One command has to run once a day: `run_daily_tasks`. It runs every daily task in turn, and one task that fails does not
+stop the others:
 
-| Command | What it does |
+| Task | What it does |
 |---|---|
+| `send_work_reminders` | Reminds the customer and the handyman before the work date |
+| `send_overdue_reminders` | Reminds customers of invoices past their due date |
 | `run_subscriptions` | Sends handymen their subscription invoices and the reminders before and after the paid period ends |
+| `confirm_completed_jobs` | Confirms completed jobs the customer did not answer in time |
+| `expire_quotations` | Closes quotations past their validity, where that work is installed |
+| `archive_tickets` | Archives closed Help Centre tickets |
 
 It is safe to run more than once a day: nothing is sent or invoiced twice. If a day is missed, the next run catches up.
+A new daily task is added to the list in `payments/management/commands/run_daily_tasks.py`, not to the scripts.
 
 **When:** 06:00 in Mauritius, which is **02:00 UTC**. Mauritius has no summer time, so this never changes.
 Most servers use UTC. Check yours before you type the hour.
 
-These commands also exist and are meant to run daily. Their owners can add them to the `JOBS` line in the two scripts:
-`send_overdue_reminders`, `confirm_completed_jobs`, `archive_tickets`.
 
 ## The scripts
 
@@ -20,7 +25,7 @@ These commands also exist and are meant to run daily. Their owners can add them 
 virtual environment in `.venv`, write to `logs/daily_jobs.log`, and end with an error code when a job failed.
 A virtual environment in another place: set `PYTHON` to its Python program first.
 
-Try it by hand from another folder before you schedule it. To see what would happen without changing anything:
+Try it by hand from another folder before you schedule it. To see what the subscription task would do without changing anything:
 
 ```
 python manage.py run_subscriptions --dry-run
@@ -61,7 +66,7 @@ Put the path between extra quotes (`\"C:\My folder\...\"`) if it contains a spac
 
 The host is not chosen yet. Most have a page called Scheduled Tasks, Cron Jobs or Scheduler. Fill in:
 
-- **Command:** the full path of the Python in your virtual environment, then the full path of `manage.py`, then `run_subscriptions`
+- **Command:** the full path of the Python in your virtual environment, then the full path of `manage.py`, then `run_daily_tasks`
 - **Time:** 02:00 if the page uses UTC, 06:00 if it uses Mauritius time
 - **Environment:** the job needs the same `.env` or secrets and the same database as the website
 

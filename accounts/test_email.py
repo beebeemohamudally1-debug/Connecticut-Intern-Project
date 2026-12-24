@@ -38,6 +38,15 @@ class CheckEmailTests(TestCase):
                 self.assertIn(f'Service: {service}', check())
         self.assertEqual(mail.outbox, [])                                       # nothing is sent without --to
 
+    def test_the_real_backend_is_reported_even_when_overridden(self):
+        """Review: a development override must not hide behind the .env values."""
+        console = {'default': {'BACKEND': 'django.core.mail.backends.console.EmailBackend'}}
+        with override_settings(**GMAIL, MAILERS=console):
+            out = check()
+        self.assertIn('Backend: django.core.mail.backends.console.EmailBackend (printed in the terminal)', out)
+        self.assertIn('.env is set for Gmail, but the website uses django.core.mail.backends.console.EmailBackend', out)
+        self.assertNotIn('Add --to', out)
+
     def test_setup_mistakes_are_named(self):
         for values, text in (({**NOTHING, 'GMAIL_ADDRESS': 'me@gmail.com'}, 'GMAIL_APP_PASSWORD is empty'),
                              ({**GMAIL, 'GMAIL_APP_PASSWORD': 'my password'}, 'not your normal Gmail password'),
@@ -47,8 +56,16 @@ class CheckEmailTests(TestCase):
                 self.assertIn(text, check())
 
     def test_sends_one_test_email(self):
-        with override_settings(**GMAIL):
-            self.assertIn('Sent to you@example.com', check(to='you@example.com'))
+        smtp = {'default': {'BACKEND': 'django.core.mail.backends.smtp.EmailBackend',
+                            'OPTIONS': {'host': 'smtp.gmail.com', 'port': 587, 'use_tls': True}}}
+        with override_settings(**GMAIL, MAILERS=smtp), patch('accounts.management.commands.check_email.send_mail') as sent:
+            out = check(to='you@example.com')
+        self.assertIn('Backend: django.core.mail.backends.smtp.EmailBackend (smtp.gmail.com:587)', out)
+        self.assertIn('Sent to you@example.com', out)
+        self.assertEqual(sent.call_args.args[3], ['you@example.com'])
+        with override_settings(**GMAIL):                                # the tests use the in-memory backend
+            out = check(to='you@example.com')
+        self.assertIn('No real email was sent', out)
         self.assertEqual([m.to for m in mail.outbox], [['you@example.com']])
         with self.assertRaisesMessage(CommandError, 'not a valid email address'):
             check(to='nobody')

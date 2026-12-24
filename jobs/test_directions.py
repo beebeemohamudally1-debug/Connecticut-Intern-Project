@@ -72,15 +72,16 @@ class DirectionsPagesTests(TestCase):
             self.client.force_login(user)
         return self.client.get(reverse(name, args=args))
 
-    def test_button_on_every_handyman_page(self):
+    def test_one_directions_link_on_every_handyman_page(self):
+        """Review: one button is enough. Once the job exists, the link of jobs/_visit_actions.html is the one."""
         self.page(self.handyman, 'dashboard:handyman_dashboard')       # the first visit opens the plans instead
         for name, args in (('dashboard:assigned_jobs', []), ('dashboard:handyman_dashboard', []), ('jobs:detail', [self.job.pk])):
             response = self.page(self.handyman, name, *args)
-            self.assertContains(response, BUTTON, msg_prefix=name)
+            self.assertContains(response, BUTTON, count=1, msg_prefix=name)
             self.assertContains(response, 'target="_blank" rel="noopener noreferrer"')
             self.assertContains(response, 'Rue%20Dauphine%20%26%20Fils')
         Job.objects.update(status=Job.IN_PROGRESS)
-        self.assertContains(self.page(self.handyman, 'dashboard:job_in_progress'), BUTTON)
+        self.assertContains(self.page(self.handyman, 'dashboard:job_in_progress'), BUTTON, count=1)
 
     def test_before_the_job_is_booked(self):
         self.job.delete()
