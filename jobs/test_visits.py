@@ -346,7 +346,7 @@ class VisitTests(TestCase):
             service_request=sr, handyman=self.handyman, appointment_type=Appointment.TYPE_SERVICE,
             day=day, slot=ServiceRequest.SLOT_MORNING, notes='', actor=self.admin)
         respond_to_appointment(appointment, self.customer, True)
-        appointment = confirm_appointment(appointment, self.admin)
+        appointment.refresh_from_db()
         self.job = Job.objects.get(service_request=sr)
         self.login(self.handyman)
         self.report()
@@ -355,7 +355,7 @@ class VisitTests(TestCase):
                                          slot=ServiceRequest.SLOT_AFTERNOON, notes='Access arranged',
                                          actor=self.admin)
         respond_to_appointment(appointment, self.customer, True)
-        confirm_appointment(appointment, self.admin)
+        appointment.refresh_from_db()
         replacement = Job.objects.get(service_request=sr, status=Job.ASSIGNED)
         self.assertNotEqual(replacement.pk, self.job.pk)
         self.assertFalse(replacement.visit_attempts.exists())

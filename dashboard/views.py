@@ -268,6 +268,39 @@ def assigned_jobs(request):
     )
 
 
+@role_required('handyman')
+def propose_date(request, request_id):
+    from datetime import date
+    from django.contrib import messages
+    from django.core.exceptions import ValidationError
+    from django.shortcuts import get_object_or_404, redirect
+    from django.utils.http import url_has_allowed_host_and_scheme
+    from bookings.models import Appointment, ServiceRequest
+    from bookings.services import create_appointment_proposal
+
+    if request.method != 'POST':
+        return redirect('dashboard:assigned_jobs')
+    sr = get_object_or_404(ServiceRequest, pk=request_id)
+    nxt = request.POST.get('next', '')
+    if not (nxt and url_has_allowed_host_and_scheme(nxt, allowed_hosts={request.get_host()},
+                                                    require_https=request.is_secure())):
+        nxt = reverse('dashboard:assigned_jobs')
+    try:
+        day = date.fromisoformat(request.POST.get('date', ''))
+    except ValueError:
+        messages.error(request, 'Choose a valid date.')
+        return redirect(nxt)
+    try:
+        create_appointment_proposal(
+            service_request=sr, handyman=request.user, appointment_type=Appointment.TYPE_SERVICE,
+            day=day, slot=request.POST.get('slot', ''), notes=request.POST.get('notes', '').strip()[:500],
+            actor=request.user,
+        )
+    except ValidationError as error:
+        messages.error(request, ' '.join(error.messages))
+    else:
+        messages.success(request, 'Date sent to the customer. The job is booked as soon as they accept.')
+    return redirect(nxt)
 
 @role_required('handyman')
 def job_in_progress(request):

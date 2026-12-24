@@ -929,7 +929,7 @@ class PageTests(Base):
         self.assertEqual(self.keys(self.admin, '?q=Cora+Ivan&type=requests'), [])
         visit = self.sr.appointments.get()
         self.assertEqual(self.keys(self.admin, f'?q=apt-{1000 + visit.pk}'), [('appointments', f'APT-{1000 + visit.pk}')])
-        self.assertEqual(self.keys(self.customer, f'?q=ap-{visit.pk}'), [('appointments', f'AP-{visit.pk}')])
+        self.assertEqual(self.keys(self.customer, f'?q=apt-{1000 + visit.pk}'), [('appointments', f'APT-{1000 + visit.pk}')])
         ArchiveEntry.objects.filter(kind='requests', object_id=self.sr.pk).update(archived_at=timezone.now() - timedelta(days=70))
         month = timezone.localtime(timezone.now() - timedelta(days=70)).strftime('%Y-%m')
         self.assertEqual(self.keys(self.admin, f'?month={month}&type=requests'), [('requests', self.sr.reference)])
