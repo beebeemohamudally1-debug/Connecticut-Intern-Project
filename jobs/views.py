@@ -1,3 +1,5 @@
+from datetime import date
+
 from django.contrib import messages
 from django.contrib.auth import get_user_model
 from django.db import transaction
@@ -18,6 +20,7 @@ from .forms import (
     LocationForm,
 )
 from .models import Job, ProgressReport, TimeLog, WorkEvidence, VisitLocationIssue
+from .report_warnings import missing_report_blocker, missing_report_context, missing_report_dates
 from .visits import (active_travel, attach_arrival, before_booked_date, pending_absence,
                      record_location_issue, visit_context)
 from bookings.models import Appointment, AppointmentEvent, ServiceRequest
@@ -81,6 +84,8 @@ def job_detail(request, pk):
         'complaints': job.complaints.all() if role == 'admin' else [],
     }
     context.update(visit_context(job))
+    if role == 'handyman':
+        context.update(missing_report_context(job, request.user, logs=context['time_logs'], reports=context['reports']))
     if role == 'handyman' and job.is_open:
         today = job.reports.filter(report_date=timezone.localdate()).first()
         context['report_form'] = ProgressReportForm(instance=today)
@@ -226,21 +231,52 @@ def clock_out(request, pk):
 @require_POST
 @role_required('handyman')
 def submit_report(request, pk):
-    job = _own_job(request, pk)
-    if not job.is_open:
-        messages.error(request, 'This job is no longer open.')
-        return _back(request, pk)
-    today = job.reports.filter(report_date=timezone.localdate()).first()
-    form = ProgressReportForm(request.POST, instance=today)
-    if form.is_valid():
-        report = form.save(commit=False)
-        report.job, report.author = job, request.user
-        report.report_date = timezone.localdate()
-        report.save()
-        messages.success(request, "Today's work report saved.")
-    else:
-        messages.error(request, 'Report not saved: ' + '; '.join(
-            e for errs in form.errors.values() for e in errs))
+    with transaction.atomic():
+        job = get_object_or_404(Job.objects.select_for_update(), pk=pk, handyman=request.user)
+        if not job.is_open:
+            messages.error(request, 'This job is no longer open.')
+            return _back(request, pk)
+        report_date = timezone.localdate()
+        today = job.reports.filter(report_date=report_date).first()
+        form = ProgressReportForm(request.POST, instance=today)
+        if form.is_valid():
+            report = form.save(commit=False)
+            report.job, report.author = job, request.user
+            report.report_date = report_date
+            report.save()
+            messages.success(request, "Today's work report saved.")
+        else:
+            messages.error(request, 'Report not saved: ' + '; '.join(
+                e for errs in form.errors.values() for e in errs))
+    return _back(request, pk)
+
+
+@require_POST
+@role_required('handyman')
+def submit_missing_report(request, pk):
+    """Accept a new report only for an outstanding, recorded work date."""
+    with transaction.atomic():
+        job = get_object_or_404(Job.objects.select_for_update(), pk=pk, handyman=request.user)
+        blocker = missing_report_blocker(job, request.user, lock=True)
+        if blocker:
+            messages.error(request, blocker)
+            return _back(request, pk)
+        try:
+            report_date = date.fromisoformat(request.POST.get('report_date', ''))
+        except ValueError:
+            report_date = None
+        if report_date not in missing_report_dates(job):
+            messages.error(request, 'Choose an outstanding work date without a report.')
+            return _back(request, pk)
+        form = ProgressReportForm(request.POST)
+        if form.is_valid():
+            report = form.save(commit=False)
+            report.job, report.author, report.report_date = job, request.user, report_date
+            report.save()
+            messages.success(request, f'Work report for {report_date:%d %b %Y} saved.')
+        else:
+            messages.error(request, 'Report not saved: ' + '; '.join(
+                e for errs in form.errors.values() for e in errs))
     return _back(request, pk)
 
 @require_POST

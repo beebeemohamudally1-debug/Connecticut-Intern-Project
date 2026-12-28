@@ -102,6 +102,16 @@
       </div>
     </div>
     {% endif %}
+    {% if job.missing_report_dates %}
+    <div class="jd-delay">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 7v5M12 16h.01"/></svg>
+      <div>
+        <p class="jd-delay-title">Missing daily report{{ job.missing_report_dates|pluralize }} ({{ job.missing_report_dates|length }})</p>
+        <p class="jd-delay-text">Recorded work dates without a report:</p>
+        <p class="jd-delay-text">{% for day in job.missing_report_dates %}{{ day|date:"d M Y" }}{% if not forloop.last %}, {% endif %}{% endfor %}</p>
+      </div>
+    </div>
+    {% endif %}
     {% if job.last_report %}<p class="mut jd-last">Last report: {{ job.last_report|date:"d M Y · H:i" }}</p>{% endif %}
     {% if job.payout %}
     {# Completed job: the next step is paying the handyman (Payouts, payments team) #}

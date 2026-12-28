@@ -50,6 +50,8 @@
         </dl>
         {% if w.job.completion_notes %}<p class="desc"><strong>Your completion notes:</strong> {{ w.job.completion_notes }}</p>{% endif %}
 
+        {% include "jobs/_missing_report_form.html" with report_job=w.job %}
+
         {% if reports %}
         <section class="sec" aria-labelledby="rep-h">
             <h3 id="rep-h">Work reports</h3>
