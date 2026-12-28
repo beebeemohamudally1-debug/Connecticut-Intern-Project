@@ -335,7 +335,63 @@ class RefundClosedOtherPagesTests(InvoiceBase):
         self.invoice.refresh_from_db()
         self.assertEqual(self.invoice.status, Invoice.ISSUED)               # records kept
 
-    def test_payment_status_label(self):
-        from accounts import admin_payments
-        import inspect
-        self.assertIn('customer_badge(invoice) if invoice.closed_by_refund', inspect.getsource(admin_payments))
+
+class RefundClosedPaymentStatusPageTests(TestCase):
+    """The admin Payment Status page and the Request History badge, rendered, for a job invoice partly paid and
+    then closed by a refund (fifth review)."""
+
+    def setUp(self):
+        from .test_service_quotation import ServiceFlowBase
+        ServiceFlowBase.setUp(self)
+        self.submit = lambda: ServiceFlowBase.submit(self)
+        q = self.submit()
+        q.accept(self.customer)
+        self.invoice = (Invoice.objects.filter(request=self.req, invoice_type=Invoice.JOB).first()
+                        or Invoice.issue_job(self.admin, self.req, date.today() + timedelta(days=5)))
+        self.invoice.confirm_payment(self.admin, amount=D('300'), date_received=date.today(), reference='R1',
+                                     token=uuid.uuid4())
+        self.client.login(username='adm', password='x')
+        self.url = reverse('accounts_admin:payment_status', args=[self.req.pk])
+
+    def close(self):
+        return self.invoice.record_refund(self.admin, amount=D('300'), kind=Refund.REFUND, reason=Refund.CANCELLED_JOB)
+
+    def test_partly_paid_page_before_the_refund(self):
+        page = self.client.get(self.url).content.decode()
+        self.assertIn('Awaiting payment', page)
+        self.assertIn('Record Payment', page)
+        self.assertNotIn('Refund recorded', page)
+        r = self.client.get(self.url).context['page']
+        self.assertEqual(r['paid'], 'MUR 300.00')                         # the part payment counts as paid
+        self.assertEqual(r['left'], f'MUR {self.invoice.total_amount - 300:,.2f}')
+
+    def test_refund_closed_page(self):
+        self.close()
+        r = self.client.get(self.url)
+        page = r.content.decode()
+        self.assertNotIn('Awaiting payment', page)
+        self.assertNotIn('Record Payment', page)
+        self.assertNotIn('Record the payment once the customer pays', page)
+        self.assertNotIn('Due ', page)
+        self.assertIn('Refund recorded', page)
+        self.assertIn('Refund in progress', page)               # the invoice tag: the refund is being processed
+        self.assertIn('A refund was recorded on the job invoice, so no more payments are taken.', page)
+        self.assertEqual(r.context['page']['left'], 'MUR 0.00')
+        self.assertEqual(r.context['page']['paid'], 'MUR 300.00')
+        self.assertIn('Refunded or being refunded', page)
+        self.assertEqual(r.context['page']['refunded'], 'MUR 300.00')
+
+    def test_a_cancelled_refund_brings_the_payment_back(self):
+        Refund.objects.filter(pk=self.close().pk).update(status=Refund.CANCELLED)
+        page = self.client.get(self.url).content.decode()
+        self.assertIn('Awaiting payment', page)
+        self.assertIn('Record Payment', page)
+        self.assertNotIn('Refunded or being refunded', page)
+
+    def test_request_history_badge(self):
+        from bookings import stages
+        self.close()
+        stage = stages.stage_of(self.req)
+        self.assertEqual((stage.key, stage.label, stage.waiting_on), (stages.AWAITING_PAYMENT, 'Refund recorded', 'Admin'))
+        page = self.client.get(reverse('bookings:admin_request_detail', args=[self.req.pk])).content.decode()
+        self.assertIn('Refund recorded', page)

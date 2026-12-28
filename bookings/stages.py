@@ -316,7 +316,8 @@ def _quotation_stage(rec, quote):
         if payment != 'paid':
             if rec.refund_closed_invoice():
                 return make(AWAITING_PAYMENT, 'A refund was recorded on the invoice, so no more payments are taken; '
-                                              'the administrator decides what happens to the request.', 'Admin')
+                                              'the administrator decides what happens to the request.', 'Admin',
+                            label='Refund recorded')
             if rec.payment_to_check():
                 return make(AWAITING_PAYMENT, 'A payment is waiting to be checked.', 'Admin')
             if rec.invoice_missing():
