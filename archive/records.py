@@ -92,6 +92,16 @@ def _handyman_of(service_request):
     return accepted[-1].handyman if accepted else None
 
 
+def invoice_status(invoice, role):
+    """(css status, label) for an invoice. The customer sees refunds, as on their invoice list; the admin keeps the
+    invoice's own status (a refund is a separate record, listed on the invoice page) and handymen see no invoices."""
+    if role != 'customer':
+        return invoice.status, invoice.status_label
+    from payments.invoice_display import customer_badge
+    label = customer_badge(invoice)
+    return (invoice.status if label == invoice.status_label else 'closed'), label
+
+
 def row(kind, record, user, role):
     """One line of the list. The person shown is the customer for the administrator and the handyman,
     and the handyman for the customer."""
@@ -117,7 +127,7 @@ def row(kind, record, user, role):
     else:
         person = (record.request.customer if record.request_id else record.subscription.handyman) if role == 'admin' else None
         about = record.request.reference if record.request_id else f'{record.get_subscription_plan_display()} plan'
-        data = (record.number, f'{record.get_invoice_type_display()}, {about}', person, record.status, record.status_label)
+        data = (record.number, f'{record.get_invoice_type_display()}, {about}', person, *invoice_status(record, role))
     reference, title, person, status, status_label = data
     return {'kind': kind, 'kind_label': KIND_NAMES[kind], 'reference': reference, 'title': title,
             'person': name_of(person) if person else '-', 'status': status, 'status_label': status_label,
@@ -206,7 +216,7 @@ def _request(sr, user, role):
         if role == 'customer':
             invoices = invoices.exclude(status=Invoice.CANCELLED)
         for i in invoices:
-            lines.append({'name': f'Invoice {i.number}', 'info': f'{money(i.total_amount)}, {i.status_label.lower()}',
+            lines.append({'name': f'Invoice {i.number}', 'info': f'{money(i.total_amount)}, {invoice_status(i, role)[1].lower()}',
                           'url': _related(INVOICES, i, user, role), 'pdf': reverse('payments:invoice_pdf', args=[i.pk])})
     if role != 'customer':
         for job in jobs:
@@ -298,7 +308,7 @@ def _ticket(t, user, role):
 
 
 def _invoice(i, user, role):
-    facts = [('Type', i.get_invoice_type_display()), ('Status', i.status_label), ('Total', money(i.total_amount)),
+    facts = [('Type', i.get_invoice_type_display()), ('Status', invoice_status(i, role)[1]), ('Total', money(i.total_amount)),
              ('Issued on', day(i.issued_at))]
     if i.request_id:
         facts.append(('Request', i.request.reference))

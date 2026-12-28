@@ -1363,6 +1363,10 @@ def invoice_list(request):
     invoices = (in_lists(Invoice.objects, 'invoices', request.user).select_related('request', 'request__customer')
                 .prefetch_related('payments', 'receipts'))
     pager = paginate(request, invoices, noun='invoice')                  # 5 per page (accounts/paging.py)
+    from .invoice_display import customer_badge       # a refund-closed invoice says so instead of "Partly paid"
+    for invoice in pager.rows:
+        invoice.closed = invoice.closed_by_refund
+        invoice.list_label = customer_badge(invoice) if invoice.closed else invoice.status_label
     return render(request, 'payments/admin_invoice_list.html', {'invoices': pager.rows, 'pager': pager,
                                                                'ready': _ready_to_invoice()})
 
@@ -1444,6 +1448,9 @@ def invoice_record_payment(request, pk):
         'request', 'request__customer', 'labour_quotation', 'material_quotation'), pk=pk)
     if invoice.status != Invoice.ISSUED:
         messages.error(request, 'This invoice is not awaiting payment.')
+        return redirect('payments:invoice_list')
+    if invoice.closed_by_refund:                 # money is going back (the model refuses it too)
+        messages.error(request, Invoice.REFUND_CLOSED_MESSAGE)
         return redirect('payments:invoice_list')
     if request.method == 'POST':
         form = InvoicePaymentForm(request.POST)
@@ -1577,8 +1584,13 @@ def invoice_cancel(request, pk):
 def my_invoices(request):
     invoices = (in_lists(Invoice.objects.filter(request__customer=request.user).exclude(status=Invoice.CANCELLED),
                          'invoices', request.user)             # the archived ones are on the Archive page
-                .select_related('request').prefetch_related('payments', 'receipts').order_by('-issued_at', '-pk'))
+                .select_related('request').prefetch_related('payments', 'receipts', 'refunds').order_by('-issued_at', '-pk'))
     pager = paginate(request, invoices, noun='invoice', order='Newest first')
+    from .invoice_display import customer_badge, takes_payments   # refunds show on the list, not only "Paid"
+    for invoice in pager.rows:
+        invoice.customer_badge = customer_badge(invoice)
+        invoice.takes_payments = takes_payments(invoice) if not invoice.is_inspection else (
+            invoice.customer_badge not in ('Checking transfer',) and invoice.status == Invoice.ISSUED)
     return render(request, 'payments/customer_invoice_list.html', {'invoices': pager.rows, 'pager': pager})
 
 @role_required('customer')
@@ -1595,7 +1607,9 @@ def invoice_detail(request, pk):
         pk=pk, request__customer=request.user)          # customers only ever see their own
     form = None
     from .inspection_fee import has_open_visit                # a cancelled visit takes no more transfers
-    if invoice.status == Invoice.ISSUED and not (invoice.is_inspection and not has_open_visit(invoice.request)):
+    from .invoice_display import takes_payments              # nor does an invoice with a refund recorded on it
+    open_for_payment = has_open_visit(invoice.request) if invoice.is_inspection else takes_payments(invoice)
+    if invoice.status == Invoice.ISSUED and open_for_payment:
         # The customer may tell us about a transfer they made (reference and, optionally, proof)
         form = TransferReportForm(request.POST or None, request.FILES or None, invoice=invoice)
         if request.method == 'POST' and form.is_valid():
@@ -1623,10 +1637,14 @@ def invoice_detail(request, pk):
         badge, note = customer_status(invoice)
         money = money_summary(invoice)
     else:
-        badge = note = ''
-        money = None
+        from .invoice_display import customer_badge, customer_money   # How to pay only while payment is due
+        badge, note = customer_badge(invoice), ''
+        money = customer_money(invoice)
     return render(request, template, {
-        'inspection_badge': badge, 'inspection_note': note, 'inspection_money': money, 'invoice': invoice, 'form': form, 'confirmed': invoice.confirmed_total, 'balance': invoice.balance,
+        'inspection_badge': badge, 'inspection_note': note, 'inspection_money': money, 'invoice': invoice, 'form': form, 'confirmed': invoice.confirmed_total,
+        # nothing more is due once a refund is recorded on an unpaid or partly paid invoice
+        'balance': 0 if invoice.closed_by_refund else invoice.balance, 'refunded': invoice.refunded_total,
+        'closed_by_refund': invoice.closed_by_refund,
         'cleared': invoice.cleared_payments.select_related('receipt'), 'pending': invoice.pending_payments,
         'proof_required': bool(getattr(settings, 'PAYMENT_PROOF_REQUIRED', False))})
 

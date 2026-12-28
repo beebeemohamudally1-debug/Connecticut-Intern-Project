@@ -170,6 +170,12 @@ class _Records:
             return 'partial'
         return 'paid'
 
+    def refund_closed_invoice(self):
+        """A job or extra-materials invoice not paid in full with a refund recorded on it (Invoice.closed_by_refund)."""
+        from payments.models import Invoice, Refund
+        return any(i.status == Invoice.ISSUED and i.invoice_type in (Invoice.JOB, Invoice.ADDITIONAL)
+                   and any(r.status != Refund.CANCELLED for r in i.refunds.all()) for i in self.invoices)
+
     def payment_to_check(self):
         """A transfer the customer reported that an administrator has not checked yet."""
         from payments.models import InvoicePayment
@@ -308,6 +314,10 @@ def _quotation_stage(rec, quote):
             return make(QUOTATION_HELD, 'The higher material cost was returned to the handyman.', 'Handyman')
         payment = rec.payment_state()
         if payment != 'paid':
+            if rec.refund_closed_invoice():
+                return make(AWAITING_PAYMENT, 'A refund was recorded on the invoice, so no more payments are taken; '
+                                              'the administrator decides what happens to the request.', 'Admin',
+                            label='Refund recorded')
             if rec.payment_to_check():
                 return make(AWAITING_PAYMENT, 'A payment is waiting to be checked.', 'Admin')
             if rec.invoice_missing():
