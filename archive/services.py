@@ -130,8 +130,8 @@ def with_filed_at(rows, kind, user, role):
 
     if kind in REQUEST_FIELD:       # archived with its request, or on its own
         filed_at = Coalesce(moment(REQUESTS, REQUEST_FIELD[kind]), moment(kind, 'pk'))
-        if kind == INVOICES:        # an invoice that is not paid never leaves the lists
-            filed_at = Case(When(status=Invoice.PAID, then=filed_at))
+        if kind == INVOICES:        # an invoice still waiting for money never leaves the lists (paid or refund-closed may)
+            filed_at = Case(When(_finished(INVOICES), then=filed_at))
         return rows.annotate(filed_at=filed_at)
     if kind == TICKETS:             # the Help Centre's own command (archive_tickets) archives for everybody
         has_entry = Exists(entries(user, role, TICKETS).filter(object_id=OuterRef('pk')))
@@ -262,7 +262,10 @@ def _finished(kind):
         return Q(status__in=[Quotation.DECLINED, Quotation.CANCELLED]) | Q(request__status__in=FINISHED)
     if kind == JOBS:
         return Q(status__in=[Job.COMPLETED, Job.CANCELLED])
-    return Q(status=Invoice.PAID)
+    # paid, or closed by a refund (Invoice.closed_by_refund): no more money is coming in. _OPEN_INVOICE still holds
+    # one back while a refund or a reported payment is being processed
+    return Q(status=Invoice.PAID) | Q(status=Invoice.ISSUED) & Exists(
+        Refund.objects.filter(invoice=OuterRef('pk')).exclude(status=Refund.CANCELLED))
 
 
 def finished(kind, user, role):
@@ -277,9 +280,11 @@ def is_finished(kind, record):
     if kind == QUOTATIONS:
         return record.status != Quotation.REPLACED and (
             record.status in (Quotation.DECLINED, Quotation.CANCELLED) or record.request.status in FINISHED)
+    if kind == INVOICES:
+        return record.status == Invoice.PAID or record.closed_by_refund
     return record.status in {
         APPOINTMENTS: (Appointment.STATUS_COMPLETED, Appointment.STATUS_CANCELLED), JOBS: (Job.COMPLETED, Job.CANCELLED),
-        COMPLAINTS: (Complaint.RESOLVED,), TICKETS: (Ticket.CLOSED,), INVOICES: (Invoice.PAID,)}[kind]
+        COMPLAINTS: (Complaint.RESOLVED,), TICKETS: (Ticket.CLOSED,)}[kind]
 
 
 def _conditions(kind, user, role):
@@ -438,7 +443,9 @@ def _with_finished_on(kind, rows, role):
         return rows.annotate(finished_on=Coalesce('closed_at', 'updated_at'))
     if kind == INVOICES:
         paid = _last(InvoicePayment, 'cleared_at', invoice=OuterRef('pk'))
-        return rows.annotate(last_paid=paid).annotate(finished_on=Case(When(last_paid=OLD, then=F('issued_at')), default=F('last_paid')))
+        refunded = _last(Refund, 'completed_at', invoice=OuterRef('pk'))      # a refund-closed one ends with its refund
+        return rows.annotate(last_paid=Greatest(paid, refunded)).annotate(
+            finished_on=Case(When(last_paid=OLD, then=F('issued_at')), default=F('last_paid')))
     if kind == JOBS:        # a cancelled job has no date of its own: updated_at is set when it is cancelled
         return rows.annotate(finished_on=Case(
             When(status=Job.COMPLETED, completed_at__isnull=False, then=F('completed_at')), default=F('updated_at')))

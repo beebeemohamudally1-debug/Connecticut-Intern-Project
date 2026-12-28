@@ -171,6 +171,20 @@ class PaymentAndBookingTests(StageBase):
         self.assertEqual(stage.key, stages.AWAITING_PAYMENT)
         self.assertIn('Part of the payment', stage.note)
 
+    def test_refund_on_a_partly_paid_invoice_waits_on_the_admin(self):
+        from payments.models import Refund
+        sr = self.request('assigned', 'accepted')
+        self.quotation(sr, Quotation.ACCEPTED)
+        invoice = Invoice.issue_job(self.admin, sr, TODAY + timedelta(days=5))
+        invoice.record_payment(self.admin, amount=Decimal('100.00'), date_received=TODAY, clear=True)
+        refund = Refund.objects.create(invoice=invoice, kind=Refund.REFUND, reason=Refund.REASON_CHOICES[0][0],
+                                       amount=Decimal('100.00'))
+        stage = self.stage(sr)
+        self.assertEqual((stage.key, stage.waiting_on), (stages.AWAITING_PAYMENT, 'Admin'))
+        self.assertIn('A refund was recorded', stage.note)
+        Refund.objects.filter(pk=refund.pk).update(status=Refund.CANCELLED)
+        self.assertIn('Part of the payment', self.stage(sr).note)
+
     def test_unchecked_transfer_is_still_awaiting_payment(self):
         sr = self.request('assigned', 'accepted')
         self.quotation(sr, Quotation.ACCEPTED)

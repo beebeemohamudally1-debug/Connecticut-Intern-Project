@@ -1363,6 +1363,10 @@ def invoice_list(request):
     invoices = (in_lists(Invoice.objects, 'invoices', request.user).select_related('request', 'request__customer')
                 .prefetch_related('payments', 'receipts'))
     pager = paginate(request, invoices, noun='invoice')                  # 5 per page (accounts/paging.py)
+    from .invoice_display import customer_badge       # a refund-closed invoice says so instead of "Partly paid"
+    for invoice in pager.rows:
+        invoice.closed = invoice.closed_by_refund
+        invoice.list_label = customer_badge(invoice) if invoice.closed else invoice.status_label
     return render(request, 'payments/admin_invoice_list.html', {'invoices': pager.rows, 'pager': pager,
                                                                'ready': _ready_to_invoice()})
 

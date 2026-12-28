@@ -23,6 +23,7 @@ from django.urls import reverse
 
 from bookings.models import ServiceRequest
 from dashboard.permissions import role_required
+from payments.invoice_display import customer_badge
 from payments.models import Invoice, MaterialPurchaseRequest, MaterialReceipt, Quotation
 from payments.quotations import approved_materials, final_waiting_for, latest_higher_cost
 
@@ -226,7 +227,7 @@ def payment_status(request, request_id):
         inv = {
             'number': invoice.number, 'total': _money(invoice.total_amount), 'status': invoice.get_status_display(),
             'tone': 'paid' if invoice.status == Invoice.PAID else ('late' if invoice.is_overdue else 'wait'),
-            'state': invoice.status_label,
+            'state': (customer_badge(invoice) if invoice.closed_by_refund else invoice.status_label),
             'due': f'{invoice.due_date:%d %b %Y}', 'overdue': invoice.is_overdue,
             'saved': (f'{_money(saved.amount)} reported by the customer, awaiting verification' if saved else
                       'A refund was recorded, so no more payments are taken.' if invoice.closed_by_refund else ''),

@@ -226,3 +226,116 @@ class RefundClosedReminderTests(InvoiceBase):
                             'an invoice is not paid')
         Refund.objects.update(status=Refund.CANCELLED)
         self.assertEqual(services.blocker(services.REQUESTS, self.sr, self.customer, 'customer'), 'an invoice is not paid')
+
+
+class RefundClosedPdfArchiveTests(InvoiceBase):
+    """Fourth review: the PDF and the Archive for an invoice closed by a refund; the admin list."""
+
+    def setUp(self):
+        super().setUp()
+        self.pay('2000')
+        self.refund_obj = self.refund('2000')                    # pending
+
+    def pdf_args(self, user=None):
+        from unittest import mock
+        self.client.force_login(user or self.customer)
+        from django.http import HttpResponse
+        with mock.patch('payments.pdf_views.payment_document_pdf', return_value=HttpResponse(b'%PDF')) as made:
+            self.client.get(reverse('payments:invoice_pdf', args=[self.invoice.pk]))
+        args = made.call_args[0]
+        return args[5], args[6]                     # details text, status
+
+    def complete(self):
+        self.refund_obj.status = Refund.COMPLETED
+        self.refund_obj.save()
+
+    def test_pdf_status_and_no_payment_details(self):
+        details, status = self.pdf_args()
+        self.assertEqual(status, 'Refund in progress')
+        self.assertNotIn('Payment instructions', details)
+        self.assertNotIn('Payment due by', details)
+        self.complete()
+        self.assertEqual(self.pdf_args()[1], 'Refunded')
+
+    def test_pdf_still_payable_keeps_its_details(self):
+        Refund.objects.update(status=Refund.CANCELLED)
+        Invoice.objects.filter(pk=self.invoice.pk).update(payment_instructions='Bank: MCB 000')
+        details, status = self.pdf_args()
+        self.assertIn('Payment due by', details)
+        self.assertIn('Payment instructions', details)
+        self.assertNotIn('Refund', status)
+
+    def test_pdf_paid_invoice_has_no_payment_details(self):
+        Refund.objects.update(status=Refund.CANCELLED)
+        self.pay('3000')
+        details, status = self.pdf_args()
+        self.assertNotIn('Payment due by', details)
+        self.assertNotIn('Payment instructions', details)
+
+    def test_archive_waits_for_the_refund_then_allows_it(self):
+        from archive import services
+        why = services.blocker(services.INVOICES, self.invoice, self.customer, 'customer')
+        self.assertEqual(why, 'a refund or credit is being processed')
+        self.complete()
+        self.assertEqual(services.blocker(services.INVOICES, self.invoice, self.customer, 'customer'), '')
+        self.assertTrue(services.is_finished(services.INVOICES, Invoice.objects.get(pk=self.invoice.pk)))
+        services.archive(services.INVOICES, self.invoice, self.customer)
+        self.assertTrue(services.is_archived(services.INVOICES, self.invoice, self.customer))
+        self.refund_obj.status = Refund.CANCELLED        # payable again: it comes back out of the archive
+        self.refund_obj.save()
+        self.assertFalse(services.is_archived(services.INVOICES, self.invoice, self.customer))
+
+    def test_archive_button_on_my_invoices(self):
+        self.complete()
+        page = self.client.get(reverse('payments:invoice_detail', args=[self.invoice.pk])).content.decode()
+        self.assertIn('Archive', page)
+        self.invoice.refresh_from_db()
+        self.assertEqual((self.invoice.status, self.invoice.confirmed_total), (Invoice.ISSUED, D('2000')))   # records kept
+        self.assertEqual(self.invoice.receipts.count(), 1)
+
+    def test_admin_list(self):
+        self.complete()
+        self.client.force_login(self.admin)
+        page = self.client.get(reverse('payments:invoice_list')).content.decode()
+        row = page.split(self.invoice.number)[1][:900]
+        self.assertIn('>Refunded<', row)
+        self.assertNotIn('due ', row.split('</span></span>')[0])
+        self.assertNotIn('Confirm payment', row)
+
+    def test_invoice_follows_its_archived_request(self):
+        from archive import services
+        from bookings.models import ServiceRequest
+        self.complete()
+        ServiceRequest.objects.filter(pk=self.sr.pk).update(status='cancelled')
+        services.archive(services.REQUESTS, ServiceRequest.objects.get(pk=self.sr.pk), self.customer)
+        self.assertNotIn(self.invoice.number, self.listing())
+        self.assertTrue(services.is_archived(services.INVOICES, self.invoice, self.customer))
+
+
+class RefundClosedOtherPagesTests(InvoiceBase):
+    """Own check after the fourth review: receipt note, admin Payment Status label, request cancellation alert."""
+
+    def setUp(self):
+        super().setUp()
+        self.pay('2000')
+        self.refund('2000', complete=True)
+
+    def test_receipt_keeps_its_figures_and_explains(self):
+        receipt = self.invoice.receipts.get()
+        r = self.client.get(reverse('payments:receipt_detail', args=[receipt.pk]))
+        self.assertContains(r, 'MUR 3,000.00')                               # the historical figure stays
+        self.assertContains(r, 'A refund was later recorded on this invoice, so nothing more is due.')
+
+    def test_cancelling_the_request_does_not_ask_for_another_refund_decision(self):
+        from notifications.models import Notification
+        from .cancellation import cancel_unpaid_invoices
+        cancelled, kept = cancel_unpaid_invoices(self.sr)
+        self.assertEqual(cancelled, [])
+        self.assertFalse(Notification.objects.filter(title__startswith='Check the money on cancelled request').exists())
+        self.invoice.refresh_from_db()
+        self.assertEqual(self.invoice.status, Invoice.ISSUED)               # records kept
+
+    def test_payment_status_label(self):
+        from accounts import admin_payments
+        import inspect
+        self.assertIn('customer_badge(invoice) if invoice.closed_by_refund', inspect.getsource(admin_payments))
