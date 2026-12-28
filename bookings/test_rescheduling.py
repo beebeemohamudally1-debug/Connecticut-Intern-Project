@@ -265,14 +265,61 @@ class RescheduleTests(TestCase):
     def test_handyman_links_open_the_job_and_admins_hear_of_a_withdrawal(self):
         rr = self.ask()
         link = Notification.objects.filter(recipient=self.handyman).latest('pk').url
-        self.assertEqual(link, reverse('dashboard:assigned_jobs') + f'?job=j{self.job.pk}')
+        self.assertEqual(link, reverse('bookings:reschedule_open', args=[self.appt.pk]))
+        self.client.force_login(self.handyman)
+        self.assertRedirects(self.client.get(link), reverse('dashboard:assigned_jobs') + f'?job=j{self.job.pk}',
+                             fetch_redirect_response=False)
         withdraw_reschedule(rr, self.customer)
         self.assertEqual(Notification.objects.filter(recipient=self.admin, title='Reschedule request withdrawn').count(), 1)
         rr = request_reschedule(self.appt, self.handyman, self.new_day, AFTERNOON, '')
         answer_reschedule(rr, self.customer, True)
-        for note in Notification.objects.filter(recipient=self.handyman):
-            if note.url.startswith(reverse('dashboard:assigned_jobs')):
-                self.assertTrue(note.url.endswith(f'?job=j{self.job.pk}'))
+
+    def test_the_link_opens_the_right_job_not_the_first(self):
+        other_sr = ServiceRequest.objects.create(customer=self.other_customer, problem_description='Other',
+                                                 status=ServiceRequest.STATUS_BOOKED)
+        ServiceRequestAssignment.objects.create(service_request=other_sr, handyman=self.handyman,
+                                                status=ServiceRequestAssignment.STATUS_ACCEPTED,
+                                                responded_at=timezone.now() + timedelta(days=1))   # listed first
+        Job.objects.create(service_request=other_sr, customer=self.other_customer, handyman=self.handyman,
+                           service_name='Roofing', description='Other', address='y', due_date=self.day)
+        self.ask()
+        link = Notification.objects.filter(recipient=self.handyman).latest('pk').url
+        self.client.force_login(self.handyman)
+        page = self.client.get(link, follow=True)
+        self.assertEqual(page.context['current'].job.pk, self.job.pk)
+        self.assertContains(page, 'asks to move this visit')
+
+    def test_an_old_link_still_opens_the_new_job_after_the_visit_is_moved(self):
+        self.ask()
+        old_link = Notification.objects.filter(recipient=self.handyman).latest('pk').url
+        Job.objects.filter(pk=self.job.pk).update(status=Job.CANCELLED)          # the admin moved the visit ...
+        new_job = Job.objects.create(service_request=self.sr, customer=self.customer, handyman=self.handyman,
+                                     service_name='Plumbing', description='Leak', address='x', due_date=self.day)
+        self.client.force_login(self.handyman)
+        self.assertRedirects(self.client.get(old_link), reverse('dashboard:assigned_jobs') + f'?job=j{new_job.pk}',
+                             fetch_redirect_response=False)
+        self.client.force_login(self.customer)
+        self.assertEqual(self.client.get(old_link).status_code, 302)               # customers go to Appointments
+        self.client.force_login(self.other_customer)
+        self.assertEqual(self.client.get(old_link).status_code, 403)
+
+    def test_an_old_jobs_absence_report_does_not_close_the_new_request(self):
+        old_job = self.job
+        VisitAttempt.objects.create(job=old_job, status=VisitAttempt.ABSENT)     # reported, not yet reviewed
+        Job.objects.filter(pk=old_job.pk).update(status=Job.CANCELLED)           # the admin moves the visit
+        new_job = Job.objects.create(service_request=self.sr, customer=self.customer, handyman=self.handyman,
+                                     service_name='Plumbing', description='Leak', address='x', due_date=self.day)
+        rr = self.ask()                                                          # a new request on the new job
+        attempt = old_job.visit_attempts.get()
+        attempt.reviewed_at = timezone.now()                                     # the admin reviews the old report
+        attempt.save()
+        old_job.refresh_from_db()
+        old_job.save()                                                           # saving the old job changes nothing
+        self.assertEqual(RescheduleRequest.objects.get(pk=rr.pk).status, 'pending')
+        answer_reschedule(rr, self.handyman, True)
+        self.appt.refresh_from_db()
+        self.assertEqual(self.appt.appointment_date, self.new_day)
+        self.assertEqual(new_job.status, Job.ASSIGNED)
 
     def test_waiting_absence_report_leaves_the_decision_to_the_admin(self):
         attempt = VisitAttempt.objects.create(job=self.job, status=VisitAttempt.ABSENT)

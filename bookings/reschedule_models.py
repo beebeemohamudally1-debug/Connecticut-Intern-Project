@@ -56,8 +56,15 @@ def close_requests_when_the_visit_changes(sender, instance, created, **kwargs):
 
 
 def _close_for_job(job):
-    """Work has started or a visit was reported on this job: its open requests are closed for good."""
+    """Work has started or a visit was reported on this job: its open requests are closed for good.
+    Only the CURRENT job counts: a cancelled earlier job (the admin moved the visit and a new job was made) must not
+    close a request that belongs to the new one, whatever is saved on the old job later."""
     from django.utils import timezone
+    from jobs.models import Job
+    current = (Job.objects.filter(service_request_id=job.service_request_id, handyman_id=job.handyman_id)
+               .exclude(status=Job.CANCELLED).order_by('-created_at', '-pk').first())
+    if current is None or current.pk != job.pk:
+        return
     RescheduleRequest.objects.filter(
         status=RescheduleRequest.PENDING, appointment__service_request_id=job.service_request_id,
         appointment__handyman_id=job.handyman_id,
@@ -74,5 +81,5 @@ def close_requests_when_a_visit_is_reported(sender, instance, created, **kwargs)
 
 @receiver(post_save, sender='jobs.Job')
 def close_requests_when_the_job_moves_on(sender, instance, created, **kwargs):
-    if not created and instance.status != 'assigned':
+    if not created and instance.status not in ('assigned', 'cancelled'):
         _close_for_job(instance)

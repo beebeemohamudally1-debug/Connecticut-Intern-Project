@@ -10,7 +10,7 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
 from .models import Appointment, RescheduleRequest
-from .rescheduling import _side, answer_reschedule, request_reschedule, withdraw_reschedule
+from .rescheduling import _job_of, _side, answer_reschedule, request_reschedule, withdraw_reschedule
 
 
 def _back(request):
@@ -62,3 +62,16 @@ def reschedule_answer(request, pk):
     except OperationalError:
         messages.error(request, 'The system is busy and your answer was not saved. Please try again in a moment.')
     return _back(request)
+
+
+@login_required
+def reschedule_open(request, pk):
+    """Open the job a request is about: the handyman's Assigned Jobs page at the CURRENT job (or request)."""
+    appointment = get_object_or_404(Appointment.objects.select_related('service_request'), pk=pk)
+    if not _side(appointment, request.user):
+        raise PermissionDenied
+    if request.user.pk != appointment.handyman_id:
+        return redirect('customer_portal:appointments')
+    job = _job_of(appointment)
+    key = f'j{job.pk}' if job else f'r{appointment.service_request_id}'
+    return redirect(reverse('dashboard:assigned_jobs') + f'?job={key}')
