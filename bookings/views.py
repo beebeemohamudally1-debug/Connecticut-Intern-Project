@@ -23,7 +23,7 @@ from services.models import Service
 
 from . import stages
 from .forms import ServiceRequestForm
-from .cancellation import cancel_plan, price_is_fixed, reassign_issue
+from .cancellation import cancel_plan, cancelled_summary, open_money, price_is_fixed, reassign_issue, receipts_to_review
 from .handymen import forward_block as _forward_block, other_handymen as _other_handymen
 from .models import (Appointment, HandymanProfileRequest, InspectionRequest, ServiceRequest, ServiceRequestAssignment, ServiceRequestAttachment)
 from .stages import stage_of, timeline_of
@@ -91,6 +91,17 @@ def _asked(sr):
         'why': f'{a.get_end_reason_display()} ({a.get_ended_by_role_display().lower()})' if a.end_reason else '',
     } for a in sr.responses]
     return rows if len(rows) > 1 or any(r['ended'] for r in rows) else []
+
+
+def _cancelled_money(sr):
+    """The money of a cancelled request: refunds, what is kept and why, and what the administrator still decides."""
+    from payments.models import Refund
+    purchase = receipts_to_review(sr)
+    return {
+        **cancelled_summary(sr), 'open_rows': open_money(sr),
+        'refunds': Refund.objects.filter(invoice__request=sr).exclude(status=Refund.CANCELLED).select_related('invoice').order_by('pk'),
+        'receipts_url': f"{reverse('payments:admin_materials')}?find=mr-{purchase.pk}" if purchase else '',
+    }
 
 
 def _preferred(sr):
@@ -275,6 +286,7 @@ def admin_request_detail(request, pk):
         'cancel_url': reverse('bookings:admin_cancel_request', args=[sr.pk]) if can_reassign and cancel_plan(sr).allowed else '',
         'asked': _asked(sr),
         'cancelled': sr if sr.status == ServiceRequest.STATUS_CANCELLED else None,
+        'money': _cancelled_money(sr) if sr.status == ServiceRequest.STATUS_CANCELLED else None,
         # Accepted: the next step is the labour estimate / service quotation
         'quotation_step': _quotation_step(sr) if state == 'accepted' else None,
         'appointment_url': reverse('accounts_admin:appointment_detail', args=[appointment.pk]) if appointment else '',

@@ -4,6 +4,7 @@ from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
+from django.views.decorators.http import require_POST
 
 from dashboard.ranking import ranking_label
 from dashboard.permissions import role_required
@@ -77,6 +78,8 @@ def cancel_request(request, pk):
             text = f'{sr.reference} was cancelled.'
             if done.refunds:
                 text += f' {cancellation.mur(done.refund_total)} is being refunded to you.'
+            elif done.waits:
+                text += ' We check the material receipts, then refund the rest.'
             elif done.to_check:
                 text += ' We check your payment and contact you.'
             messages.success(request, text)
@@ -168,18 +171,20 @@ def admin_cancel(request, pk):
     """Cancel a request that a handyman already accepted, and refund what the rules say."""
     sr = get_object_or_404(ServiceRequest.objects.select_related('customer'), pk=pk)
     back = reverse('bookings:admin_request_detail', args=[pk])
-    plan = cancel_plan(sr)
-    if not plan.allowed:
-        messages.error(request, plan.blocked)
+    plans = {'customer': cancel_plan(sr), 'handyconnect': cancel_plan(sr, by_customer=False)}
+    if not plans['customer'].allowed:
+        messages.error(request, plans['customer'].blocked)
         return redirect(back)
-    reason = request.POST.get('reason', '')
-    if request.method == 'POST':
+    reason, asked = request.POST.get('reason', ''), request.POST.get('asked', '')
+    if request.method == 'POST' and asked not in plans:
+        messages.error(request, 'Say who is cancelling: it decides whether the processing fee is refunded.')
+    elif request.method == 'POST':
         try:
             done = cancellation.cancel_request(sr, request.user, reason, role=cancellation.ADMIN,
-                                               seen=request.POST.get('seen', ''))
+                                               seen=request.POST.get(f'seen_{asked}', ''), by_customer=asked == 'customer')
         except PlanChanged as error:
             messages.warning(request, ' '.join(error.messages))
-            plan = cancel_plan(sr)
+            plans = {'customer': cancel_plan(sr), 'handyconnect': cancel_plan(sr, by_customer=False)}
         except ValidationError as error:
             messages.error(request, ' '.join(error.messages))
         else:
@@ -187,4 +192,20 @@ def admin_cancel(request, pk):
                 f' Send the refund of {cancellation.mur(done.refund_total)} from Refunds and credits.' if done.refunds else ''))
             return redirect(back)
     return render(request, 'bookings/admin_cancel_request.html', {
-        'sr': sr, 'plan': plan, 'back': back, 'reason': reason, 'offer': cancellation.accepted_offer(sr)})
+        'sr': sr, 'back': back, 'reason': reason, 'asked': asked, 'offer': cancellation.accepted_offer(sr),
+        'options': [{'value': 'customer', 'label': 'The customer asked to cancel', 'plan': plans['customer']},
+                    {'value': 'handyconnect', 'label': 'HandyConnect cancels', 'plan': plans['handyconnect']}]})
+
+
+@require_POST
+@role_required('admin')
+def admin_keep_rest(request, pk):
+    """A cancelled request: the administrator decides that the money still open is not refunded."""
+    sr = get_object_or_404(ServiceRequest, pk=pk)
+    try:
+        kept = cancellation.keep_rest(sr, request.user, request.POST.get('note', ''))
+    except ValidationError as error:
+        messages.error(request, ' '.join(error.messages))
+    else:
+        messages.success(request, f'{cancellation.mur(kept)} is kept. The customer was told why.')
+    return redirect('bookings:admin_request_detail', pk=pk)

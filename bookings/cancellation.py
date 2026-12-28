@@ -3,16 +3,22 @@
     cancel_plan(request)       what cancelling would do (nothing is changed). The confirmation page shows it and
                                cancel_request() follows it, so the customer sees exactly what will happen.
     cancel_request(...)        the customer or an administrator cancels the request
+    settle_receipts(request)   the refund that waited for the receipts, once every receipt is reviewed
+    keep_rest(...)             an administrator decides that the money still open is not refunded
     withdraw(...)              the handyman leaves a job he accepted
     reassign(...)              an administrator gives the job to another handyman
     take_over(...)             the new handyman accepted a job that is already paid: same price, same invoice
     agreed_price(request)      that fixed price, or None when nothing is paid or reported
 
-The money rules (decisions D10 to D15 of the build prompt):
+The money rules (agreed by the team on 28 Dec 2026):
   * nothing paid                          unpaid invoices are cancelled, nothing to refund
   * a transfer was reported, not checked  the invoice is kept and an administrator checks the bank
-  * paid, work not started                a pending refund of what is left on each job invoice
-  * paid, materials already bought        an administrator decides
+  * paid, no date booked yet              a pending refund of everything left on each job invoice
+  * paid, the date is booked              the same, less the processing fee when the customer asked to cancel. When
+                                          HandyConnect cancels, or the handyman never came, the fee is not kept
+  * paid, materials already bought        less the approved receipts, never more than the materials the customer
+                                          accepted. The materials stay with the customer
+  * receipts not reviewed yet             the refund is worked out by itself after the last review (settle_receipts)
   * inspection fee                        kept once the visit is marked done (Visit Done); refunded when nobody
                                           came; an administrator decides when its time passed but nobody marked it
   * work started                          nobody can cancel with a button; the Help Centre takes over
@@ -29,11 +35,13 @@ from django.utils import timezone
 from jobs.models import Job
 from notifications.services import notify_admins, notify_user
 from payments.cancellation import cancel_unpaid_invoices
+from payments.kept import KeptAmount, kept_on
 from payments.models import Invoice, LabourEstimate, MaterialPurchaseRequest, MaterialReceipt, Quotation, Refund
 
 from .handymen import forward_block, other_handymen
 from .models import Appointment, AppointmentEvent, ServiceRequest, ServiceRequestAssignment as Offer
 from .services import _name, _require_admin, _slot_start, _withdraw_open_offers
+from .slots import slot_end
 
 CUSTOMER, HANDYMAN, ADMIN = 'customer', 'handyman', 'admin'
 REASON_MAX = 300                 # ServiceRequest.cancel_reason
@@ -60,10 +68,33 @@ def accepted_offer(sr):
             .order_by('-responded_at', '-pk').first())
 
 
-def materials_bought(sr):
-    """MUR spent on materials so far, from the handyman's receipts (rejected receipts do not count)."""
-    return (MaterialReceipt.objects.filter(purchase_request__request=sr).exclude(status=MaterialReceipt.REJECTED)
-            .aggregate(total=Sum('amount_spent'))['total'] or Decimal('0'))
+def materials_bought(sr, handyman=None):
+    """MUR spent on materials so far, from the receipts (rejected receipts do not count). handyman: only his own."""
+    receipts = MaterialReceipt.objects.filter(purchase_request__request=sr).exclude(status=MaterialReceipt.REJECTED)
+    if handyman is not None:
+        receipts = receipts.filter(uploaded_by=handyman)
+    return receipts.aggregate(total=Sum('amount_spent'))['total'] or Decimal('0')
+
+
+def booked_visit(sr):
+    """The service visit with a fixed date (the customer accepted it and it is confirmed), else None."""
+    return sr.appointments.filter(appointment_type=Appointment.TYPE_SERVICE,
+                                  status=Appointment.STATUS_CONFIRMED).order_by('-pk').first()
+
+
+class _Bought:
+    """The materials bought for some job invoices: what the customer pays of them, and whether a review is missing."""
+
+    def __init__(self, sr, invoices):
+        quotations = {pk for i in invoices for pk in (i.labour_quotation_id, i.material_quotation_id) if pk}
+        self.receipts = list(MaterialReceipt.objects.filter(
+            purchase_request__request=sr, purchase_request__quotation__in=quotations).order_by('pk'))
+        total = lambda *states: sum((r.amount_spent for r in self.receipts if r.status in states), Decimal('0'))
+        self.waiting = any(r.status == MaterialReceipt.SUBMITTED for r in self.receipts)
+        self.spent = total(MaterialReceipt.SUBMITTED, MaterialReceipt.APPROVED)
+        self.accepted = sum((i.materials_amount for i in invoices), Decimal('0'))     # what the customer agreed to
+        self.charged = min(total(MaterialReceipt.APPROVED), self.accepted)            # never more than that
+        self.at_most = min(self.spent, self.accepted)
 
 
 def inspection_visit(sr):
@@ -106,6 +137,8 @@ class CancelPlan:
     refunds: list = field(default_factory=list)          # (invoice, amount) sent back to the customer
     to_check: list = field(default_factory=list)         # (text for the customer, text for the administrator)
     kept: list = field(default_factory=list)             # texts: money that is not refunded, and why
+    keep: list = field(default_factory=list)             # (invoice, KeptAmount kind, amount): the same, to record
+    waits: object = None                                 # the job invoice whose refund waits for the receipts' review
 
     @property
     def allowed(self):
@@ -128,10 +161,73 @@ class CancelPlan:
         import hashlib
         parts = [('refund', i.pk, str(a)) for i, a in self.refunds] + [('cancel', i.pk) for i in self.cancelled]
         parts += [('check', c, a) for c, a in self.to_check] + [('kept', k) for k in self.kept] + self.detail
+        parts += [('keep', i.pk, kind, str(a)) for i, kind, a in self.keep] + [('waits', self.waits and self.waits.pk)]
         return hashlib.sha256(repr(parts).encode()).hexdigest()[:20]
 
 
-def cancel_plan(sr):
+def _share(amount, invoices, limits):
+    """Split an amount over the invoices, first to last, never more than each one's limit: {invoice pk: MUR}."""
+    parts = {}
+    for invoice in invoices:
+        parts[invoice.pk] = min(amount, limits[invoice.pk])
+        amount -= parts[invoice.pk]
+    return parts
+
+
+def _plan_job_money(plan, sr, invoices, by_customer):
+    """The job and extra-materials invoices: what goes back, what is kept, and what has to be checked first."""
+    left = {i.pk: i.refundable for i in invoices}
+    invoices = [i for i in invoices if left[i.pk] > 0]
+    bought, visit = _Bought(sr, invoices), booked_visit(sr)
+    plan.detail.append(('bought', sorted((r.pk, r.status, str(r.amount_spent)) for r in bought.receipts),
+                        visit and (visit.pk, str(visit.appointment_date), visit.time_slot)))
+    if not invoices:
+        return
+
+    if visit and by_customer:
+        missed = slot_end(visit.appointment_date, visit.time_slot) <= timezone.now()       # and nobody clocked in
+        for invoice in invoices:
+            fee = min(invoice.processing_fee, left[invoice.pk])
+            if fee <= 0:
+                continue
+            left[invoice.pk] -= fee
+            if missed:
+                plan.to_check.append((
+                    f'Your visit was booked for {visit.appointment_date:%d %b %Y}, but the work never started. We check '
+                    f'why, then tell you whether the {mur(fee)} processing fee is refunded too.',
+                    f'{invoice.number}: the visit of {visit.appointment_date:%d %b %Y} has passed and nobody clocked in. If '
+                    f'the handyman did not come, refund the {mur(fee)} processing fee too. If not, keep it.'))
+            else:
+                plan.keep.append((invoice, KeptAmount.FEE, fee))
+                plan.kept.append(f'The processing fee of {mur(fee)} is not refunded, because your visit on '
+                                 f'{visit.appointment_date:%d %b %Y} was already booked.')
+
+    total = sum(left.values(), Decimal('0'))
+    if bought.waiting:
+        plan.waits = next((i for i in invoices if i.invoice_type == Invoice.JOB), invoices[0])
+        least = max(total - bought.at_most, Decimal('0'))
+        plan.to_check.append((
+            f'Your handyman uploaded receipts for materials ({mur(bought.spent)}). We check them first, then refund you '
+            f'at least {mur(least)}. The materials already bought are left with you.',
+            f'Review the material receipts ({mur(bought.spent)}). The refund, at least {mur(least)}, is then worked out '
+            'and created by itself.'))
+        return
+    charged = _share(bought.charged, sorted(invoices, key=lambda i: i.invoice_type != Invoice.JOB),
+                     {i.pk: min(left[i.pk], i.materials_amount) for i in invoices})
+    for invoice in invoices:
+        if charged[invoice.pk] > 0:
+            plan.keep.append((invoice, KeptAmount.MATERIALS, charged[invoice.pk]))
+        if left[invoice.pk] > charged[invoice.pk]:
+            plan.refunds.append((invoice, left[invoice.pk] - charged[invoice.pk]))
+    kept = sum(charged.values(), Decimal('0'))
+    if kept > 0:
+        plan.kept.append(f'Materials worth {mur(kept)} were already bought and will be left with you, so this part is '
+                         'not refunded.')
+
+
+def cancel_plan(sr, by_customer=True):
+    """by_customer: the customer asked to cancel (himself, or through an administrator). False: HandyConnect cancels, so
+    the processing fee goes back too."""
     plan = CancelPlan()
     if sr.status == ServiceRequest.STATUS_CANCELLED:
         plan.blocked = 'This request is already cancelled.'
@@ -144,45 +240,39 @@ def cancel_plan(sr):
     if plan.blocked:
         return plan
 
-    bought, visit, unmarked = materials_bought(sr), inspection_visit(sr), inspection_unmarked(sr)
-    plan.detail.append(('bought', str(bought), visit and visit.pk, unmarked and unmarked.pk))
+    visit, unmarked = inspection_visit(sr), inspection_unmarked(sr)
+    plan.detail.append(('inspection', visit and visit.pk, unmarked and unmarked.pk))
+    job_invoices = []
     for invoice in sr.invoices.exclude(status=Invoice.CANCELLED).order_by('pk'):
         money = invoice.refundable
         reported = invoice.pending_payments.aggregate(total=Sum('amount'))['total']
         plan.detail.append(('invoice', invoice.pk, invoice.status, str(invoice.total_amount), str(money),
-                            sorted((p.pk, p.status, str(p.amount)) for p in invoice.payments.all()),
+                            sorted((p.pk, p.status, str(p.amount), p.reference) for p in invoice.payments.all()),
                             sorted((r.pk, r.status, str(r.amount)) for r in invoice.refunds.all())))
         if reported:
             plan.to_check.append((
                 f'You told us about a transfer of {mur(reported)} for {invoice.number}. We check the bank account '
                 'first. If the money arrived, we contact you about the refund.',
                 f'{invoice.number}: the customer reported {mur(reported)}. Check the bank, then refund it if it arrived.'))
-        if money > 0:
-            if invoice.is_inspection and visit:
-                plan.kept.append(f'The inspection fee of {mur(money)} is not refunded, because the visit took place '
-                                 f'on {visit.appointment_date:%d %b %Y}.')
-            elif invoice.is_inspection and unmarked:
-                plan.to_check.append((
-                    f'Your inspection was booked for {unmarked.appointment_date:%d %b %Y}, but it is not marked as done. '
-                    f'We check with the handyman, then refund the {mur(money)} fee if nobody came.',
-                    f'{invoice.number}: the inspection of {unmarked.appointment_date:%d %b %Y} is not marked done. Check '
-                    f'whether the handyman came, then refund the {mur(money)} fee or keep it.'))
-            elif not invoice.is_inspection and bought:
-                plan.to_check.append((
-                    f'Your handyman already bought materials for {mur(bought)}. We look at the receipts and contact '
-                    f'you about the {mur(money)} you paid on {invoice.number}.',
-                    f'{invoice.number}: {mur(money)} was paid and materials for {mur(bought)} were already bought. '
-                    'Decide what to refund.'))
-            else:
-                plan.refunds.append((invoice, money))
+        if not invoice.is_inspection:
+            job_invoices.append(invoice)
+        elif money > 0 and visit:
+            plan.kept.append(f'The inspection fee of {mur(money)} is not refunded, because the visit took place '
+                             f'on {visit.appointment_date:%d %b %Y}.')
+        elif money > 0 and unmarked:
+            plan.to_check.append((
+                f'Your inspection was booked for {unmarked.appointment_date:%d %b %Y}, but it is not marked as done. '
+                f'We check with the handyman, then refund the {mur(money)} fee if nobody came.',
+                f'{invoice.number}: the inspection of {unmarked.appointment_date:%d %b %Y} is not marked done. Check '
+                f'whether the handyman came, then refund the {mur(money)} fee or keep it.'))
+        elif money > 0:
+            plan.refunds.append((invoice, money))
         if invoice.status == Invoice.ISSUED and not reported and not invoice.confirmed_total:
             plan.cancelled.append(invoice)
+    _plan_job_money(plan, sr, job_invoices, by_customer)
     for quotation in _paid_without_invoice(sr):
         plan.to_check.append((f'You paid quotation {quotation.number}. We contact you about the refund.',
                               f'{quotation.number} was paid before invoices existed. Decide what to refund.'))
-    if bought and not plan.to_check:
-        plan.to_check.append((f'Your handyman already bought materials for {mur(bought)}. We contact you about them.',
-                              f'Materials for {mur(bought)} were already bought. Agree with both sides who pays them.'))
     return plan
 
 
@@ -252,6 +342,7 @@ def _lock_work_and_money(sr):
     from payments.models import InvoicePayment
     list(InvoicePayment.objects.select_for_update().filter(invoice__request=sr).values_list('pk', flat=True))
     list(Refund.objects.select_for_update().filter(invoice__request=sr).values_list('pk', flat=True))
+    list(MaterialReceipt.objects.select_for_update().filter(purchase_request__request=sr).values_list('pk', flat=True))
 
 
 def _admin_url(sr):
@@ -264,16 +355,17 @@ def _customer_url(sr):
 
 # ------------------------------------------------------------------ cancel
 @transaction.atomic
-def cancel_request(service_request, by, reason, *, role, seen=None):
+def cancel_request(service_request, by, reason, *, role, seen=None, by_customer=None):
     """Cancel the request and follow cancel_plan(). Returns the plan that was applied.
-    seen: the key of the plan shown on the page; PlanChanged is raised when the money moved since."""
+    seen: the key of the plan shown on the page; PlanChanged is raised when the money moved since.
+    by_customer: an administrator cancels because the customer asked (True) or for HandyConnect (False, the default)."""
     sr = ServiceRequest.objects.select_for_update().select_related('customer').get(pk=service_request.pk)
     if role == ADMIN:
         _require_admin(by)
     elif role != CUSTOMER or sr.customer_id != by.pk:
         raise ValidationError('Only the customer who made this request can cancel it.')
     _lock_work_and_money(sr)
-    plan = cancel_plan(sr)
+    plan = cancel_plan(sr, by_customer=role == CUSTOMER or bool(by_customer))
     if not plan.allowed:
         raise ValidationError(plan.blocked)
     if seen is not None and seen != plan.key:
@@ -282,7 +374,8 @@ def cancel_request(service_request, by, reason, *, role, seen=None):
     if not reason:
         raise ValidationError('Say why the request is cancelled.')
 
-    who = 'the customer' if role == CUSTOMER else 'the administrator'
+    who = ('the customer' if role == CUSTOMER else
+           "the administrator at the customer's request" if by_customer else 'the administrator')
     offer = accepted_offer(sr)
     if offer:
         _end(offer, role=role, by=by, reason=Offer.END_CUSTOMER_CANCELLED, note=reason)
@@ -293,6 +386,10 @@ def cancel_request(service_request, by, reason, *, role, seen=None):
     for invoice, amount in plan.refunds:
         Refund.objects.create(invoice=Invoice.objects.select_for_update().get(pk=invoice.pk), kind=Refund.REFUND,
                               reason=Refund.CANCELLED_JOB, amount=amount, note=f'Cancelled by {who}: {reason}')
+    for invoice, kind, amount in plan.keep:
+        KeptAmount.objects.create(invoice=invoice, kind=kind, amount=amount)
+    if plan.waits:
+        KeptAmount.objects.create(invoice=plan.waits, kind=KeptAmount.MATERIALS, amount=None)
     sr.status, sr.cancelled_by, sr.cancel_reason = ServiceRequest.STATUS_CANCELLED, by, reason
     sr.save(update_fields=['status', 'cancelled_by', 'cancel_reason', 'updated_at'])
     service_request.status = sr.status
@@ -305,26 +402,128 @@ def _tell_about_cancel(sr, plan, offer, who, reason):
     money = ''
     if plan.refunds:
         money = f' {mur(plan.refund_total)} is being refunded to you.'
-    if plan.to_check:
+    if plan.waits:
+        money += ' We check the receipts for the materials, then refund the rest.'
+    elif plan.to_check:
         money += ' We check the payment and contact you.'
+    money += ''.join(f' {text}' for text in plan.kept)
     notify_user(sr.customer, 'service_request', f'{sr.reference} cancelled',
-                (f'You cancelled {sr.reference}.' if who == 'the customer'
-                 else f'{sr.reference} was cancelled by HandyConnect: {reason}') + money, url=_customer_url(sr))
+                (f'{sr.reference} was cancelled by HandyConnect: {reason}' if who == 'the administrator'
+                 else f'You cancelled {sr.reference}.' if who == 'the customer'
+                 else f'{sr.reference} was cancelled as you asked.') + money, url=_customer_url(sr))
     text = f'{sr.reference} was cancelled by {who}: {reason}'
     if offer:
         notify_user(offer.handyman, 'service_request', f'{sr.reference} cancelled',
                     text + ' Do not travel to the customer or buy materials. If you already bought some, '
                            'contact the administrator from the Help Centre.', url=reverse('dashboard:job_requests'))
-    if who == 'the customer' or plan.to_check:
+    bought = _materials_note(sr)
+    if who == 'the customer' or plan.to_check or bought:
         notify_admins('service_request', f'{sr.reference} cancelled', ' '.join(
-            [text] + [check for _, check in plan.to_check]), url=_admin_url(sr))
+            [text] + [check for _, check in plan.to_check]) + bought, url=_admin_url(sr))
     if plan.refunds:
-        bought = ' Ask the handyman first if he already bought materials: no receipt was uploaded.' if (
-            offer and any(i.materials_amount for i, _ in plan.refunds)) else ''
-        notify_admins('other', f'Refund to send for {sr.reference}',
-                      f'{sr.reference} was cancelled before work started. Send {mur(plan.refund_total)} back to '
-                      f'{_name(sr.customer)}, then complete the refund with the bank reference.' + bought,
-                      url=reverse('payments:refund_list'))
+        ask = ' Ask the handyman first if he already bought materials: no receipt was uploaded.' if (
+            offer and not bought and any(i.materials_amount for i, _ in plan.refunds)) else ''
+        _tell_refund_to_send(sr, plan.refund_total, 'was cancelled before work started', ask)
+
+
+def _tell_refund_to_send(sr, amount, why, more=''):
+    notify_admins('other', f'Refund to send for {sr.reference}',
+                  f'{sr.reference} {why}. Send {mur(amount)} back to {_name(sr.customer)}, then complete the refund with '
+                  'the bank reference.' + more, url=reverse('payments:refund_list'))
+
+
+# ------------------------------------------------------------------ after the cancellation: receipts and decisions
+@transaction.atomic
+def settle_receipts(service_request):
+    """Every receipt is reviewed now: keep the approved materials, refund the rest. Called after each review; does
+    nothing while a receipt still waits, or when no refund waits for receipts. Returns the MUR refunded, or None."""
+    sr = ServiceRequest.objects.select_for_update().select_related('customer').get(pk=service_request.pk)
+    rows = list(KeptAmount.objects.select_for_update().select_related('invoice').filter(
+        invoice__request=sr, kind=KeptAmount.MATERIALS, amount__isnull=True))
+    refunded = None
+    for row in rows:
+        invoices = [i for i in Invoice.objects.select_for_update().filter(
+            request=sr, invoice_type__in=JOB_INVOICES, labour_quotation=row.invoice.labour_quotation_id).order_by('pk')
+            if i.refundable > 0]
+        invoices.sort(key=lambda i: i.invoice_type != Invoice.JOB)
+        bought = _Bought(sr, invoices or [row.invoice])
+        if bought.waiting:
+            continue
+        left = {i.pk: max(i.refundable - kept_on(i), Decimal('0')) for i in invoices}
+        charged = _share(bought.charged, invoices, {i.pk: min(left[i.pk], i.materials_amount) for i in invoices})
+        row.amount = charged.get(row.invoice_id, Decimal('0'))
+        row.save(update_fields=['amount'])
+        refunded = refunded or Decimal('0')
+        for invoice in invoices:
+            if charged[invoice.pk] > 0 and invoice.pk != row.invoice_id:
+                KeptAmount.objects.create(invoice=invoice, kind=KeptAmount.MATERIALS, amount=charged[invoice.pk])
+            back = left[invoice.pk] - charged[invoice.pk]
+            if back > 0:
+                Refund.objects.create(invoice=invoice, kind=Refund.REFUND, reason=Refund.CANCELLED_JOB, amount=back,
+                                      note='The material receipts are reviewed.')
+                refunded += back
+        kept = sum(charged.values(), Decimal('0'))
+        notify_user(sr.customer, 'other', f'Refund worked out for {sr.reference}' if refunded else f'Receipts checked for {sr.reference}',
+                    'We checked the receipts. ' + (f'Materials worth {mur(kept)} were bought and are left with you. ' if kept else '')
+                    + (f'{mur(refunded)} is being refunded to you.' if refunded else 'Nothing is left to refund.'),
+                    url=_customer_url(sr))
+        if refunded:
+            _tell_refund_to_send(sr, refunded, 'has every receipt reviewed')
+    return refunded
+
+
+def open_money(sr):
+    """[(invoice, MUR)] of a cancelled request: checked money that is not refunded and has no reason to be kept yet.
+    An administrator refunds it (Record refund) or keeps it (keep_rest)."""
+    if sr.status != ServiceRequest.STATUS_CANCELLED:
+        return []
+    done = inspection_visit(sr)
+    rows = [(i, max(i.refundable - kept_on(i), Decimal('0'))) for i in sr.invoices.order_by('pk')
+            if not (i.is_inspection and done)]
+    return [(i, amount) for i, amount in rows if amount > 0]
+
+
+def receipts_to_review(sr):
+    """The purchase request whose receipts hold the refund of a cancelled request, or None."""
+    if not KeptAmount.objects.filter(invoice__request=sr, amount__isnull=True).exists():
+        return None
+    return MaterialPurchaseRequest.objects.filter(request=sr, receipts__status=MaterialReceipt.SUBMITTED).first()
+
+
+@transaction.atomic
+def keep_rest(service_request, admin, note):
+    """The administrator decides that the open money of a cancelled request is not refunded, and says why."""
+    _require_admin(admin)
+    sr = ServiceRequest.objects.select_for_update().select_related('customer').get(pk=service_request.pk)
+    _lock_work_and_money(sr)
+    note = (note or '').strip()
+    if len(note) < NOTE_MIN or len(note) > NOTE_MAX:
+        raise ValidationError(f'Explain why the money is kept, in {NOTE_MIN} to {NOTE_MAX} characters. The customer reads it.')
+    if KeptAmount.objects.filter(invoice__request=sr, amount__isnull=True).exists():
+        raise ValidationError('Review the material receipts first. The refund is then worked out by itself.')
+    rows = open_money(sr)
+    if not rows:
+        raise ValidationError('There is no money left to decide on.')
+    for invoice, amount in rows:
+        KeptAmount.objects.create(invoice=invoice, kind=KeptAmount.DECISION, amount=amount, note=note, created_by=admin)
+    total = sum(amount for _, amount in rows)
+    notify_user(sr.customer, 'other', f'Decision about your payment for {sr.reference}',
+                f'{mur(total)} is not refunded: {note} If you do not agree, open a ticket in the Help Centre.',
+                url=_customer_url(sr))
+    return total
+
+
+def cancelled_summary(sr):
+    """What happened to the money of a cancelled request, for the customer's and the administrator's pages:
+    {kept: [(label, MUR, note)], waits, open: MUR}."""
+    kept = [(k.get_kind_display(), k.amount, k.note)
+            for k in KeptAmount.objects.filter(invoice__request=sr, amount__gt=0).select_related('invoice')]
+    visit = inspection_visit(sr)
+    if visit:
+        kept += [('Inspection fee', i.refundable, 'The visit took place.')
+                 for i in sr.invoices.filter(invoice_type=Invoice.INSPECTION) if i.refundable > 0]
+    waits = KeptAmount.objects.filter(invoice__request=sr, amount__isnull=True).exists()
+    return {'kept': kept, 'waits': waits, 'open': sum((amount for _, amount in open_money(sr)), Decimal('0'))}
 
 
 # ------------------------------------------------------------------ the handyman leaves

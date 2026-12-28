@@ -36,6 +36,7 @@ from helpdesk.models import Ticket
 from jobs.models import Job
 from jobs.permissions import get_role
 from payments.completion import JobCompletion
+from payments.kept import KeptAmount
 from payments.models import Invoice, InvoicePayment, MaterialReceipt, Quotation, Refund
 from payments.payouts import HandymanPayout
 
@@ -199,7 +200,8 @@ def _open_work(user, role):
         undecided = Invoice.objects.filter(
             request=this, request__status=ServiceRequest.STATUS_CANCELLED, status=Invoice.PAID,
             invoice_type__in=[Invoice.JOB, Invoice.ADDITIONAL],
-        ).exclude(pk__in=Refund.objects.exclude(status=Refund.CANCELLED).values('invoice'))
+        ).exclude(pk__in=Refund.objects.exclude(status=Refund.CANCELLED).values('invoice')
+                  ).exclude(pk__in=KeptAmount.objects.filter(amount__isnull=False).values('invoice'))
         rows += [
             ('an invoice is not paid', Exists(Invoice.objects.filter(request=this, status=Invoice.ISSUED))),
             ('a payment is waiting to be checked', Exists(InvoicePayment.objects.filter(
@@ -242,7 +244,8 @@ _OPEN_INVOICE = [
     ('a refund or credit is being processed', Exists(Refund.objects.filter(invoice=OuterRef('pk'), status=Refund.PENDING))),
     ('it was paid and then cancelled, and no refund or credit has been decided',
      Q(request__status=ServiceRequest.STATUS_CANCELLED, invoice_type__in=[Invoice.JOB, Invoice.ADDITIONAL])
-     & ~Exists(Refund.objects.filter(invoice=OuterRef('pk')).exclude(status=Refund.CANCELLED))),
+     & ~Exists(Refund.objects.filter(invoice=OuterRef('pk')).exclude(status=Refund.CANCELLED))
+     & ~Exists(KeptAmount.objects.filter(invoice=OuterRef('pk'), amount__isnull=False))),
 ]
 
 

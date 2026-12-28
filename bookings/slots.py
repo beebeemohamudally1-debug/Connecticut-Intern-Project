@@ -20,3 +20,8 @@ def slot_start(day, slot):
 
 
 SLOT_OPTIONS = [(slot, f'{slot.title()} · {slot_text(slot)}') for slot in SLOT_HOURS]     # for a select box
+
+
+def slot_end(day, slot):
+    """When the slot is over, as an aware date and time."""
+    return timezone.make_aware(datetime.combine(day, SLOT_HOURS.get(slot, SLOT_HOURS[AFTERNOON])[1]))

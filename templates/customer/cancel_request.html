@@ -22,7 +22,8 @@
     <div class="cp-actions"><button class="cp-btn is-danger-solid" type="submit">Cancel this request</button><a class="cp-btn is-light" href="{{ back }}">Keep my request</a></div>
   </form>
   <section class="cp-panel" aria-labelledby="cx-next"><h2 id="cx-next">What happens next</h2>
-    {% if plan.refunds %}<div class="cp-refund"><span>To be refunded</span><strong>MUR {{ plan.refund_total|floatformat:"2g" }}</strong></div>{% endif %}
+    {% if plan.refunds %}<div class="cp-refund"><span>To be refunded</span><strong>MUR {{ plan.refund_total|floatformat:"2g" }}</strong></div>
+    <p class="cp-text-muted">If you cancel now, you&rsquo;ll get back MUR {{ plan.refund_total|floatformat:"2g" }}{% if plan.kept or plan.to_check %}. See below what happens to the rest{% endif %}.</p>{% endif %}
     <div class="cp-timeline">
       <div class="cp-mile is-bad"><svg class="cp-ic" aria-hidden="true"><use href="#i-x-circle"/></svg><div><strong>Your request stops</strong><span>{% if handyman %}{{ handyman.get_full_name|default:handyman.username }} is told not to come.{% else %}No handyman works on it any more.{% endif %} Visits that are planned are cancelled.</span></div></div>
       {% if plan.nothing_paid %}<div class="cp-mile is-done"><svg class="cp-ic" aria-hidden="true"><use href="#i-check-circle"/></svg><div><strong>It is free</strong><span>You have paid nothing.{% if plan.cancelled %} Your unpaid invoice{{ plan.cancelled|length|pluralize }} ({% for i in plan.cancelled %}{{ i.number }}{% if not forloop.last %}, {% endif %}{% endfor %}) {{ plan.cancelled|length|pluralize:"is,are" }} cancelled too.{% endif %}</span></div></div>{% endif %}

@@ -42,6 +42,14 @@
 .ra-list li.is-ok { border-color: #11836D; }
 .ra-list li.is-wait { border-color: #E0A23C; }
 .ra-list strong { display: block; color: var(--navy); }
+.ra-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.ra-grid .ra-side > .ra-lead { margin: 0; }
+.sr-money { margin: 14px 0 0; padding: 0; list-style: none; font-size: 14px; line-height: 1.5; }
+.sr-money li { display: flex; justify-content: space-between; gap: 16px; padding: 10px 0; border-top: 1px solid var(--line); }
+.sr-money strong { white-space: nowrap; color: var(--navy); }
+.sr-money span { min-width: 0; overflow-wrap: anywhere; }
+.sr-money .mut { display: block; font-size: 13px; }
+.sr-cut .ra-btns { margin-top: 14px; }
 .ra-empty { padding: 18px; font-size: 14px; line-height: 1.6; border: 1px dashed #C9D3DF; border-radius: 10px; }
 
 @media (max-width: 1023px) { .ra-grid { grid-template-columns: minmax(0, 1fr); } }

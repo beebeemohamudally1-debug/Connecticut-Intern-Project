@@ -121,7 +121,7 @@ def with_records(queryset):
     return queryset.prefetch_related(
         'handyman_responses__handyman', 'labour_estimates', 'inspection_requests', 'appointments__events',
         Prefetch('quotations', queryset=Quotation.objects.select_related('payment')),
-        Prefetch('invoices', queryset=Invoice.objects.prefetch_related('payments', 'refunds')),
+        Prefetch('invoices', queryset=Invoice.objects.prefetch_related('payments', 'refunds', 'kept_amounts')),
         Prefetch('jobs', queryset=Job.objects.select_related('completion', 'payout').prefetch_related(
             Prefetch('complaints', queryset=Complaint.objects.all()),
             Prefetch('tickets', queryset=Ticket.objects.all()),
@@ -195,7 +195,9 @@ class _Records:
     def cancelled_money(self):
         """A cancelled request: (to be refunded, for the administrator to decide, kept for a reason), in MUR.
         To be refunded: refunds recorded and not sent yet. Kept: an inspection fee, once the visit was marked done
-        (Visit Done). To decide: any other checked money not refunded, and transfers reported but not checked."""
+        (Visit Done), and what the rules or an administrator keep (payments/kept.py). To decide: any other checked
+        money not refunded, and transfers reported but not checked."""
+        from payments.kept import kept_on
         from payments.models import Invoice, InvoicePayment, Refund
         from .models import Appointment
         refund = decide = kept = Decimal('0')
@@ -208,10 +210,27 @@ class _Records:
             if invoice.invoice_type == Invoice.INSPECTION and visit_done:
                 kept += left
             else:
-                decide += left
+                known = min(kept_on(invoice), left)
+                kept += known
+                decide += left - known
             if invoice.status != Invoice.CANCELLED:
                 decide += sum((p.amount for p in invoice.payments.all() if p.status == InvoicePayment.PENDING), Decimal('0'))
         return refund, decide, kept
+
+    def kept_for(self):
+        """Why money of a cancelled request is kept, in a few words."""
+        from payments.models import Invoice
+        from .models import Appointment
+        why = {'fee': 'processing fee', 'materials': 'materials already bought', 'decision': "administrator's decision"}
+        found = [why[k.kind] for i in self.invoices for k in i.kept_amounts.all() if k.amount]
+        if (any(a.status == Appointment.STATUS_COMPLETED for a in self.inspections())
+                and any(i.invoice_type == Invoice.INSPECTION and i.status == Invoice.PAID for i in self.invoices)):
+            found.append('inspection fee')
+        return ', '.join(dict.fromkeys(found))
+
+    def receipts_pending(self):
+        """The refund of a cancelled request waits for the review of the material receipts."""
+        return any(k.waits_for_receipts for i in self.invoices for k in i.kept_amounts.all())
 
     def refund_owed(self):
         """Checked money on the request that has not been refunded yet (recorded refunds not sent count too)."""
@@ -420,13 +439,18 @@ def _cancelled_stage(rec):
     """Cancelled: what happens to the money (review of 23 Dec). A refund due, money the administrator still has to
     decide on, and money kept for a reason are three different things."""
     refund, decide, kept = rec.cancelled_money()
+    if rec.receipts_pending():
+        return make(CANCELLED, 'Review the material receipts: the refund is then worked out by itself.', 'Admin', money='decide')
     if refund > 0:
         extra = f' MUR {decide:,.2f} more to decide on.' if decide > 0 else ''
+        extra += f' MUR {kept:,.2f} kept: {rec.kept_for()}.' if kept > 0 else ''
         return make(CANCELLED, f'To be refunded: MUR {refund:,.2f}.{extra}', 'Admin', money='refund')
     if decide > 0:
         return make(CANCELLED, f'The administrator decides what happens to MUR {decide:,.2f}.', 'Admin', money='decide')
     if kept > 0:
-        return make(CANCELLED, f'MUR {kept:,.2f} inspection fee kept: the visit took place.', money='kept')
+        why = rec.kept_for()
+        return make(CANCELLED, f'MUR {kept:,.2f} inspection fee kept: the visit took place.' if why == 'inspection fee'
+                    else f'MUR {kept:,.2f} kept: {why}.', money='kept')
     return make(CANCELLED)
 
 

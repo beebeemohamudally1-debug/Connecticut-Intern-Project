@@ -2,7 +2,9 @@
 {% load static %}
 {% comment %}
   Cancel and refund. View: bookings.cancel_views.admin_cancel. Rules: bookings/cancellation.py.
-  Context: sr, plan (CancelPlan), offer (the accepted one, if any), reason (typed before an error), back
+  Context: sr, options ([{value, label, plan (CancelPlan)}]: who is cancelling decides whether the processing fee goes
+  back), asked and reason (sent before an error), offer (the accepted one, if any), back
+  bookings/js/admin_cancel_request.js shows only the chosen option's plan. Without JavaScript both are shown.
 {% endcomment %}
 {% block title %}Cancel {{ sr.reference }} | HandyConnect{% endblock %}
 {% block page %}requests{% endblock %}
@@ -16,14 +18,22 @@
 {% include "payments/_messages.html" %}
 <div class="ra-grid">
   <form class="card" method="post" action="{% url 'bookings:admin_cancel_request' sr.pk %}">
-    {% csrf_token %}<input type="hidden" name="seen" value="{{ plan.key }}">
+    {% csrf_token %}{% for o in options %}<input type="hidden" name="seen_{{ o.value }}" value="{{ o.plan.key }}">{% endfor %}
+    <h2>Who is cancelling?</h2>
+    <p class="ra-lead">Once the visit is booked, the processing fee is kept when the customer asks to cancel. It goes back when HandyConnect cancels, for example because nobody is available.</p>
+    <fieldset class="ra-set"><legend class="ra-sr">Who is cancelling</legend><div class="ra-options">
+      {% for o in options %}<label class="ra-option"><input type="radio" name="asked" value="{{ o.value }}" required{% if asked == o.value %} checked{% endif %}><span class="ra-who"><strong>{{ o.label }}</strong><span>{% if o.plan.waits %}Refund worked out after the receipts are reviewed{% elif o.plan.refunds %}MUR {{ o.plan.refund_total|floatformat:"2g" }} to be refunded{% else %}Nothing to refund now{% endif %}</span></span></label>{% endfor %}
+    </div></fieldset>
     <h2>Why is it cancelled?</h2>
     <p class="ra-lead">The customer{% if offer %} and {{ offer.handyman.get_full_name|default:offer.handyman.username }}{% endif %} will read this.</p>
     <label for="ac-reason">Reason</label>
     <textarea class="in" id="ac-reason" name="reason" rows="3" maxlength="300" required placeholder="For example: no other handyman is available for this job">{{ reason }}</textarea>
     <div class="ra-btns"><button class="btn soft-red" type="submit">Cancel the request</button><a class="btn o" href="{{ back }}">Keep the request</a></div>
   </form>
-  <section class="card" aria-labelledby="ac-next"><h2 id="ac-next">What happens</h2>
+  <div class="ra-side">
+  <p class="card ra-lead" data-asked-hint hidden>Choose who is cancelling to see what happens to the money.</p>
+  {% for o in options %}{% with plan=o.plan %}<section class="card" data-asked="{{ o.value }}" aria-labelledby="ac-next-{{ o.value }}"><h2 id="ac-next-{{ o.value }}">What happens</h2>
+    <p class="ra-lead">{{ o.label }}</p>
     {% if plan.refunds %}<p class="ra-price">MUR {{ plan.refund_total|floatformat:"2g" }}</p><p class="ra-lead">to be refunded to the customer</p>{% endif %}
     <ul class="ra-list">
       <li><strong>Visits and the job are cancelled</strong>{% if offer %}{{ offer.handyman.get_full_name|default:offer.handyman.username }} is told not to come.{% else %}Nobody is on this job now.{% endif %}</li>
@@ -33,6 +43,9 @@
       {% for text in plan.kept %}<li><strong>Not refunded</strong>{{ text }}</li>{% endfor %}
       {% if plan.nothing_paid %}<li class="is-ok"><strong>Nothing to refund</strong>The customer paid nothing.</li>{% endif %}
     </ul>
-  </section>
+  </section>{% endwith %}{% endfor %}
+  </div>
 </div>
 {% endblock %}
+
+{% block page_js %}<script src="{% static 'bookings/js/admin_cancel_request.js' %}"></script>{% endblock %}

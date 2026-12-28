@@ -34,7 +34,7 @@
 {% block content %}
 <link rel="stylesheet" href="{% static 'payments/css/admin_quotation_lists.css' %}">
 <link rel="stylesheet" href="{% static 'bookings/css/admin_service_requests.css' %}?v=5">
-<link rel="stylesheet" href="{% static 'bookings/css/admin_reassign.css' %}">
+<link rel="stylesheet" href="{% static 'bookings/css/admin_reassign.css' %}?v=2">
 
 <a class="back" href="{{ page.list_url }}">&larr; Back to Request History</a>
 <div class="bar">
@@ -92,7 +92,32 @@
     <div><dt>By</dt><dd>{% if page.cancelled.cancelled_by %}{{ page.cancelled.cancelled_by.get_full_name|default:page.cancelled.cancelled_by.username }} ({{ page.cancelled.cancelled_by.get_role_display|lower }}){% else %}<span class="mut">Not recorded</span>{% endif %}</dd></div>
     <div class="sr-wide"><dt>Reason</dt><dd class="sr-text">{{ page.cancelled.cancel_reason|default:"Not recorded" }}</dd></div>
   </dl>
-  <a class="btn o s" href="{% url 'payments:refund_list' %}">Refunds and credits</a>
+  {% with m=page.money %}
+  <ul class="sr-money" aria-label="What happens to the money">
+    {% for r in m.refunds %}<li><span>{{ r.customer_status }}<span class="mut">{{ r.invoice.number }}{% if r.reference %} &middot; bank reference {{ r.reference }}{% endif %}</span></span><strong>MUR {{ r.amount|floatformat:"2g" }}</strong></li>{% endfor %}
+    {% for label, amount, note in m.kept %}<li><span>Kept: {{ label|lower }}{% if note %}<span class="mut">{{ note }}</span>{% endif %}</span><strong>MUR {{ amount|floatformat:"2g" }}</strong></li>{% endfor %}
+    {% if m.waits %}<li><span>Waiting for the material receipts<span class="mut">Review them. The refund is then worked out and created by itself.</span></span><strong>MUR {{ m.open|floatformat:"2g" }}</strong></li>
+    {% else %}{% for invoice, amount in m.open_rows %}<li><span>To decide<span class="mut">{{ invoice.number }}: refund it, or keep it and say why.</span></span><strong>MUR {{ amount|floatformat:"2g" }}</strong></li>{% endfor %}{% endif %}
+    {% if not m.refunds and not m.kept and not m.open_rows %}<li><span>Nothing was paid, so there is nothing to refund.</span></li>{% endif %}
+  </ul>
+  <div class="ra-btns">
+    {% if m.receipts_url %}<a class="btn" href="{{ m.receipts_url }}">Review the receipts</a>
+    {% elif not m.waits %}{% for invoice, amount in m.open_rows %}<a class="btn" href="{% url 'payments:refund_create' invoice.pk %}">Refund {{ invoice.number }}</a>{% endfor %}{% if m.open_rows %}<button class="btn o" type="button" data-open="modal-keep">Keep the money</button>{% endif %}{% endif %}
+    <a class="btn o" href="{% url 'payments:refund_list' %}">Refunds and credits</a>
+  </div>
+  {% if m.open_rows and not m.waits %}
+  <dialog class="ql-modal" id="modal-keep" aria-labelledby="kp-title">
+    <form method="post" action="{% url 'bookings:admin_keep_rest' page.pk %}">
+      {% csrf_token %}
+      <h2 id="kp-title" class="sr-center">Keep MUR {{ m.open|floatformat:"2g" }}?</h2>
+      <p class="mut sr-center">This money is not refunded. The customer reads your reason.</p>
+      <label class="sr-label" for="kp-note">Reason</label>
+      <textarea class="in" id="kp-note" name="note" rows="3" minlength="10" maxlength="500" required placeholder="For example: the handyman came at 09:10 and nobody was at home"></textarea>
+      <div class="ql-btns"><button class="btn o" type="button" data-close>Close</button><button class="btn soft-red" type="submit">Keep the money</button></div>
+    </form>
+  </dialog>
+  {% endif %}
+  {% endwith %}
 </section>
 {% endif %}
 

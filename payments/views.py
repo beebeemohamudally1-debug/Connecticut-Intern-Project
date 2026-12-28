@@ -598,6 +598,13 @@ def receipt_action(request, pk):
                 'was sent to the customer.',
             )
 
+        from bookings.cancellation import settle_receipts     # local import avoids a circular import
+        refunded = settle_receipts(purchase.request)          # a refund that waited for this review
+        if refunded is not None:
+            messages.success(request, f'Every receipt of {purchase.request.reference} is reviewed. ' + (
+                f'A refund of MUR {refunded:,.2f} was created: send it from Refunds and credits.' if refunded
+                else 'Nothing is left to refund.'))
+
     return redirect('payments:admin_materials')
 
 # ================================================================= handyman

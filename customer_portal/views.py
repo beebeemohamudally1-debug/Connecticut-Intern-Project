@@ -36,7 +36,7 @@ from bookings.services import (
 from bookings.services import can_answer_inspection, can_choose_another, latest_inspection, send_request
 from bookings.slots import SLOT_OPTIONS
 from bookings.cancel_views import cancel_help_url
-from bookings.cancellation import cancel_plan, price_is_fixed
+from bookings.cancellation import cancel_plan, cancelled_summary, price_is_fixed
 from bookings.stages import CUSTOMER_STAGE_CHOICES, DECLINED, customer_stage, with_records as stage_records
 
 # ---------------------------------------------------------------- helpers
@@ -327,6 +327,13 @@ def _banner(sr, offer, name, choose, just_sent, replacing=False, inspection=None
             total = sum(r.amount for r in refunds)
             sent = all(r.status == Refund.COMPLETED for r in refunds)
             text = f'MUR {total:,.2f} was refunded to you.' if sent else f'Your refund of MUR {total:,.2f} is being processed.'
+        money = cancelled_summary(sr)
+        if money['waits']:
+            text = 'We are checking the material receipts. Your refund is worked out right after.'
+        elif money['open'] and not refunds:
+            text = f"We are checking what happens to the MUR {money['open']:,.2f} you paid. We will tell you."
+        for label, amount, note in money['kept']:
+            text += f' MUR {amount:,.2f} is not refunded: {label[0].lower() + label[1:]}.' + (f' {note}' if note else '')
         return {'tone': 'bad', 'icon': 'i-x-circle', 'title': 'This request was cancelled', 'text': text,
                 **({'action': ('See my refund', reverse('payments:payment_history'))} if refunds else {})}
     if sr.status == 'completed':

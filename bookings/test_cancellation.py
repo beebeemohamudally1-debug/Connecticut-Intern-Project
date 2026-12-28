@@ -189,12 +189,13 @@ class RefundRulesTests(Base):
         self.assertEqual(Refund.objects.get(reason='cancelled_job').amount, invoice.total_amount - 300)
 
     def test_materials_already_bought(self):
-        quote, _ = self.paid()
+        # Team decision of 28 Dec: the approved receipts are deducted, the rest goes back (test_cancel_money.py)
+        quote, invoice = self.paid()
         self.buy(quote)
         plan = self.cancel()
-        self.assertFalse(Refund.objects.exists())
-        self.assertIn('already bought materials for MUR 480.00', plan.to_check[0][0])
-        self.told(self.admin, 'Decide what to refund')
+        self.assertEqual(Refund.objects.get().amount, invoice.total_amount - 480)
+        self.assertIn('Materials worth MUR 480.00 were already bought', plan.kept[0])
+        self.told(self.admin, 'repay him separately')
 
     def test_rejected_receipt_is_not_a_purchase(self):
         quote, invoice = self.paid()
@@ -636,10 +637,12 @@ class ReassignTests(Base):
         self.withdraw()
         page = self.page(self.admin, 'bookings:admin_cancel_request', self.sr.pk)
         self.assertContains(page, f'{invoice.number}: MUR {invoice.total_amount:,.2f}')
-        key = page.context['plan'].key
-        self.assertContains(self.page(self.admin, 'bookings:admin_cancel_request', self.sr.pk, post={'seen': key}), 'Say why')
+        key = page.context['options'][1]['plan'].key
+        send = {'asked': 'handyconnect', 'seen_handyconnect': key}
+        self.assertContains(self.page(self.admin, 'bookings:admin_cancel_request', self.sr.pk, post={}), 'Say who is cancelling')
+        self.assertContains(self.page(self.admin, 'bookings:admin_cancel_request', self.sr.pk, post=send), 'Say why')
         done = self.page(self.admin, 'bookings:admin_cancel_request', self.sr.pk, follow=True,
-                         post={'seen': key, 'reason': 'No other handyman is free'})
+                         post={**send, 'reason': 'No other handyman is free'})
         self.assertContains(done, 'No other handyman is free')
         self.assertEqual(Refund.objects.get().amount, invoice.total_amount)
         self.told(self.customer, 'was cancelled by HandyConnect')

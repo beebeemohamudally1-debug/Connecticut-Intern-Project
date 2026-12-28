@@ -1640,6 +1640,7 @@ class Refund(models.Model):
 from .payouts import HandymanPayout, PayoutBatch  # noqa: E402,F401
 from .completion import JobCompletion  # noqa: E402,F401
 from .bank_details import HandymanBankDetails  # noqa: E402,F401
+from .kept import KeptAmount  # noqa: E402,F401
 from .plans import SubscriptionPlan  # noqa: E402,F401
 from .subscriptions import HandymanSubscription, SubscriptionReminder  # noqa: E402,F401
 
