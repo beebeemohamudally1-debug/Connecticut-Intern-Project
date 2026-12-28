@@ -114,12 +114,13 @@ class ServiceRequestAssignment(models.Model):
     ]
 
     # Why an accepted offer ended, and who ended it. The performance pages count these.
-    END_NO_SHOW, END_UNAVAILABLE, END_CUSTOMER_CANCELLED, END_OTHER = (
-        'no_show', 'unavailable', 'customer_cancelled', 'other')
+    END_NO_SHOW, END_UNAVAILABLE, END_CUSTOMER_CANCELLED, END_PRICE, END_OTHER = (
+        'no_show', 'unavailable', 'customer_cancelled', 'price_declined', 'other')
     END_REASON_CHOICES = [
         (END_NO_SHOW, 'Did not show up'),
         (END_UNAVAILABLE, 'Not available any more'),
         (END_CUSTOMER_CANCELLED, 'Request cancelled'),
+        (END_PRICE, 'Price declined'),
         (END_OTHER, 'Other'),
     ]
     ENDED_BY_CHOICES = [('customer', 'Customer'), ('handyman', 'Handyman'), ('admin', 'Administrator')]

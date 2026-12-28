@@ -28,6 +28,8 @@ def remind_overdue(today=None):
                .select_related('request', 'request__customer').order_by('due_date', 'pk'))
     reminded = []
     for invoice in overdue:
+        if invoice.on_pause:                                        # the handyman left: a new price replaces it
+            continue
         customer = invoice.request.customer
         if Notification.objects.filter(recipient=customer, title=CUSTOMER_TITLE,
                                        message__contains=invoice.number).exists():

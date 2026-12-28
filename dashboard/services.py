@@ -223,10 +223,10 @@ def get_recent_activities(limit=10):
 
 def _jobs_to_reassign():
     """Paid requests whose handyman left or declined, so the administrator has to find another one."""
-    from bookings.cancellation import needs_new_handyman, price_is_fixed
+    from bookings.cancellation import needs_new_handyman, already_paid
     waiting = ServiceRequest.objects.filter(status=ServiceRequest.STATUS_REVIEWING,
                                             handyman_responses__status='ended').distinct()
-    return sum(1 for sr in waiting if needs_new_handyman(sr) and price_is_fixed(sr))
+    return sum(1 for sr in waiting if needs_new_handyman(sr) and already_paid(sr))
 
 
 def get_admin_pending_tasks():

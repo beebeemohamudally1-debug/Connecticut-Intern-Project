@@ -131,8 +131,8 @@ def can_choose_another(service_request):
         free = latest.sent_at <= timezone.now() - timedelta(hours=settings.HANDYMAN_RESPONSE_HOURS)
     else:           # declined, or accepted and then left the job
         free = latest.status in (ServiceRequestAssignment.STATUS_REJECTED, ServiceRequestAssignment.STATUS_ENDED)
-    from .cancellation import price_is_fixed
-    return free and not price_is_fixed(service_request)      # already paid: the administrator finds the next one
+    from .cancellation import already_paid
+    return free and not already_paid(service_request)      # already paid: the administrator finds the next one
 
 
 @transaction.atomic
@@ -220,7 +220,7 @@ def respond_to_assignment(assignment, handyman, accept, note=''):
     sr.save(update_fields=['status', 'updated_at'])
     from .cancellation import declined_paid_offer, take_over
     if (take_over if accept else declined_paid_offer)(sr, assignment):
-        return assignment                        # the job was already paid: a new handyman at the same price
+        return assignment                        # the job was already paid: a new handyman with his own price
     if accept:
         _notify(
             sr.customer, 'service_request', 'Handyman accepted your request',
@@ -246,8 +246,8 @@ def notify_customer_rejection(service_request):
     latest = service_request.handyman_responses.select_related('handyman').order_by('-sent_at', '-pk').first()
     if not latest or latest.status != ServiceRequestAssignment.STATUS_REJECTED:
         raise ValidationError('There is no declined handyman response to notify about.')
-    from .cancellation import price_is_fixed
-    if price_is_fixed(service_request):
+    from .cancellation import already_paid
+    if already_paid(service_request):
         raise ValidationError('The customer already paid, so you choose the new handyman. Use Reassign handyman.')
     _notify(
         service_request.customer, 'service_request', 'Choose another handyman',
@@ -265,8 +265,8 @@ def decline_request(service_request, admin_user, reason=''):
     if sr.status in (ServiceRequest.STATUS_CANCELLED, ServiceRequest.STATUS_COMPLETED, ServiceRequest.STATUS_BOOKED) \
             or sr.handyman_responses.filter(status=ServiceRequestAssignment.STATUS_ACCEPTED).exists():
         raise ValidationError('This request can only be declined before a handyman accepts it.')
-    from .cancellation import price_is_fixed
-    if price_is_fixed(sr):
+    from .cancellation import already_paid
+    if already_paid(sr):
         raise ValidationError('The customer already paid. Use Cancel and refund, so the money goes back.')
     _withdraw_open_offers(sr, f'{sr.reference} was declined by the administrator.')
     reason = (reason or '').strip()[:300]
@@ -597,6 +597,8 @@ def request_inspection(service_request, handyman, reason):
         raise ValidationError('A quotation already exists for this request.')
     if sr.inspection_requests.filter(handyman=handyman).exists():
         raise ValidationError('You already requested an inspection for this request.')
+    if has_active_inspection_visit(sr):              # an earlier handyman's visit: the customer pays for one only
+        raise ValidationError('An inspection visit already took place for this request. Quote from the details and photos.')
     try:
         with transaction.atomic():
             inspection = InspectionRequest.objects.create(
@@ -628,7 +630,7 @@ def can_answer_inspection(inspection):
         and sr.status == ServiceRequest.STATUS_ASSIGNED
         and sr.handyman_responses.filter(handyman=inspection.handyman_id,
                                          status=ServiceRequestAssignment.STATUS_ACCEPTED).exists()
-        and not sr.quotations.exists()
+        and not sr.quotations.exclude(status=Quotation.CANCELLED).exists()     # an earlier handyman's price
         and not has_active_inspection_visit(sr)
     )
 

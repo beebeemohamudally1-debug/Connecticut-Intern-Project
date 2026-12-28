@@ -40,6 +40,7 @@ urlpatterns = [
     path('invoices/inspection/new/<int:request_id>/', views.inspection_invoice_issue, name='inspection_invoice_issue'),
     path('invoices/<int:pk>/pay/', views.invoice_record_payment, name='invoice_record_payment'),
     path('invoices/<int:pk>/cancel/', views.invoice_cancel, name='invoice_cancel'),
+    path('invoices/transfers/<int:pk>/close/', views.reported_transfer_close, name='reported_transfer_close'),
     # administrator: refunds and credits
     path('refunds/', views.refund_list, name='refund_list'),
     path('invoices/<int:pk>/refund/', views.refund_create, name='refund_create'),

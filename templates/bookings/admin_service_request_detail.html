@@ -101,7 +101,7 @@
     {% if not m.refunds and not m.kept and not m.open_rows %}<li><span>Nothing was paid, so there is nothing to refund.</span></li>{% endif %}
   </ul>
   <div class="ra-btns">
-    {% if m.receipts_url %}<a class="btn" href="{{ m.receipts_url }}">Review the receipts</a>
+    {% if m.waits %}<a class="btn" href="#materials-bought">Review the receipts</a>
     {% elif not m.waits %}{% for invoice, amount in m.open_rows %}<a class="btn" href="{% url 'payments:refund_create' invoice.pk %}">Refund {{ invoice.number }}</a>{% endfor %}{% if m.open_rows %}<button class="btn o" type="button" data-open="modal-keep">Keep the money</button>{% endif %}{% endif %}
     <a class="btn o" href="{% url 'payments:refund_list' %}">Refunds and credits</a>
   </div>
@@ -118,6 +118,32 @@
   </dialog>
   {% endif %}
   {% endwith %}
+</section>
+{% endif %}
+
+{% if page.materials %}
+<section class="card sr-box sr-cut" id="materials-bought">
+  <h2>Materials already bought</h2>
+  <p class="mut">Bought by a handyman who is no longer on this request. The materials stay with the customer, who paid for them. Repay the handyman what is approved here: it is not part of a job payout.</p>
+  <ul class="sr-money">
+    {% for row in page.materials %}{% with name=row.handyman.get_full_name|default:row.handyman.username %}
+    {% for r in row.waiting %}<li><span>{{ name }}: receipt to review<span class="mut">Uploaded {{ r.created_at|date:"d M Y" }}{% if r.image %} &middot; <a href="{{ r.image.url }}" target="_blank" rel="noopener">View image</a>{% endif %}</span></span>
+      <span class="sr-review"><strong>MUR {{ r.amount_spent|floatformat:"2g" }}</strong>
+        <form method="post" action="{% url 'payments:receipt_action' r.pk %}">{% csrf_token %}<input type="hidden" name="next" value="{{ request.path }}#materials-bought"><button class="btn soft-green s" type="submit" name="action" value="approve">Approve</button></form>
+        <button class="btn soft-red s" type="button" data-open="modal-receipt-{{ r.pk }}">Reject</button></span></li>{% endfor %}
+    {% if row.approved %}<li><span>To repay {{ name }}<span class="mut">From approved receipts</span></span><strong>MUR {{ row.approved|floatformat:"2g" }}</strong></li>{% endif %}
+    {% endwith %}{% endfor %}
+  </ul>
+  {% for row in page.materials %}{% for r in row.waiting %}<dialog class="ql-modal" id="modal-receipt-{{ r.pk }}" aria-labelledby="rr-title-{{ r.pk }}">
+    <form method="post" action="{% url 'payments:receipt_action' r.pk %}">
+      {% csrf_token %}<input type="hidden" name="next" value="{{ request.path }}#materials-bought"><input type="hidden" name="action" value="reject">
+      <h2 id="rr-title-{{ r.pk }}" class="sr-center">Reject this receipt?</h2>
+      <p class="mut sr-center">MUR {{ r.amount_spent|floatformat:"2g" }} is then refunded to the customer, and the handyman is not repaid.</p>
+      <label class="sr-label" for="rr-note-{{ r.pk }}">Reason</label>
+      <textarea class="in" id="rr-note-{{ r.pk }}" name="note" rows="3" required placeholder="For example: the amount does not match the image"></textarea>
+      <div class="ql-btns"><button class="btn o" type="button" data-close>Close</button><button class="btn soft-red" type="submit">Reject Receipt</button></div>
+    </form>
+  </dialog>{% endfor %}{% endfor %}
 </section>
 {% endif %}
 
@@ -166,7 +192,7 @@
       {% elif page.state == 'accepted' %}{{ page.quotation_step.0 }}
       {% elif page.state == 'rejected' %}The customer has been told to choose another handyman.
       {% elif page.state == 'left' %}{{ page.handyman }} left the job and nothing is paid. The customer has been told to choose another handyman. You can also choose one.
-      {% elif page.state == 'reassign' %}The customer already paid and nobody is on this job. Reassign it at the same price, or cancel it and refund the customer.
+      {% elif page.state == 'reassign' %}The customer already paid and nobody is on this job. Reassign it: the new handyman sets his own price and what the customer paid counts towards it. Or cancel it and refund the customer.
       {% elif page.state == 'booked' %}The service is booked.{% if page.job_url %} Follow the work in Work Progress.{% endif %}
       {% elif page.state == 'completed' %}The job is completed.
       {% else %}This request was cancelled.{% endif %}

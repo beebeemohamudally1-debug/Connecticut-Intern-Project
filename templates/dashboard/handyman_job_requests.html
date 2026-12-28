@@ -33,13 +33,13 @@
         </dl>
         <p class="desc">{{ sr.problem_description }}</p>
         {% if a.price %}
-        <section class="sec fixed-price" aria-label="Agreed price">
-            <div class="fixed-top"><div><h3>The price is already agreed</h3><p class="muted small">The customer paid for this job and the first handyman could not do it. You take it at the same price, without a new quotation.</p></div>
-                <div class="fixed-sum"><span>Your labour</span><strong>MUR {{ a.price.labour|floatformat:"2g" }}</strong></div></div>
+        <section class="sec fixed-price" aria-label="Another handyman started this job">
+            <div class="fixed-top"><div><h3>You set your own price</h3><p class="muted small">The customer paid for this job and the first handyman could not do it. After you accept, send your own quotation. The customer approves it first, then pays the difference or gets it back.</p></div>
+                <div class="fixed-sum"><span>First labour price</span><strong>MUR {{ a.price.labour|floatformat:"2g" }}</strong></div></div>
             <dl class="facts">
-                <div><dt>Materials still to buy, up to</dt><dd>MUR {{ a.price.materials|floatformat:"2g" }}{% if a.price.bought %} <span class="muted small">(the first handyman already bought MUR {{ a.price.bought|floatformat:"2g" }} of MUR {{ a.price.allowance|floatformat:"2g" }})</span>{% endif %}</dd></div>
+                <div><dt>First materials price</dt><dd>MUR {{ a.price.materials|floatformat:"2g" }}</dd></div>
+                {% if a.price.bought %}<div><dt>Already bought by the first handyman</dt><dd>MUR {{ a.price.bought|floatformat:"2g" }}. Quote only what is still missing.</dd></div>{% endif %}
             </dl>
-            <p class="muted small">You are repaid what you really spend on materials, from your approved receipts, up to this amount. It is not paid to you in advance.</p>
             <p class="desc">{{ a.price.work }}</p>
             {% if a.price.items %}<ul class="fixed-items">{% for i in a.price.items %}<li>{{ i.quantity|floatformat }} x {{ i.description }}</li>{% endfor %}</ul>{% endif %}
         </section>

@@ -40,7 +40,7 @@
       {% for invoice, amount in plan.refunds %}<li class="is-ok"><strong>{{ invoice.number }}: MUR {{ amount|floatformat:"2g" }}</strong>A refund is created as &ldquo;being processed&rdquo;. Send it from Refunds and credits.</li>{% endfor %}
       {% if plan.cancelled %}<li><strong>Unpaid invoices are cancelled</strong>{% for i in plan.cancelled %}{{ i.number }}{% if not forloop.last %}, {% endif %}{% endfor %}</li>{% endif %}
       {% for _, text in plan.to_check %}<li class="is-wait"><strong>You decide</strong>{{ text }}</li>{% endfor %}
-      {% for text in plan.kept %}<li><strong>Not refunded</strong>{{ text }}</li>{% endfor %}
+      {% for text in plan.kept_for_admin %}<li><strong>Not refunded</strong>{{ text }}</li>{% endfor %}
       {% if plan.nothing_paid %}<li class="is-ok"><strong>Nothing to refund</strong>The customer paid nothing.</li>{% endif %}
     </ul>
   </section>{% endwith %}{% endfor %}

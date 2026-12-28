@@ -9,6 +9,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from archive.services import _open_work
+from jobs.models import TimeLog
 from payments import auto_invoice
 from payments.kept import KeptAmount
 from payments.models import Invoice, MaterialReceipt, Quotation, Refund
@@ -60,6 +61,18 @@ class ProcessingFee(MoneyBase):
         stage = stage_of(self.sr)
         self.assertEqual((stage.money, stage.waiting_on, stage.note), ('kept', 'Nobody', 'MUR 150.00 kept: processing fee.'))
 
+    def test_the_job_page_leads_to_the_cancel_page_until_work_starts(self):
+        job = self.book()
+        link = reverse('bookings:cancel_request', args=[self.sr.pk])
+        page = self.page(self.customer, 'jobs:detail', job.pk)
+        self.assertContains(page, link)
+        self.assertNotContains(page, 'Ask to cancel this job')
+        self.assertNotContains(self.page(self.anna, 'jobs:detail', job.pk), link)
+        TimeLog.objects.create(job=job, arrived_at=timezone.now())
+        page = self.page(self.customer, 'jobs:detail', job.pk)
+        self.assertNotContains(page, link)
+        self.assertContains(page, 'Ask to cancel this job')
+
     def test_the_handyman_left_so_the_fee_goes_back(self):
         self.book()
         self.withdraw()
@@ -69,7 +82,7 @@ class ProcessingFee(MoneyBase):
         self.book()
         Appointment.objects.update(appointment_date=timezone.localdate() - timedelta(days=1))
         plan = self.cancel()
-        self.assertEqual((plan.refund_total, self.kept()), (D('1500'), {}))          # the administrator checks the fee
+        self.assertEqual((plan.refund_total, self.kept()), (D('1500'), {'fee': None}))          # an administrator decides
         self.assertEqual(cancellation.open_money(self.sr), [(self.invoice, D('150'))])
         self.told(self.admin, 'nobody clocked in')
 
@@ -188,9 +201,8 @@ class ReceiptsToReview(MoneyBase):
         self.assertIn('Review the material receipts', stage.note)
         self.assertContains(self.page(self.customer, 'customer_portal:request_submitted', self.sr.pk), 'We are checking the material receipts')
         page = self.page(self.admin, 'bookings:admin_request_detail', self.sr.pk)
-        link = f"{reverse('payments:admin_materials')}?find=mr-{self.quotation.purchase_request.pk}"
-        self.assertContains(page, link)
-        self.assertContains(self.client.get(link), 'Approve')
+        self.assertContains(page, 'href="#materials-bought"')
+        self.assertContains(page, reverse('payments:receipt_action', args=[self.first.pk]))
         with self.assertRaisesMessage(ValidationError, 'Review the material receipts first'):
             keep_rest(self.sr, self.admin, WHY)
 
@@ -211,6 +223,21 @@ class ReceiptsToReview(MoneyBase):
         self.assertEqual((Refund.objects.get().amount, self.kept()['materials']), (D('1500'), 0))
 
 
+class MissedVisitAndReceipts(MoneyBase):
+    def test_reviewing_the_receipts_does_not_decide_the_fee(self):
+        self.book()
+        receipt = self.receipt('300')
+        Appointment.objects.update(appointment_date=timezone.localdate() - timedelta(days=1))
+        self.cancel()
+        self.review(receipt)
+        self.assertEqual(Refund.objects.get().amount, D('1200'))                 # 1650 - 300 - the fee
+        self.assertEqual(cancellation.open_money(self.sr), [(self.invoice, D('150'))])
+        self.assertEqual(stage_of(self.sr).money, 'refund')
+        self.assertIn('MUR 150.00 more to decide on', stage_of(self.sr).note)
+        keep_rest(self.sr, self.admin, WHY)
+        self.assertEqual(cancellation.open_money(self.sr), [])
+
+
 class AdminDecides(MoneyBase):
     def setUp(self):
         super().setUp()
@@ -227,11 +254,11 @@ class AdminDecides(MoneyBase):
         self.assertContains(page, reverse('payments:refund_create', args=[self.invoice.pk]))
         self.assertContains(self.keep(self.admin, 'short'), 'Explain why the money is kept')
         self.assertContains(self.keep(self.admin), 'MUR 150.00 is kept')
-        row = KeptAmount.objects.get()
+        row = KeptAmount.objects.get(kind='decision')
         self.assertEqual((row.kind, row.amount, row.note, row.created_by), ('decision', D('150'), WHY, self.admin))
         self.assertContains(self.page(self.customer, 'customer_portal:request_submitted', self.sr.pk), WHY)
         self.assertContains(self.keep(self.admin), 'no money left to decide on')
-        self.assertEqual(KeptAmount.objects.count(), 1)
+        self.assertEqual(KeptAmount.objects.filter(kind='decision').count(), 1)
 
     def test_or_refund_it(self):
         self.invoice.refresh_from_db()
@@ -242,7 +269,7 @@ class AdminDecides(MoneyBase):
     def test_only_an_administrator(self):
         for user in (self.customer, self.anna):
             self.assertEqual(self.keep(user).status_code, 403)
-        self.assertFalse(KeptAmount.objects.exists())
+        self.assertFalse(KeptAmount.objects.filter(kind='decision').exists())
 
     def test_the_archive_accepts_a_kept_amount_as_the_decision(self):
         Refund.objects.all().delete()

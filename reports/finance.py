@@ -100,7 +100,8 @@ def payments_received_report(request):
     start_text, end_text, start, end, errors = read_dates(request)
     kind = pick(request, 'type', Invoice.TYPE_CHOICES, errors, 'Invalid payment type selected.')
 
-    payments = InvoicePayment.objects.select_related(
+    # Money moved to the invoice of a new handyman's price is not a new transfer (payments/new_price.py)
+    payments = InvoicePayment.objects.filter(credit_from__isnull=True).select_related(
         'invoice__request__customer', 'invoice__subscription__handyman')
     refunds = Refund.objects.filter(kind=Refund.REFUND, status=Refund.COMPLETED)
     if kind:

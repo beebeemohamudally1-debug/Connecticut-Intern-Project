@@ -56,7 +56,8 @@
     <h2 style="margin-top:24px">Reported by the customer</h2>
     {% for p in pending %}
     <div class="row"><span>MUR {{ p.amount|floatformat:"2g" }} <span class="mut">· {{ p.date_received|date:"d/m/Y" }} · {{ p.reference }}</span></span>
-      <span>{% if p.proof %}<a href="{% url 'payments:transfer_proof' p.pk %}" target="_blank" rel="noopener">Proof</a> · {% endif %}<a href="?submission={{ p.pk }}">Use these details</a></span></div>
+      <span>{% if p.proof %}<a href="{% url 'payments:transfer_proof' p.pk %}" target="_blank" rel="noopener">Proof</a> · {% endif %}<a href="?submission={{ p.pk }}">Use these details</a>
+        {% if confirmed %}<form method="post" action="{% url 'payments:reported_transfer_close' p.pk %}" style="display:inline">{% csrf_token %} · <button class="btn o s" type="submit" onclick="return confirm('Close this transfer? The customer is told that the money did not arrive.')">It did not arrive</button></form>{% endif %}</span></div>
     {% endfor %}
     <p class="sub">Nothing changes on the invoice until you confirm the transfer.</p>
     {% endif %}

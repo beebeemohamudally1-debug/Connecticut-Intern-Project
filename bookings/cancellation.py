@@ -7,8 +7,9 @@
     keep_rest(...)             an administrator decides that the money still open is not refunded
     withdraw(...)              the handyman leaves a job he accepted
     reassign(...)              an administrator gives the job to another handyman
-    take_over(...)             the new handyman accepted a job that is already paid: same price, same invoice
-    agreed_price(request)      that fixed price, or None when nothing is paid or reported
+    take_over(...)             the new handyman accepted a job that is already paid: he sends his own price, and what
+                               the customer paid counts towards it (payments/new_price.py)
+    earlier_price(request)     what the first handyman charged, for the next one to see, or None when nothing is paid
 
 The money rules (agreed by the team on 28 Dec 2026):
   * nothing paid                          unpaid invoices are cancelled, nothing to refund
@@ -35,8 +36,8 @@ from django.utils import timezone
 from jobs.models import Job
 from notifications.services import notify_admins, notify_user
 from payments.cancellation import cancel_unpaid_invoices
-from payments.kept import KeptAmount, kept_on
-from payments.models import Invoice, LabourEstimate, MaterialPurchaseRequest, MaterialReceipt, Quotation, Refund
+from payments.kept import Bought, KeptAmount, kept_on, open_fee, share
+from payments.models import Invoice, MaterialPurchaseRequest, MaterialReceipt, Quotation, Refund
 
 from .handymen import forward_block, other_handymen
 from .models import Appointment, AppointmentEvent, ServiceRequest, ServiceRequestAssignment as Offer
@@ -82,21 +83,6 @@ def booked_visit(sr):
                                   status=Appointment.STATUS_CONFIRMED).order_by('-pk').first()
 
 
-class _Bought:
-    """The materials bought for some job invoices: what the customer pays of them, and whether a review is missing."""
-
-    def __init__(self, sr, invoices):
-        quotations = {pk for i in invoices for pk in (i.labour_quotation_id, i.material_quotation_id) if pk}
-        self.receipts = list(MaterialReceipt.objects.filter(
-            purchase_request__request=sr, purchase_request__quotation__in=quotations).order_by('pk'))
-        total = lambda *states: sum((r.amount_spent for r in self.receipts if r.status in states), Decimal('0'))
-        self.waiting = any(r.status == MaterialReceipt.SUBMITTED for r in self.receipts)
-        self.spent = total(MaterialReceipt.SUBMITTED, MaterialReceipt.APPROVED)
-        self.accepted = sum((i.materials_amount for i in invoices), Decimal('0'))     # what the customer agreed to
-        self.charged = min(total(MaterialReceipt.APPROVED), self.accepted)            # never more than that
-        self.at_most = min(self.spent, self.accepted)
-
-
 def inspection_visit(sr):
     """The inspection that took place: the handyman or an administrator marked it done (Visit Done, #159). A visit
     whose time has passed is not enough: the handyman may never have come. Else None."""
@@ -119,9 +105,9 @@ def _paid_without_invoice(sr):
                                      material_invoices__isnull=True))
 
 
-def price_is_fixed(sr):
-    """True when the customer paid, or reported a transfer, for the job. The price then stays as it is, the
-    customer cannot simply choose somebody else, and an administrator finds the new handyman."""
+def already_paid(sr):
+    """True when the customer paid, or reported a transfer, for the job. The customer then cannot simply choose
+    somebody else: an administrator finds the new handyman, who sets his own price (payments/new_price.py)."""
     for invoice in sr.invoices.filter(invoice_type__in=JOB_INVOICES).exclude(status=Invoice.CANCELLED):
         if invoice.refundable > 0 or invoice.pending_payments.exists():
             return True
@@ -152,6 +138,11 @@ class CancelPlan:
     def nothing_paid(self):
         return not (self.refunds or self.to_check or self.kept)
 
+    @property
+    def kept_for_admin(self):
+        """The same reasons, worded for the administrator."""
+        return [text.replace('left with you,', 'left with the customer,') for text in self.kept]
+
     detail: list = field(default_factory=list)          # every invoice, payment and refund the plan was built from
 
     @property
@@ -165,20 +156,11 @@ class CancelPlan:
         return hashlib.sha256(repr(parts).encode()).hexdigest()[:20]
 
 
-def _share(amount, invoices, limits):
-    """Split an amount over the invoices, first to last, never more than each one's limit: {invoice pk: MUR}."""
-    parts = {}
-    for invoice in invoices:
-        parts[invoice.pk] = min(amount, limits[invoice.pk])
-        amount -= parts[invoice.pk]
-    return parts
-
-
 def _plan_job_money(plan, sr, invoices, by_customer):
     """The job and extra-materials invoices: what goes back, what is kept, and what has to be checked first."""
     left = {i.pk: i.refundable for i in invoices}
     invoices = [i for i in invoices if left[i.pk] > 0]
-    bought, visit = _Bought(sr, invoices), booked_visit(sr)
+    bought, visit = Bought(sr, invoices), booked_visit(sr)
     plan.detail.append(('bought', sorted((r.pk, r.status, str(r.amount_spent)) for r in bought.receipts),
                         visit and (visit.pk, str(visit.appointment_date), visit.time_slot)))
     if not invoices:
@@ -192,6 +174,7 @@ def _plan_job_money(plan, sr, invoices, by_customer):
                 continue
             left[invoice.pk] -= fee
             if missed:
+                plan.keep.append((invoice, KeptAmount.FEE, None))                   # not decided yet
                 plan.to_check.append((
                     f'Your visit was booked for {visit.appointment_date:%d %b %Y}, but the work never started. We check '
                     f'why, then tell you whether the {mur(fee)} processing fee is refunded too.',
@@ -199,7 +182,7 @@ def _plan_job_money(plan, sr, invoices, by_customer):
                     f'the handyman did not come, refund the {mur(fee)} processing fee too. If not, keep it.'))
             else:
                 plan.keep.append((invoice, KeptAmount.FEE, fee))
-                plan.kept.append(f'The processing fee of {mur(fee)} is not refunded, because your visit on '
+                plan.kept.append(f'The processing fee of {mur(fee)} is not refunded, because the visit on '
                                  f'{visit.appointment_date:%d %b %Y} was already booked.')
 
     total = sum(left.values(), Decimal('0'))
@@ -212,8 +195,8 @@ def _plan_job_money(plan, sr, invoices, by_customer):
             f'Review the material receipts ({mur(bought.spent)}). The refund, at least {mur(least)}, is then worked out '
             'and created by itself.'))
         return
-    charged = _share(bought.charged, sorted(invoices, key=lambda i: i.invoice_type != Invoice.JOB),
-                     {i.pk: min(left[i.pk], i.materials_amount) for i in invoices})
+    charged = share(bought.charged, sorted(invoices, key=lambda i: i.invoice_type != Invoice.JOB),
+                    {i.pk: min(left[i.pk], i.materials_amount) for i in invoices})
     for invoice in invoices:
         if charged[invoice.pk] > 0:
             plan.keep.append((invoice, KeptAmount.MATERIALS, charged[invoice.pk]))
@@ -446,11 +429,11 @@ def settle_receipts(service_request):
             request=sr, invoice_type__in=JOB_INVOICES, labour_quotation=row.invoice.labour_quotation_id).order_by('pk')
             if i.refundable > 0]
         invoices.sort(key=lambda i: i.invoice_type != Invoice.JOB)
-        bought = _Bought(sr, invoices or [row.invoice])
+        bought = Bought(sr, invoices or [row.invoice])
         if bought.waiting:
             continue
-        left = {i.pk: max(i.refundable - kept_on(i), Decimal('0')) for i in invoices}
-        charged = _share(bought.charged, invoices, {i.pk: min(left[i.pk], i.materials_amount) for i in invoices})
+        left = {i.pk: max(i.refundable - kept_on(i) - open_fee(i), Decimal('0')) for i in invoices}
+        charged = share(bought.charged, invoices, {i.pk: min(left[i.pk], i.materials_amount) for i in invoices})
         row.amount = charged.get(row.invoice_id, Decimal('0'))
         row.save(update_fields=['amount'])
         refunded = refunded or Decimal('0')
@@ -459,8 +442,9 @@ def settle_receipts(service_request):
                 KeptAmount.objects.create(invoice=invoice, kind=KeptAmount.MATERIALS, amount=charged[invoice.pk])
             back = left[invoice.pk] - charged[invoice.pk]
             if back > 0:
-                Refund.objects.create(invoice=invoice, kind=Refund.REFUND, reason=Refund.CANCELLED_JOB, amount=back,
-                                      note='The material receipts are reviewed.')
+                Refund.objects.create(invoice=invoice, kind=Refund.REFUND, amount=back,
+                                      reason=(Refund.CANCELLED_JOB if sr.status == ServiceRequest.STATUS_CANCELLED
+                                              else Refund.NEW_PRICE), note='The material receipts are reviewed.')
                 refunded += back
         kept = sum(charged.values(), Decimal('0'))
         notify_user(sr.customer, 'other', f'Refund worked out for {sr.reference}' if refunded else f'Receipts checked for {sr.reference}',
@@ -483,11 +467,20 @@ def open_money(sr):
     return [(i, amount) for i, amount in rows if amount > 0]
 
 
-def receipts_to_review(sr):
-    """The purchase request whose receipts hold the refund of a cancelled request, or None."""
-    if not KeptAmount.objects.filter(invoice__request=sr, amount__isnull=True).exists():
-        return None
-    return MaterialPurchaseRequest.objects.filter(request=sr, receipts__status=MaterialReceipt.SUBMITTED).first()
+def materials_left_open(sr):
+    """Materials bought by handymen who are no longer on the request (they left, or it was cancelled). Payment Status
+    shows only the receipts of the handyman on the job, so the request page shows these:
+    [{handyman, approved (MUR to repay him), waiting (his receipts to review)}]."""
+    offer = None if sr.status == ServiceRequest.STATUS_CANCELLED else accepted_offer(sr)
+    rows = {}
+    for receipt in (MaterialReceipt.objects.filter(purchase_request__request=sr).exclude(status=MaterialReceipt.REJECTED)
+                    .exclude(uploaded_by=offer.handyman_id if offer else None).select_related('uploaded_by').order_by('pk')):
+        row = rows.setdefault(receipt.uploaded_by_id, {'handyman': receipt.uploaded_by, 'approved': Decimal('0'), 'waiting': []})
+        if receipt.status == MaterialReceipt.SUBMITTED:
+            row['waiting'].append(receipt)
+        else:
+            row['approved'] += receipt.amount_spent
+    return list(rows.values())
 
 
 @transaction.atomic
@@ -499,7 +492,7 @@ def keep_rest(service_request, admin, note):
     note = (note or '').strip()
     if len(note) < NOTE_MIN or len(note) > NOTE_MAX:
         raise ValidationError(f'Explain why the money is kept, in {NOTE_MIN} to {NOTE_MAX} characters. The customer reads it.')
-    if KeptAmount.objects.filter(invoice__request=sr, amount__isnull=True).exists():
+    if KeptAmount.objects.filter(invoice__request=sr, kind=KeptAmount.MATERIALS, amount__isnull=True).exists():
         raise ValidationError('Review the material receipts first. The refund is then worked out by itself.')
     rows = open_money(sr)
     if not rows:
@@ -522,7 +515,7 @@ def cancelled_summary(sr):
     if visit:
         kept += [('Inspection fee', i.refundable, 'The visit took place.')
                  for i in sr.invoices.filter(invoice_type=Invoice.INSPECTION) if i.refundable > 0]
-    waits = KeptAmount.objects.filter(invoice__request=sr, amount__isnull=True).exists()
+    waits = KeptAmount.objects.filter(invoice__request=sr, kind=KeptAmount.MATERIALS, amount__isnull=True).exists()
     return {'kept': kept, 'waits': waits, 'open': sum((amount for _, amount in open_money(sr)), Decimal('0'))}
 
 
@@ -540,13 +533,13 @@ def withdraw_issue(offer):
 
 
 def _release(sr, offer, *, role, by, reason, note, why):
-    """The accepted handyman leaves. Returns True when the price is fixed (an administrator finds the next one),
+    """The accepted handyman leaves. Returns True when the customer already paid (an administrator finds the next one),
     False when everything starts again and the customer chooses."""
-    fixed = price_is_fixed(sr)
+    paid = already_paid(sr)
     _end(offer, role=role, by=by, reason=reason, note=note)
     _cancel_visits(sr, by=by, why=why, missed=reason == Offer.END_NO_SHOW)
-    if fixed:
-        # His unanswered higher cost goes with him: the job is done at the agreed price
+    if paid:
+        # His unanswered higher cost goes with him: the next handyman sends his own price
         sr.quotations.filter(quotation_type=Quotation.EXTRA).filter(
             status__in=[Quotation.SENT, Quotation.REVISION_REQUESTED]).update(status=Quotation.CANCELLED)
     else:
@@ -556,7 +549,7 @@ def _release(sr, offer, *, role, by, reason, note, why):
     sr.inspection_requests.filter(handyman=offer.handyman, status='requested').update(status='closed')
     sr.status = ServiceRequest.STATUS_REVIEWING
     sr.save(update_fields=['status', 'updated_at'])
-    return fixed
+    return paid
 
 
 def _materials_note(sr):
@@ -576,7 +569,8 @@ def _materials_note(sr):
 
 @transaction.atomic
 def withdraw(offer, handyman, note, reason=Offer.END_UNAVAILABLE):
-    """The handyman leaves a job he accepted, before the first clock-in. Returns True when the price is fixed."""
+    """The handyman leaves a job he accepted, before the first clock-in. Returns True when the customer
+    already paid: an administrator then finds the next one."""
     sr = ServiceRequest.objects.select_for_update().select_related('customer').get(pk=offer.service_request_id)
     offer = Offer.objects.select_for_update().select_related('handyman', 'service_request').get(pk=offer.pk)
     _lock_work_and_money(sr)                          # a clock-in at this moment waits, then withdraw_issue sees it
@@ -593,11 +587,11 @@ def withdraw(offer, handyman, note, reason=Offer.END_UNAVAILABLE):
     if reason not in (Offer.END_UNAVAILABLE, Offer.END_OTHER):
         raise ValidationError('Choose a reason.')
     name = _name(handyman)
-    fixed = _release(sr, offer, role=HANDYMAN, by=handyman, reason=reason, note=note, why='The handyman withdrew.')
-    if fixed:
+    paid = _release(sr, offer, role=HANDYMAN, by=handyman, reason=reason, note=note, why='The handyman withdrew.')
+    if paid:
         notify_user(sr.customer, 'service_request', 'We are finding you another handyman',
-                    f'{name} can no longer do {sr.reference}. Your payment is safe and the price stays the same. '
-                    'We are finding a replacement. You can also cancel for a refund.', url=_customer_url(sr))
+                    f'{name} can no longer do {sr.reference}. Your payment is safe. We are finding a replacement, who '
+                    'sends you his own price: what you paid counts towards it. You can also cancel for a refund.', url=_customer_url(sr))
         title, text = f'{sr.reference} needs a new handyman', ' The customer already paid or reported a transfer. Reassign the job.'
     else:
         notify_user(sr.customer, 'service_request', 'Choose another handyman',
@@ -606,7 +600,25 @@ def withdraw(offer, handyman, note, reason=Offer.END_UNAVAILABLE):
         title, text = f'Handyman withdrew from {sr.reference}', ' The customer was asked to choose another handyman.'
     notify_admins('service_request', title, f'{name} withdrew from {sr.reference}: {note}{text}{_materials_note(sr)}',
                   url=_admin_url(sr))
-    return fixed
+    return paid
+
+
+@transaction.atomic
+def leave_after_price(sr, quotation):
+    """The customer declined the new handyman's price on a job that is already paid: that handyman is free, and an
+    administrator finds the next one. Called by payments.new_price.decline, inside its transaction."""
+    offer = accepted_offer(sr)
+    _release(sr, offer, role=CUSTOMER, by=sr.customer, reason=Offer.END_PRICE, note='', why='The customer declined the price.')
+    name = _name(offer.handyman)
+    notify_user(offer.handyman, 'quotation', f'Quotation declined for {sr.reference}',
+                f'The customer declined your price of {mur(quotation.total_amount)} for {sr.reference}, so you are no longer on '
+                'this job. It does not count against you.', url=reverse('dashboard:job_requests'))
+    notify_user(sr.customer, 'service_request', 'We are finding you another handyman',
+                f'You declined the price of {name} for {sr.reference}. Your payment is safe. We look for another handyman. '
+                'You can also cancel for a refund.', url=_customer_url(sr))
+    notify_admins('service_request', f'{sr.reference} needs a new handyman',
+                  f'The customer declined the price of {name} ({mur(quotation.total_amount)}) for {sr.reference}. The customer '
+                  'already paid: reassign the job, or cancel it and refund.', url=_admin_url(sr))
 
 
 # ------------------------------------------------------------------ the administrator reassigns
@@ -629,6 +641,20 @@ def reassign_issue(sr):
     return ''
 
 
+def reassign_first(sr):
+    """What an administrator has to settle before a paid job goes to another handyman, or None:
+    (text, button label, the invoice). The new price is set against the money really received."""
+    for invoice in sr.invoices.filter(invoice_type__in=JOB_INVOICES).exclude(status=Invoice.CANCELLED).order_by('pk'):
+        if invoice.pending_payments.exists():
+            return (f'The customer reported a transfer on {invoice.number} that is not checked yet. Check the bank first: '
+                    'confirm it, or say that no money arrived. What the customer paid counts towards the new price.',
+                    'Check the transfer', invoice)
+    if _paid_without_invoice(sr):
+        return ('This job was paid before invoices existed, so the money cannot be moved to a new price. Cancel it and '
+                'refund the customer, who can then send a new request.', '', None)
+    return None
+
+
 @transaction.atomic
 def reassign(service_request, admin, handyman, *, reason='', note=''):
     """Offer the request to another handyman. The one who had accepted it is released first (reason needed);
@@ -639,6 +665,9 @@ def reassign(service_request, admin, handyman, *, reason='', note=''):
     issue = reassign_issue(sr)
     if issue:
         raise ValidationError(issue)
+    first = reassign_first(sr)
+    if first:
+        raise ValidationError(first[0])
     if forward_block(handyman):
         raise ValidationError('That handyman cannot take new requests now. Choose another one.')
     if sr.handyman_responses.filter(handyman=handyman).exists():
@@ -649,10 +678,10 @@ def reassign(service_request, admin, handyman, *, reason='', note=''):
             raise ValidationError('Say why the handyman is replaced.')
         if reason == Offer.END_OTHER and len(note) < NOTE_MIN:
             raise ValidationError(f'Explain the reason in at least {NOTE_MIN} characters.')
-        fixed = _release(sr, current, role=ADMIN, by=admin, reason=reason, note=note,
-                         why='The administrator gave the job to another handyman.')
+        paid = _release(sr, current, role=ADMIN, by=admin, reason=reason, note=note,
+                        why='The administrator gave the job to another handyman.')
     else:
-        fixed = price_is_fixed(sr)
+        paid = already_paid(sr)
     _withdraw_open_offers(sr, f'{sr.reference} was sent to another handyman.')
     offer = Offer(service_request=sr, handyman=handyman, status=Offer.STATUS_SENT, sent_by=admin)
     offer.full_clean()
@@ -668,11 +697,12 @@ def reassign(service_request, admin, handyman, *, reason='', note=''):
                     url=reverse('dashboard:job_requests'))
     notify_user(handyman, 'service_request', 'New service request',
                 f'{sr.reference} is ready for your response.'
-                + (' The customer already agreed the price, so it is fixed.' if fixed else ''),
+                + (' The customer already paid for it. You set your own price.' if paid else ''),
                 url=reverse('dashboard:job_requests'))
     notify_user(sr.customer, 'service_request', f'New handyman asked for {sr.reference}',
                 f'We asked {_name(handyman)} to take {sr.reference}.'
-                + (' The price stays the same.' if fixed else ' A new quotation follows after they accept.')
+                + ' A new quotation follows after they accept.'
+                + (' What you already paid counts towards it.' if paid else '')
                 + ' You will be told when they answer.', url=_customer_url(sr))
     return offer
 
@@ -682,54 +712,33 @@ def replacements(sr):
     return other_handymen(sr)
 
 
-# ------------------------------------------------------------------ the fixed price
-def agreed_price(sr):
-    """What a new handyman is offered for a job that is already paid: {labour, materials, allowance, bought, total,
-    work, items}, or None when he prices the job himself. labour is without the processing fee, which is not his.
-    materials: what is still to buy, the allowance less what the first handyman already bought (receipts not
-    rejected). It is a ceiling, not a payout: each handyman is repaid his own approved receipts
-    (payments.payouts.suggested_amounts), so nothing is counted twice."""
-    if not price_is_fixed(sr):
+# ------------------------------------------------------------------ the next handyman on a paid job
+def earlier_price(sr):
+    """What the first handyman charged for a job that is already paid, shown to the next one before he accepts:
+    {labour, materials, bought, work, items}, or None when nothing is paid. For information only: he sets his own
+    price. labour is without the processing fee."""
+    invoices = list(sr.invoices.filter(invoice_type__in=JOB_INVOICES).exclude(status=Invoice.CANCELLED)
+                    .select_related('labour_quotation').order_by('pk'))
+    job = next((i for i in invoices if i.invoice_type == Invoice.JOB and i.labour_quotation_id), None)
+    if job is None or not already_paid(sr):
         return None
-    quotation = (sr.quotations.filter(quotation_type__in=[Quotation.SERVICE, Quotation.LABOUR],
-                                      status=Quotation.ACCEPTED).order_by('-created_at').first())
-    if quotation is None:
-        return None
-    if quotation.is_service:
-        extra = quotation.extra_costs.filter(status=Quotation.ACCEPTED).first()
-        labour = quotation.labour_amount
-        materials = extra.materials_amount if extra else quotation.materials_amount
-        items = [line for line in (extra or quotation).lines.all() if line.line_type == line.MATERIAL]
-    else:
-        material = sr.quotations.filter(quotation_type=Quotation.MATERIAL, status=Quotation.ACCEPTED).first()
-        estimate = quotation.labour_estimate
-        labour = estimate.amount if estimate else quotation.total_amount
-        materials, items = (material.total_amount if material else Decimal('0')), []
-    bought = materials_bought(sr)
-    allowance = materials
-    materials = max(allowance - bought, Decimal('0'))   # the rest is still to buy
-    return {'labour': labour, 'materials': materials, 'allowance': allowance, 'total': labour + materials,
-            'items': items, 'work': quotation.work_description, 'bought': bought}
+    return {'labour': job.labour_without_fee, 'materials': sum((i.materials_amount for i in invoices), Decimal('0')),
+            'bought': Bought(sr, invoices).spent, 'work': job.labour_quotation.work_description,
+            'items': [line for line in job.labour_quotation.lines.all() if line.line_type == line.MATERIAL]}
 
 
 def take_over(sr, offer):
-    """The new handyman accepted a paid job: he continues on the same quotation and invoice. The work and the
-    materials to buy move to him, so he is the one who is paid. Quotation.created_by still says who priced it.
-    The purchase request moves to him too, so he can buy what is still missing. Receipts keep who uploaded them:
-    the previous handyman is repaid his own receipts, the new one his. Returns True when the price was fixed."""
-    if not price_is_fixed(sr):
+    """The new handyman accepted a job that is already paid. The first price is closed and he sends his own quotation;
+    the invoice stays until the customer approves it (payments/new_price.py). The first handyman keeps his purchase
+    request and receipts, so he is repaid what he bought. Returns True when that was the case."""
+    if not already_paid(sr):
         return False
-    LabourEstimate.objects.filter(request=sr, quotations__status=Quotation.ACCEPTED).update(handyman=offer.handyman)
-    price = agreed_price(sr)
-    purchases = MaterialPurchaseRequest.objects.filter(request=sr)
-    purchases.update(handyman=offer.handyman)
-    if price and price['materials'] > 0:            # something is still to buy: receipts can be uploaded again
-        purchases.update(receipts_done_at=None, no_materials_purchased=False)
+    sr.quotations.filter(status__in=LIVE_QUOTATIONS).update(status=Quotation.CANCELLED)
     notify_user(sr.customer, 'service_request', 'Your new handyman accepted',
-                f'{_name(offer.handyman)} takes over {sr.reference} at the same price. The date comes next.',
-                url=_customer_url(sr))
+                f'{_name(offer.handyman)} accepted {sr.reference} and sends you his own price. What you paid counts towards it: '
+                'you pay only the difference, or get it back.', url=_customer_url(sr))
     notify_admins('service_request', f'New handyman for {sr.reference}',
-                  f'{_name(offer.handyman)} accepted {sr.reference} at the agreed price. Schedule the visit.'
+                  f'{_name(offer.handyman)} accepted {sr.reference} and sends his own price to the customer.'
                   + _materials_note(sr), url=_admin_url(sr))
     return True
 
@@ -737,7 +746,7 @@ def take_over(sr, offer):
 def declined_paid_offer(sr, offer):
     """A handyman declined a job that is already paid. The customer is not asked to choose: an administrator
     reassigns again. Returns True when that was the case."""
-    if not price_is_fixed(sr):
+    if not already_paid(sr):
         return False
     notify_admins('service_request', f'{sr.reference} still needs a handyman',
                   f'{_name(offer.handyman)} declined {sr.reference}. The customer already paid, so reassign it again.',

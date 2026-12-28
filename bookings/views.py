@@ -23,7 +23,8 @@ from services.models import Service
 
 from . import stages
 from .forms import ServiceRequestForm
-from .cancellation import cancel_plan, cancelled_summary, open_money, price_is_fixed, reassign_issue, receipts_to_review
+from .cancellation import (already_paid, cancel_plan, cancelled_summary, materials_left_open, open_money,
+                           reassign_issue)
 from .handymen import forward_block as _forward_block, other_handymen as _other_handymen
 from .models import (Appointment, HandymanProfileRequest, InspectionRequest, ServiceRequest, ServiceRequestAssignment, ServiceRequestAttachment)
 from .stages import stage_of, timeline_of
@@ -63,7 +64,7 @@ def _state(sr, latest):
         return 'review'
     if latest is None or latest.status == ServiceRequestAssignment.STATUS_WITHDRAWN:
         return 'review'
-    if latest.status in (ServiceRequestAssignment.STATUS_ENDED, ServiceRequestAssignment.STATUS_REJECTED) and price_is_fixed(sr):
+    if latest.status in (ServiceRequestAssignment.STATUS_ENDED, ServiceRequestAssignment.STATUS_REJECTED) and already_paid(sr):
         return 'reassign'
     return {ServiceRequestAssignment.STATUS_ENDED: 'left',
             ServiceRequestAssignment.STATUS_SENT: 'forwarded',
@@ -96,11 +97,9 @@ def _asked(sr):
 def _cancelled_money(sr):
     """The money of a cancelled request: refunds, what is kept and why, and what the administrator still decides."""
     from payments.models import Refund
-    purchase = receipts_to_review(sr)
     return {
         **cancelled_summary(sr), 'open_rows': open_money(sr),
         'refunds': Refund.objects.filter(invoice__request=sr).exclude(status=Refund.CANCELLED).select_related('invoice').order_by('pk'),
-        'receipts_url': f"{reverse('payments:admin_materials')}?find=mr-{purchase.pk}" if purchase else '',
     }
 
 
@@ -285,6 +284,7 @@ def admin_request_detail(request, pk):
         'reassign_url': reverse('bookings:admin_reassign', args=[sr.pk]) if can_reassign else '',
         'cancel_url': reverse('bookings:admin_cancel_request', args=[sr.pk]) if can_reassign and cancel_plan(sr).allowed else '',
         'asked': _asked(sr),
+        'materials': materials_left_open(sr),
         'cancelled': sr if sr.status == ServiceRequest.STATUS_CANCELLED else None,
         'money': _cancelled_money(sr) if sr.status == ServiceRequest.STATUS_CANCELLED else None,
         # Accepted: the next step is the labour estimate / service quotation

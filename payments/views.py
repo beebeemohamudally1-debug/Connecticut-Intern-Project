@@ -30,6 +30,7 @@ from .alerts import handyman_for, handyman_notified_on
 from . import auto_invoice
 from . import quotations as service_quotes
 from . import admin_lists
+from . import new_price
 from . import payment_notices
 
 from django.conf import settings
@@ -79,7 +80,7 @@ def _form_page(request, form, *, title, subtitle='', base, nav,
 
 
 def _next_or(request, default, *args):
-    """Go back to the handyman page the form was opened from (?next=), if it is on this site; else `default`."""
+    """Go back to the page the form was opened from (?next=), if it is on this site; else `default`."""
     nxt = request.POST.get('next') or request.GET.get('next') or ''
     if nxt and url_has_allowed_host_and_scheme(nxt, allowed_hosts={request.get_host()}, require_https=request.is_secure()):
         return redirect(nxt)
@@ -551,13 +552,13 @@ def receipt_action(request, pk):
                     'Material receipts can only be reviewed '
                     'after the job has been completed.',
                 )
-                return redirect('payments:admin_materials')
+                return _next_or(request, 'payments:admin_materials')
 
             blocker = confirmation_blocker(job)
 
             if blocker:
                 messages.error(request, blocker)
-                return redirect('payments:admin_materials')
+                return _next_or(request, 'payments:admin_materials')
 
     action = request.POST.get('action')
     note = request.POST.get('note', '')
@@ -605,7 +606,7 @@ def receipt_action(request, pk):
                 f'A refund of MUR {refunded:,.2f} was created: send it from Refunds and credits.' if refunded
                 else 'Nothing is left to refund.'))
 
-    return redirect('payments:admin_materials')
+    return _next_or(request, 'payments:admin_materials')
 
 # ================================================================= handyman
 @role_required('handyman')
@@ -682,7 +683,9 @@ def _sent_or_held_message(request, quotation):
 
 
 def _quotation_form_page(request, service_request, *, form, rows, quotation=None):
+    from bookings.cancellation import earlier_price           # local import avoids a circular import
     return render(request, 'payments/handyman_quotation_form.html', {
+        'price': earlier_price(service_request),              # the customer already paid the first handyman's price
         'form': form, 'rows': rows or [{}], 'service_request': service_request, 'quotation': quotation,
         'fee_percent': processing_fee_percent(),
     })
@@ -1221,6 +1224,24 @@ def quotation_detail(request, pk):
     if request.method == 'POST':
         done = False
 
+        money = new_price.position(quotation)       # a new handyman's price on a job that is already invoiced
+
+        if money is not None and 'accept' in request.POST:
+            if _run(request, lambda: new_price.approve(quotation, request.user, request.POST.get('seen', '')),
+                    'You approved the new price. '
+                    + (f'Pay the difference of MUR {money.to_pay:,.2f} from your Invoices.' if money.to_pay else
+                       'What you paid covers it.'
+                       + (f' MUR {money.refund:,.2f} is being refunded to you.' if money.refund else ''))):
+                quotation.refresh_from_db()
+                service_quotes.notify_handyman_answer(quotation)
+            return redirect('payments:quotation_detail', pk=pk)
+
+        if money is not None and (money.paid or money.unchecked) and 'decline' in request.POST:
+            if _run(request, lambda: new_price.decline(quotation, request.user),
+                    'You declined the price. Your payment is safe: we look for another handyman.'):
+                return redirect('customer_portal:request_submitted', pk=quotation.request_id)
+            return redirect('payments:quotation_detail', pk=pk)
+
         if 'accept' in request.POST:
             done = _run(
                 request,
@@ -1351,6 +1372,13 @@ def _customer_quotation_context(quotation):
         context['final_quotation'] = getattr(quotation, 'final_material', None)
         context['higher_cost'] = (_customer_visible(quotation.extra_costs.all())
                                   .exclude(status=Quotation.REPLACED).order_by('-created_at', '-pk').first())
+        # A new handyman's price: what the customer paid already counts towards it
+        money = new_price.position(quotation) if quotation.status == Quotation.SENT else None
+        context['new_price'] = money if money and (money.paid or money.unchecked) else None
+        context['price_key'] = money.key if money else ''
+        # This price belongs to a handyman who left after the customer paid
+        old = quotation.labour_invoices.filter(invoice_type=Invoice.JOB).first() if quotation.status == Quotation.CANCELLED else None
+        context['handyman_changed'] = old if old and (old.replaced_by_id or old.on_pause or old.status == Invoice.PAID) else None
         context['job_invoice'] = (quotation.request.invoices.filter(invoice_type=Invoice.JOB)
                                   .exclude(status=Invoice.CANCELLED).order_by('-issued_at', '-pk').first())
     return context
@@ -1576,6 +1604,16 @@ def refund_action(request, pk):
 
 @role_required('admin')
 @require_POST
+def reported_transfer_close(request, pk):
+    """The administrator checked the bank: this reported transfer never arrived."""
+    payment = get_object_or_404(InvoicePayment.objects.select_related('invoice'), pk=pk)
+    _run(request, lambda: payment.invoice.close_report(request.user, payment),
+         'The reported transfer was closed and its sender was told.')
+    return redirect('payments:invoice_record_payment', pk=payment.invoice_id)
+
+
+@role_required('admin')
+@require_POST
 def invoice_cancel(request, pk):
     invoice = get_object_or_404(Invoice, pk=pk)
     no_money = request.POST.get('no_money_received') == '1'      # the admin checked: a reported transfer never came
@@ -1587,7 +1625,8 @@ def invoice_cancel(request, pk):
 # ======================================================= customer: invoices
 @role_required('customer')
 def my_invoices(request):
-    invoices = (in_lists(Invoice.objects.filter(request__customer=request.user).exclude(status=Invoice.CANCELLED),
+    invoices = (in_lists(Invoice.objects.filter(request__customer=request.user)
+                         .exclude(status=Invoice.CANCELLED, replaced_by__isnull=True),
                          'invoices', request.user)             # the archived ones are on the Archive page
                 .select_related('request').prefetch_related('payments', 'receipts').order_by('-issued_at', '-pk'))
     pager = paginate(request, invoices, noun='invoice', order='Newest first')
@@ -1601,13 +1640,13 @@ def invoice_detail(request, pk):
     if cancelled:
         messages.info(request, f'Invoice {cancelled.number} was cancelled with its visit, so there is nothing to pay.')
         return redirect('customer_portal:request_submitted', pk=cancelled.request_id)
-    invoice = get_object_or_404(
-        Invoice.objects.exclude(status=Invoice.CANCELLED).select_related(
+    invoice = get_object_or_404(          # one replaced by a new handyman's price stays readable: it has receipts
+        Invoice.objects.exclude(status=Invoice.CANCELLED, replaced_by__isnull=True).select_related(
             'request', 'labour_quotation', 'material_quotation'),
         pk=pk, request__customer=request.user)          # customers only ever see their own
     form = None
     from .inspection_fee import has_open_visit                # a cancelled visit takes no more transfers
-    if (invoice.status == Invoice.ISSUED and not invoice.request_cancelled
+    if (invoice.status == Invoice.ISSUED and not invoice.request_cancelled and not invoice.on_pause
             and not (invoice.is_inspection and not has_open_visit(invoice.request))):
         # The customer may tell us about a transfer they made (reference and, optionally, proof)
         form = TransferReportForm(request.POST or None, request.FILES or None, invoice=invoice)

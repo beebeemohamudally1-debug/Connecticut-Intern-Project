@@ -6,11 +6,11 @@ from django.utils import timezone
 
 from accounts import admin_appointments
 from jobs.models import Job
-from payments.models import MaterialPurchaseRequest, MaterialReceipt
+from payments import new_price
+from payments.models import MaterialReceipt
 from payments.payouts import suggested_amounts
 
 from . import services
-from .cancellation import agreed_price
 from .models import Appointment, InspectionRequest, ServiceRequestAssignment as Offer
 from .stages import stage_of
 from .test_cancellation import Base
@@ -36,15 +36,15 @@ class Labels(Base):
 
 
 class PaidReassign(Base):
-    def take_over(self):
-        quote, invoice = self.paid()
-        offer = self.reassign(reason='no_show')
-        services.respond_to_assignment(offer, self.bruno, True)
-        self.refresh()
-        return quote, invoice
+    """The new handyman sets his own price since the team decision of 28 Dec: the money is in test_new_price.py."""
 
     def test_scheduling_sees_the_service_quotation(self):
-        self.take_over()
+        self.paid()
+        services.respond_to_assignment(self.reassign(reason='no_show'), self.bruno, True)
+        self.refresh()
+        self.assertFalse(admin_appointments._payment_checks(self.sr)['ready'])           # his price is not approved yet
+        new_price.approve(self.quote(handyman=self.bruno), self.customer)
+        self.sr.refresh_from_db()
         checks = admin_appointments._payment_checks(self.sr)
         rows = {r['label']: r['value'] for r in checks['rows']}
         self.assertEqual((rows['Service quotation'], rows['Labour payment'], checks['ready']), ('Accepted', 'Received', True))
@@ -52,24 +52,16 @@ class PaidReassign(Base):
 
     def test_partly_bought_materials_are_counted_once(self):
         quote, _ = self.paid()
-        self.buy(quote, amount='300')             # anna bought 300 of the 500 allowance
-        offer = self.reassign(reason='no_show')
-        self.assertEqual(agreed_price(self.sr)['materials'], Decimal('200.00'))
-        services.respond_to_assignment(offer, self.bruno, True)
-        purchase = MaterialPurchaseRequest.objects.get()
-        self.assertEqual((purchase.handyman, purchase.receipts_done_at), (self.bruno, None))   # he can buy the rest
-        MaterialReceipt.objects.create(purchase_request=purchase, uploaded_by=self.bruno, image='y.png',
+        self.buy(quote, amount='300')             # anna bought 300 of the 500 for materials
+        services.respond_to_assignment(self.reassign(reason='no_show'), self.bruno, True)
+        self.refresh()
+        new = self.quote(handyman=self.bruno, price='200')                # he quotes what is still missing
+        new_price.approve(new, self.customer)                             # 1,350 of the 1,650 counts, his price is 1,350
+        MaterialReceipt.objects.create(purchase_request=new.purchase_request, uploaded_by=self.bruno, image='y.png',
                                        amount_spent=Decimal('180'), status='approved')
         job = self.book(handyman=self.bruno, days=4)
         self.assertEqual(suggested_amounts(job)[1], Decimal('180'))       # only his own receipts
         self.told(self.admin, 'repay him separately')
-
-    def test_the_offer_says_materials_are_repaid_from_receipts(self):
-        self.paid()
-        self.reassign(reason='no_show')
-        page = self.page(self.bruno, 'dashboard:job_requests')
-        self.assertContains(page, 'Your labour')
-        self.assertContains(page, 'from your approved receipts, up to this amount. It is not paid to you in advance.')
 
 
 class ReadOnlyHistory(Base):

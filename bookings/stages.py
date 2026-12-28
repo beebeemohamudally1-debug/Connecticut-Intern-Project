@@ -77,8 +77,9 @@ class Stage:
     note: str = ''          # a short reason, e.g. "A complaint is open on the job."
     unanswered: bool = False    # the Declined stage, reached because the handyman did not answer in time
     no_other: bool = False      # ...and nobody else can be offered the request, so it stays with that handyman
-    left: str = ''          # the handyman who had accepted is gone: 'withdrew' (he left) or 'replaced' (an administrator
-                            # gave the job to someone else). Never 'declined': he had accepted (review of 23 Dec).
+    left: str = ''          # the handyman who had accepted is gone: 'withdrew' (he left), 'replaced' (an administrator
+                            # gave the job to someone else) or 'price' (the customer declined his price on a paid job).
+                            # Never 'declined': he had accepted (review of 23 Dec).
     money: str = ''         # a cancelled request: 'refund' (to be refunded), 'decide' (the administrator decides),
                             # 'kept' (kept for a reason, nothing to do) or '' (nothing paid). See _cancelled_stage.
 
@@ -86,7 +87,7 @@ class Stage:
     def short(self):
         """The label for small badges."""
         if self.key == DECLINED and self.left:
-            return {'withdrew': 'Handyman withdrew', 'replaced': 'Handyman replaced'}[self.left]
+            return {'withdrew': 'Handyman withdrew', 'replaced': 'Handyman replaced', 'price': 'New price declined'}[self.left]
         if self.key == CANCELLED and self.money in ('refund', 'decide'):
             return {'refund': 'Cancelled · refund due', 'decide': 'Cancelled · to decide'}[self.money]
         if self.key == DECLINED:
@@ -178,6 +179,13 @@ class _Records:
         if any(i.invoice_type == Invoice.ADDITIONAL and i.status == Invoice.ISSUED for i in self.invoices):
             return 'partial'
         return 'paid'
+
+    def job_money(self):
+        """Checked money on the job that was not refunded: it counts towards the next handyman's price."""
+        from payments.models import Invoice, InvoicePayment, Refund
+        return any(sum(p.amount for p in i.payments.all() if p.status == InvoicePayment.CLEARED)
+                   > sum(r.amount for r in i.refunds.all() if r.status != Refund.CANCELLED)
+                   for i in self.live_invoices() if i.invoice_type in (Invoice.JOB, Invoice.ADDITIONAL))
 
     def payment_to_check(self):
         """A transfer the customer reported that an administrator has not checked yet."""
@@ -378,7 +386,7 @@ def _quotation_stage(rec, quote):
 
 def _handyman_left(rec):
     """The handyman left the job (withdrew, or an administrator reassigned it) and nobody has taken it yet.
-    Unpaid: the customer chooses another handyman. Paid: the price stays, and an administrator finds the next one
+    Unpaid: the customer chooses another handyman. Paid: an administrator finds the next one, who sets his own price
     (bookings/cancellation.py)."""
     from .models import ServiceRequestAssignment as Offer
     if not any(a.status == Offer.STATUS_ENDED for a in rec.answers):
@@ -386,16 +394,18 @@ def _handyman_left(rec):
     latest = rec.answers[-1]
     if latest.status == Offer.STATUS_ACCEPTED:
         return None                                     # the new handyman took it: the usual steps go on
-    paid = rec.payment_state() in ('paid', 'partial') or rec.payment_to_check()
+    paid = rec.job_money() or rec.payment_state() in ('paid', 'partial') or rec.payment_to_check()
     if latest.status == Offer.STATUS_SENT:
-        return make(SUBMITTED, 'Offered to a new handyman at the agreed price.' if paid else '')
+        return make(SUBMITTED, 'Offered to a new handyman, who sets his own price.' if paid else '')
     if latest.status == Offer.STATUS_ENDED:
         left = 'withdrew' if latest.ended_by_role == 'handyman' else 'replaced'
         gone = 'The handyman withdrew from the job.' if left == 'withdrew' else 'The handyman was taken off the job.'
+        if latest.end_reason == Offer.END_PRICE:
+            left, gone = 'price', "The customer declined the new handyman's price."
     else:                                               # the next handyman asked declined: a real decline
         left, gone = '', 'The new handyman declined the job.'
     if paid:
-        return make(DECLINED, f'{gone} An administrator finds a new handyman at the same price.', 'Admin', left=left)
+        return make(DECLINED, f'{gone} An administrator finds a new handyman.', 'Admin', left=left)
     return make(DECLINED, f'{gone} The customer chooses another handyman.', left=left)
 
 
@@ -585,8 +595,13 @@ def timeline_of(sr):
     events = [(sr.created_at, f'Request {sr.reference} submitted')]
     for answer in rec.answers:
         events.append((answer.sent_at, f'Sent to {_name(answer.handyman)}'))
-        if answer.responded_at and answer.status == ServiceRequestAssignment.STATUS_ACCEPTED:
+        if answer.responded_at and answer.status in (ServiceRequestAssignment.STATUS_ACCEPTED, ServiceRequestAssignment.STATUS_ENDED):
             events.append((answer.responded_at, f'Accepted by {_name(answer.handyman)}'))
+            if answer.ended_at and answer.end_reason != ServiceRequestAssignment.END_CUSTOMER_CANCELLED:
+                name = _name(answer.handyman)
+                events.append((answer.ended_at, f'{name} withdrew' if answer.ended_by_role == 'handyman' else
+                               f'Price of {name} declined by the customer' if answer.end_reason == ServiceRequestAssignment.END_PRICE
+                               else f'{name} replaced: {answer.get_end_reason_display().lower()}'))
         elif answer.responded_at and answer.status == ServiceRequestAssignment.STATUS_REJECTED:
             events.append((answer.responded_at, f'Declined by {_name(answer.handyman)}'))
     for ask in rec.inspection_asks:
@@ -615,9 +630,11 @@ def timeline_of(sr):
         events.append((invoice.issued_at, f'Invoice {invoice.number} issued'))
         for payment in invoice.payments.all():
             if payment.status == InvoicePayment.CLEARED and payment.cleared_at:
-                events.append((payment.cleared_at, f'Payment cleared on {invoice.number}'))
+                events.append((payment.cleared_at, f'MUR {payment.amount:,.2f} already paid moved to {invoice.number}'
+                               if payment.credit_from_id else f'Payment cleared on {invoice.number}'))
         for refund in invoice.refunds.all():
-            if refund.status == Refund.COMPLETED and refund.completed_at:
+            if refund.status == Refund.COMPLETED and refund.completed_at and not (
+                    refund.kind == Refund.CREDIT and refund.reason == Refund.NEW_PRICE):       # told by the payment above
                 kind = 'Credit' if refund.kind == Refund.CREDIT else 'Refund'
                 events.append((refund.completed_at, f'{kind} of MUR {refund.amount:,.2f} sent'))
     labels = {AppointmentEvent.CREATED: 'date proposed for {date}', AppointmentEvent.RESCHEDULED: 'moved to {date}',

@@ -3,12 +3,14 @@
 {% comment %}
   Reassign handyman. View: bookings.cancel_views.admin_reassign. Rules: bookings/cancellation.py.
   Context: sr, current (the accepted offer, when the handyman is still on the job), left (the last one who left),
-  waiting (an offer nobody answered yet), handymen (who can take it), price (fixed, when the customer paid), reasons, sent, back
+  waiting (an offer nobody answered yet), handymen (who can take it), paid (the customer already paid), price (what the
+  first handyman charged, when paid), first (what must be settled before: text, button, invoice), reasons, sent, back
 {% endcomment %}
 {% block title %}Reassign {{ sr.reference }} | HandyConnect{% endblock %}
 {% block page %}requests{% endblock %}
 {% block crumb %}Reassign handyman{% endblock %}
 {% block content %}
+<link rel="stylesheet" href="{% static 'payments/css/admin_quotation_lists.css' %}">
 <link rel="stylesheet" href="{% static 'bookings/css/admin_service_requests.css' %}?v=2">
 <link rel="stylesheet" href="{% static 'bookings/css/admin_reassign.css' %}">
 <a class="back" href="{{ back }}">&larr; Back to Service Request Details</a>
@@ -17,7 +19,10 @@
 <div class="ra-grid">
   <section class="card" aria-labelledby="ra-h">
     <h2 id="ra-h">Choose the new handyman</h2>
-    {% if handymen %}
+    {% if first %}
+    <p class="ra-empty">{{ first.0 }}</p>
+    <div class="ra-btns">{% if first.2 %}<a class="btn" href="{% url 'payments:invoice_record_payment' first.2.pk %}">{{ first.1 }}</a>{% else %}<a class="btn soft-red" href="{% url 'bookings:admin_cancel_request' sr.pk %}">Cancel and refund</a>{% endif %}<a class="btn o" href="{{ back }}">Go back</a></div>
+    {% elif handymen %}
     <p class="ra-lead">They can accept or decline. Listed by {{ order }}. Handymen who were already asked are not shown.</p>
     <form method="post" action="{% url 'bookings:admin_reassign' sr.pk %}">
       {% csrf_token %}
@@ -51,8 +56,10 @@
         <li><strong>{{ sr.service_address|default:"No address" }}</strong>{% if sr.preferred_date %}The customer prefers {{ sr.preferred_date|date:"d M Y" }}.{% endif %}</li>
       </ul></section>
     <section class="card" aria-labelledby="ra-price"><h2 id="ra-price">Price</h2>
-      {% if price %}<p class="ra-price">MUR {{ price.total|floatformat:"2g" }}</p><p class="ra-lead">The customer already paid or reported a transfer, so the price is fixed. The new handyman sees it before accepting: labour MUR {{ price.labour|floatformat:"2g" }}, and materials still to buy up to MUR {{ price.materials|floatformat:"2g" }}, repaid from his approved receipts.</p>
-      {% if price.bought %}<p class="ra-lead"><strong>Materials for MUR {{ price.bought|floatformat:"2g" }} of MUR {{ price.allowance|floatformat:"2g" }} were already bought.</strong> Each handyman is repaid his own approved receipts. The handyman who bought them is not on the job payout: repay him separately, and agree how the materials reach the customer.</p>{% endif %}
+      {% if price %}<p class="ra-lead"><strong>The new handyman sets his own price.</strong> What the customer already paid counts towards it: the customer approves the new price, then pays only the difference or gets it back.</p>
+      <p class="ra-lead">For information, the first price was MUR {{ price.labour|floatformat:"2g" }} for labour and MUR {{ price.materials|floatformat:"2g" }} for materials.</p>
+      {% if price.bought %}<p class="ra-lead"><strong>Materials for MUR {{ price.bought|floatformat:"2g" }} were already bought.</strong> They stay paid and are left with the customer. Repay the handyman who bought them from his approved receipts, and review any receipt that still waits.</p>{% endif %}
+      {% elif paid %}<p class="ra-lead">The customer already paid. The new handyman sets his own price.</p>
       {% else %}<p class="ra-lead">Nothing is paid for the job. {% if current %}The quotation and unpaid invoices are cancelled, and the{% else %}The{% endif %} new handyman sends his own quotation.</p>{% endif %}
     </section>
   </div>

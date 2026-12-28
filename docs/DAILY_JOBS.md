@@ -7,6 +7,7 @@ stop the others:
 |---|---|
 | `send_work_reminders` | Reminds the customer and the handyman before the work date |
 | `send_overdue_reminders` | Reminds customers of invoices past their due date |
+| `send_unanswered_reminders` | Reminds a handyman of a request he has not answered, then gives it back to the customer |
 | `run_subscriptions` | Sends handymen their subscription invoices and the reminders before and after the paid period ends |
 | `confirm_completed_jobs` | Confirms completed jobs the customer did not answer in time |
 | `expire_quotations` | Closes quotations past their validity, where that work is installed |

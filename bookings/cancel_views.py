@@ -121,8 +121,8 @@ def withdraw(request, pk):
             messages.success(request, f'You are no longer on {sr.reference}. The customer was told.')
         return redirect(back)
     return render(request, 'dashboard/handyman_withdraw.html', {
-        'offer': offer, 'sr': sr, 'form': form, 'fixed': cancellation.price_is_fixed(sr),
-        'bought': cancellation.materials_bought(sr), 'back': f'{back}?job=r{sr.pk}',
+        'offer': offer, 'sr': sr, 'form': form, 'paid': cancellation.already_paid(sr),
+        'bought': cancellation.materials_bought(sr, request.user), 'back': f'{back}?job=r{sr.pk}',
         'visit': sr.appointments.filter(handyman=request.user, status__in=['pending', 'confirmed']).order_by(
             'appointment_date').first()})
 
@@ -162,7 +162,8 @@ def admin_reassign(request, pk):
             .order_by('-ended_at', '-pk').first())
     return render(request, 'bookings/admin_reassign.html', {
         'sr': sr, 'back': back, 'current': current, 'left': left, 'handymen': handymen, 'sent': sent,
-        'reasons': REPLACE_REASONS, 'order': ranking_label(), 'price': cancellation.agreed_price(sr),
+        'reasons': REPLACE_REASONS, 'order': ranking_label(), 'price': cancellation.earlier_price(sr),
+        'paid': cancellation.already_paid(sr), 'first': cancellation.reassign_first(sr),
         'waiting': sr.handyman_responses.select_related('handyman').filter(status=Offer.STATUS_SENT).first()})
 
 

@@ -21,7 +21,7 @@ from .forms import (
 from .models import Job, ProgressReport, TimeLog, WorkEvidence, VisitLocationIssue
 from .visits import (active_travel, attach_arrival, before_booked_date, pending_absence,
                      record_location_issue, visit_context)
-from bookings.cancellation import withdraw_issue
+from bookings.cancellation import cancel_plan, withdraw_issue
 from bookings.models import Appointment, AppointmentEvent, ServiceRequest
 from .permissions import base_template_for, get_role, role_required
 from .signals import job_completed
@@ -92,6 +92,8 @@ def job_detail(request, pk):
         context['report_form'] = ProgressReportForm(instance=today)
         context['evidence_form'] = EvidenceForm(job=job)
         context['complete_form'] = CompletionForm()
+    if role == 'customer' and job.is_open:              # until the first clock-in the customer cancels here
+        context['can_cancel'] = job.service_request is not None and cancel_plan(job.service_request).allowed
     if role == 'admin':
         context['flag_form'] = FlagForm()
         context['location_issues'] = job.location_issues.all()

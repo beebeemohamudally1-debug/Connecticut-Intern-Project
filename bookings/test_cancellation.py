@@ -11,7 +11,7 @@ from django.utils import timezone
 from accounts.models import HandymanProfile, User
 from jobs.models import Job, TimeLog
 from notifications.models import Notification
-from payments import auto_invoice
+from payments import auto_invoice, new_price
 from payments.completion import JobCompletion
 from payments.models import Invoice, InvoicePayment, MaterialPurchaseRequest, MaterialReceipt, Quotation, Refund
 from payments.payouts import HandymanPayout, suggested_amounts
@@ -20,7 +20,7 @@ from payments.subscriptions import HandymanSubscription
 from services.models import ServiceArea, ServiceCategory
 
 from . import cancellation, services
-from .cancellation import PlanChanged, agreed_price, cancel_plan, price_is_fixed
+from .cancellation import PlanChanged, already_paid, cancel_plan, earlier_price
 from .models import Appointment, ServiceRequest, ServiceRequestAssignment as Offer
 
 NOTE = 'My van broke down this week.'
@@ -252,7 +252,7 @@ class RefundRulesTests(Base):
         quote.refresh_from_db()
         Payment.objects.create(quotation=quote, amount=quote.total_amount, date_received=timezone.localdate(),
                                method='bank_transfer', recorded_by=self.admin)
-        self.assertTrue(price_is_fixed(self.sr))
+        self.assertTrue(already_paid(self.sr))
         self.assertEqual(len(self.cancel().to_check), 1)
 
 
@@ -493,6 +493,7 @@ class WithdrawTests(Base):
 # ============================================================ the administrator reassigns
 class ReassignTests(Base):
     def test_paid_job_from_start_to_payout(self):
+        """Team decision of 28 Dec: the new handyman sets his own price (test_new_price.py has the money)."""
         quote, invoice = self.paid()
         self.book()
         offer = self.reassign(reason='no_show')
@@ -500,20 +501,23 @@ class ReassignTests(Base):
         self.assertEqual((offer.status, offer.sent_by, self.sr.chosen_handyman), ('sent', self.admin, self.bruno))
         self.told(self.anna, 'no longer on')
         page = self.page(self.bruno, 'dashboard:job_requests')
-        self.assertContains(page, 'The price is already agreed')
-        self.assertContains(page, 'MUR 1,000.00')                     # his labour, without the fee
-        self.assertContains(page, 'Materials still to buy, up to')    # 500, repaid from his receipts
+        self.assertContains(page, 'You set your own price')
+        self.assertContains(page, 'MUR 1,000.00')                     # the first labour price, without the fee
         self.assertContains(page, 'MUR 500.00')
         services.respond_to_assignment(offer, self.bruno, True)
         self.refresh()
         quote.refresh_from_db()
-        self.assertEqual((self.sr.status, quote.handyman, quote.created_by, quote.status), ('assigned', self.bruno, self.anna, 'accepted'))
-        self.assertEqual(MaterialPurchaseRequest.objects.get().handyman, self.bruno)
-        self.assertIn('already sent', can_quote(self.bruno, self.sr))
-        self.told(self.customer, 'at the same price')
+        self.assertEqual((self.sr.status, quote.handyman, quote.status), ('assigned', self.anna, 'cancelled'))
+        self.assertEqual(MaterialPurchaseRequest.objects.get().handyman, self.anna)      # her receipts stay hers
+        self.assertEqual(can_quote(self.bruno, self.sr), '')
+        self.told(self.customer, 'What you paid counts towards it')
         works = self.page(self.bruno, 'dashboard:assigned_jobs').context['works']
-        self.assertEqual(works[0].service_quotation, quote)
+        self.assertIsNone(works[0].service_quotation)
         self.assertEqual(self.page(self.anna, 'dashboard:assigned_jobs').context['works'], [])
+        with self.assertRaises(ValidationError):
+            self.book(handyman=self.bruno, days=4)                    # not before his price is approved
+        new_quote = self.quote(handyman=self.bruno, labour='1000', price='500')
+        new_invoice, _ = new_price.approve(new_quote, self.customer)
         job = self.book(handyman=self.bruno, days=4)
         self.assertEqual(job.handyman, self.bruno)
         Job.objects.filter(pk=job.pk).update(status='completed', completed_at=timezone.now())
@@ -525,7 +529,7 @@ class ReassignTests(Base):
         JobCompletion.review_job(self.admin, job)
         payout = HandymanPayout.record(self.admin, job, labour_amount='1000', materials_amount='0',
                                        date_paid=timezone.localdate(), method='bank_transfer')
-        self.assertEqual((payout.handyman, payout.invoice), (self.bruno, invoice))
+        self.assertEqual((payout.handyman, payout.invoice), (self.bruno, new_invoice))
 
     def test_paid_offer_declined(self):
         self.paid()
@@ -560,20 +564,19 @@ class ReassignTests(Base):
         quote.refresh_from_db()
         invoice.refresh_from_db()
         self.assertEqual((quote.status, invoice.status), ('cancelled', 'cancelled'))
-        self.assertIsNone(agreed_price(self.sr))
+        self.assertIsNone(earlier_price(self.sr))
         services.respond_to_assignment(offer, self.bruno, True)
         self.refresh()
         self.assertEqual(can_quote(self.bruno, self.sr), '')
 
     def test_materials_bought_by_the_first_handyman_stay_his(self):
         quote, _ = self.paid()
-        self.buy(quote)                                               # 480 of the 500 allowance
+        self.buy(quote)                                               # 480 of the 500 for materials
         self.reassign(reason='no_show')
-        price = agreed_price(self.sr)
-        self.assertEqual((price['materials'], price['bought'], price['total']), (Decimal('20.00'), Decimal('480'), Decimal('1020.00')))
+        price = earlier_price(self.sr)
+        self.assertEqual((price['labour'], price['materials'], price['bought']), (Decimal('1000.00'), Decimal('500.00'), Decimal('480')))
         services.respond_to_assignment(Offer.objects.get(handyman=self.bruno), self.bruno, True)
-        # Review 23 Dec: the new handyman can buy what is missing; the receipts stay anna's, so she is repaid them
-        self.assertEqual(MaterialPurchaseRequest.objects.get().handyman, self.bruno)
+        self.assertEqual(MaterialPurchaseRequest.objects.get().handyman, self.anna)
         self.assertEqual(MaterialReceipt.objects.get().uploaded_by, self.anna)
         self.told(self.admin, 'Materials for MUR 480.00 were already bought (Anna MUR 480.00)')
 

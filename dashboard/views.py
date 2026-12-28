@@ -227,10 +227,10 @@ def job_requests(request):
         anchor='answered-requests',
     )
 
-    from bookings.cancellation import agreed_price
+    from bookings.cancellation import earlier_price
     new = list(new_pagination['page'].object_list)
     for a in new:
-        a.price = agreed_price(a.service_request)          # a job that is already paid: the price is fixed
+        a.price = earlier_price(a.service_request)         # a job that is already paid: he sees the first price
     answered = list(answered_pagination['page'].object_list)
     for a in answered:
         sr = a.service_request
@@ -241,6 +241,8 @@ def job_requests(request):
             and sr.status == ServiceRequest.STATUS_ASSIGNED
             and a.inspection is None
             and not any(q.status != 'cancelled' for q in sr.quotations.all())
+            and not any(v.appointment_type == Appointment.TYPE_INSPECTION and v.status != Appointment.STATUS_CANCELLED
+                        for v in sr.appointments.all())       # an earlier handyman already visited
         )
         # the inspection visit (not a cancelled one), and whether it can be marked as done
         a.visit = max((v for v in sr.appointments.all() if v.handyman_id == request.user.id
@@ -248,7 +250,8 @@ def job_requests(request):
                        and v.status != Appointment.STATUS_CANCELLED), key=lambda v: v.pk, default=None)
         a.visit_can_be_done = bool(a.visit and can_complete_inspection(a.visit))
         a.fee_refunded = bool(a.inspection and a.inspection.status == 'accepted' and fee_refunded(sr))
-        a.can_quote_now = sr.status == ServiceRequest.STATUS_ASSIGNED and not sr.quotations.all()
+        a.can_quote_now = (sr.status == ServiceRequest.STATUS_ASSIGNED
+                           and not any(q.status != 'cancelled' for q in sr.quotations.all()))
 
     return render(
         request,

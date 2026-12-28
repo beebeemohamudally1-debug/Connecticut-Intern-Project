@@ -207,7 +207,7 @@ thead th{background:var(--bg);color:var(--muted)}
 .map-preview{display:block;width:100%;height:240px;margin-top:14px;border:1px solid var(--line);border-radius:12px;background:var(--tag)}
 @media (max-width:1023px){.go-there{min-height:44px}}
 
-/* ---------- 15. Leaving a job, and a job taken over at an agreed price ---------- */
+/* ---------- 15. Leaving a job, and a job another handyman started ---------- */
 .content .btn-o.is-danger{color:var(--danger);border-color:var(--danger)}
 .content .btn-o.is-danger:hover{background:var(--danger-bg)}
 .content .btn.is-danger{background:var(--danger);border-color:var(--danger);color:#FFFFFF}

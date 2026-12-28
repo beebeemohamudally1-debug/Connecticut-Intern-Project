@@ -36,7 +36,7 @@ from bookings.services import (
 from bookings.services import can_answer_inspection, can_choose_another, latest_inspection, send_request
 from bookings.slots import SLOT_OPTIONS
 from bookings.cancel_views import cancel_help_url
-from bookings.cancellation import cancel_plan, cancelled_summary, price_is_fixed
+from bookings.cancellation import already_paid, cancel_plan, cancelled_summary
 from bookings.stages import CUSTOMER_STAGE_CHOICES, DECLINED, customer_stage, with_records as stage_records
 
 # ---------------------------------------------------------------- helpers
@@ -251,7 +251,7 @@ def request_submitted(request, pk):
     notes = re.search(r'\nAccess notes: (.*)\Z', text, re.S)
     plan = cancel_plan(sr)
     replacing = bool(offer and offer.status in (Offer.STATUS_REJECTED, Offer.STATUS_ENDED)
-                     and sr.status != 'cancelled' and price_is_fixed(sr))
+                     and sr.status != 'cancelled' and already_paid(sr))
     chosen = sr.chosen_handyman
     name = (chosen.get_full_name() or chosen.username) if chosen else 'your handyman'
     choose = can_choose_another(sr)
@@ -339,13 +339,22 @@ def _banner(sr, offer, name, choose, just_sent, replacing=False, inspection=None
     if sr.status == 'completed':
         return {'tone': 'ok', 'icon': 'i-check', 'title': 'Job completed', 'text': 'Thanks for using HandyConnect.'}
     if replacing:
+        why = (f'You declined the price of {name}.' if offer.end_reason == Offer.END_PRICE else f'{name} cannot do this job.')
         return {'tone': 'warn', 'icon': 'i-clock', 'title': 'We are finding you another handyman',
-                'text': f'{name} cannot do this job. Your payment is safe and the price stays the same. '
-                        'We will tell you as soon as someone accepts.'}
+                'text': f'{why} Your payment is safe. The next handyman sends you his own price: what you paid counts '
+                        'towards it, so you pay only the difference or get it back.'}
     if sr.status == 'booked':
         return {'tone': 'ok', 'icon': 'i-calendar', 'title': 'Your service is booked', 'text': 'See Appointments for the date and time.'}
     if offer and offer.status == Offer.STATUS_ACCEPTED:
         q = _shown_quote(sr)
+        if q and q.status == 'sent' and already_paid(sr):
+            return {'tone': 'warn', 'icon': 'i-alert', 'title': 'Your new price is ready',
+                    'text': f'{name} has sent his price. What you already paid counts towards it. Review it to see what changes.',
+                    'action': ('Review the new price', reverse('payments:quotation_detail', args=[q.pk]))}
+        if q and q.status == 'cancelled' and already_paid(sr):
+            return {'tone': 'ok', 'icon': 'i-check', 'title': f'{name} accepted your request',
+                    'text': 'He sends you his own price next. What you already paid counts towards it: you pay only the '
+                            'difference, or get it back.'}
         if q and q.status == 'sent':
             return {'tone': 'warn', 'icon': 'i-alert', 'title': 'Your quotation is ready',
                     'text': f'{name} has sent a fixed MUR price. Review it and accept it to book your visit.',
@@ -384,13 +393,14 @@ def _steps(sr, offer, name, submitted, replacing=False):
     accepted = (bool(offer and offer.status == Offer.STATUS_ACCEPTED) or sr.status in ('booked', 'completed')
                 or bool(offer and offer.status == Offer.STATUS_ENDED and sr.status == 'cancelled'))
     q = _shown_quote(sr)
-    quoted = bool(q and q.status == 'accepted')
+    quoted = bool(q and q.status == 'accepted' and not replacing)          # the next handyman sends his own price
     if accepted:
         answer = ('done', f'{name} accepted', timezone.localtime(offer.responded_at).strftime('%B %d, %Y') if offer and offer.responded_at else 'Accepted')
     elif offer and offer.status == Offer.STATUS_REJECTED:
         answer = ('bad', f'{name} declined', 'We are asking another handyman.' if replacing else 'Choose another handyman.')
     elif offer and offer.status == Offer.STATUS_ENDED:
-        answer = ('bad', f'{name} left the job', 'We are asking another handyman.' if replacing else 'Choose another handyman.')
+        answer = ('bad', f'You declined the price of {name}' if offer.end_reason == Offer.END_PRICE else f'{name} left the job',
+                  'We are asking another handyman.' if replacing else 'Choose another handyman.')
     else:
         answer = ('now', 'Handyman response', f'Waiting for {name} to accept or decline.')
     received = {'state': 'done', 'title': 'Request received', 'text': f'{submitted} · Your details are saved'}
@@ -409,7 +419,8 @@ def _steps(sr, offer, name, submitted, replacing=False):
         received,
         {'state': answer[0], 'title': answer[1], 'text': answer[2]},
         {'state': 'done' if quoted else ('now' if accepted else 'todo'), 'title': 'Review your quotation',
-         'text': 'Accepted.' if quoted else ('Your quotation is ready to review.' if q and q.status == 'sent' else 'You’ll receive an alert when pricing is ready.')},
+         'text': 'Accepted.' if quoted else ('Your quotation is ready to review.' if q and q.status == 'sent' else
+                                               'Your new handyman sends you his own price.' if replacing else 'You’ll receive an alert when pricing is ready.')},
         {'state': 'done' if sr.status in ('booked', 'completed') else ('now' if quoted else 'todo'),
          'title': 'Confirm your appointment', 'text': 'Accept, pay offline, then await admin confirmation.'},
     ]

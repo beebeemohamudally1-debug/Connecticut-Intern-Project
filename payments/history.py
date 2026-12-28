@@ -15,7 +15,8 @@ def customer_payment_rows(user, include_refunds=False):
     (the Payments page); other lists of payments, such as the customer History page, do not get them."""
     rows = []
     transfers = (InvoicePayment.objects.filter(invoice__request__customer=user)
-                 .exclude(invoice__status=Invoice.CANCELLED)
+                 .exclude(invoice__status=Invoice.CANCELLED, invoice__replaced_by__isnull=True)
+                 .exclude(credit_from__isnull=False)      # money of a replaced invoice: its transfer is already here
                  .select_related('invoice', 'invoice__request', 'receipt'))
     for p in transfers:
         receipt = getattr(p, 'receipt', None) if p.is_cleared else None
