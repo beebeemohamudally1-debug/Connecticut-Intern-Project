@@ -1,0 +1,48 @@
+{% comment %}
+  Reschedule a confirmed visit (spec 4.7). Context: panel (bookings.rescheduling.panel_for), next, csrf_token.
+  Used in the customer's Appointments page and the handyman's Assigned Jobs page.
+{% endcomment %}
+{% load static %}{% if panel %}
+<link rel="stylesheet" href="{% static 'bookings/css/reschedule.css' %}?v=1">
+<section class="rs-box" id="reschedule-{{ panel.appointment.pk }}" aria-label="Reschedule this visit" data-hook="reschedule-panel">
+  {% if panel.request %}
+    <div class="rs-open">
+      {% if panel.mine %}
+        <p><strong>You asked to move this visit</strong> from {{ panel.old_when }} to {{ panel.new_when }}.</p>
+        {% if panel.request.reason %}<p class="rs-small">Reason: {{ panel.request.reason }}</p>{% endif %}
+        <p class="rs-small">Waiting for the other side to answer. The visit stays on {{ panel.old_when }} until they accept.</p>
+        <form method="post" action="{% url 'bookings:reschedule_answer' panel.request.pk %}">
+          {% csrf_token %}<input type="hidden" name="next" value="{{ next }}">
+          <button class="rs-btn rs-light" type="submit" name="action" value="withdraw">Withdraw request</button>
+        </form>
+      {% else %}
+        <p><strong>{{ panel.asker }} asks to move this visit</strong> from {{ panel.old_when }} to {{ panel.new_when }}.</p>
+        {% if panel.request.reason %}<p class="rs-small">Reason: {{ panel.request.reason }}</p>{% endif %}
+        <p class="rs-small">If you accept, the visit moves at once. If you decline, it stays on {{ panel.old_when }}.</p>
+        <form method="post" action="{% url 'bookings:reschedule_answer' panel.request.pk %}" class="rs-actions">
+          {% csrf_token %}<input type="hidden" name="next" value="{{ next }}">
+          <button class="rs-btn rs-main" type="submit" name="action" value="accept">Accept new time</button>
+          <button class="rs-btn rs-light" type="submit" name="action" value="decline">Decline</button>
+        </form>
+      {% endif %}
+    </div>
+  {% elif panel.can_ask %}
+    <details class="rs-ask">
+      <summary>Ask to reschedule</summary>
+      <form method="post" action="{% url 'bookings:reschedule_ask' panel.appointment.pk %}" class="rs-form">
+        {% csrf_token %}<input type="hidden" name="next" value="{{ next }}">
+        <p class="rs-small">Now: {{ panel.appointment.appointment_date|date:"d M Y" }} ({{ panel.appointment.get_time_slot_display }}). The other side must accept before the visit moves.</p>
+        <label for="rs-date-{{ panel.appointment.pk }}">New date</label>
+        <input class="rs-in" id="rs-date-{{ panel.appointment.pk }}" type="date" name="date" required min="{{ panel.today }}" max="{{ panel.max_date }}">
+        <label for="rs-slot-{{ panel.appointment.pk }}">New time</label>
+        <select class="rs-in" id="rs-slot-{{ panel.appointment.pk }}" name="slot" required>
+          {% for value, label in panel.slot_choices %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+        </select>
+        <label for="rs-why-{{ panel.appointment.pk }}">Reason (optional)</label>
+        <input class="rs-in" id="rs-why-{{ panel.appointment.pk }}" type="text" name="reason" maxlength="{{ panel.reason_max }}" placeholder="For example: I have to be away that day">
+        <button class="rs-btn rs-main" type="submit">Send request</button>
+      </form>
+    </details>
+  {% endif %}
+</section>
+{% endif %}

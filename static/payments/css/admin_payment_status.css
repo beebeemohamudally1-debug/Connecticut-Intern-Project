@@ -39,11 +39,12 @@
 .ps-sum .ps-left dd { color: var(--orange); }
 
 /* Job invoice */
-.ps-invoice { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 10px; padding: 10px 14px; background: #F7F9FC; border: 1px solid var(--line); border-radius: 10px; }
+.ps-invoice { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; margin-top: 10px; padding: 10px 14px; background: #F7F9FC; border: 1px solid var(--line); border-radius: 10px; }
 .ps-invoice strong { color: var(--navy); }
 .ps-invoice .btn { flex: none; height: 38px; padding: 0 16px; display: inline-flex; align-items: center; font: inherit; font-size: 14px; font-weight: 600; text-decoration: none; cursor: pointer; }
 .ps-invoice .btn[disabled] { opacity: 0.5; cursor: not-allowed; }
 .ps-tag.is-late { color: #B74555; background: #FEEDF0; }
+.ps-tag.is-closed { color: #5B6472; background: #EEF0F3; }
 
 /* Checklist */
 .ps-checks { margin: 0; padding: 0; list-style: none; }
@@ -79,7 +80,7 @@
 }
 
 /* View Receipt pop-up */
-.ps-btns { display: flex; gap: 8px; }
+.ps-btns { display: flex; flex-wrap: wrap; gap: 8px; }
 .ps-rows { margin: 12px 0 0; }
 .ps-rows div { display: flex; justify-content: space-between; gap: 16px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
 .ps-rows dt { color: #64748B; }
