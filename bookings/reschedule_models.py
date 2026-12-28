@@ -53,3 +53,26 @@ def close_requests_when_the_visit_changes(sender, instance, created, **kwargs):
     else:
         stale = open_ones.exclude(still_same)
     stale.update(status=RescheduleRequest.LAPSED, responded_at=timezone.now())
+
+
+def _close_for_job(job):
+    """Work has started or a visit was reported on this job: its open requests are closed for good."""
+    from django.utils import timezone
+    RescheduleRequest.objects.filter(
+        status=RescheduleRequest.PENDING, appointment__service_request_id=job.service_request_id,
+        appointment__handyman_id=job.handyman_id,
+    ).update(status=RescheduleRequest.LAPSED, responded_at=timezone.now())
+
+
+@receiver(post_save, sender='jobs.VisitAttempt')
+def close_requests_when_a_visit_is_reported(sender, instance, created, **kwargs):
+    """On the way, arrived or "customer not at home": the admin or the work now decides, so an open request closes
+    for good and cannot come back when the report is reviewed."""
+    if instance.status in ('travelling', 'arrived', 'absent'):
+        _close_for_job(instance.job)
+
+
+@receiver(post_save, sender='jobs.Job')
+def close_requests_when_the_job_moves_on(sender, instance, created, **kwargs):
+    if not created and instance.status != 'assigned':
+        _close_for_job(instance)

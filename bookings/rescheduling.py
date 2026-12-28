@@ -44,7 +44,9 @@ def _slot_label(slot):
 def _link(user, appointment):
     """Where a notification takes this person: the handyman's own job on the Assigned Jobs page, else Appointments."""
     if user.pk == appointment.handyman_id:
-        return reverse('dashboard:assigned_jobs') + f'?job=r{appointment.service_request_id}'
+        job = _job_of(appointment)       # the page finds a booked job by j<job id>, a request without one by r<id>
+        key = f'j{job.pk}' if job else f'r{appointment.service_request_id}'
+        return reverse('dashboard:assigned_jobs') + f'?job={key}'
     return _appointments_link(user)
 
 

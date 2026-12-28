@@ -265,14 +265,14 @@ class RescheduleTests(TestCase):
     def test_handyman_links_open_the_job_and_admins_hear_of_a_withdrawal(self):
         rr = self.ask()
         link = Notification.objects.filter(recipient=self.handyman).latest('pk').url
-        self.assertEqual(link, reverse('dashboard:assigned_jobs') + f'?job=r{self.sr.pk}')
+        self.assertEqual(link, reverse('dashboard:assigned_jobs') + f'?job=j{self.job.pk}')
         withdraw_reschedule(rr, self.customer)
         self.assertEqual(Notification.objects.filter(recipient=self.admin, title='Reschedule request withdrawn').count(), 1)
         rr = request_reschedule(self.appt, self.handyman, self.new_day, AFTERNOON, '')
         answer_reschedule(rr, self.customer, True)
         for note in Notification.objects.filter(recipient=self.handyman):
             if note.url.startswith(reverse('dashboard:assigned_jobs')):
-                self.assertTrue(note.url.endswith(f'?job=r{self.sr.pk}'))
+                self.assertTrue(note.url.endswith(f'?job=j{self.job.pk}'))
 
     def test_waiting_absence_report_leaves_the_decision_to_the_admin(self):
         attempt = VisitAttempt.objects.create(job=self.job, status=VisitAttempt.ABSENT)
@@ -286,10 +286,33 @@ class RescheduleTests(TestCase):
 
     def test_open_request_closes_when_an_absence_is_reported(self):
         rr = self.ask()
-        VisitAttempt.objects.create(job=self.job, status=VisitAttempt.ABSENT)
+        attempt = VisitAttempt.objects.create(job=self.job, status=VisitAttempt.ABSENT)
+        self.assertEqual(RescheduleRequest.objects.get(pk=rr.pk).status, 'lapsed')       # saved as closed
         self.assertIsNone(open_request(self.appt))
         with self.assertRaises(ValidationError):
             answer_reschedule(rr, self.handyman, True)
+        attempt.reviewed_at = timezone.now()                                              # the admin reviews it
+        attempt.save()
+        self.assertIsNone(open_request(self.appt))
+        with self.assertRaises(ValidationError):
+            answer_reschedule(rr, self.handyman, True)
+        self.appt.refresh_from_db()
+        self.assertEqual(self.appt.appointment_date, self.day)
+
+    def test_open_request_closes_for_good_when_travel_or_work_starts(self):
+        for how in ('travel', 'job'):
+            with self.subTest(how=how):
+                RescheduleRequest.objects.all().delete()
+                Job.objects.filter(pk=self.job.pk).update(status=Job.ASSIGNED)
+                VisitAttempt.objects.all().delete()
+                rr = self.ask()
+                if how == 'travel':
+                    VisitAttempt.objects.create(job=self.job, status=VisitAttempt.TRAVELLING)
+                else:
+                    self.job.refresh_from_db()
+                    self.job.status = Job.IN_PROGRESS
+                    self.job.save()
+                self.assertEqual(RescheduleRequest.objects.get(pk=rr.pk).status, 'lapsed')
 
     # ---- pages
     def test_panel_shows_the_right_buttons(self):
