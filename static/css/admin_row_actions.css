@@ -1,0 +1,155 @@
+/* Row actions on the admin lists (section 6.12, Action buttons): the row buttons, the warning pop-up
+   and the saved / refused message. Used with templates/accounts/_row_actions.html and
+   static/js/admin_row_actions.js. Team colours from static/css/style.css. */
+
+/* ---------- Buttons in a row ---------- */
+/* The buttons sit side by side on one line, compact, so a row stays one line high and the page fits the screen */
+.ra-row { position: relative; display: inline-flex; flex-wrap: nowrap; align-items: center; gap: 6px; }
+/* One size for every button of a row, on every list: Archive and the plain View / Edit links too.
+   View, Edit, Review... are narrow; the actions (Suspend, Approve, Archive...) share one wider size */
+.ra-row { --ra-link: 68px; --ra-act: 92px; }
+.ra-row .btn, .ra-row .ra-btn.ra-btn, .ra-row .arc-one .arc-btn.is-small,
+.lq-table td .ra-row .btn, .um-table td .ra-row .btn, .wp-table td .ra-row .btn, .cq-table td .ra-row .btn {
+  display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;
+  width: auto; min-width: var(--ra-act); height: 32px; margin: 0; padding: 0 4px;
+  font-size: 13px; font-weight: 600; line-height: 1; white-space: nowrap; border-radius: 6px;
+}
+.ra-row .btn:not(.ra-btn).s { min-width: var(--ra-link); }
+.ra-row .arc-one .arc-btn.is-main { color: #C2581D; border-color: var(--orange); }
+/* The Actions column is only as wide as its buttons; the space left goes to the other columns */
+@media (min-width: 1101px) { table:has(.ra-row) th:last-child { width: 1%; } }
+/* The status badge is less tall, so a note under it (Lapsed...) fits in the row without touching its lines */
+.um-table td .b { padding-top: 0; padding-bottom: 0; line-height: 24px; height: 24px; }
+.um-table td .u-sub { width: 96px; margin: 1px 0 0; font-size: 11px; line-height: 14px; text-align: center; }
+@media (max-width: 760px) {                    /* phone: the three buttons fit on one line, on the right */
+  .ra-row { justify-content: flex-end; }
+  .um-table td .b { margin-left: auto; }
+  .um-table td .u-sub { width: auto; margin: 0 0 0 8px; }
+}
+@media (max-width: 1440px) { .ra-row { --ra-link: 60px; --ra-act: 88px; gap: 4px; } .ra-row .btn.btn.btn, .ra-row .arc-one .arc-btn.is-small { padding: 0 2px; } }
+@media (min-width: 1024px) and (max-width: 1440px) {
+  .lq-table:has(.ra-row) th, .lq-table:has(.ra-row) td, .wp-table th, .wp-table td { padding: 0 8px; }
+}
+@media (max-width: 1100px) { .ra-row { flex-wrap: wrap; } .table-wrap:has(.ra-row) { overflow-x: auto; contain: inline-size; } }
+.wp-table .b.re { color: #B74555; background: #FEEDF0; }
+.lq-table .lq-amt, .lq-table .lq-sub { white-space: nowrap; }      /* "MUR 2,530.00" and dates stay on one line */
+.lq-table:has(.ra-row) td[data-label="Updated"], .lq-table:has(.ra-row) td[data-label="Received"], .lq-table:has(.ra-row) td[data-label="Submitted"], .lq-table:has(.ra-row) td[data-label="Date"] { white-space: nowrap; }
+.lq-table .sr-st { width: auto; min-width: 136px; }      /* "Handyman not answered" stays inside its badge */
+.lq-table .lq-id { white-space: nowrap; }      /* QT-1026 stays on one line next to the buttons */
+.ra-row form, .ra-row.ra-row .arc-one { display: inline; margin: 0; }
+.btn.ra-btn { white-space: nowrap; transition: background 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease; }
+.btn.ra-btn:hover { filter: none; transform: translateY(-1px); box-shadow: 0 4px 10px rgba(20, 45, 72, 0.12); }
+.btn.ra-btn.ra-ok { color: var(--green); border-color: var(--green); }
+.btn.ra-btn.ra-ok:hover { background: #E8F6F1; }
+.btn.ra-btn.ra-warn { color: #C2581D; border-color: var(--orange); }
+.btn.ra-btn.ra-warn:hover { background: #FFF1E8; }
+.btn.ra-btn.ra-bad { color: var(--red); border-color: var(--red); }
+.btn.ra-btn.ra-bad:hover { background: #FDF0F0; }
+/* An action that cannot be done yet: still opens the pop-up, which says why */
+.btn.ra-btn.ra-off { color: var(--muted); background: var(--grey-bg); border-color: var(--line); }
+.btn.ra-btn.ra-off:hover { border-color: var(--border); }
+
+/* ---------- Warning pop-up ---------- */
+.ra-modal {
+  width: min(460px, calc(100% - 32px));
+  max-height: calc(100vh - 48px);
+  overflow: auto;
+  padding: 28px 24px 22px;
+  color: var(--text);
+  text-align: center;
+  background: var(--white);
+  border: 0;
+  border-radius: 14px;
+  box-shadow: 0 24px 60px rgba(20, 45, 72, 0.32);
+}
+.ra-modal[open] { animation: ra-in 0.18s ease-out; }
+@keyframes ra-in { from { opacity: 0; transform: translateY(8px) scale(0.98); } to { opacity: 1; transform: none; } }
+.ra-modal::backdrop { background: rgba(20, 45, 72, 0.55); }
+.ra-icon {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 52px; height: 52px; font-size: 24px; font-weight: 700;
+  color: #8A3A0B; background: #FFE6D5; border-radius: 50%;
+}
+.ra-modal.is-bad .ra-icon { color: var(--red); background: #F8E1E1; }
+.ra-modal.is-ok .ra-icon { color: var(--green); background: #DDF3EC; }
+.ra-modal.is-off .ra-icon { color: var(--navy); background: var(--light-blue); }
+.ra-modal h2 { margin: 14px 0 8px; font-size: 20px; color: var(--navy); }
+.ra-text { margin: 0 0 6px; line-height: 1.5; }
+.ra-list {
+  margin: 12px 0 0; padding: 10px 14px 10px 30px;
+  text-align: left; font-size: 14px; line-height: 1.5;
+  background: #FFF7EF; border: 1px solid #FBD9C2; border-radius: 10px;
+}
+.ra-modal.is-off .ra-list { background: var(--light-blue); border-color: var(--line); }
+.ra-reason { display: block; margin-top: 16px; text-align: left; }
+.ra-reason span { display: block; margin-bottom: 6px; font-size: 14px; font-weight: 600; color: var(--navy); }
+.ra-reason textarea {
+  width: 100%; min-height: 84px; padding: 10px 12px; resize: vertical;
+  font: inherit; font-size: 14px; color: var(--text);
+  border: 1px solid var(--border); border-radius: 8px;
+}
+.ra-reason textarea:focus { outline: none; border-color: var(--orange); box-shadow: 0 0 0 3px rgba(244, 121, 57, 0.18); }
+.ra-reason.has-error textarea { border-color: var(--red); }
+.ra-err { display: block; margin-top: 6px; font-size: 13px; font-weight: 600; color: var(--red); }
+.ra-actions {
+  display: flex; flex-wrap: wrap; justify-content: center; gap: 10px;
+  margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line);
+}
+.ra-actions .btn { min-width: 110px; }
+/* Confirm: outlined, in the colour of the action */
+.btn.ra-confirm { color: #C2581D; background: var(--white); border-color: var(--orange); }
+.btn.ra-confirm:hover { filter: none; background: #FFF1E8; }
+.ra-modal.is-bad .btn.ra-confirm { color: var(--red); border-color: var(--red); }
+.ra-modal.is-bad .btn.ra-confirm:hover { background: #FDF0F0; }
+.ra-modal.is-ok .btn.ra-confirm { color: var(--green); border-color: var(--green); }
+.ra-modal.is-ok .btn.ra-confirm:hover { background: #E8F6F1; }
+.btn.ra-confirm[disabled] { opacity: 0.6; cursor: wait; }
+
+/* ---------- Saved / refused message ---------- */
+.ra-flash { display: grid; gap: 8px; margin: 0 0 16px; }
+.ra-flash p {
+  display: flex; align-items: flex-start; gap: 10px; margin: 0; padding: 10px 14px;
+  font-size: 14px; font-weight: 600; line-height: 1.45;
+  color: #11836D; background: #E6F6EF; border: 1px solid #CDEBDD; border-radius: 10px;
+}
+.ra-flash p::before { content: "\2713"; font-weight: 700; }
+.ra-flash p.is-error { color: #B74555; background: #FEEDF0; border-color: #F5C9D0; }
+.ra-flash p.is-error::before { content: "!"; }
+.ra-flash p.is-info { color: var(--navy); background: var(--light-blue); border-color: var(--line); }
+.ra-flash p.is-info::before { content: "i"; }
+
+@media (max-width: 600px) {
+  .ra-actions .btn { flex: 1 1 100%; }
+}
+
+/* + Add Admin on Manage Users: main action, outlined in orange */
+.btn.ra-add { color: #C2581D; white-space: nowrap; background: var(--white); border-color: var(--orange); }
+.btn.ra-add:hover { filter: none; background: #FFF1E8; }
+
+/* ---------- Add Admin page ---------- */
+.aa-form {
+  max-width: 720px; padding: 24px;
+  box-shadow: 0 1px 2px rgba(20, 45, 72, 0.06), 0 6px 16px rgba(20, 45, 72, 0.08);
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+.aa-form:hover { box-shadow: 0 8px 22px rgba(37, 99, 235, 0.25); transform: translateY(-2px); }
+.aa-form h2 { margin: 0 0 4px; font-size: 20px; color: var(--navy); }
+.aa-form > .mut { margin: 0 0 18px; }
+.aa-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.aa-field { display: grid; gap: 6px; }
+.aa-field:last-child { grid-column: 1 / -1; }
+.aa-label { font-size: 14px; font-weight: 600; color: var(--navy); }
+.aa-req { color: var(--orange); }
+.aa-field .in { max-width: none; }
+.aa-field.has-error .in { border-color: var(--red); }
+.aa-err { font-size: 13px; font-weight: 600; color: var(--red); }
+.aa-note {
+  display: grid; gap: 4px; margin-top: 18px; padding: 12px 14px;
+  font-size: 14px; line-height: 1.5; background: var(--light-blue); border-radius: 10px;
+}
+.aa-note strong { color: var(--navy); }
+.aa-foot { display: flex; justify-content: flex-end; gap: 10px; margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); }
+@media (max-width: 600px) {
+  .aa-fields { grid-template-columns: 1fr; }
+  .aa-foot .btn { flex: 1; text-align: center; }
+}

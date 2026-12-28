@@ -17,6 +17,7 @@ from services.models import Service, ServiceCategory
 
 from .admin_views import _person_name, _initials, _account_status
 from .paging import filter_rows, paginate
+from .row_actions import back
 from .admin_service_forms import ServiceForm
 
 @role_required('admin')
@@ -46,6 +47,8 @@ def manage_services(request):
     shown = filter_rows(request, services, search=('name', 'category_name'),
                         exact={'category': 'category_key', 'status': 'status_key'})
     pager = paginate(request, shown, noun='service')
+    for service in pager.rows:
+        service.ra_actions = [_status_action(service)]          # Deactivate / Reactivate
 
     context = {
         'services': pager.rows,
@@ -172,6 +175,44 @@ def edit_service(request, service_id):
         context,
     )
 
+def _status_action(service):
+    """Deactivate or Reactivate a service from its row."""
+    if not service.is_active:
+        notes = [] if service.category.is_active else [
+            f'Its category, {service.category.name}, is inactive, so the service stays hidden until the category is active.']
+        return {'label': 'Reactivate', 'tone': 'ok', 'notes': notes,
+                'url': reverse('accounts_admin:reactivate_service', args=[service.pk]),
+                'title': f'Reactivate {service.name}?', 'confirm': 'Reactivate service',
+                'text': 'It is shown in service searches again, and handymen can add it and use it in quotations.'}
+    notes, count = [], service.handymen_count
+    if count:
+        notes.append(f"{count} handym{'a' if count == 1 else 'e'}n already offer{'s' if count == 1 else ''} it and "
+                     f"keep{'s' if count == 1 else ''} it on their profile.")
+    pending = HandymanProfileRequest.objects.filter(
+        request_type=HandymanProfileRequest.TYPE_SERVICE, status=HandymanProfileRequest.STATUS_PENDING,
+        requested_value__iexact=service.name).count()
+    if pending:
+        notes.append(f"{pending} pending request{'' if pending == 1 else 's'} to add it cannot be approved while it is inactive.")
+    return {'label': 'Deactivate', 'tone': 'bad', 'notes': notes,
+            'url': reverse('accounts_admin:deactivate_service', args=[service.pk]),
+            'title': f'Deactivate {service.name}?', 'confirm': 'Deactivate service',
+            'text': 'It is hidden from service searches, and handymen can no longer add it or use it in new quotations. '
+                    'You can reactivate it later.'}
+
+
+@role_required('admin')
+@require_POST
+def reactivate_service(request, service_id):
+    service = get_object_or_404(Service, pk=service_id)
+    if service.is_active:
+        messages.info(request, f'{service.name} is already active.')
+    else:
+        service.is_active = True
+        service.save(update_fields=['is_active'])
+        messages.success(request, f'{service.name} has been reactivated successfully.')
+    return back(request, 'accounts_admin:view_service', service.pk)
+
+
 @role_required('admin')
 @require_POST
 def deactivate_service(request, service_id):
@@ -191,10 +232,7 @@ def deactivate_service(request, service_id):
             f'{service.name} is already inactive.'
         )
 
-    return redirect(
-        'accounts_admin:view_service',
-        service_id=service.pk
-    )
+    return back(request, 'accounts_admin:view_service', service.pk)
 
 @role_required('admin')
 def handyman_requests(request):
@@ -207,8 +245,12 @@ def handyman_requests(request):
         .order_by('-submitted_at', '-pk')
     )
 
+    rows = list(service_requests)
+    for row in rows:
+        row.ra_actions = _decision_actions(row) if row.status == HandymanProfileRequest.STATUS_PENDING else []
+
     context = {
-        'service_requests': service_requests,
+        'service_requests': rows,
         'request_count': service_requests.count(),
         'pending_count': service_requests.filter(
             status=HandymanProfileRequest.STATUS_PENDING
@@ -237,6 +279,43 @@ def _resolve_requested_service(value, queryset):
         )
 
     return matches[0]
+
+
+def _approval_block(service_request):
+    """Why a request cannot be approved now, or '' (the same checks as _apply_service_request, saving nothing)."""
+    profile = HandymanProfile.objects.filter(user=service_request.handyman).first()
+    if profile is None:
+        return 'This handyman does not have a registered profile.'
+    action = service_request.action
+    try:
+        if action in (HandymanProfileRequest.ACTION_MODIFY, HandymanProfileRequest.ACTION_REMOVE):
+            _resolve_requested_service(service_request.current_value, profile.services.all())
+        if action in (HandymanProfileRequest.ACTION_ADD, HandymanProfileRequest.ACTION_MODIFY):
+            wanted = _resolve_requested_service(service_request.requested_value, Service.objects.active())
+            if profile.services.filter(pk=wanted.pk).exists():
+                return 'This service is already assigned to the handyman.'
+    except ValidationError as error:
+        return ' '.join(error.messages)
+    return ''
+
+
+def _decision_actions(r):
+    """Approve / Reject a pending request from its row, with the same rules as the request page."""
+    ref, who = f'SR-{r.pk:03d}', _person_name(r.handyman)
+    url = reverse('accounts_admin:review_service_request', args=[r.pk])
+    blocked = _approval_block(r)
+    what = {HandymanProfileRequest.ACTION_ADD: f"{r.requested_value} is added to {who}'s profile.",
+            HandymanProfileRequest.ACTION_MODIFY: f"{r.current_value} is replaced by {r.requested_value} on {who}'s profile.",
+            HandymanProfileRequest.ACTION_REMOVE: f"{r.current_value} is removed from {who}'s profile."}.get(r.action, '')
+    return [
+        {'label': 'Approve', 'tone': 'ok', 'url': url, 'fields': 'decision=approve', 'title': f'Approve {ref}?',
+         'confirm': 'Approve', 'blocked': blocked, 'link': url if blocked else '', 'link_label': 'Open request',
+         'text': f'{what} {who} is told. A decision is final.'},
+        {'label': 'Reject', 'tone': 'bad', 'url': url, 'fields': 'decision=reject', 'title': f'Reject {ref}?',
+         'confirm': 'Reject', 'reason': 'required', 'reason_name': 'admin_note',
+         'reason_label': f'Reason (shown to {who})', 'reason_max': 1000,
+         'text': f"Nothing changes on {who}'s profile. A decision is final."},
+    ]
 
 
 def _apply_service_request(service_request):
@@ -378,10 +457,7 @@ def review_service_request(request, request_id):
                 ' '.join(error.messages)
             )
 
-        return redirect(
-            'accounts_admin:review_service_request',
-            request_id=request_id
-        )
+        return back(request, 'accounts_admin:review_service_request', request_id)
 
     context = {
         'service_request': service_request,

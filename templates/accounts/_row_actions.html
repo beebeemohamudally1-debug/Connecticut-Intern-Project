@@ -1,0 +1,38 @@
+{% load static %}
+{% comment %}
+  Row actions on the admin lists (section 6.12, Action buttons): the one warning pop-up every row button
+  opens. Include once per page, after the table. The row buttons carry what the pop-up shows:
+    data-ra               marks the button
+    data-ra-url           the address the confirm button posts to
+    data-ra-title         heading;  data-ra-text  what will happen
+    data-ra-notes         extra warning lines, separated by ||
+    data-ra-confirm       confirm button label;  data-ra-tone  bad (delete, reject...), warn or ok
+    data-ra-reason        "required" or "optional": a reason box (data-ra-reason-name, -label, -max)
+    data-ra-fields        extra hidden fields, e.g. "decision=reject"
+    data-ra-blocked       the action cannot be done now: the pop-up says why, with no confirm button
+    data-ra-link          (and -link-label) a page where it can be done instead
+  The page comes back to the same list (next) with a message (templates/accounts/_row_flash.html).
+{% endcomment %}
+<link rel="stylesheet" href="{% static 'css/admin_row_actions.css' %}?v=10">
+<dialog class="ra-modal" id="ra-dialog" aria-labelledby="ra-title" aria-describedby="ra-text">
+  <div class="ra-icon" aria-hidden="true" data-ra-icon>!</div>
+  <h2 id="ra-title" data-ra-title></h2>
+  <p class="ra-text" id="ra-text" data-ra-text></p>
+  <ul class="ra-list" data-ra-list hidden></ul>
+  <form method="post" data-ra-form novalidate>
+    {% csrf_token %}
+    <input type="hidden" name="next" data-ra-next>
+    <div data-ra-extra></div>
+    <label class="ra-reason" data-ra-reason-box hidden>
+      <span data-ra-reason-label>Reason</span>
+      <textarea data-ra-reason-input rows="3"></textarea>
+      <em class="ra-err" data-ra-reason-error hidden>Please give a reason.</em>
+    </label>
+    <div class="ra-actions">
+      <button class="btn o" type="button" data-ra-cancel>Cancel</button>
+      <a class="btn o" href="#" data-ra-link hidden></a>
+      <button class="btn ra-confirm" type="submit" data-ra-confirm>Confirm</button>
+    </div>
+  </form>
+</dialog>
+<script src="{% static 'js/admin_row_actions.js' %}?v=1"></script>

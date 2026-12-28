@@ -489,6 +489,17 @@ def flag_job(request, pk):
     if is_archived('jobs', job, request.user):
         messages.error(request, 'This job is in your archive. Unarchive it first to change it.')
         return _back(request, pk)
+    # A list row says what it wants, so an old page cannot do the opposite (another administrator was first)
+    want = request.POST.get('want')
+    if want in ('flag', 'clear') and (want == 'clear') != job.is_flagged:
+        messages.info(request, f'{job.reference} is already flagged.' if job.is_flagged
+                      else f'{job.reference} has no flag any more.')
+        return _back(request, pk)
+    if want == 'clear':
+        from accounts.admin_views import flag_mark
+        if request.POST.get('seen', '') != flag_mark(job):
+            messages.info(request, f'{job.reference} was flagged again after you opened this page. Read the new reason first.')
+            return _back(request, pk)
     if job.is_flagged:
         job.is_flagged, job.flag_reason = False, ''
         job.flagged_by, job.flagged_at = None, None

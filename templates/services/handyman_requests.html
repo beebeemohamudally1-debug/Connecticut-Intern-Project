@@ -26,6 +26,7 @@
     </div>
 </div>
 
+{% include "accounts/_row_flash.html" %}
 <section class="card handyman-requests-card">
 
     <div class="request-filters">
@@ -98,7 +99,7 @@
                             </span>
                         </td>
 
-                        <td>
+                        <td><span class="ra-row">
                             <a href="{% url 'accounts_admin:review_service_request' service_request.pk %}"
                             class="btn o s">
 
@@ -109,7 +110,8 @@
                                 {% endif %}
 
                             </a>
-                        </td>
+                            {% for a in service_request.ra_actions %}{% include "accounts/_ra_button.html" with what=service_request.handyman.username %}{% endfor %}
+                        </span></td>
 
                     </tr>
                 {% endfor %}
@@ -141,6 +143,7 @@
     </div>
 
 </section>
+{% include "accounts/_row_actions.html" %}
 
 <style>
     .handyman-requests-card {
@@ -235,7 +238,8 @@
         const status = statusFilter.value;
 
         const filteredRows = requestRows.filter(row => {
-            return row.textContent.toLowerCase().includes(search)
+            return Array.from(row.cells).slice(0, -1).map(cell => cell.textContent)      // not the buttons
+                    .join(' ').toLowerCase().includes(search)
                 && (change === 'all' || row.dataset.change === change)
                 && (status === 'all' || row.dataset.status === status);
         });
@@ -265,6 +269,14 @@
 
         document.getElementById('noRequests').style.display =
             filteredRows.length ? 'none' : 'block';
+
+        // Kept in the address, so an action (Approve, Reject) comes back to the same filters and page
+        const address = new URLSearchParams();
+        if (requestSearch.value) address.set('q', requestSearch.value);
+        if (change !== 'all') address.set('change', change);
+        if (status !== 'all') address.set('status', status);
+        if (currentPage > 1) address.set('page', currentPage);
+        history.replaceState(history.state, '', location.pathname + (address.toString() ? '?' + address : ''));
 
         previousPage.disabled = currentPage === 1;
         nextPage.disabled = currentPage === totalPages;
@@ -296,6 +308,13 @@
         filterRequests();
     });
 
+    const saved = new URLSearchParams(location.search);
+    requestSearch.value = saved.get('q') || '';
+    changeFilter.value = saved.get('change') || 'all';
+    statusFilter.value = saved.get('status') || 'all';
+    if (!changeFilter.value) changeFilter.value = 'all';          // not one of the choices
+    if (!statusFilter.value) statusFilter.value = 'all';
+    currentPage = Math.max(1, parseInt(saved.get('page'), 10) || 1);
     filterRequests();
 </script>
 {% endblock %}

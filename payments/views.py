@@ -161,9 +161,29 @@ def quotation_list(request):
         lambda q: admin_lists.quotation_text(q, q.labour_estimate.handyman if q.labour_estimate_id else None),
         ['held', 'pending', 'revision', 'unpaid'])
     pager = paginate(request, shown, noun='quotation', order='Latest update first')
+    for q in pager.rows:
+        q.ra_actions = _held_actions(q)                  # Approve / Return a held quotation (section 6.12)
     return render(request, 'payments/quotation_list.html', {
         'quotations': pager.rows, 'pager': pager, 'counts': counts, 'customers': customers,
         'filters': filters, 'any_rows': bool(quotations)})
+
+
+def _held_actions(q):
+    """A Service Quotation held by a quotation check: approve it (sent to the customer) or return it to the
+    handyman, the same as on the quotation page (quotation_check)."""
+    if q.status != Quotation.HELD or q.quotation_type != Quotation.SERVICE:
+        return []
+    url = reverse('payments:quotation_check', args=[q.pk])
+    reasons = [f'Held because: {line}' for line in q.hold_reason_list]
+    return [
+        {'label': 'Approve', 'tone': 'ok', 'url': url, 'fields': 'action=approve', 'notes': reasons,
+         'title': f'Approve {q.number}?', 'confirm': 'Approve and send',
+         'text': f'The quotation of MUR {q.total_amount:,.2f} is sent to the customer, and the handyman is told.'},
+        {'label': 'Return', 'tone': 'bad', 'url': url, 'fields': 'action=return', 'notes': reasons,
+         'title': f'Return {q.number} to the handyman?', 'confirm': 'Return to handyman',
+         'reason': 'required', 'reason_name': 'note', 'reason_label': 'What should the handyman change?',
+         'reason_max': 1000, 'text': 'The customer does not see it. The handyman corrects it and sends a new version.'},
+    ]
 
 
 @role_required('admin')
@@ -247,7 +267,8 @@ def quotation_check(request, pk):
     except ValidationError as error:
         messages.error(request, ' '.join(error.messages))
 
-    return redirect('payments:quotation_detail_admin', pk=pk)
+    from accounts.row_actions import back           # a Service Quotations row comes back to its list
+    return back(request, 'payments:quotation_detail_admin', pk)
 
 
 def _uses_service_quotation(service_request):
@@ -498,10 +519,12 @@ def material_quotation_list(request):
         purchase = getattr(q, 'purchase_request', None)
         q.list_handyman = q.handyman or (purchase.handyman if purchase else None)
     shown, counts, customers, filters = admin_lists.build(
-        quotations, request, lambda q: admin_lists.quotation_status(q, checks=False),
+        quotations, request, admin_lists.quotation_status,
         lambda q: admin_lists.quotation_text(q, q.list_handyman),
         ['pending', 'revision', 'unpaid', 'paid'])
     pager = paginate(request, shown, noun='quotation', order='Latest update first')
+    for q in pager.rows:
+        q.ra_actions = _held_actions(q)                  # the same quotation as on Service Quotations
     return render(request, 'payments/material_quotation_list.html', {
         'quotations': pager.rows, 'pager': pager, 'counts': counts, 'customers': customers,
         'filters': filters, 'any_rows': bool(quotations)})
