@@ -237,6 +237,7 @@ class Command(BaseCommand):
         self.ids = {}
         for key, service, c, h, labour, work, parts, items, stage in rows:
             req = ServiceRequest.objects.create(
+                materials_confirmed_at=timezone.now(),      # the administrator already confirmed who provides them
                 customer=customers[c], service_category=service, problem_description=f'Demo request: {service}.',
                 service_address='12 Royal Road, Port Louis', contact_name=customers[c].get_full_name(),
                 contact_phone='5 123 4567', preferred_date=date(2026, 11, 25), preferred_slot='morning',
@@ -529,6 +530,7 @@ class Command(BaseCommand):
             customer, handyman = customers[c], handymen[h]
             when, cancelled = timezone.now() - timedelta(days=days), story == 'cancelled'
             req = ServiceRequest.objects.create(
+                materials_confirmed_at=timezone.now(),      # the administrator already confirmed who provides them
                 customer=customer, service_category=service, problem_description=f'Demo request: {service}.',
                 service_address='12 Royal Road, Port Louis', contact_name=customer.get_full_name(),
                 contact_phone='5 123 4567', preferred_date=today - timedelta(days=days), preferred_slot='morning',
@@ -866,6 +868,7 @@ class Command(BaseCommand):
             if svc is None:
                 continue
             req = ServiceRequest.objects.create(
+                materials_confirmed_at=timezone.now(),      # the administrator already confirmed who provides them
                 customer=customers[c], service_category=category, problem_description=f'Demo request: {service}.',
                 service_address='12 Royal Road, Port Louis', contact_name=customers[c].get_full_name(),
                 contact_phone='5 123 4567', preferred_date=date(2026, 11, 25), preferred_slot='morning',
@@ -889,6 +892,7 @@ class Command(BaseCommand):
                 ('expired', 'Plumbing', 3, 'handyman', '1500', 'Clear the blocked drain pipe and test the flow', 'Kitchen drain', [])]
         for key, category, c, provider, labour, work, parts, items in rows:
             req = ServiceRequest.objects.create(
+                materials_confirmed_at=timezone.now(),      # the administrator already confirmed who provides them
                 customer=customers[c], chosen_handyman=handymen[0], service_category=category,
                 problem_description=f'Demo request: {work}.',
                 service_address='12 Royal Road, Port Louis', contact_name=customers[c].get_full_name(),
@@ -919,6 +923,7 @@ class Command(BaseCommand):
                   {'description': 'Isolating valve', 'quantity': '2', 'unit_price': '175'}]
         for key, c, h in (('higher_waiting', 0, 0), ('higher_approved', 1, 0), ('higher_declined', 2, 0)):
             req = ServiceRequest.objects.create(
+                materials_confirmed_at=timezone.now(),      # the administrator already confirmed who provides them
                 customer=customers[c], service_category='Plumbing', problem_description='Demo request: Tap replacement.',
                 service_address='12 Royal Road, Port Louis', contact_name=customers[c].get_full_name(),
                 contact_phone='5 123 4567', preferred_date=date(2026, 12, 15), preferred_slot='morning',

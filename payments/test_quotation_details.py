@@ -164,6 +164,9 @@ class ReopenTests(Base):
         request_inspection(self.req, second, 'I need to see the pipes')
         self.handyman = second
         q = self.submit(estimated_hours='2')
+        self.assertEqual((q.status, q.handyman), ('held', second))       # confirmation starts again
+        confirm_materials_provider(self.admin, q, 'handyman')
+        q = approve_held(self.admin, q)
         self.assertEqual((q.status, q.handyman), ('sent', second))
         self.assertTrue(q.number.endswith('-2'))
 
@@ -224,9 +227,17 @@ class MaterialsProviderTests(Base):
     def setUp(self):
         super().setUp()
         self.req.materials_provider = 'customer'
+        self.req.materials_confirmed_at = None
         self.req.save()
 
-    def test_off_by_default(self):
+    def test_on_by_default(self):
+        self.assertFalse(SiteSettings.objects.exists())
+        q = self.submit(estimated_hours='2', materials=[])
+        self.assertEqual(q.status, 'held')
+        self.assertIn('confirm who provides', q.hold_reasons)
+
+    def test_can_be_switched_off(self):
+        self.configure(confirm_materials_provider=False)
         self.assertEqual(self.submit(estimated_hours='2', materials=[]).status, 'sent')
 
     def test_confirm_then_approve(self):

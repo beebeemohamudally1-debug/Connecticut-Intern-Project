@@ -29,8 +29,8 @@ from .stages import stage_of, timeline_of
 from .services import (
     can_choose_another, cancel_appointment, change_handyman, confirm_appointment, create_appointment_proposal,
     decline_request, forward_request, notify_customer_rejection, propose_reschedule,
-    respond_to_appointment, respond_to_assignment, send_request, request_inspection, answer_inspection, latest_inspection, complete_inspection
-)
+    respond_to_appointment, respond_to_assignment, send_request, request_inspection, answer_inspection, latest_inspection, complete_inspection,
+    without_released)
 
 # Page state -> label shown in the list and on the details page
 STATES = {
@@ -89,7 +89,8 @@ def _quotation_step(sr):
     Returns (text, button label, url, stage); no button while the admin can only wait. Estimates open
     their own pop-up on the Labour estimates tab (#est-<id>). stage is the short label on the list page.
     """
-    quote = (sr.quotations.filter(quotation_type__in=[Quotation.SERVICE, Quotation.LABOUR])
+    quote = (without_released(sr, sr.quotations.all(), 'labour_estimate__handyman')
+             .filter(quotation_type__in=[Quotation.SERVICE, Quotation.LABOUR])
              .exclude(status__in=[Quotation.CANCELLED, Quotation.REPLACED]).order_by('-created_at').first())
     if quote:
         quote_url = reverse('payments:quotation_detail_admin', args=[quote.pk])
@@ -124,10 +125,10 @@ def _quotation_step(sr):
                  Quotation.RETURNED: 'Quote returned',
                  Quotation.DECLINED: 'Quote declined'}.get(quote.status, 'Quote sent')
         return (text, 'View Quotation', quote_url, stage)
-    est = sr.labour_estimates.order_by('-created_at').first()
+    est = without_released(sr, sr.labour_estimates.all()).order_by('-created_at').first()
     if est is None:
         # The handyman may need to visit first: the inspection (with its fee) is scheduled here
-        inspection = sr.appointments.filter(appointment_type=Appointment.TYPE_INSPECTION).exclude(
+        inspection = without_released(sr, sr.appointments.filter(appointment_type=Appointment.TYPE_INSPECTION)).exclude(
             status=Appointment.STATUS_CANCELLED).first()
         if inspection and inspection.status == Appointment.STATUS_COMPLETED:
             return ("The inspection is done. Waiting for the handyman's quotation.",
@@ -221,8 +222,9 @@ def admin_request_detail(request, pk):
     appointment = sr.appointments.exclude(status=Appointment.STATUS_CANCELLED).order_by('-appointment_date').first()
     job = Job.objects.filter(service_request=sr).first()
     sr.is_archived = is_archived('requests', sr, request.user)          # each portal has its own archive
+    stage = stage_of(sr)
     page = {
-        'stage': stage_of(sr), 'timeline': timeline_of(sr),
+        'stage': stage, 'unanswered': stage.unanswered, 'no_other_handyman': stage.no_other, 'timeline': timeline_of(sr),
         'photos': sr.attachments.all(),
         'inspections': sr.inspection_requests.select_related('handyman'),
         'pk': sr.pk, 'ref': sr.reference, 'service': sr.service_category or 'Service request',

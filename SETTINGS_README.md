@@ -27,7 +27,7 @@ Everything is changed **on the website**: open Settings, type the new details, c
 - **Quotation hold amount:** a Service Quotation with a total above it waits for admin approval ("High amount") before the customer sees it. Leave it empty for no limit.
 - **Quotation valid for (days):** a quotation the customer has not answered expires after this many days (14 while the box is empty, `QUOTATION_VALID_DAYS` in `config/settings.py`). Changing it applies to quotations sent afterwards. Expiry needs `python manage.py expire_quotations` to run every day.
 - **Lowest and highest hourly rate:** the labour amount divided by the estimated hours must be in this range, or the quotation waits for admin approval ("Hours and price"). Empty boxes mean no limit.
-- **An administrator confirms who provides the materials:** off by default, so the customer's answer stands. When it is on, every quotation waits until an administrator confirms the answer, once per request.
+- **An administrator confirms who provides the materials:** on by default (spec v4, step 2.2): a request's first quotation waits until an administrator confirms the customer's answer, and again after another handyman takes over. Additional material quotations are not held for it. When it is off, the customer's answer stands.
 
 ## Test details (demo only)
 

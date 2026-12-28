@@ -1478,7 +1478,7 @@ def inspection_invoice_issue(request, request_id):
     form = InspectionInvoiceForm(request.POST or None, initial={'reason': inspection.reason} if inspection else None)
     if request.method == 'POST' and form.is_valid():
         try:
-            if not has_active_inspection_visit(service_request):
+            if not has_active_inspection_visit(service_request, inspection.handyman_id if inspection else None):
                 raise ValidationError('Schedule the inspection first: the fee invoice is then issued by itself.')
             visit = (service_request.appointments.filter(appointment_type='inspection')
                      .exclude(status__in=['cancelled', 'completed']).order_by('-pk').first())

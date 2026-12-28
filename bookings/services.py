@@ -25,6 +25,26 @@ def _require_admin(user):
     ):
         raise ValidationError('Only an administrator can perform this action.')
 
+MAX_DAYS_AHEAD = 90   # a date can be proposed up to about 3 months ahead
+
+
+def _check_date_window(day):
+    if day > timezone.localdate() + timedelta(days=MAX_DAYS_AHEAD):
+        raise ValidationError('Choose a date within the next 3 months.')
+
+def _is_admin(user):
+    return bool(user and user.is_authenticated and user.is_staff and (user.is_superuser or user.role == 'admin'))
+
+
+def _require_proposer(actor, service_request, handyman, appointment_type):
+    """Admin may propose anything. The assigned handyman may propose the service appointment only."""
+    if _is_admin(actor):
+        return
+    if (actor and actor.is_authenticated and actor.role == 'handyman' and actor.pk == handyman.pk
+            and appointment_type == Appointment.TYPE_SERVICE):
+        return
+    raise ValidationError('Only an administrator or the assigned handyman can propose this appointment.')
+
 
 def service_payment_readiness(service_request):
     """Require paid labour, accepted and paid material quotations, and no unpaid extra-materials invoice."""
@@ -60,6 +80,10 @@ def _notify(user, notification_type, title, message, url):
         url=url,
     )
 
+def _appointments_link(user):
+    if user.role == 'handyman':
+        return reverse('dashboard:assigned_jobs')
+    return reverse('customer_portal:appointments')
 
 def _name(user):
     return user.get_full_name() or user.username
@@ -107,6 +131,26 @@ def can_choose_another(service_request):
     if latest.status != ServiceRequestAssignment.STATUS_SENT:
         return False
     return latest.sent_at <= timezone.now() - timedelta(hours=settings.HANDYMAN_RESPONSE_HOURS)
+
+
+def _released(service_request):
+    """The handymen whose part ended because their quotation was declined or expired."""
+    return service_request.handyman_responses.filter(
+        status=ServiceRequestAssignment.STATUS_RELEASED).values('handyman')
+
+
+def without_released(service_request, records, handyman='handyman'):
+    """`records` of the request without those of released handymen: they are history, not the current work.
+    `handyman` is the lookup from a record to its handyman."""
+    return records.exclude(**{f'{handyman}__in': _released(service_request)})
+
+
+def current_quotations(service_request):
+    """The quotations that still count for the handyman who has the request now. Earlier versions, declined and
+    expired ones, and anything from a released handyman stay saved as history."""
+    closed = [Quotation.DECLINED, Quotation.EXPIRED, Quotation.REPLACED]
+    return without_released(service_request, service_request.quotations.exclude(status__in=closed),
+                            'labour_estimate__handyman')
 
 
 def release_blocker(service_request, handyman):
@@ -307,19 +351,35 @@ def _slot_start(appointment):
     start = time(8, 0) if appointment.time_slot == ServiceRequest.SLOT_MORNING else time(13, 0)
     return timezone.make_aware(datetime.combine(appointment.appointment_date, start))
 
+def _slot_has_passed(day, slot):
+    """Today only: the morning is over at 13:00 and the afternoon at 18:00."""
+    if day != timezone.localdate():
+        return False
+    end = time(13, 0) if slot == ServiceRequest.SLOT_MORNING else time(18, 0)
+    return timezone.localtime().time() >= end
 
 @transaction.atomic
 def create_appointment_proposal(*, service_request, handyman, appointment_type, day, slot, notes, actor):
-    _require_admin(actor)
+    _require_proposer(actor, service_request, handyman, appointment_type)
     service_request = ServiceRequest.objects.select_for_update().select_related('customer').get(
         pk=service_request.pk
     )
+    if service_request.status in (ServiceRequest.STATUS_CANCELLED, ServiceRequest.STATUS_COMPLETED):
+        raise ValidationError('This request is closed, so no date can be proposed.')
     if appointment_type not in (Appointment.TYPE_INSPECTION, Appointment.TYPE_SERVICE):
         raise ValidationError('Choose a valid appointment type.')
     if day < timezone.localdate():
         raise ValidationError('The appointment date cannot be in the past.')
+    _check_date_window(day)
     if slot not in dict(ServiceRequest.SLOT_CHOICES):
         raise ValidationError('Choose a valid appointment time slot.')
+    if not _is_admin(actor) and _slot_has_passed(day, slot):
+        raise ValidationError('That time has already passed today. Choose a later time or another day.')
+    if not _is_admin(actor) and Appointment.objects.filter(
+        handyman=handyman, appointment_date=day, time_slot=slot,
+        status__in=[Appointment.STATUS_CONFIRMED, Appointment.STATUS_PENDING],
+    ).exclude(customer_response=Appointment.CUSTOMER_REJECTED).exists():
+        raise ValidationError('You already have a booking in this slot.')
     if not ServiceRequestAssignment.objects.filter(
         service_request=service_request, handyman=handyman,
         status=ServiceRequestAssignment.STATUS_ACCEPTED,
@@ -327,6 +387,19 @@ def create_appointment_proposal(*, service_request, handyman, appointment_type, 
         raise ValidationError('The handyman must accept the request first.')
     if appointment_type == Appointment.TYPE_SERVICE and not service_payment_readiness(service_request)['ready']:
         raise ValidationError('The service quotation and any material quotation must be accepted and fully paid.')
+
+    # A date the customer declined is replaced by the new proposal
+    for declined in Appointment.objects.select_for_update().filter(
+        service_request=service_request, appointment_type=appointment_type,
+        status=Appointment.STATUS_PENDING, customer_response=Appointment.CUSTOMER_REJECTED,
+    ):
+        declined.status = Appointment.STATUS_CANCELLED
+        declined.cancellation_reason = 'Declined by the customer; a new date was proposed.'
+        declined.save(update_fields=['status', 'cancellation_reason', 'updated_at'])
+        AppointmentEvent.objects.create(
+            appointment=declined, event_type=AppointmentEvent.CANCELLED, actor=actor,
+            detail=declined.cancellation_reason,
+        )
     if Appointment.objects.filter(
         service_request=service_request, appointment_type=appointment_type,
         status__in=[Appointment.STATUS_PENDING, Appointment.STATUS_CONFIRMED],
@@ -350,14 +423,19 @@ def create_appointment_proposal(*, service_request, handyman, appointment_type, 
         appointment=appointment, event_type=AppointmentEvent.CREATED, actor=actor,
         detail=f'{day:%Y-%m-%d} {slot}',
     )
-    link = reverse('bookings:my_appointments')
-    for recipient in {service_request.customer, handyman}:
+    for recipient in {service_request.customer, handyman} - {actor}:
         _notify(recipient, 'appointment', 'Appointment proposal',
-                f'An appointment was proposed for {service_request.reference} on {day:%d %b %Y} ({slot}).', link)
+                f'An appointment was proposed for {service_request.reference} on {day:%d %b %Y} ({slot}).',
+                _appointments_link(recipient))
+    if not _is_admin(actor):
+        notify_admins(
+            'appointment', 'Handyman proposed a date',
+            f'The handyman proposed {day:%d %b %Y} ({slot}) for {service_request.reference}.',
+            reverse('accounts_admin:appointment_detail', args=[appointment.pk]),
+        )
     if appointment_type == Appointment.TYPE_INSPECTION:
         issue_for_visit(service_request, inspection, day)
     return appointment
-
 
 @transaction.atomic
 def propose_reschedule(appointment, *, day, slot, notes, actor):
@@ -378,6 +456,7 @@ def propose_reschedule(appointment, *, day, slot, notes, actor):
             job.save(update_fields=['status', 'updated_at'])
     if day < timezone.localdate() or slot not in dict(ServiceRequest.SLOT_CHOICES):
         raise ValidationError('Choose a valid future date and time slot.')
+    _check_date_window(day)
     old = f'{appointment.appointment_date:%Y-%m-%d} {appointment.time_slot}'
     appointment.appointment_date = day
     appointment.time_slot = slot
@@ -401,60 +480,36 @@ def propose_reschedule(appointment, *, day, slot, notes, actor):
     for recipient in {sr.customer, appointment.handyman}:
         _notify(recipient, 'appointment', 'Appointment time changed',
                 f'A new time was proposed for {sr.reference}: {day:%d %b %Y} ({slot}).',
-                reverse('bookings:my_appointments'))
+                _appointments_link(recipient))
     return appointment
 
 
-@transaction.atomic
-def respond_to_appointment(appointment, customer, accept):
-    appointment = Appointment.objects.select_for_update().select_related(
-        'service_request', 'handyman'
-    ).get(pk=appointment.pk)
-    if appointment.service_request.customer_id != customer.pk:
-        raise ValidationError('Only the customer who made this request can respond.')
-    if appointment.status != Appointment.STATUS_PENDING:
-        raise ValidationError('This appointment proposal is no longer awaiting a response.')
-    if appointment.customer_response != Appointment.CUSTOMER_PENDING:
-        raise ValidationError('You have already responded to this proposal.')
-    appointment.customer_response = (Appointment.CUSTOMER_ACCEPTED if accept
-                                     else Appointment.CUSTOMER_REJECTED)
-    appointment.save(update_fields=['customer_response', 'updated_at'])
-    kind = AppointmentEvent.CUSTOMER_ACCEPTED if accept else AppointmentEvent.CUSTOMER_REJECTED
-    AppointmentEvent.objects.create(appointment=appointment, event_type=kind, actor=customer)
-    notify_admins(
-        'appointment', 'Customer responded to appointment',
-        f'The customer {"accepted" if accept else "declined"} appointment APT-{1000 + appointment.pk}.',
-        reverse('accounts_admin:appointment_detail', args=[appointment.pk]),
-    )
-    _notify(
-        appointment.handyman, 'appointment', 'Customer responded to appointment',
-        f'The customer {"accepted" if accept else "declined"} the appointment proposal for {appointment.service_request.reference}.',
-        reverse('bookings:my_appointments'),
-    )
-    return appointment
+def _has_slot_clash(appointment):
+    return Appointment.objects.filter(
+        handyman=appointment.handyman, appointment_date=appointment.appointment_date,
+        time_slot=appointment.time_slot, status=Appointment.STATUS_CONFIRMED,
+    ).exclude(pk=appointment.pk).exists()
 
 
-@transaction.atomic
-def confirm_appointment(appointment, admin_user):
-    _require_admin(admin_user)
-    appointment = Appointment.objects.select_for_update().select_related(
-        'service_request', 'service_request__customer', 'handyman'
-    ).get(pk=appointment.pk)
+def _check_can_confirm(appointment):
     if appointment.status != Appointment.STATUS_PENDING:
         raise ValidationError('Only a pending appointment can be confirmed.')
     if appointment.customer_response != Appointment.CUSTOMER_ACCEPTED:
         raise ValidationError('Wait for the customer to accept this proposal before confirming it.')
     if appointment.service_request.status in (ServiceRequest.STATUS_CANCELLED, ServiceRequest.STATUS_COMPLETED):
         raise ValidationError('The related service request is no longer active.')
-    if Appointment.objects.filter(
-        handyman=appointment.handyman, appointment_date=appointment.appointment_date,
-        time_slot=appointment.time_slot, status=Appointment.STATUS_CONFIRMED,
-    ).exclude(pk=appointment.pk).exists():
+    if appointment.appointment_date < timezone.localdate():
+        raise ValidationError('This date has already passed. Ask for a new date.')
+    if _has_slot_clash(appointment):
         raise ValidationError('The handyman already has a confirmed appointment in this slot.')
+
+
+def _apply_confirmation(appointment, *, confirmed_by, actor):
+    """Confirm, book the request and create the Job. confirmed_by is None when automatic."""
     if appointment.appointment_type == Appointment.TYPE_INSPECTION and not fee_covered(appointment.service_request):
         raise ValidationError('The inspection fee must be paid in full before the visit is confirmed.')
     appointment.status = Appointment.STATUS_CONFIRMED
-    appointment.confirmed_by = admin_user
+    appointment.confirmed_by = confirmed_by
     appointment.confirmed_at = timezone.now()
     appointment.full_clean()
     appointment.save()
@@ -479,12 +534,74 @@ def confirm_appointment(appointment, admin_user):
             active_job.scheduled_start = _slot_start(appointment)
             active_job.due_date = appointment.appointment_date
             active_job.save(update_fields=['scheduled_start', 'due_date', 'updated_at'])
-    AppointmentEvent.objects.create(appointment=appointment, event_type=AppointmentEvent.CONFIRMED,
-                                    actor=admin_user)
+    AppointmentEvent.objects.create(
+        appointment=appointment, event_type=AppointmentEvent.CONFIRMED, actor=actor,
+        detail='Confirmed automatically: the customer accepted and there is no clash.' if confirmed_by is None else '',
+    )
     for recipient in {sr.customer, appointment.handyman}:
         _notify(recipient, 'appointment', 'Appointment confirmed',
-                f'Appointment APT-{1000 + appointment.pk} for {sr.reference} is confirmed.',
-                reverse('bookings:my_appointments'))
+                f'Appointment {appointment.reference} for {sr.reference} is confirmed for '
+                f'{appointment.appointment_date:%d %b %Y} ({appointment.time_slot}).',
+                _appointments_link(recipient))
+
+
+@transaction.atomic
+def respond_to_appointment(appointment, customer, accept):
+    appointment = Appointment.objects.select_for_update().select_related(
+        'service_request', 'service_request__customer', 'handyman'
+    ).get(pk=appointment.pk)
+    if appointment.service_request.customer_id != customer.pk:
+        raise ValidationError('Only the customer who made this request can respond.')
+    if appointment.status != Appointment.STATUS_PENDING:
+        raise ValidationError('This appointment proposal is no longer awaiting a response.')
+    if appointment.customer_response != Appointment.CUSTOMER_PENDING:
+        raise ValidationError('You have already responded to this proposal.')        
+    if accept and appointment.appointment_date < timezone.localdate():
+        raise ValidationError('This date has already passed. Ask for a new date.')
+    appointment.customer_response = (Appointment.CUSTOMER_ACCEPTED if accept
+                                     else Appointment.CUSTOMER_REJECTED)
+    appointment.save(update_fields=['customer_response', 'updated_at'])
+    kind = AppointmentEvent.CUSTOMER_ACCEPTED if accept else AppointmentEvent.CUSTOMER_REJECTED
+    AppointmentEvent.objects.create(appointment=appointment, event_type=kind, actor=customer)
+
+    # A service appointment is confirmed at once when there is no clash
+    auto_confirmed = False
+    if accept and appointment.appointment_type == Appointment.TYPE_SERVICE:
+        try:
+            with transaction.atomic():
+                _check_can_confirm(appointment)
+                _apply_confirmation(appointment, confirmed_by=None, actor=customer)
+            auto_confirmed = True
+        except ValidationError:
+            auto_confirmed = False   # stays pending for the administrator
+            appointment.refresh_from_db()
+
+    detail_url = reverse('accounts_admin:appointment_detail', args=[appointment.pk])
+    if auto_confirmed:
+        admin_text = f'The customer accepted appointment {appointment.reference}. It was confirmed automatically.'
+    elif accept:
+        admin_text = f'The customer accepted appointment {appointment.reference}. It needs your confirmation.'
+    else:
+        admin_text = f'The customer declined appointment {appointment.reference}.'
+    notify_admins('appointment', 'Customer responded to appointment', admin_text, detail_url)
+    if not auto_confirmed:
+        _notify(
+            appointment.handyman, 'appointment', 'Customer responded to appointment',
+            f'The customer {"accepted" if accept else "declined"} the appointment proposal for '
+            f'{appointment.service_request.reference}.' +('' if accept else (' You can propose another date.' if appointment.appointment_type == Appointment.TYPE_SERVICE else ' The administrator will arrange another date.')),
+            _appointments_link(appointment.handyman),
+        )
+    return appointment
+
+
+@transaction.atomic
+def confirm_appointment(appointment, admin_user):
+    _require_admin(admin_user)
+    appointment = Appointment.objects.select_for_update().select_related(
+        'service_request', 'service_request__customer', 'handyman'
+    ).get(pk=appointment.pk)
+    _check_can_confirm(appointment)
+    _apply_confirmation(appointment, confirmed_by=admin_user, actor=admin_user)
     return appointment
 
 
@@ -521,9 +638,9 @@ def cancel_appointment(appointment, admin_user, reason):
     money = cancel_for_visit(sr) if appointment.appointment_type == Appointment.TYPE_INSPECTION else ''
     for recipient in {sr.customer, appointment.handyman}:
         _notify(recipient, 'appointment', 'Appointment cancelled',
-                f'Appointment APT-{1000 + appointment.pk} for {sr.reference} was cancelled: {reason[:200]}'
+                f'Appointment {appointment.reference} for {sr.reference} was cancelled: {reason[:200]}'
                 + (f'.{money}' if money and recipient == sr.customer else ''),
-                reverse('bookings:my_appointments'))
+                _appointments_link(recipient))
     return appointment
 
 
@@ -543,8 +660,7 @@ def request_inspection(service_request, handyman, reason):
     if sr.status != ServiceRequest.STATUS_ASSIGNED or not sr.handyman_responses.filter(
             handyman=handyman, status=ServiceRequestAssignment.STATUS_ACCEPTED).exists():
         raise ValidationError('You can request an inspection only for a request you accepted and have not booked.')
-    # A declined or expired quotation belongs to an earlier handyman, who was released
-    if Quotation.objects.filter(request=sr).exclude(status__in=[Quotation.DECLINED, Quotation.EXPIRED]).exists():
+    if current_quotations(sr).exists():
         raise ValidationError('A quotation already exists for this request.')
     if sr.inspection_requests.filter(handyman=handyman).exists():
         raise ValidationError('You already requested an inspection for this request.')
@@ -579,14 +695,18 @@ def can_answer_inspection(inspection):
         and sr.status == ServiceRequest.STATUS_ASSIGNED
         and sr.handyman_responses.filter(handyman=inspection.handyman_id,
                                          status=ServiceRequestAssignment.STATUS_ACCEPTED).exists()
-        and not sr.quotations.exists()
-        and not has_active_inspection_visit(sr)
+        and not current_quotations(sr).exists()
+        and not has_active_inspection_visit(sr, inspection.handyman_id)
     )
 
 
-def has_active_inspection_visit(service_request):
-    return service_request.appointments.filter(
-        appointment_type=Appointment.TYPE_INSPECTION).exclude(status=Appointment.STATUS_CANCELLED).exists()
+def has_active_inspection_visit(service_request, handyman=None):
+    """A visit that is proposed, confirmed or done. `handyman` (or their id): only that handyman's visits."""
+    visits = service_request.appointments.filter(
+        appointment_type=Appointment.TYPE_INSPECTION).exclude(status=Appointment.STATUS_CANCELLED)
+    if handyman is not None:
+        visits = visits.filter(handyman=handyman)
+    return visits.exists()
 
 
 @transaction.atomic
@@ -661,7 +781,7 @@ def complete_inspection(visit, actor):
 
 def close_inspection(service_request, handyman):
     """The handyman quoted without waiting for the visit: an inspection that is not scheduled is not needed any more."""
-    if has_active_inspection_visit(service_request):
+    if has_active_inspection_visit(service_request, handyman):
         return
     accepted = service_request.inspection_requests.filter(handyman=handyman, status=InspectionRequest.ACCEPTED).exists()
     closed = service_request.inspection_requests.filter(
@@ -669,7 +789,10 @@ def close_inspection(service_request, handyman):
     ).update(status=InspectionRequest.CLOSED)
     if not closed:
         return
-    held = refund_if_held(service_request)          # a paid visit was cancelled: the money goes back
+    # A paid visit was cancelled: the money goes back. Never once a visit was made: an earlier handyman's fee is used
+    visited = service_request.appointments.filter(appointment_type=Appointment.TYPE_INSPECTION,
+                                                  status=Appointment.STATUS_COMPLETED).exists()
+    held = not visited and refund_if_held(service_request)
     if accepted and not held:
         _notify(service_request.customer, 'service_request', 'Inspection not needed',
                 f'{_name(handyman)} priced {service_request.reference} without the inspection visit, '

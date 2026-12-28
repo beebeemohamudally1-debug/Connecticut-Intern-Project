@@ -55,6 +55,7 @@ class MaterialsProviderReviewTests(ReviewBase):
 
     def test_changing_to_customer_returns_the_priced_quotation(self):
         self.req.materials_provider = 'handyman'
+        self.req.materials_confirmed_at = None
         self.req.save()
         self.configure(confirm_materials_provider=True)
         q = self.submit(estimated_hours='2')
@@ -262,6 +263,11 @@ class ReassignmentAndPhotoTests(ReviewBase):
             'service': self.any_service(), 'work_to_do': 'Replace the leaking kitchen tap and washer',
             'parts_or_areas': 'Kitchen sink', 'labour_amount': '1200', 'estimated_hours': '3'})
         new = Quotation.objects.get(labour_estimate__handyman=second)
+        self.assertEqual(new.status, 'held')                               # confirmation starts again
+        self.login(self.admin)
+        self.client.post(reverse('payments:quotation_confirm_provider', args=[new.pk]), {'provider': 'handyman'})
+        self.client.post(reverse('payments:quotation_check', args=[new.pk]), {'action': 'approve'})
+        new.refresh_from_db()
         self.assertEqual(new.status, 'sent')
         self.login(self.customer)
         self.client.post(reverse('payments:quotation_detail', args=[new.pk]), {'accept': '1'})

@@ -30,7 +30,7 @@ TYPE_LABEL = {Appointment.TYPE_INSPECTION: 'Inspection', Appointment.TYPE_SERVIC
 
 
 def _ref(a):
-    return f'APT-{1000 + a.pk}'
+    return a.reference
 
 
 def _when(a):
@@ -52,7 +52,8 @@ def _payment_checks(sr):
     The labour quotation must be accepted and paid; a material quotation, if there is one,
     must be accepted and paid too.
     """
-    quotes = list(sr.quotations.exclude(status__in=[Quotation.CANCELLED, Quotation.DECLINED, Quotation.EXPIRED])
+    quotes = list(sr.quotations.exclude(status__in=[Quotation.CANCELLED, Quotation.DECLINED, Quotation.EXPIRED,
+                                                Quotation.REPLACED])
                   .select_related('payment').order_by('-created_at')) if sr else []
     labour = next((q for q in quotes if q.quotation_type == Quotation.LABOUR), None)
     material = next((q for q in quotes if q.quotation_type == Quotation.MATERIAL), None)

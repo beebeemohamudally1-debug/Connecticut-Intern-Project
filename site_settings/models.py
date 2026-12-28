@@ -47,7 +47,7 @@ class SiteSettings(models.Model):
     quotation_valid_days = models.PositiveSmallIntegerField(
         'Quotation valid for (days)', null=True, blank=True,
         validators=[MinValueValidator(1), MaxValueValidator(365)])
-    confirm_materials_provider = models.BooleanField('Admin confirms who provides the materials', default=False)
+    confirm_materials_provider = models.BooleanField('Admin confirms who provides the materials', default=True)
 
     # Record
     updated_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,

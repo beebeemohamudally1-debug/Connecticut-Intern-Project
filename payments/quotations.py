@@ -456,13 +456,13 @@ def check_quotation(quotation, work_to_do, parts_or_areas, *, hours_asked=True):
                            f"({_range_text(low, high)}).")
     # Compared without rounding; the text shows the rate rounded to cents
     if quotation.estimated_hours is None:
-        if hours_asked:
+        if hours_asked and not quotation.is_extra:          # hours price labour: materials alone have none
             reasons.append("Missing hours: the handyman did not say how many hours the work takes.")
     elif _outside(quotation.labour_amount / quotation.estimated_hours, site.hourly_rate_min, site.hourly_rate_max):
         reasons.append(f"Hours and price: MUR {quotation.labour_amount:,.2f} for {quotation.hours_text} "
                        f"is MUR {quotation.hourly_rate:,.2f} an hour, outside the usual rate "
                        f"({_range_text(site.hourly_rate_min, site.hourly_rate_max, ' an hour')}).")
-    if needs_provider_confirmation(quotation.request, site):
+    if not quotation.is_extra and needs_provider_confirmation(quotation.request, site):
         said = quotation.request.get_materials_provider_display() or 'no answer on the request'
         reasons.append(f"Materials: confirm who provides the materials (customer's answer: {said}).")
     hold = site.quotation_hold_amount

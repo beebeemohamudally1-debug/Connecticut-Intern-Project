@@ -669,12 +669,10 @@ class TimelineDateTests(StageBase):
         visit = services.create_appointment_proposal(service_request=sr, handyman=self.handyman, day=d1, slot='morning',
                                                      notes='', appointment_type=Appointment.TYPE_SERVICE, actor=self.admin)
         services.respond_to_appointment(visit, self.customer, True)
-        services.confirm_appointment(visit, self.admin)
         services.propose_reschedule(visit, day=d2, slot='afternoon', notes=f'Not {d1:%Y-%m-%d} morning', actor=self.admin)
         services.respond_to_appointment(visit, self.customer, False)
         services.propose_reschedule(visit, day=d3, slot='morning', notes='', actor=self.admin)
         services.respond_to_appointment(visit, self.customer, True)
-        services.confirm_appointment(visit, self.admin)
         f = '%d %b %Y'
         self.assertEqual(self.texts(sr), [
             f'Service date proposed for {d1:{f}}', 'Service date accepted by the customer', f'Service booked for {d1:{f}}',

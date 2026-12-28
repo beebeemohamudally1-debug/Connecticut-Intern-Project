@@ -169,6 +169,16 @@ def handyman_dashboard(request):
     })
 
 
+def _has_current_quotation(sr):
+    """A quotation that still counts: earlier versions, declined and expired ones, and anything from a released
+    handyman are history (bookings.services.current_quotations, read from the prefetched records here)."""
+    from bookings.models import ServiceRequestAssignment
+    gone = {a.handyman_id for a in sr.handyman_responses.all() if a.status == ServiceRequestAssignment.STATUS_RELEASED}
+    return any(q.status not in ('declined', 'expired', 'replaced')
+               and (q.labour_estimate is None or q.labour_estimate.handyman_id not in gone)
+               for q in sr.quotations.all())
+
+
 @role_required('handyman')
 def job_requests(request):
     # Links from earlier message notifications (?request=<id>&thread=<id>) now open the conversation page
@@ -225,7 +235,7 @@ def job_requests(request):
             a.status == ServiceRequestAssignment.STATUS_ACCEPTED
             and sr.status == ServiceRequest.STATUS_ASSIGNED
             and a.inspection is None
-            and all(q.status in ('declined', 'expired') for q in sr.quotations.all())   # an earlier handyman's
+            and not _has_current_quotation(sr)
         )
         # the inspection visit (not a cancelled one), and whether it can be marked as done
         a.visit = max((v for v in sr.appointments.all() if v.handyman_id == request.user.id
@@ -233,7 +243,7 @@ def job_requests(request):
                        and v.status != Appointment.STATUS_CANCELLED), key=lambda v: v.pk, default=None)
         a.visit_can_be_done = bool(a.visit and can_complete_inspection(a.visit))
         a.fee_refunded = bool(a.inspection and a.inspection.status == 'accepted' and fee_refunded(sr))
-        a.can_quote_now = sr.status == ServiceRequest.STATUS_ASSIGNED and not sr.quotations.all()
+        a.can_quote_now = sr.status == ServiceRequest.STATUS_ASSIGNED and not _has_current_quotation(sr)
 
     return render(
         request,
@@ -268,6 +278,39 @@ def assigned_jobs(request):
     )
 
 
+@role_required('handyman')
+def propose_date(request, request_id):
+    from datetime import date
+    from django.contrib import messages
+    from django.core.exceptions import ValidationError
+    from django.shortcuts import get_object_or_404, redirect
+    from django.utils.http import url_has_allowed_host_and_scheme
+    from bookings.models import Appointment, ServiceRequest
+    from bookings.services import create_appointment_proposal
+
+    if request.method != 'POST':
+        return redirect('dashboard:assigned_jobs')
+    sr = get_object_or_404(ServiceRequest, pk=request_id)
+    nxt = request.POST.get('next', '')
+    if not (nxt and url_has_allowed_host_and_scheme(nxt, allowed_hosts={request.get_host()},
+                                                    require_https=request.is_secure())):
+        nxt = reverse('dashboard:assigned_jobs')
+    try:
+        day = date.fromisoformat(request.POST.get('date', ''))
+    except ValueError:
+        messages.error(request, 'Choose a valid date.')
+        return redirect(nxt)
+    try:
+        create_appointment_proposal(
+            service_request=sr, handyman=request.user, appointment_type=Appointment.TYPE_SERVICE,
+            day=day, slot=request.POST.get('slot', ''), notes=request.POST.get('notes', '').strip()[:500],
+            actor=request.user,
+        )
+    except ValidationError as error:
+        messages.error(request, ' '.join(error.messages))
+    else:
+        messages.success(request, 'Date sent to the customer. The job is booked as soon as they accept.')
+    return redirect(nxt)
 
 @role_required('handyman')
 def job_in_progress(request):
