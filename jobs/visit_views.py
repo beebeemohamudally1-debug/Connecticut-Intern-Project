@@ -160,3 +160,35 @@ def location_issue(request, pk):
         return JsonResponse({'recorded': False}, status=409)
     record_location_issue(job, action, reason)
     return JsonResponse({'recorded': True})
+
+
+@require_POST
+@role_required('admin')
+@transaction.atomic
+def confirm_job_address(request, pk):
+    from .distance_checks import confirmation_token
+    from .forms import JobAddressLocationForm
+    from .models import JobAddressLocation
+
+    job = get_object_or_404(Job.objects.select_for_update(), pk=pk)
+    form = JobAddressLocationForm(request.POST)
+    if is_archived('jobs', job, request.user):
+        messages.error(request, 'Unarchive the job before confirming its address location.')
+    elif not job.address.strip():
+        messages.error(request, 'No booked address is available to confirm.')
+    elif not form.is_valid():
+        messages.error(request, 'Address location not saved: ' + '; '.join(
+            str(error) for errors in form.errors.values() for error in errors))
+    elif (form.cleaned_data['address_snapshot'] != job.address
+          or form.cleaned_data['confirmation_token'] != confirmation_token(job)):
+        messages.error(request, 'The address or its confirmation has changed. Review the current details and try again.')
+    else:
+        JobAddressLocation.objects.update_or_create(job=job, defaults={
+            'address_snapshot': job.address,
+            'latitude': form.cleaned_data['latitude'],
+            'longitude': form.cleaned_data['longitude'],
+            'confirmed_at': timezone.now(),
+            'confirmed_by': request.user,
+        })
+        messages.success(request, 'Address location confirmed. Distance checks have been recalculated.')
+    return redirect(admin_url(job) + '#job-address-location')

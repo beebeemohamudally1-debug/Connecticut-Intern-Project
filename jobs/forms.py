@@ -130,3 +130,13 @@ class AbsenceForm(InMixin, LocationForm):
 class VisitReviewForm(InMixin, forms.Form):
     note = forms.CharField(label='Review and instructions', max_length=1000,
                            widget=forms.Textarea(attrs={'rows': 3}))
+
+
+class JobAddressLocationForm(InMixin, forms.Form):
+    latitude = forms.DecimalField(min_value=-90, max_value=90, max_digits=9, decimal_places=6,
+                                  localize=False)
+    longitude = forms.DecimalField(min_value=-180, max_value=180, max_digits=9, decimal_places=6,
+                                   localize=False)
+    confirmed = forms.BooleanField(label='I have confirmed that this pin matches the booked address.')
+    address_snapshot = forms.CharField(max_length=255, strip=False, widget=forms.HiddenInput)
+    confirmation_token = forms.CharField(required=False, max_length=64, widget=forms.HiddenInput)

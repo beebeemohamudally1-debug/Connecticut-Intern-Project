@@ -42,7 +42,7 @@
 
 {% block content %}
 {% include "archive/_toast.html" %}
-<link rel="stylesheet" href="{% static 'jobs/css/admin_job_progress.css' %}?v=3">
+<link rel="stylesheet" href="{% static 'jobs/css/admin_job_progress.css' %}?v=4">
 {% url 'accounts_admin:work_progress' as overview_url %}
 
 <a class="jd-back" href="{{ overview_url|default:'#' }}">&larr; Work Progress Overview</a>
@@ -312,10 +312,7 @@
 
     </div>
 
-    {% if record.address %}
-    <p>Job address: {{ record.address }} · <a class="jd-map-link" href="https://www.google.com/maps/search/?api=1&amp;query={{ record.address|urlencode }}" target="_blank" rel="noopener noreferrer">View address on map</a></p>
-    <p class="mut">The address is stored as text, not a verified coordinate. Compare the locations on a map; automatic distance warnings are unavailable. GPS accuracy is an estimate, not proof of attendance.</p>
-    {% endif %}
+    {% include "jobs/_job_address_location.html" %}
     <div class="jd-visit-list">
 
         {% for visit in job.visits %}
@@ -362,7 +359,7 @@
                             View on map
                         </a>
                         {% if record.address %}
-                        <a class="jd-map-link" href="https://www.google.com/maps/dir/?api=1&amp;origin={{ visit.clock_in_latitude|unlocalize }},{{ visit.clock_in_longitude|unlocalize }}&amp;destination={{ record.address|urlencode }}" target="_blank" rel="noopener noreferrer">Compare with job address on map</a>
+                        <a class="jd-map-link" href="https://www.google.com/maps/dir/?api=1&amp;origin={{ visit.clock_in_latitude|unlocalize }},{{ visit.clock_in_longitude|unlocalize }}&amp;destination={% if address_location %}{{ address_location.latitude|unlocalize }},{{ address_location.longitude|unlocalize }}{% else %}{{ record.address|urlencode }}{% endif %}" target="_blank" rel="noopener noreferrer">Compare with job address on map</a>
                         {% endif %}
 
                     {% else %}
@@ -372,6 +369,7 @@
                         </p>
 
                     {% endif %}
+                    {% include "jobs/_distance_assessment.html" with assessment=visit.clock_in_distance %}
 
                 </div>
 
@@ -410,7 +408,7 @@
                                 View on map
                             </a>
                             {% if record.address %}
-                            <a class="jd-map-link" href="https://www.google.com/maps/dir/?api=1&amp;origin={{ visit.clock_out_latitude|unlocalize }},{{ visit.clock_out_longitude|unlocalize }}&amp;destination={{ record.address|urlencode }}" target="_blank" rel="noopener noreferrer">Compare with job address on map</a>
+                            <a class="jd-map-link" href="https://www.google.com/maps/dir/?api=1&amp;origin={{ visit.clock_out_latitude|unlocalize }},{{ visit.clock_out_longitude|unlocalize }}&amp;destination={% if address_location %}{{ address_location.latitude|unlocalize }},{{ address_location.longitude|unlocalize }}{% else %}{{ record.address|urlencode }}{% endif %}" target="_blank" rel="noopener noreferrer">Compare with job address on map</a>
                             {% endif %}
 
                         {% else %}
@@ -422,6 +420,7 @@
                         {% endif %}
 
                     {% endif %}
+                    {% include "jobs/_distance_assessment.html" with assessment=visit.clock_out_distance %}
 
                 </div>
 

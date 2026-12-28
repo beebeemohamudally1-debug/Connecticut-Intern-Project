@@ -106,6 +106,7 @@
           {% if j.has_visit_review %}<span class="b ye">Visit review</span>{% endif %}
           {% if j.visit_review_archived %}<span class="b ye">Unarchive to review</span>{% endif %}
           {% if j.has_location_warning %}<span class="b ye">Location warning</span>{% endif %}
+          {% if j.distance_warning_count %}<span class="b ye">Distance warning ({{ j.distance_warning_count }})</span>{% endif %}
         </td>
         <td data-label="Action">
           <a class="btn o s" href="{{ j.url|default:'#' }}">View<span class="sr-only"> {{ j.reference }}</span></a>

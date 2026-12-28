@@ -236,6 +236,10 @@ ARCHIVE_AUTOMATIC = 'test' not in sys.argv      # the tests start it themselves
 # (the spec does not say how early, so it is a setting). See SCHEDULING.md.
 WORK_REMINDER_DAYS_BEFORE = 1
 
+# Informational visit distance checks against an administrator-confirmed address pin.
+VISIT_DISTANCE_TOLERANCE_METRES = 200
+VISIT_MAX_GPS_ACCURACY_METRES = 100
+
 # Performance measures: how many minutes after the start of the booked slot a handyman can clock in and still count
 # as on time (the spec gives no grace time, so it is a setting).
 ARRIVAL_GRACE_MINUTES = 15

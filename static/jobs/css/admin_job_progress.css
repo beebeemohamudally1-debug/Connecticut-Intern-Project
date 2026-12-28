@@ -318,3 +318,17 @@
         font-size: 18px;
     }
 }
+/* Confirmed site pin and informational distance assessments. */
+.jd-address-location { margin: 16px 0; overflow-wrap: anywhere; }
+.jd-address-confirm { border: 1px solid #dce3e9; border-radius: 8px; padding: 12px; }
+.jd-address-confirm summary { cursor: pointer; font-weight: 600; }
+.jd-address-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.jd-address-fields label { display: block; margin: 6px 0; }
+.jd-address-fields input { width: 100%; box-sizing: border-box; padding: 9px; border: 1px solid #cbd5df; border-radius: 6px; }
+.jd-address-checkbox { display: flex; align-items: flex-start; gap: 8px; margin: 12px 0; }
+.jd-address-checkbox input { flex-shrink: 0; }
+.jd-address-save { border: 1px solid #c65a21; color: #a84915; background: #fff; border-radius: 6px; padding: 9px 12px; font: inherit; font-weight: 600; cursor: pointer; }
+.jd-address-save:hover { background: #fff3eb; }
+.jd-distance-check { margin-top: 10px; padding: 9px 12px; border-radius: 6px; background: #eef3f7; color: #304457; overflow-wrap: anywhere; }
+.jd-distance-warning { background: #fcf0d6; color: #81560b; }
+@media (max-width: 600px) { .jd-address-fields { grid-template-columns: 1fr; } }
