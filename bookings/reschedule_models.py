@@ -33,3 +33,23 @@ class RescheduleRequest(models.Model):
 
     def __str__(self):
         return f'Reschedule {self.appointment_id}: {self.old_date} -> {self.new_date} ({self.status})'
+
+
+from django.db.models.signals import post_save  # noqa: E402
+from django.dispatch import receiver  # noqa: E402
+
+
+@receiver(post_save, sender='bookings.Appointment')
+def close_requests_when_the_visit_changes(sender, instance, created, **kwargs):
+    """A request is only about the visit as it was when it was made. When the date, slot or status changes (the admin
+    moves or cancels it, say), the request is closed for good, so moving the visit back cannot revive it."""
+    if created:
+        return
+    from django.utils import timezone
+    still_same = models.Q(old_date=instance.appointment_date, old_slot=instance.time_slot)
+    open_ones = RescheduleRequest.objects.filter(appointment=instance, status=RescheduleRequest.PENDING)
+    if instance.status != 'confirmed':
+        stale = open_ones
+    else:
+        stale = open_ones.exclude(still_same)
+    stale.update(status=RescheduleRequest.LAPSED, responded_at=timezone.now())

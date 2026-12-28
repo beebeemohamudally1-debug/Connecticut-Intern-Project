@@ -41,6 +41,13 @@ def _slot_label(slot):
     return dict(ServiceRequest.SLOT_CHOICES).get(slot, slot)
 
 
+def _link(user, appointment):
+    """Where a notification takes this person: the handyman's own job on the Assigned Jobs page, else Appointments."""
+    if user.pk == appointment.handyman_id:
+        return reverse('dashboard:assigned_jobs') + f'?job=r{appointment.service_request_id}'
+    return _appointments_link(user)
+
+
 def _describe(day, slot):
     return f'{day:%d %b %Y} ({_slot_label(slot)})'
 
@@ -60,6 +67,12 @@ def work_started(appointment):
         status__in=[VisitAttempt.TRAVELLING, VisitAttempt.ARRIVED]).exists()
 
 
+def _absence_waiting(appointment):
+    job = _job_of(appointment)
+    return job is not None and job.visit_attempts.filter(
+        status=VisitAttempt.ABSENT, reviewed_at__isnull=True).exists()
+
+
 def why_not(appointment):
     """'' when this appointment can be moved, otherwise the reason."""
     if appointment.appointment_type != Appointment.TYPE_SERVICE:
@@ -72,6 +85,8 @@ def why_not(appointment):
         return 'The date of this visit has passed.'
     if work_started(appointment):
         return 'The work has started, so the visit can no longer be moved.'
+    if _absence_waiting(appointment):
+        return 'A "customer not at home" report is waiting for the admin, who decides the new date.'
     return ''
 
 
@@ -154,7 +169,7 @@ def request_reschedule(appointment, user, day, slot, reason=''):
     if reason:
         text += f' Reason: {reason}'
     _notify(other, 'appointment', 'Request to reschedule', text + ' Please accept or decline it.',
-            _appointments_link(other))
+            _link(other, appointment))
     notify_admins('appointment', 'Reschedule requested', text,
                   reverse('accounts_admin:appointment_detail', args=[appointment.pk]))
     return rr
@@ -198,11 +213,11 @@ def _answer(rr, user, accept):
         rr.status, rr.responded_at, rr.responded_by = RescheduleRequest.DECLINED, now, user
         rr.save(update_fields=['status', 'responded_at', 'responded_by'])
         AppointmentEvent.objects.create(
-            appointment=appointment, event_type=AppointmentEvent.RESCHEDULED, actor=user,
-            detail=f'{_name(user)} declined the request to move the visit to {_describe(rr.new_date, rr.new_slot)}.')
+            appointment=appointment, event_type=AppointmentEvent.RESCHEDULE_DECLINED, actor=user,
+            detail=f'Request by {_name(asker)} to move the visit to {_describe(rr.new_date, rr.new_slot)} declined.')
         text = (f'{_name(user)} declined your request to move the visit for {sr.reference}. '
                 f'It stays on {_describe(rr.old_date, rr.old_slot)}.')
-        _notify(asker, 'appointment', 'Reschedule declined', text, _appointments_link(asker))
+        _notify(asker, 'appointment', 'Reschedule declined', text, _link(asker, appointment))
         notify_admins('appointment', 'Reschedule declined', text,
                       reverse('accounts_admin:appointment_detail', args=[appointment.pk]))
         return rr
@@ -221,13 +236,14 @@ def _answer(rr, user, accept):
     rr.status, rr.responded_at, rr.responded_by = RescheduleRequest.ACCEPTED, now, user
     rr.save(update_fields=['status', 'responded_at', 'responded_by'])
     AppointmentEvent.objects.create(
-        appointment=appointment, event_type=AppointmentEvent.RESCHEDULED, actor=user,
-        detail=(f'Moved from {_describe(rr.old_date, rr.old_slot)} to {_describe(rr.new_date, rr.new_slot)}: '
-                f'asked by {_name(asker)}, accepted by {_name(user)}.'))
+        appointment=appointment, event_type=AppointmentEvent.RESCHEDULE_ACCEPTED, actor=user,
+        # same text layout as a move by the admin, which the request history reads the dates from
+        detail=(f'{rr.old_date:%Y-%m-%d} {rr.old_slot} -> {rr.new_date:%Y-%m-%d} {rr.new_slot}. '
+                f'Asked by {_name(asker)}, accepted by {_name(user)}.'))
     text = (f'The visit for {sr.reference} moved from {_describe(rr.old_date, rr.old_slot)} to '
             f'{_describe(rr.new_date, rr.new_slot)}.')
     for person in {sr.customer, appointment.handyman}:
-        _notify(person, 'appointment', 'Visit rescheduled', text, _appointments_link(person))
+        _notify(person, 'appointment', 'Visit rescheduled', text, _link(person, appointment))
     notify_admins('appointment', 'Visit rescheduled', text,
                   reverse('accounts_admin:appointment_detail', args=[appointment.pk]))
     return rr
@@ -249,7 +265,10 @@ def withdraw_reschedule(rr, user):
         _notify(other, 'appointment', 'Reschedule request withdrawn',
                 f'{_name(user)} withdrew the request to move the visit for {appointment.service_request.reference}. '
                 f'It stays on {_describe(appointment.appointment_date, appointment.time_slot)}.',
-                _appointments_link(other))
+                _link(other, appointment))
+    notify_admins('appointment', 'Reschedule request withdrawn',
+                  f'{_name(user)} withdrew the request to move the visit for {appointment.service_request.reference}.',
+                  reverse('accounts_admin:appointment_detail', args=[appointment.pk]))
     return rr
 
 

@@ -465,7 +465,8 @@ def _visit_days(visit, logged):
     def days(event):
         """(date before, date after) saved on a proposal or a move, else (None, None)."""
         found = None
-        if event.event_type in (AppointmentEvent.CREATED, AppointmentEvent.RESCHEDULED):
+        if event.event_type in (AppointmentEvent.CREATED, AppointmentEvent.RESCHEDULED,
+                                AppointmentEvent.RESCHEDULE_ACCEPTED):
             found = _EVENT_DAY.match(f'{event.detail} ')
         try:
             return tuple(date.fromisoformat(d) if d else None for d in found.groups()) if found else (None, None)
@@ -530,6 +531,8 @@ def timeline_of(sr):
                 kind = 'Credit' if refund.kind == Refund.CREDIT else 'Refund'
                 events.append((refund.completed_at, f'{kind} of MUR {refund.amount:,.2f} sent'))
     labels = {AppointmentEvent.CREATED: 'date proposed for {date}', AppointmentEvent.RESCHEDULED: 'moved to {date}',
+              AppointmentEvent.RESCHEDULE_ACCEPTED: 'moved to {date}',
+              AppointmentEvent.RESCHEDULE_DECLINED: 'move request declined',
               AppointmentEvent.CUSTOMER_ACCEPTED: 'date accepted by the customer',
               AppointmentEvent.CUSTOMER_REJECTED: 'date declined by the customer',
               AppointmentEvent.CONFIRMED: 'booked for {date}', AppointmentEvent.COMPLETED: 'visit done',

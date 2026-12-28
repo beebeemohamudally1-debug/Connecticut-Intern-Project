@@ -86,7 +86,7 @@ class RescheduleTests(TestCase):
         Job.objects.filter(pk=self.job.pk).update(status=Job.ASSIGNED)
         VisitAttempt.objects.create(job=self.job, status=VisitAttempt.TRAVELLING)
         self.assertIn('work has started', why_not(self.appt))
-        VisitAttempt.objects.all().update(status=VisitAttempt.ABSENT)           # not at home: can be moved
+        VisitAttempt.objects.all().update(status=VisitAttempt.ABSENT, reviewed_at=timezone.now())   # reviewed
         self.assertEqual(why_not(self.appt), '')
 
     def test_not_when_the_date_has_passed_or_request_closed(self):
@@ -137,7 +137,7 @@ class RescheduleTests(TestCase):
         self.assertEqual(rr.status, 'accepted')
         self.sr.refresh_from_db()
         self.assertEqual(self.sr.status, ServiceRequest.STATUS_BOOKED)
-        self.assertTrue(AppointmentEvent.objects.filter(appointment=self.appt, event_type='rescheduled').exists())
+        self.assertTrue(AppointmentEvent.objects.filter(appointment=self.appt, event_type='reschedule_accepted').exists())
         for user in (self.customer, self.handyman):
             self.assertIn('Visit rescheduled', self.titles(user))
         self.assertIn('Visit rescheduled', self.titles(self.admin))
@@ -210,10 +210,86 @@ class RescheduleTests(TestCase):
         self.assertEqual(open_request(self.appt).pk, rr.pk)
 
     def test_new_date_gets_its_own_work_reminder(self):
+        from .models import WorkReminder
         from .reminders import send_work_reminders
         rr = self.ask()
         answer_reschedule(rr, self.handyman, True)
-        self.assertTrue(callable(send_work_reminders))              # the reminder follows the appointment's date
+        self.assertEqual(send_work_reminders(today=self.day - timedelta(days=1)), [])      # nothing for the old date
+        sent = send_work_reminders(today=self.new_day - timedelta(days=1))                 # one for the new date
+        self.assertEqual([(r.pk, d) for r, d in sent], [(self.sr.pk, self.new_day)])
+        self.assertEqual(WorkReminder.objects.get().work_date, self.new_day)
+
+    def test_history_reads_the_new_date_and_a_decline_is_not_a_move(self):
+        from .stages import _visit_days
+        answer_reschedule(self.ask(), self.handyman, True)
+        events = list(self.appt.events.order_by('pk'))
+        self.assertEqual(events[-1].event_type, AppointmentEvent.RESCHEDULE_ACCEPTED)
+        self.assertEqual(dict((e.pk, d) for e, d in _visit_days(self.appt, events))[events[-1].pk], self.new_day)
+        self.appt.refresh_from_db()
+        later = self.new_day + timedelta(days=1)
+        answer_reschedule(request_reschedule(self.appt, self.customer, later, MORNING, ''), self.handyman, False)
+        events = list(self.appt.events.order_by('pk'))
+        self.assertEqual(events[-1].event_type, AppointmentEvent.RESCHEDULE_DECLINED)
+        self.assertEqual(dict((e.pk, d) for e, d in _visit_days(self.appt, events))[events[-1].pk], self.new_day)
+
+    def test_admin_history_text(self):
+        from accounts.admin_appointments import _history
+        answer_reschedule(self.ask(), self.handyman, True)
+        self.appt.refresh_from_db()
+        answer_reschedule(request_reschedule(self.appt, self.customer, self.new_day + timedelta(days=1), MORNING, ''),
+                          self.handyman, False)
+        labels = [step['label'] for step in _history(self.appt)]
+        self.assertTrue(any(l.startswith('Visit moved by agreement') for l in labels))
+        self.assertTrue(any(l.startswith('Move request declined') for l in labels))
+        self.assertFalse(any('Alternative proposed' in l for l in labels))
+
+    def test_a_request_closed_by_an_admin_change_cannot_come_back(self):
+        rr = self.ask()
+        self.appt.time_slot = AFTERNOON                     # the admin moves the visit
+        self.appt.save()
+        self.assertEqual(RescheduleRequest.objects.get(pk=rr.pk).status, 'lapsed')
+        self.appt.time_slot = MORNING                       # ... and back to the original time
+        self.appt.save()
+        self.assertIsNone(open_request(self.appt))
+        with self.assertRaises(ValidationError):
+            answer_reschedule(rr, self.handyman, True)
+        self.appt.refresh_from_db()
+        self.assertEqual(self.appt.appointment_date, self.day)
+
+    def test_cancelling_the_visit_closes_the_request(self):
+        rr = self.ask()
+        self.appt.status = Appointment.STATUS_CANCELLED
+        self.appt.save()
+        self.assertEqual(RescheduleRequest.objects.get(pk=rr.pk).status, 'lapsed')
+
+    def test_handyman_links_open_the_job_and_admins_hear_of_a_withdrawal(self):
+        rr = self.ask()
+        link = Notification.objects.filter(recipient=self.handyman).latest('pk').url
+        self.assertEqual(link, reverse('dashboard:assigned_jobs') + f'?job=r{self.sr.pk}')
+        withdraw_reschedule(rr, self.customer)
+        self.assertEqual(Notification.objects.filter(recipient=self.admin, title='Reschedule request withdrawn').count(), 1)
+        rr = request_reschedule(self.appt, self.handyman, self.new_day, AFTERNOON, '')
+        answer_reschedule(rr, self.customer, True)
+        for note in Notification.objects.filter(recipient=self.handyman):
+            if note.url.startswith(reverse('dashboard:assigned_jobs')):
+                self.assertTrue(note.url.endswith(f'?job=r{self.sr.pk}'))
+
+    def test_waiting_absence_report_leaves_the_decision_to_the_admin(self):
+        attempt = VisitAttempt.objects.create(job=self.job, status=VisitAttempt.ABSENT)
+        self.assertIn('admin', why_not(self.appt))
+        with self.assertRaises(ValidationError):
+            self.ask()
+        self.assertIsNone(panel_for(self.appt, self.customer))
+        attempt.reviewed_at = timezone.now()
+        attempt.save()
+        self.assertEqual(why_not(self.appt), '')
+
+    def test_open_request_closes_when_an_absence_is_reported(self):
+        rr = self.ask()
+        VisitAttempt.objects.create(job=self.job, status=VisitAttempt.ABSENT)
+        self.assertIsNone(open_request(self.appt))
+        with self.assertRaises(ValidationError):
+            answer_reschedule(rr, self.handyman, True)
 
     # ---- pages
     def test_panel_shows_the_right_buttons(self):
