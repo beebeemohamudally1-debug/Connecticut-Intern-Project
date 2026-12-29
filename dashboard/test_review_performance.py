@@ -25,6 +25,15 @@ class Withdrawals(Base):
         p = performance_for(self.h, 'week', self.today)
         self.assertEqual((p['cancellation_rate'], p['cancelled'], p['jobs_given'], p['withdrawals']), (67, 2, 3, 2))
 
+    def test_old_jobs_without_a_request_do_not_hide_the_withdrawals(self):
+        for _ in range(8):
+            self.job(status=Job.COMPLETED)
+        Job.objects.filter(handyman=self.h).update(service_request=None)           # made before requests were linked
+        self.took_then_left()
+        self.took_then_left()
+        p = performance_for(self.h, 'week', self.today)
+        self.assertEqual((p['cancellation_rate'], p['cancelled'], p['jobs_given'], p['withdrawals']), (20, 2, 10, 2))
+
     def test_a_withdrawn_job_is_counted_once(self):
         a = self.took_then_left()
         Job.objects.create(service_request=a.service_request, customer=self.customer, handyman=self.h, status=Job.CANCELLED)

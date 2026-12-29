@@ -170,7 +170,9 @@ def performance_for(handyman, period='week', today=None):
         handyman=handyman, status=ServiceRequestAssignment.STATUS_ENDED, ended_by_role='handyman',
         ended_at__gte=start, ended_at__lt=end)
     withdrawals = withdrew.count()
-    extra = withdrew.exclude(service_request_id__in=given.values('service_request_id')).count()
+    # Older jobs have no request. A NULL inside NOT IN matches nothing, so they would hide every withdrawal
+    with_job = given.filter(service_request__isnull=False).values('service_request_id')
+    extra = withdrew.exclude(service_request_id__in=with_job).count()
     given_n += extra
     cancelled_n += extra
 
