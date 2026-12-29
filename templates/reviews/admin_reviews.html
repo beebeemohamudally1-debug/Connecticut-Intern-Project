@@ -25,6 +25,7 @@
   </div>
 </div>
 
+{% include "accounts/_row_flash.html" %}
 <section class="lq-stats rv-stats" aria-label="Feedback totals">
   <a class="card lq-stat lq-s-review" href="?status=pending">
     <div class="lq-stat-top"><p class="lq-stat-label">Awaiting assessment</p>
@@ -96,7 +97,7 @@
         <td data-label="Comment"><span class="rv-comment">{{ r.comment }}</span></td>
         <td data-label="Date">{{ r.created_at|date:"d M Y" }}</td>
         <td data-label="Status"><span class="b lq-{% if r.status == 'pending' %}review{% elif r.status == 'approved' %}accepted{% else %}rejected{% endif %}">{% if r.status == 'pending' %}Awaiting assessment{% else %}{{ r.get_status_display }}{% endif %}</span></td>
-        <td data-label=""><a class="btn o s" href="{% url 'reviews:review_detail' r.pk %}">{% if r.status == 'pending' %}Assess{% else %}View{% endif %}<span class="sr-only"> feedback {{ r.pk }}</span></a></td>
+        <td data-label=""><span class="ra-row"><a class="btn o s" href="{% url 'reviews:review_detail' r.pk %}">{% if r.status == 'pending' %}Assess{% else %}View{% endif %}<span class="sr-only"> feedback {{ r.pk }}</span></a>{% for a in r.ra_actions %}{% include "accounts/_ra_button.html" with what=r.job.reference %}{% endfor %}</span></td>
       </tr>
       {% endwith %}
       {% endfor %}
@@ -107,6 +108,7 @@
 
   {% include "accounts/_pager.html" %}
 </section>
+{% include "accounts/_row_actions.html" %}
 {% endblock %}
 
 {% block page_js %}

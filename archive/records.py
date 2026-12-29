@@ -131,7 +131,8 @@ def row(kind, record, user, role):
     reference, title, person, status, status_label = data
     return {'kind': kind, 'kind_label': KIND_NAMES[kind], 'reference': reference, 'title': title,
             'person': name_of(person) if person else '-', 'status': status, 'status_label': status_label,
-            'archived': day(record.filed_at), 'url': reverse('archive:detail', args=[kind, record.pk])}
+            'archived': day(record.filed_at), 'url': reverse('archive:detail', args=[kind, record.pk]),
+            'record': record}
 
 
 def rows_for(keys, user, role):

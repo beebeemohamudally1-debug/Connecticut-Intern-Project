@@ -35,6 +35,7 @@
 {% url 'accounts_admin:users' as users_url %}
 
 <a class="back" href="{{ users_url|default:'#' }}">&larr; Back to Manage Users</a>
+{% include "accounts/_row_flash.html" %}
 
 <div class="bar">
   <div>

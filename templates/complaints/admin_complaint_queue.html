@@ -117,10 +117,10 @@
         <td data-label="Job">{{ c.job }}</td>
         <td data-label="Submitted">{{ c.created_at|date:"d M Y" }}</td>
         <td data-label="Status"><span class="b cq-{{ c.status }}">{{ c.status_label }}</span></td>
-        <td data-label="">
-          <a class="btn o s" href="{{ c.url|default:'#' }}">View case<span class="sr-only"> {{ c.reference }}</span></a>
-          {% load archive_tags %}{% archive_button 'complaints' c.record stay=True %}
-        </td>
+        <td data-label=""><span class="ra-row">
+          <a class="btn o s" href="{{ c.url|default:'#' }}">View<span class="sr-only"> {{ c.reference }}</span></a>
+          {% load archive_tags %}{% archive_button 'complaints' c.record stay=True explain=True %}
+        </span></td>
       </tr>
       {% endfor %}
     </tbody>
@@ -130,6 +130,7 @@
 
   {% include "accounts/_pager.html" %}
 </section>
+{% include "accounts/_row_actions.html" %}
 {% endblock %}
 
 {% block page_js %}
