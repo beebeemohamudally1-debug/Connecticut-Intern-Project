@@ -14,6 +14,10 @@ from .subscriptions import HandymanSubscription, renewals_per_plan, subscribers_
 from .test_grace_period import ONE, GraceBase
 
 
+def day(date):
+    return f'{date.day} {date:%b}'            # '5 Jan': %-d does not work on Windows
+
+
 class SwitchAtRenewalTests(GraceBase):
     def setUp(self):
         super().setUp()
@@ -29,7 +33,7 @@ class SwitchAtRenewalTests(GraceBase):
         page = self.client.get(reverse('payments:my_subscription'))
         self.assertContains(page, '<strong>Monthly</strong>', html=False)
         self.assertContains(page, 'Next renewal: Yearly')
-        self.assertContains(page, f'from {(self.sub.expires_on + ONE):%-d %b %Y}')
+        self.assertContains(page, f'from {day(self.sub.expires_on + ONE)} {self.sub.expires_on + ONE:%Y}')
         cards = {c['code']: c['mine'] for c in page.context['plans']}
         self.assertEqual(cards, {'monthly': 'ending', 'yearly': 'next'})
         self.assertContains(page, 'Keep Monthly')
@@ -60,7 +64,7 @@ class SwitchAtRenewalTests(GraceBase):
         page = self.client.get(reverse('payments:plan_list'))
         self.assertContains(page, '+ 1 from their next renewal')
         listing = self.client.get(reverse('payments:subscription_list'))
-        self.assertContains(listing, f'Yearly from {(self.sub.expires_on + ONE):%-d %b}')
+        self.assertContains(listing, f'Yearly from {day(self.sub.expires_on + ONE)}')
         self.assertEqual(listing.context['rows'][0]['plan'], 'monthly')
 
     def test_the_renewal_invoice_is_for_the_new_plan(self):
