@@ -25,7 +25,7 @@
     {% if is_admin and payment.recorded_by %}<div class="row"><span class="mut">Confirmed by</span><span>{{ payment.recorded_by.get_full_name|default:payment.recorded_by.username }}</span></div>{% endif %}
     <div class="row t"><span>Amount received</span><span>MUR {{ receipt.amount|floatformat:"2g" }}</span></div>
     <div class="row t"><span>Still to pay after this payment</span><span>MUR {{ receipt.balance_after|floatformat:"2g" }}</span></div>
-    <p class="sub" style="margin:12px 0 0">This receipt shows the position on the day it was issued. {% if receipt.invoice.closed_by_refund %}A refund was later recorded on this invoice, so nothing more is due. {% endif %}{% if all_receipts.count > 1 %}This invoice has {{ all_receipts.count }} receipts.{% endif %}</p>
+    <p class="sub" style="margin:12px 0 0">This receipt shows the position on the day it was issued. {% if invoice.request_cancelled %}The job was later cancelled, so nothing more is due. {% elif invoice.closed_by_refund %}A refund was later recorded on this invoice, so nothing more is due. {% endif %}{% if all_receipts.count > 1 %}This invoice has {{ all_receipts.count }} receipts.{% endif %}</p>
     {% if all_receipts.count > 1 %}
     <h2 style="margin-top:20px">All receipts for this invoice</h2>
     {% for other in all_receipts %}

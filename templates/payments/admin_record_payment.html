@@ -27,7 +27,7 @@
       <div style="display:flex;gap:12px;margin-top:24px">
         <button class="btn" type="submit">Confirm payment</button>
       </div>
-      <p class="sub" style="margin:12px 0 0">{% if part_payment_allowed %}Enter only what arrived. If it is less than the balance, the rest stays outstanding and the customer gets a receipt for this part.{% else %}This invoice is paid in one transfer for the full amount.{% endif %} Pressing the button twice, or refreshing the page, never records the payment twice.</p>
+      <p class="sub" style="margin:12px 0 0">{% if invoice.request_cancelled %}This job was cancelled, so nothing is owed. Confirm only the transfer the customer reported, if it arrived: you then record its refund.{% elif part_payment_allowed %}Enter only what arrived. If it is less than the balance, the rest stays outstanding and the customer gets a receipt for this part.{% else %}This invoice is paid in one transfer for the full amount.{% endif %} Pressing the button twice, or refreshing the page, never records the payment twice.</p>
     </form>
   </div>
   <div class="card">
@@ -42,14 +42,16 @@
     {% endif %}
     <div class="row t"><span>Invoice total</span><span>MUR {{ invoice.total_amount|floatformat:"2g" }}</span></div>
     <div class="row"><span class="mut">Confirmed so far</span><span>MUR {{ confirmed|floatformat:"2g" }}</span></div>
+    {% if not invoice.nothing_due %}
     <div class="row t"><span>Remaining balance</span><span>MUR {{ balance|floatformat:"2g" }}</span></div>
     <div class="row"><span class="mut">Deadline</span><span>{{ invoice.due_date|date:"d/m/Y" }}</span></div>
+    {% endif %}
     <div class="row"><span class="mut">Status</span><span class="b ye">{{ invoice.status_label }}</span></div>
 
     <h2 style="margin-top:24px">Confirmed transfers</h2>
     {% for p in cleared %}
     <div class="row"><span>MUR {{ p.amount|floatformat:"2g" }} <span class="mut">· {{ p.date_received|date:"d/m/Y" }} · {{ p.reference }}</span></span>
-      <span>{% if p.receipt %}<a href="{% url 'payments:receipt_detail' p.receipt.pk %}">{{ p.receipt.number }}</a> <span class="mut">· MUR {{ p.receipt.balance_after|floatformat:"2g" }} left</span>{% endif %}</span></div>
+      <span>{% if p.receipt %}<a href="{% url 'payments:receipt_detail' p.receipt.pk %}">{{ p.receipt.number }}</a>{% if not invoice.nothing_due %} <span class="mut">· MUR {{ p.receipt.balance_after|floatformat:"2g" }} left</span>{% endif %}{% endif %}</span></div>
     {% empty %}<p class="sub">None yet.</p>{% endfor %}
 
     {% if pending %}

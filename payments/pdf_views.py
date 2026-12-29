@@ -130,21 +130,20 @@ def invoice_pdf(request, pk):
     confirmed = invoice.confirmed_total
     if confirmed:
         rows.append(('Payments confirmed', confirmed))
-    if invoice.closed_by_refund:                # money is going back: no balance or deadline
+    from .invoice_display import customer_badge, nothing_due_note, takes_payments      # the same as the customer's page
+    if invoice.closed_by_refund:
         rows.append(('Refunded or being refunded', invoice.refunded_total))
-    rows.append(('Balance due', 0 if invoice.closed_by_refund else invoice.balance))
-    takes_payments = invoice.status == Invoice.ISSUED and not invoice.closed_by_refund
-    if takes_payments:                          # paid or closed by a refund: no deadline or bank details
+    asked = takes_payments(invoice)             # otherwise no balance, no deadline and no bank details
+    rows.append(('Balance due', invoice.balance if asked else 0))
+    if asked:
         details.append(f'Payment due by: {invoice.due_date:%d/%m/%Y}')
         if invoice.payment_instructions:
             details.append(f'Payment instructions: {invoice.payment_instructions}')
-    status = invoice.get_status_display()
-    if invoice.closed_by_refund:
-        from .invoice_display import customer_badge
-        status = customer_badge(invoice)        # Refunded, Refund in progress or Partly refunded
+    elif nothing_due_note(invoice):
+        details.append(nothing_due_note(invoice))
     return payment_document_pdf(
         'Invoice', invoice.number, invoice.issued_at.date(), _user_lines(customer), rows,
-        '\n'.join(details), status,
+        '\n'.join(details), customer_badge(invoice),
     )
 
 
@@ -155,6 +154,8 @@ def receipt_pdf(request, pk):
     invoice = receipt.invoice
     customer = invoice.subscription.handyman if invoice.is_subscription else invoice.request.customer
     _allow_admin_or_customer(request.user, customer)
+    from .invoice_display import nothing_due_note
+    note = nothing_due_note(invoice)                    # the figures stay as they were on the day of the receipt
     return payment_document_pdf(
         'Payment Receipt', receipt.number, receipt.issued_at.date(), _user_lines(customer),
         [('Amount received', receipt.amount or receipt.payment.amount),
@@ -162,7 +163,8 @@ def receipt_pdf(request, pk):
          ('Total', receipt.amount or receipt.payment.amount)],
         (f'Service request {invoice.request.reference}; ' if invoice.request_id else '')
         + f'Invoice {invoice.number} (total MUR {invoice.total_amount:,.2f}); {receipt.payment.get_method_display()} payment'
-        + (f'; reference {receipt.payment.reference}' if receipt.payment.reference else ''),
+        + (f'; reference {receipt.payment.reference}' if receipt.payment.reference else '')
+        + (f'\nThis receipt shows the position on the day it was issued. {note}' if note else ''),
         'Cleared',
     )
 

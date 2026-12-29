@@ -249,8 +249,10 @@ def _inspection_fee(sr, back):
         receipt = getattr(inv, 'receipt', None)
         row.update(ok=True, value=f'Paid · {receipt.number}' if receipt else 'Paid')
     else:
-        row['value'] = f'{inv.number} issued · due {inv.due_date:%d %b %Y}'
-        out['pay_url'] = reverse('payments:invoice_record_payment', args=[inv.pk]) + nxt
+        row['value'] = (f'{inv.number} · {inv.status_label}' if inv.nothing_due       # a cancelled job: nothing is owed
+                        else f'{inv.number} issued · due {inv.due_date:%d %b %Y}')
+        if not inv.refuses_payments:
+            out['pay_url'] = reverse('payments:invoice_record_payment', args=[inv.pk]) + nxt
     return out
 
 

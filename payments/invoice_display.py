@@ -36,15 +36,32 @@ def customer_badge(invoice):
 
 
 def takes_payments(invoice):
-    """Still waiting for money: unpaid or partly paid, no refund recorded against it, the job not cancelled and
-    not waiting for a new handyman's price."""
-    return (invoice.status == Invoice.ISSUED and not any(r.status != Refund.CANCELLED for r in invoice.refunds.all())
-            and not invoice.request_cancelled and not invoice.on_pause)
+    """Still waiting for money: the balance, the deadline and how to pay are shown only then. An inspection fee is
+    asked for only while its visit is planned."""
+    if invoice.status != Invoice.ISSUED or invoice.nothing_due:
+        return False
+    if invoice.is_inspection:
+        from .inspection_fee import has_open_visit
+        return has_open_visit(invoice.request)
+    return True
+
+
+def nothing_due_note(invoice):
+    """Why nothing has to be paid on an invoice that is not paid in full ('' = there is no such reason)."""
+    if invoice.replaced_by_id:
+        return f'Nothing to pay: the handyman changed. What was paid counts towards invoice {invoice.replaced_by.number}.'
+    if invoice.request_cancelled:
+        return 'Nothing to pay: this job was cancelled, so nothing is owed.'
+    if invoice.on_pause:
+        return 'Nothing to pay now: the handyman changed, and the new one still has to send a price.'
+    if invoice.closed_by_refund:
+        return 'A refund was recorded on this invoice, so nothing more is due.'
+    return ''
 
 
 def customer_money(invoice):
-    """The job invoice's Payment / Refund box, or None while the invoice still takes payments (How to pay)."""
-    if takes_payments(invoice):
+    """The job invoice's Payment / Refund box, or None when it was not paid in full and no refund was recorded."""
+    if invoice.status == Invoice.ISSUED and not invoice.closed_by_refund:
         return None
     totals = refund_totals(invoice)
     paid = invoice.confirmed_total

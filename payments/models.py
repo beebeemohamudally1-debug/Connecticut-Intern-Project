@@ -1035,8 +1035,14 @@ class Invoice(models.Model):
 
     @property
     def is_overdue(self):
-        return (self.status == self.ISSUED and self.due_date < timezone.localdate() and not self.request_cancelled
-                and not self.on_pause and not self.closed_by_refund)
+        return self.status == self.ISSUED and self.due_date < timezone.localdate() and not self.nothing_due
+
+    @property
+    def nothing_due(self):
+        """Not paid in full, but no money is asked for: the job was cancelled, a refund was recorded, or a new handyman
+        still has to send his price. The customer's pages, the administrator's pages and the PDF all follow this: no
+        balance, no deadline and no bank details (the words for it are in payments/invoice_display.py)."""
+        return self.status == self.ISSUED and (self.request_cancelled or self.closed_by_refund or self.on_pause)
 
     @property
     def on_pause(self):
@@ -1292,6 +1298,8 @@ class Invoice(models.Model):
     REFUND_CLOSED_MESSAGE = ("A refund was recorded on this invoice, so it takes no more payments. If the payment "
                              "should count, cancel the refund first; if it was already completed, return the money "
                              "to the customer.")
+    JOB_CANCELLED_MESSAGE = ("This job was cancelled, so nothing is owed. Only a transfer the customer reported can "
+                             "still be confirmed, so that it can be refunded.")
 
     @property
     def closed_by_refund(self):
@@ -1300,15 +1308,23 @@ class Invoice(models.Model):
 
     @property
     def refuses_payments(self):
-        """closed_by_refund, except while a transfer reported on a cancelled request waits for its check: the
-        administrator confirms it, so that it can be refunded too, or closes it (bookings/cancellation.py)."""
-        return self.closed_by_refund and not (self.request_cancelled and self.pending_payments.exists())
+        """Nothing can be confirmed on it. On a cancelled job a transfer the customer reported still has to be checked:
+        the administrator confirms that one, so that it can be refunded, or closes it (bookings/cancellation.py)."""
+        if self.request_cancelled:
+            return not self.pending_payments.exists()
+        return self.closed_by_refund
+
+    @property
+    def refusal(self):
+        """Why refuses_payments, for the administrator."""
+        return self.JOB_CANCELLED_MESSAGE if self.request_cancelled else self.REFUND_CLOSED_MESSAGE
 
     def _confirm(self, by, amount, date_received, reference, token, submission):
         if self.status != self.ISSUED:
             raise ValidationError("A payment can only be confirmed for an invoice that is awaiting payment.")
-        if self.refuses_payments:
-            raise ValidationError(self.REFUND_CLOSED_MESSAGE)
+        # On a cancelled job only the reported transfer itself, never another payment while it waits
+        if self.refuses_payments or self.request_cancelled and submission is None:
+            raise ValidationError(self.refusal)
         if amount is None or amount <= 0:
             raise ValidationError("The amount must be greater than zero.")
         if amount.as_tuple().exponent < -2:
@@ -1355,8 +1371,8 @@ class Invoice(models.Model):
         _require_role(by, 'admin', "Only an administrator can record a payment.")
         if self.status != self.ISSUED:
             raise ValidationError("A payment can only be recorded for an invoice that is awaiting payment.")
-        if self.closed_by_refund:
-            raise ValidationError(self.REFUND_CLOSED_MESSAGE)
+        if self.closed_by_refund or self.request_cancelled:
+            raise ValidationError(self.refusal)
         return InvoicePayment.objects.create(invoice=self, amount=amount, date_received=date_received,
                                              method=BANK_TRANSFER, reference=reference, status=InvoicePayment.PENDING)
 
