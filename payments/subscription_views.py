@@ -60,8 +60,8 @@ def subscription_list(request):
                      # the plan of the period that runs now; the plan chosen for the next renewal, when another one
                      'plan': (sub.paid_plan or {'code': sub.plan})['code'] if sub else '',
                      'plan_name': (sub.paid_plan or {'name': sub.plan_name})['name'] if sub else '',
-                     'next_plan': sub.plan_name if sub and sub.changes_at_renewal else '',
-                     'next_from': sub.paid_plan['until'] + timedelta(days=1) if sub and sub.changes_at_renewal else None,
+                     'next_plan': (sub.comes_next or {'name': ''})['name'] if sub else '',
+                     'next_from': (sub.comes_next or {'starts': None})['starts'] if sub else None,
                      'price': sub.price if sub else first_plan.price})
     shown = filter_rows(request, rows, search=('name', 'email'), exact={'status': 'status', 'plan': 'plan'})
     pager = paginate(request, shown, noun=('handyman', 'handymen'))                    # 5 per page (accounts/paging.py)

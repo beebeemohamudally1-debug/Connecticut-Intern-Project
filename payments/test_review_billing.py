@@ -87,6 +87,119 @@ class SwitchAtRenewalTests(GraceBase):
         self.assertIsNone(bill['next'])
 
 
+class PaidInAdvanceTests(GraceBase):
+    """Review of 28 Dec, point 1: the page shows the period that runs today; the prepaid one and the total come apart."""
+
+    def setUp(self):
+        super().setUp()
+        self.pay(self.sub.subscribe('monthly', by=self.handyman))
+        self.month = Invoice.objects.get(subscription=self.sub)
+        self.client.force_login(self.handyman)
+
+    def period(self, invoice, start, end):
+        Invoice.objects.filter(pk=invoice.pk).update(period_start=start, period_end=end)
+
+    def prepay(self, plan):
+        """The renewal is invoiced and paid while the current period still runs."""
+        self.sub.subscribe(plan, by=self.handyman)
+        self.pay(self.sub.open_invoice or self.sub.issue_invoice())
+        return self.sub.prepaid_invoice()
+
+    def cards(self, page):
+        return {c['code']: c['mine'] for c in page.context['plans']}
+
+    def test_a_period_extended_by_an_administrator_stays_the_current_one(self):
+        self.period(self.month, self.today - 60 * ONE, self.today - 30 * ONE)      # the paid month is long over
+        self.ended(-25)                                                            # and the administrator extended it
+        year, end = self.prepay('yearly'), self.today + 25 * ONE
+        self.assertEqual(year.period_start, end + ONE)
+        page = self.client.get(reverse('payments:my_subscription'))
+        bill = page.context['bill']
+        self.assertEqual((bill['current']['name'], bill['current']['until']), ('Monthly', end))
+        self.assertEqual((bill['next']['name'], bill['next']['starts'], bill['next']['ends'], bill['next']['paid']),
+                         ('Yearly', end + ONE, year.period_end, True))
+        self.assertEqual((bill['period']['start'], bill['period']['end'], bill['period']['days_left']), (None, end, 25))
+        self.assertEqual(bill['period']['total_days'], (year.period_end - self.today).days)
+        self.assertEqual(self.cards(page), {'monthly': 'ending', 'yearly': 'next'})
+        self.assertContains(page, 'Next period: Yearly, already paid')
+        self.assertContains(page, 'Switch to Monthly')                             # after the year: not "Keep"
+        self.assertContains(page, '25 days left')
+        self.assertNotContains(page, 'class="bl-bar"')                             # no first day, so no bar
+
+    def test_the_bar_shows_the_month_that_runs_not_the_prepaid_year(self):
+        start, end = self.today - 20 * ONE, self.today + 9 * ONE                   # day 21 of 30
+        self.period(self.month, start, end)
+        self.ended(-9)
+        year = self.prepay('yearly')
+        page = self.client.get(reverse('payments:my_subscription'))
+        self.assertEqual(page.context['bill']['period'], {
+            'start': start, 'end': end, 'percent': 67, 'days_left': 9, 'total_days': (year.period_end - self.today).days})
+        self.assertContains(page, '9 days left')
+        self.assertContains(page, f"{(year.period_end - self.today).days} days in total")
+
+    def test_free_days_inside_a_paid_month_lengthen_it(self):
+        self.period(self.month, self.today - 10 * ONE, self.today + 9 * ONE)
+        self.ended(-9)
+        self.sub.admin_extend(self.admin, 20)
+        self.sub.subscribe('yearly', by=self.handyman)                             # starts after the free days
+        bill = billing_summary(self.sub)
+        self.assertEqual((bill['period']['end'], bill['period']['percent']), (self.today + 29 * ONE, 25))
+        self.assertEqual((bill['next']['starts'], bill['next']['paid']), (self.today + 30 * ONE, False))
+
+    def test_the_same_plan_paid_ahead(self):
+        end = self.sub.expires_on
+        again = self.prepay('monthly')
+        page = self.client.get(reverse('payments:my_subscription'))
+        bill = page.context['bill']
+        self.assertEqual((bill['period']['end'], bill['next']['starts'], bill['next']['ends']), (end, end + ONE, again.period_end))
+        self.assertEqual(self.cards(page), {'monthly': 'current', 'yearly': ''})
+
+    def test_another_switch_after_paying_ahead(self):
+        end, year = self.sub.expires_on, self.prepay('yearly')
+        self.assertIsNone(self.sub.subscribe('monthly', by=self.handyman))
+        self.sub.refresh_from_db()
+        page = self.client.get(reverse('payments:my_subscription'))
+        coming = page.context['bill']['next']
+        self.assertEqual((coming['name'], coming['starts']), ('Yearly', end + ONE))
+        self.assertEqual(coming['then'], {'name': 'Monthly', 'starts': year.period_end + ONE})
+        self.assertEqual(self.cards(page), {'monthly': 'current', 'yearly': 'prepaid'})
+        self.assertContains(page, 'After that: Monthly')
+
+    def test_cancelled_after_paying_ahead(self):
+        self.prepay('yearly')
+        self.sub.cancel(by=self.handyman)
+        bill = billing_summary(self.sub)
+        self.assertEqual((bill['current']['name'], bill['next']['name'], bill['next']['paid']), ('Monthly', 'Yearly', True))
+        self.assertNotIn('then', bill['next'])
+
+    def test_free_days_before_the_first_payment(self):
+        Invoice.objects.filter(pk=self.month.pk).update(status=Invoice.CANCELLED)
+        self.ended(-5)
+        self.prepay('yearly')
+        page = self.client.get(reverse('payments:my_subscription'))
+        self.assertEqual(page.context['bill']['current']['name'], 'Free period')
+        self.assertContains(page, 'Free days added by an administrator')
+        self.assertEqual(self.cards(page), {'monthly': '', 'yearly': 'next'})
+
+    def test_the_administrator_sees_the_same(self):
+        end = self.sub.expires_on
+        self.prepay('yearly')
+        self.assertEqual(subscribers_per_plan(), {'monthly': 1})
+        self.client.force_login(self.admin)
+        row = self.client.get(reverse('payments:subscription_list')).context['rows'][0]
+        self.assertEqual((row['plan_name'], row['next_plan'], row['next_from']), ('Monthly', 'Yearly', end + ONE))
+
+    def test_once_the_prepaid_period_starts_it_is_the_current_one(self):
+        year = self.prepay('yearly')
+        self.period(self.month, self.today - 31 * ONE, self.today - ONE)
+        self.period(year, self.today, self.today + 364 * ONE)
+        self.ended(-364)
+        bill = billing_summary(self.sub)
+        self.assertEqual((bill['current']['name'], bill['period']['start'], bill['period']['days_left']), ('Yearly', self.today, 364))
+        self.assertIsNone(bill['next'])
+        self.assertIsNone(bill['period']['total_days'])
+
+
 class GraceWordingTests(GraceBase):
     def test_no_late_payment_before_an_invoice_exists(self):
         self.pay(self.sub.subscribe('monthly', by=self.handyman))

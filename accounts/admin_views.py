@@ -173,7 +173,8 @@ def _subscription(u):
     sub = HandymanSubscription.objects.filter(handyman=u).first()
     state = sub.state if sub else NEW
     until = f'{sub.expires_on:%d %b %Y}' if sub and sub.expires_on else ''
-    text = {ACTIVE: f'{sub.plan_name} · until {until}' if sub else '',
+    plan = (sub.paid_plan or {'name': sub.plan_name})['name'] if sub else ''       # the plan of the period that runs now
+    text = {ACTIVE: f'{plan} · until {until}' if sub else '',
             GRACE: f'In grace period until {sub.access_ends_on:%d %b %Y}' if state == GRACE else '',
             CANCELLING: f'Ends {until}', LAPSED: f'Lapsed since {until}'}.get(state, STATE_LABELS[state])
     return {'state': state, 'text': text, 'tone': 'ok' if state in (ACTIVE, CANCELLING) else 'bad' if state == LAPSED else '',

@@ -148,24 +148,35 @@ class HandymanSubscription(models.Model):
         plan = get_plan(self.plan)
         return plan if self._keeps_plan(plan) else default_plan()
 
-    def paid_invoice(self, day=None):
-        """The paid invoice of the period that runs on that day (default today). In the grace period: the last one.
-        None when nothing was paid, or the period comes from a free extension only."""
+    def _paid_list(self):
+        """The paid invoices with a period, the last period first."""
         from .models import Invoice
-        day = day or timezone.localdate()
         paid = getattr(self, '_paid_invoices', None)          # set by with_paid_invoices() for a list page
         if paid is None:
             paid = list(self.invoices.filter(status=Invoice.PAID, period_end__isnull=False).order_by('-period_end', '-pk'))
-        return (next((i for i in paid if i.period_start and i.period_start <= day <= i.period_end), None)
-                or next((i for i in paid if self.expires_on and i.period_end == self.expires_on), None))
+        return paid
+
+    def paid_invoice(self, day=None):
+        """The paid invoice of the period that runs on that day (default today). In the grace period: the last one.
+        None when nothing was paid, or the day is covered by a free extension. Never a period that has not started."""
+        day = day or timezone.localdate()
+        begun = [i for i in self._paid_list() if i.period_start is None or i.period_start <= day]
+        return (next((i for i in begun if i.period_start and day <= i.period_end), None)
+                or next((i for i in begun if self.expires_on and i.period_end == self.expires_on), None))
+
+    def prepaid_invoice(self, day=None):
+        """The next period that is already paid for but has not started on that day (default today), or None."""
+        day = day or timezone.localdate()
+        return next((i for i in reversed(self._paid_list()) if i.period_start and i.period_start > day), None)
 
     @property
     def paid_plan(self):
         """What the handyman paid for, for the period that runs now: {code, name, price, length}, from the invoice,
-        so a plan changed or chosen since does not change it. None when nothing was paid."""
+        so a plan changed or chosen since does not change it. `until`: its last day, free extensions included: the day
+        before the next prepaid period starts, else the last paid day. None when nothing was paid."""
         if getattr(self, '_paid_plan', 0) == 0:
-            invoice = self.paid_invoice()
-            until = invoice.period_end if invoice is not None else self.expires_on
+            invoice, prepaid = self.paid_invoice(), self.prepaid_invoice()
+            until = prepaid.period_start - timedelta(days=1) if prepaid is not None else self.expires_on
             if invoice is None and self.expires_on is not None:
                 invoice = self._last_paid_invoice()             # extended for free: still the plan last paid for
             if invoice is not None:
@@ -173,6 +184,8 @@ class HandymanSubscription(models.Model):
                 self._paid_plan = {'code': invoice.subscription_plan or self.plan, 'name': invoice.plan_label,
                                    'price': invoice.total_amount, 'length': type(self.plan_now)(months=months).length,
                                    'until': until}
+            elif prepaid is not None:                          # free days from an administrator, before the first paid period
+                self._paid_plan = {'code': '', 'name': 'Free period', 'price': None, 'length': '', 'until': until}
             elif self.expires_on is not None:                  # a free period only, never paid: their plan of today
                 self._paid_plan = {'code': self.plan, 'name': self.plan_name, 'price': self.price,
                                    'length': self.plan_now.length, 'until': self.expires_on}
@@ -181,11 +194,24 @@ class HandymanSubscription(models.Model):
         return self._paid_plan
 
     def _last_paid_invoice(self):
-        from .models import Invoice
-        paid = getattr(self, '_paid_invoices', None)
-        if paid is None:
-            paid = list(self.invoices.filter(status=Invoice.PAID, period_end__isnull=False).order_by('-period_end', '-pk')[:1])
-        return paid[0] if paid else None
+        """The last paid period that has started. A prepaid one says nothing about the plan of today."""
+        today = timezone.localdate()
+        return next((i for i in self._paid_list() if i.period_start is None or i.period_start <= today), None)
+
+    @property
+    def comes_next(self):
+        """What follows the period that runs now, when it is another plan or already paid for: {code, name, price,
+        length, starts, ends, paid}. A prepaid period comes first; else the plan chosen for the next renewal."""
+        prepaid = self.prepaid_invoice()
+        if prepaid is not None:
+            months = prepaid.plan_months or _months_of(prepaid.subscription_plan, self.plan_now.months)
+            return {'code': prepaid.subscription_plan, 'name': prepaid.plan_label, 'price': prepaid.total_amount,
+                    'length': type(self.plan_now)(months=months).length, 'starts': prepaid.period_start,
+                    'ends': prepaid.period_end, 'paid': True}
+        if self.changes_at_renewal:
+            return {'code': self.plan, 'name': self.plan_name, 'price': self.price, 'length': self.plan_now.length,
+                    'starts': self.expires_on + timedelta(days=1), 'ends': None, 'paid': False}
+        return None
 
     @property
     def changes_at_renewal(self):

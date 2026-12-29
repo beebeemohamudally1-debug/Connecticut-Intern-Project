@@ -43,14 +43,18 @@ def _current(sub, invoice):
 
 
 def _next_plan(sub, invoice):
-    """{name, price, length, starts}: the plan chosen for the next renewal, when it differs from the paid one."""
-    if sub is None or not sub.changes_at_renewal or not sub.has_access_on(timezone.localdate()):
+    """What comes after the period that runs now (sub.comes_next): a period that is already paid for, or another plan
+    chosen for the next renewal. None when the same plan simply renews."""
+    if sub is None or not sub.has_access_on(timezone.localdate()):
         return None
-    if invoice is not None and invoice.subscription_plan == sub.paid_plan['code']:
-        return None
-    return {'code': sub.plan, 'name': sub.plan_name, 'price': invoice.total_amount if invoice else sub.price,
-            'length': sub.plan_now.length, 'starts': sub.paid_plan['until'] + timedelta(days=1),
-            'paid': sub.expires_on > sub.paid_plan['until']}             # the next period is already paid for
+    coming = sub.comes_next
+    if coming and not coming['paid'] and invoice is not None:
+        if invoice.subscription_plan == sub.paid_plan['code']:
+            return None
+        coming['price'] = invoice.total_amount
+    if coming and coming['paid'] and sub.auto_renew and sub.plan != coming['code']:
+        coming['then'] = {'name': sub.plan_name, 'starts': sub.expires_on + timedelta(days=1)}   # switched again since
+    return coming
 
 
 def _next_payment(sub, state, invoice):
@@ -71,14 +75,26 @@ def _next_payment(sub, state, invoice):
 def plan_cards(sub, invoice, options):
     """Add `mine` to each plan card: 'invoice' = its invoice waits for payment, 'current' = paid for now and nothing to
     do yet, 'renew' = their plan, and it is time for the next invoice, 'next' = chosen for the next renewal (another
-    plan is paid for now), 'ending' = paid for now, but the next renewal is another plan (the button keeps it).
-    '' = another plan. `starts`: when a 'next' plan starts."""
-    switched = bool(sub and sub.changes_at_renewal and sub.is_active)
+    plan is paid for now), 'ending' = paid for now, but the next renewal is another plan (the button keeps it),
+    'prepaid' = the next period is paid for on it, but the renewal after that is another plan.
+    '' = another plan. `starts`: when a 'next' or 'prepaid' plan starts. `paid`: that period is already paid for."""
+    active = bool(sub and sub.is_active)
+    switched = active and sub.changes_at_renewal
+    prepaid = sub.comes_next if active and sub.prepaid_invoice() is not None else None
     for card in options:
-        card['mine'], card['starts'] = '', None
-        card['until'] = sub.paid_plan['until'] if switched else None
+        card['mine'], card['starts'], card['paid'] = '', None, False
+        card['until'] = sub.paid_plan['until'] if switched or prepaid else None
         if invoice is not None and invoice.subscription_plan == card['code']:
             card['mine'] = 'invoice'
+        elif prepaid and card['code'] == prepaid['code'] != sub.paid_plan['code']:
+            card['mine'] = 'next' if sub.plan == card['code'] or not sub.auto_renew else 'prepaid'
+            card['starts'], card['until'], card['paid'] = prepaid['starts'], prepaid['ends'], True
+        elif prepaid and sub.auto_renew and card['code'] == sub.plan != sub.paid_plan['code']:
+            card['mine'], card['starts'] = 'next', sub.expires_on + timedelta(days=1)
+        elif prepaid and card['code'] == sub.paid_plan['code']:
+            if prepaid['code'] == card['code']:
+                card['until'] = prepaid['ends']                 # both periods are on this plan
+            card['mine'] = 'current' if sub.plan == card['code'] else 'ending'
         elif switched and card['code'] == sub.plan:
             card['mine'], card['starts'] = 'next', sub.paid_plan['until'] + timedelta(days=1)
         elif switched and card['code'] == sub.paid_plan['code']:
@@ -91,16 +107,23 @@ def plan_cards(sub, invoice, options):
 
 
 def _period(sub, today):
-    """The paid period that runs now, for the progress bar. None when today is not paid for or the start is unknown."""
+    """The period that runs today, for the progress bar, never one that is prepaid. None when today is not paid for,
+    or is covered by a free extension only. When a prepaid period follows that extension, `start` is None: its first
+    day is not recorded, so the page gives the days left without a bar.
+    `total_days`: all the days still paid for, when a prepaid period follows."""
     if sub is None or not sub.is_paid_on(today):
         return None
-    invoice = sub.invoices.filter(status=Invoice.PAID, period_end=sub.expires_on).order_by('-pk').first()
-    if invoice is None or invoice.period_start is None:
-        return None                                         # for example after a free extension
-    start, end = invoice.period_start, invoice.period_end
-    days = (end - start).days + 1
-    used = min(max((today - start).days, 0), days)
-    return {'start': start, 'end': end, 'percent': round(used * 100 / days), 'days_left': sub.days_left}
+    invoice, prepaid, end = sub.paid_invoice(today), sub.prepaid_invoice(today), sub.paid_plan['until']
+    start = invoice.period_start if invoice is not None else None
+    if start is None and prepaid is None:
+        return None
+    period = {'start': start, 'end': end, 'percent': None, 'days_left': (end - today).days,
+              'total_days': sub.days_left if prepaid is not None else None}
+    if start is not None:
+        days = (end - start).days + 1
+        used = min(max((today - start).days, 0), days)
+        period['percent'] = round(used * 100 / days)
+    return period
 
 
 def _notice(sub, state, today):
@@ -136,7 +159,8 @@ def _plan_effect(sub, state, invoice, today):
         return 'You get an invoice now. The plan starts as soon as your payment is confirmed.'
     start = _day(sub.expires_on + timedelta(days=1))
     if sub.is_paid_on(today) and sub.days_left > invoice_days_before():
-        return f'Nothing to pay now. The plan starts on {start}, when your current period ends.'
+        ends = 'after the periods you already paid for' if sub.prepaid_invoice(today) else 'when your current period ends'
+        return f'Nothing to pay now. The plan starts on {start}, {ends}.'
     return f'You get an invoice now. The new period starts on {start}, right after the current one.'
 
 
