@@ -1,0 +1,19 @@
+{% if assessment %}
+    <div class="jd-distance-check{% if assessment.status == 'outside' %} jd-distance-warning{% endif %}">
+        {% if assessment.status == 'outside' %}
+            <strong>Distance warning:</strong> approximately {{ assessment.distance_m|floatformat:0 }} m from the confirmed address, outside tolerance even allowing for GPS accuracy.
+        {% elif assessment.status == 'inside' %}
+            <strong>Within tolerance:</strong> approximately {{ assessment.distance_m|floatformat:0 }} m from the confirmed address.
+        {% elif assessment.status == 'borderline' %}
+            <strong>Distance uncertain:</strong> approximately {{ assessment.distance_m|floatformat:0 }} m from the confirmed address; GPS uncertainty overlaps the tolerance boundary.
+        {% elif assessment.status == 'unreliable' %}
+            <strong>GPS accuracy insufficient:</strong> approximately {{ assessment.distance_m|floatformat:0 }} m from the confirmed address, but this reading cannot support a distance warning.
+        {% elif assessment.status == 'unverified' %}
+            <span>Distance not checked — address location not confirmed.</span>
+        {% elif assessment.status == 'not_recorded' %}
+            <span>Distance not checked — valid GPS coordinates not recorded.</span>
+        {% else %}
+            <span>Distance check unavailable.</span>
+        {% endif %}
+    </div>
+{% endif %}

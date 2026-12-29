@@ -22,4 +22,5 @@ urlpatterns = [
     path('<int:pk>/location-issue/', visit_views.location_issue, name='location_issue'),
     path('visits/<int:pk>/review/', visit_views.review_visit, name='review_visit'),
     path('visits/<int:pk>/photo/', visit_views.visit_photo, name='visit_photo'),
+    path('<int:pk>/confirm-address-location/', visit_views.confirm_job_address, name='confirm_job_address'),
 ]

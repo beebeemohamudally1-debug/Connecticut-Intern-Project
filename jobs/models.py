@@ -144,6 +144,27 @@ class Job(models.Model):
         }[self.status]
 
 
+class JobAddressLocation(models.Model):
+    """Administrator-confirmed reference pin for this exact booked job address."""
+    job = models.OneToOneField(Job, on_delete=models.CASCADE, related_name='address_location')
+    address_snapshot = models.CharField(max_length=255)
+    latitude = models.DecimalField(max_digits=9, decimal_places=6,
+                                   validators=[MinValueValidator(-90), MaxValueValidator(90)])
+    longitude = models.DecimalField(max_digits=9, decimal_places=6,
+                                    validators=[MinValueValidator(-180), MaxValueValidator(180)])
+    confirmed_at = models.DateTimeField(default=timezone.now)
+    confirmed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+                                     null=True, related_name='+')
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=models.Q(latitude__gte=-90, latitude__lte=90),
+                                   name='job_address_latitude_range'),
+            models.CheckConstraint(condition=models.Q(longitude__gte=-180, longitude__lte=180),
+                                   name='job_address_longitude_range'),
+        ]
+
+
 class TimeLog(models.Model):
     """Arrival and clock-out times recorded by the handyman (FR-H-5.3)."""
     job = models.ForeignKey(Job, on_delete=models.CASCADE, related_name='time_logs')
