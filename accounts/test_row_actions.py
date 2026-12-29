@@ -29,7 +29,7 @@ from reviews.models import Review
 from services.models import Service, ServiceCategory, Skill
 
 from .models import HandymanProfile
-from .row_actions import open_work
+from .row_actions import open_notes, open_work
 
 User = get_user_model()
 
@@ -172,6 +172,78 @@ class OpenWorkTests(Base):
         return Job.objects.create(service_request=sr, customer=self.customer, handyman=self.handyman,
                                   service_name='Tap', status=Job.COMPLETED, completed_at=timezone.now())
 
+    def visit(self, request, kind=Appointment.TYPE_INSPECTION):
+        return Appointment.objects.create(
+            service_request=request, handyman=self.handyman, appointment_type=kind, time_slot='morning',
+            appointment_date=timezone.localdate() + timedelta(days=2), status=Appointment.STATUS_CONFIRMED)
+
+    def test_visit_left_open_after_its_request_was_declined_blocks_both(self):
+        sr = ServiceRequest.objects.create(customer=self.customer, status=ServiceRequest.STATUS_CANCELLED)
+        visit = self.visit(sr)
+        for user in (self.customer, self.handyman):
+            self.refused(user, '1 appointment not done or cancelled yet')
+        self.post(reverse('accounts_admin:appointment_cancel', args=[visit.pk]), {'reason': 'Declined'})
+        for user in (self.customer, self.handyman):
+            self.deleted(user)
+
+    def test_visit_of_a_completed_job_does_not_block_for_ever(self):
+        sr = ServiceRequest.objects.create(customer=self.customer, status=ServiceRequest.STATUS_COMPLETED)
+        Job.objects.create(service_request=sr, customer=self.customer, handyman=self.handyman, service_name='Tap',
+                           status=Job.COMPLETED)
+        visit = self.visit(sr, Appointment.TYPE_SERVICE)
+        self.post(reverse('accounts_admin:appointment_cancel', args=[visit.pk]), {'reason': 'Over'})
+        visit.refresh_from_db()
+        self.assertEqual(visit.status, Appointment.STATUS_CONFIRMED)       # it can no longer be cancelled
+        self.deleted(self.customer)
+        self.assertNotIn('appointment', '; '.join(open_work(self.handyman)))
+
+    def test_chosen_handyman_who_never_got_the_request(self):
+        sr = ServiceRequest.objects.create(customer=self.customer, status=ServiceRequest.STATUS_SUBMITTED,
+                                           chosen_handyman=self.handyman)
+        self.refused(self.handyman, '1 request for them not sent yet')
+        self.post(reverse('bookings:admin_decline_request', args=[sr.pk]), {'reason': 'Duplicate'})
+        self.deleted(self.handyman)
+
+    def test_chosen_handyman_who_declined_is_free(self):
+        sr = ServiceRequest.objects.create(customer=self.customer, status=ServiceRequest.STATUS_SUBMITTED,
+                                           chosen_handyman=self.handyman)
+        ServiceRequestAssignment.objects.create(service_request=sr, handyman=self.handyman,
+                                                status=ServiceRequestAssignment.STATUS_REJECTED)
+        self.deleted(self.handyman)
+
+    def test_complaint_without_a_named_person_blocks_both_sides_of_the_job(self):
+        job = Job.objects.create(customer=self.customer, handyman=self.handyman, service_name='Tap',
+                                 status=Job.COMPLETED)
+        complaint = Complaint.objects.create(job=job, submitted_by=self.customer, subject='Late', description='x')
+        for user in (self.customer, self.handyman):
+            self.refused(user, '1 open complaint')
+        Complaint.objects.filter(pk=complaint.pk).update(status=Complaint.RESOLVED)
+        self.deleted(self.customer)
+
+    def test_help_centre_ticket_is_mentioned_and_does_not_block(self):
+        Ticket.objects.create(opened_by=self.customer, subject='Close my account')
+        self.assertEqual(open_notes(self.customer), ['1 Help Centre ticket not closed yet.'])
+        self.assertContains(self.client.get(self.list_url), '1 Help Centre ticket not closed yet.')
+        self.deleted(self.customer)
+
+    def test_money_kept_on_a_cancelled_request_is_mentioned(self):
+        self.finished_job()
+        ServiceRequest.objects.update(status=ServiceRequest.STATUS_CANCELLED)
+        self.assertIn('Invoice INV-T1 is paid but its request was cancelled.', ' '.join(open_notes(self.customer)))
+        self.invoice.record_refund(self.admin, amount=Decimal('2000'), kind='refund',
+                                   reason='other').complete(self.admin, 'R1')
+        self.assertEqual(open_notes(self.customer), [])
+
+    def test_transfer_reported_on_a_refunded_invoice_is_mentioned(self):
+        self.finished_job(Invoice.ISSUED)
+        InvoicePayment.objects.create(invoice=self.invoice, amount=300, date_received=timezone.localdate(),
+                                      status=InvoicePayment.PENDING, reference='B2')
+        self.assertEqual(open_notes(self.customer), [])                    # the unpaid invoice blocks already
+        self.invoice.record_refund(self.admin, amount=Decimal('500'), kind='refund',
+                                   reason='other').complete(self.admin, 'R1')
+        self.assertIn('A transfer was reported on invoice INV-T1', ' '.join(open_notes(self.customer)))
+        self.deleted(self.customer)
+
     def test_finished_job_not_paid_out_then_not_confirmed_then_done(self):
         job = self.finished_job()
         self.refused(self.handyman, '1 finished job not paid out yet')
@@ -223,6 +295,21 @@ class OpenWorkTests(Base):
         refund.complete(self.admin, 'BANK-1')
         self.deleted(self.customer)
         self.deleted(self.handyman)
+
+    def test_open_job_blocks_the_customer_with_or_without_a_request(self):
+        """A job can have no service request, or outlive it: the job itself must stop Delete."""
+        closed = ServiceRequest.objects.create(customer=self.customer, status=ServiceRequest.STATUS_COMPLETED)
+        for request in (None, closed):
+            for status in Job.OPEN_STATUSES:
+                with self.subTest(status=status, request=request):
+                    job = Job.objects.create(service_request=request, customer=self.customer, handyman=self.handyman,
+                                             service_name='Tap', status=status)
+                    self.refused(self.customer, '1 open job (assigned, in progress or on hold)')
+                    self.refused(self.handyman, '1 open job (assigned, in progress or on hold)')
+                    # Suspend is still allowed, but its pop-up lists the job
+                    self.assertContains(self.client.get(self.list_url), 'Still open: 1 open job (assigned, in progress or on hold).')
+                    Job.objects.filter(pk=job.pk).update(status=Job.CANCELLED)
+        self.deleted(self.customer)
 
     def test_finished_job_without_an_invoice_does_not_block(self):
         Job.objects.create(customer=self.customer, handyman=self.handyman, service_name='Tap', status=Job.COMPLETED)

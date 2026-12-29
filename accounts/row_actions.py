@@ -35,14 +35,27 @@ def open_work(user):
 
     finished = (ServiceRequest.STATUS_CANCELLED, ServiceRequest.STATUS_COMPLETED)
     found = []
+    # The job itself is checked for both sides: it can have no service request, or outlive it
+    jobs = Job.objects.filter(Q(handyman=user) | Q(customer=user), status__in=Job.OPEN_STATUSES).count()
+    if jobs:
+        found.append(_plural(jobs, 'open job') + ' (assigned, in progress or on hold)')
+    # a service visit whose job is completed is over, and can no longer be cancelled (bookings cancel_appointment)
+    done = Job.objects.filter(service_request=OuterRef('service_request'), status=Job.COMPLETED)
+    open_visits = (Appointment.objects
+                   .filter(status__in=(Appointment.STATUS_PENDING, Appointment.STATUS_CONFIRMED))
+                   .exclude(Q(appointment_type=Appointment.TYPE_SERVICE) & Exists(done)))
     if user.role == 'handyman':
-        jobs = Job.objects.filter(handyman=user, status__in=Job.OPEN_STATUSES).count()
-        if jobs:
-            found.append(_plural(jobs, 'open job') + ' (assigned, in progress or on hold)')
         offers = (ServiceRequestAssignment.objects.filter(handyman=user, status=ServiceRequestAssignment.STATUS_SENT)
                   .exclude(service_request__status__in=finished).count())
         if offers:
             found.append(_plural(offers, 'request offer') + ' waiting for an answer')
+        # chosen by the customer, but the request never reached them: forward or decline it
+        answered = ServiceRequestAssignment.objects.filter(service_request=OuterRef('pk')).filter(
+            Q(handyman=user) | Q(status=ServiceRequestAssignment.STATUS_ACCEPTED))
+        chosen = (ServiceRequest.objects.filter(chosen_handyman=user).exclude(status__in=finished)
+                  .exclude(Exists(answered)).count())
+        if chosen:
+            found.append(_plural(chosen, 'request') + ' for them not sent yet')
         # a request with a job of theirs is already counted by the job; a cancelled job does not count,
         # since its request goes back to scheduling with the same handyman
         live_jobs = Job.objects.filter(handyman=user).exclude(status=Job.CANCELLED)
@@ -53,8 +66,7 @@ def open_work(user):
                              .values('service_request')).distinct().count())
         if accepted:
             found.append(_plural(accepted, 'accepted request') + ' not finished yet')
-        visits = Appointment.objects.filter(
-            handyman=user, status__in=(Appointment.STATUS_PENDING, Appointment.STATUS_CONFIRMED)).count()
+        visits = open_visits.filter(handyman=user).count()
         if visits:
             found.append(_plural(visits, 'appointment') + ' not done or cancelled yet')
         payouts = _jobs_to_pay(user)
@@ -72,6 +84,10 @@ def open_work(user):
         requests = ServiceRequest.objects.filter(customer=user).exclude(status__in=finished).count()
         if requests:
             found.append(_plural(requests, 'open service request'))
+        # a visit can stay open after its request is declined; an open request already covers its own visits
+        visits = open_visits.filter(service_request__customer=user, service_request__status__in=finished).count()
+        if visits:
+            found.append(_plural(visits, 'appointment') + ' not done or cancelled yet')
         # a refund closes an invoice that was not paid in full: nothing more is due (Invoice.closed_by_refund)
         refunds = Refund.objects.filter(invoice=OuterRef('pk')).exclude(status=Refund.CANCELLED)
         unpaid = (Invoice.objects.filter(request__customer=user, status=Invoice.ISSUED)
@@ -87,7 +103,9 @@ def open_work(user):
         problems = JobCompletion.objects.filter(job__customer=user, status=JobCompletion.PROBLEM).count()
         if problems:
             found.append(_plural(problems, 'reported problem') + ' not settled yet')
-    complaints = (Complaint.objects.filter(Q(submitted_by=user) | Q(against=user))
+    # through the job as well: "against" can be empty
+    complaints = (Complaint.objects.filter(Q(submitted_by=user) | Q(against=user)
+                                           | Q(job__customer=user) | Q(job__handyman=user))
                   .exclude(status=Complaint.RESOLVED).count())
     if complaints:
         found.append(_plural(complaints, 'open complaint'))
@@ -126,14 +144,31 @@ def _jobs_to_pay(user):
 
 
 def open_notes(user):
-    """An unpaid subscription invoice is not a debt (the subscription just lapses) and nobody can cancel it for
-    the handyman, so it is only mentioned. A transfer already reported on it is in open_work()."""
-    from payments.models import Invoice, InvoicePayment
+    """Only mentioned, never a reason to refuse: an administrator cannot always clear these, so the account could
+    never be deleted. An unpaid subscription invoice is not a debt (the subscription just lapses); a transfer
+    already reported on it is in open_work()."""
+    from bookings.models import ServiceRequest
+    from helpdesk.models import Ticket
+    from payments.models import Invoice, InvoicePayment, Refund
+    notes = []
+    tickets = Ticket.objects.filter(opened_by=user).exclude(status=Ticket.CLOSED).count()
+    if tickets:
+        notes.append(_plural(tickets, 'Help Centre ticket') + ' not closed yet.')
     if user.role != 'handyman':
-        return []
+        mine = Invoice.objects.filter(request__customer=user)
+        refunds = Refund.objects.filter(invoice=OuterRef('pk')).exclude(status=Refund.CANCELLED)
+        for number in (mine.filter(Exists(refunds), status=Invoice.ISSUED, payments__status=InvoicePayment.PENDING)
+                       .distinct().values_list('number', flat=True)):
+            notes.append(f'A transfer was reported on invoice {number}, which already has a refund. '
+                         'Check whether that money must go back too.')
+        for invoice in mine.filter(status=Invoice.PAID, request__status=ServiceRequest.STATUS_CANCELLED):
+            if invoice.refundable > 0:
+                notes.append(f'Invoice {invoice.number} is paid but its request was cancelled. '
+                             'The money is not refunded automatically.')
+        return notes
     invoices = (Invoice.objects.filter(subscription__handyman=user, status=Invoice.ISSUED)
                 .exclude(payments__status=InvoicePayment.PENDING).values_list('number', flat=True))
-    return [f'Subscription invoice {number} is not paid.' for number in invoices]
+    return notes + [f'Subscription invoice {number} is not paid.' for number in invoices]
 
 
 def invoice_notes(invoices, *, visit=False):
