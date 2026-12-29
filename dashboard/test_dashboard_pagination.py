@@ -1,17 +1,21 @@
 """Regression tests for the four independently paginated dashboard lists."""
 from datetime import datetime, time, timedelta
 from urllib.parse import parse_qs, urlsplit
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
+from archive.models import ArchiveEntry
 from bookings.models import ServiceRequest, ServiceRequestAssignment
-from jobs.models import Job
+from jobs.models import Job, ProgressReport, TimeLog
 from notifications.models import Notification
 from payments.middleware import SESSION_KEY
-from payments.models import MaterialPurchaseRequest
+from payments.models import Invoice, MaterialPurchaseRequest
+from payments.completion import JobCompletion
+from payments.payouts import HandymanPayout
 
 
 class DashboardPaginationTests(TestCase):
@@ -83,7 +87,7 @@ class DashboardPaginationTests(TestCase):
         response = self.get_page()
         self.assertEqual(response.context['stats']['new'], 12)
         self.assertEqual(response.context['stats']['active'], 12)
-        for name, expected in [('todo', 14), ('materials', 12), ('upcoming', 12), ('recent', 12)]:
+        for name, expected in [('todo', 14), ('materials', 12), ('upcoming', 11), ('recent', 12)]:
             with self.subTest(section=name):
                 page = response.context[f'{name}_pagination']
                 self.assertEqual(page['total'], expected)
@@ -96,9 +100,10 @@ class DashboardPaginationTests(TestCase):
 
     def test_urgent_work_comes_before_other_tasks(self):
         tasks = self.get_page().context['todo']
-        self.assertEqual([task[0] for task in tasks[:2]], ['Start the job today'] * 2)
-        self.assertTrue(tasks[0][2].endswith(f'?job=j{self.jobs[0].pk}'))
-        self.assertTrue(tasks[1][2].endswith(f'?job=j{self.jobs[1].pk}'))
+        self.assertEqual([task[0] for task in tasks[:2]], ['Start the job today', 'Overdue booked job'])
+        self.assertTrue(tasks[0][2].endswith(f'?job=j{self.jobs[1].pk}'))
+        self.assertTrue(tasks[1][2].endswith(f'?job=j{self.jobs[0].pk}'))
+        self.assertIn((timezone.localdate() - timedelta(days=1)).strftime('%d %b %Y'), tasks[1][1])
         self.assertEqual(tasks[2][0], 'New request to answer')
         self.assertIn(self.offers[-1].service_request.reference, tasks[2][1])
 
@@ -113,7 +118,7 @@ class DashboardPaginationTests(TestCase):
         self.assertEqual(len(todos), 14)
         self.assertEqual(len(set(todos)), 14)
         self.assertEqual(materials, [p.pk for p in reversed(self.materials)])
-        self.assertEqual(jobs, [job.pk for job in self.jobs])
+        self.assertEqual(jobs, [job.pk for job in self.jobs[1:]])
         self.assertEqual(notices, [n.pk for n in reversed(self.notices)])
 
     def test_older_offer_links_to_its_inbox_page(self):
@@ -165,7 +170,7 @@ class DashboardPaginationTests(TestCase):
 
     def test_last_page_disables_next_and_counts_range(self):
         r = self.get_page(todo_page=3, materials_page=3, upcoming_page=3, recent_page=3)
-        for name, total in [('todo', 14), ('materials', 12), ('upcoming', 12), ('recent', 12)]:
+        for name, total in [('todo', 14), ('materials', 12), ('upcoming', 11), ('recent', 12)]:
             page = r.context[f'{name}_pagination']
             self.assertEqual((page['start'], page['end']), (11, total))
             self.assertIsNone(page['next_url'])
@@ -191,7 +196,7 @@ class DashboardPaginationTests(TestCase):
         Job.objects.filter(pk=self.jobs[-1].pk).update(status=Job.COMPLETED, completed_at=timezone.now())
         r = self.get_page(todo_page=3, materials_page=3, upcoming_page=3, recent_page=3)
         self.assertEqual(r.context['materials_pagination']['total'], 11)
-        self.assertEqual(r.context['upcoming_pagination']['total'], 11)
+        self.assertEqual(r.context['upcoming_pagination']['total'], 10)
         self.assertNotContains(r, 'Private other')
         self.assertTrue(all(p.obj.handyman_id == self.handyman.pk for _, p in r.context['materials']))
         self.assertTrue(all(w.job.handyman_id == self.handyman.pk for w in r.context['upcoming']))
@@ -201,3 +206,158 @@ class DashboardPaginationTests(TestCase):
         for user in (self.customer, self.admin):
             self.login(user)
             self.assertEqual(self.client.get(self.url, {'todo_page': 2}).status_code, 403)
+
+
+class DashboardTaskTests(TestCase):
+    """Dashboard reminders reuse actual recorded work and finalisation rules."""
+
+    @classmethod
+    def setUpTestData(cls):
+        create = get_user_model().objects.create_user
+        cls.worker = create('task_worker', role='handyman')
+        cls.other = create('task_other', role='handyman')
+        cls.customer = create('task_customer', role='customer')
+        cls.admin = create('task_admin', role='admin', is_staff=True)
+        cls.url = reverse('dashboard:handyman_dashboard')
+
+    def setUp(self):
+        self.client.force_login(self.worker)
+        session = self.client.session
+        session[SESSION_KEY] = True
+        session.save()
+        self.now = timezone.make_aware(datetime.combine(timezone.localdate(), time(15)))
+        clock = patch('django.utils.timezone.now', return_value=self.now)
+        clock.start()
+        self.addCleanup(clock.stop)
+
+    def job(self, status=Job.IN_PROGRESS, handyman=None, **kwargs):
+        return Job.objects.create(customer=self.customer, handyman=handyman or self.worker,
+                                  service_name='Plumbing', status=status, **kwargs)
+
+    def visit(self, job, days=1):
+        start = self.now - timedelta(days=days, hours=2)
+        return TimeLog.objects.create(job=job, arrived_at=start,
+                                      clocked_out_at=start + timedelta(hours=1))
+
+    def completed_job(self, days=1):
+        job = self.job(Job.COMPLETED, completed_at=self.now)
+        self.visit(job, days)
+        completion = JobCompletion.objects.create(job=job, deadline=self.now + timedelta(days=2))
+        return job, completion
+
+    def tasks(self, **params):
+        r = self.client.get(self.url, params)
+        self.assertEqual(r.status_code, 200)
+        return [t for t in r.context['todo'] if t[0].startswith('Submit missing daily report')]
+
+    def test_today_and_future_bookings_while_overdue_stays_in_todo(self):
+        yesterday = self.job(Job.ASSIGNED, scheduled_start=self.now - timedelta(days=1))
+        today = self.job(Job.ASSIGNED, scheduled_start=self.now - timedelta(hours=4))
+        future = self.job(Job.ASSIGNED, scheduled_start=self.now + timedelta(days=1))
+        self.job(Job.ASSIGNED)  # no booked date
+        r = self.client.get(self.url)
+        self.assertEqual([w.job.pk for w in r.context['upcoming']], [today.pk, future.pk])
+        self.assertEqual([t[0] for t in r.context['todo']], ['Start the job today', 'Overdue booked job'])
+        self.assertIn(yesterday.reference, r.context['todo'][1][1])
+
+    def test_in_progress_text_does_not_claim_clocked_in(self):
+        self.job(Job.IN_PROGRESS)
+        self.job(Job.ON_HOLD)
+        r = self.client.get(self.url)
+        self.assertEqual(r.context['stats']['in_progress'], 2)
+        self.assertContains(r, 'Started or on hold')
+        self.assertNotContains(r, '<small>Clocked in</small>', html=True)
+
+    def test_missing_report_link_and_reminder_clears_after_real_submission(self):
+        job = self.job()
+        self.visit(job, days=2)
+        self.visit(job, days=1)
+        reminders = self.tasks()
+        self.assertEqual(len(reminders), 1)
+        title, detail, url = reminders[0]
+        self.assertEqual(title, 'Submit missing daily reports')
+        self.assertIn('2 outstanding work dates', detail)
+        self.assertEqual(url, reverse('dashboard:job_in_progress') +
+                         f'?job=j{job.pk}#missing-report-heading-{job.pk}')
+        self.assertContains(self.client.get(url), 'Submit a missing report')
+        for days, remaining in ((2, 1), (1, 0)):
+            date = (self.now - timedelta(days=days)).date()
+            response = self.client.post(reverse('jobs:missing_report', args=[job.pk]), {
+                'report_date': date.isoformat(), 'details': 'Completed work on this date.',
+                'percent_complete': 20, 'next': url,
+            })
+            self.assertEqual(response.status_code, 302)
+            self.assertTrue(job.reports.filter(report_date=date, author=self.worker).exists())
+            reminders = self.tasks()
+            self.assertEqual(len(reminders), 1 if remaining else 0)
+            if remaining:
+                self.assertIn('1 outstanding work date', reminders[0][1])
+
+    def test_on_hold_and_completed_jobs_have_correct_links(self):
+        held = self.job(Job.ON_HOLD)
+        self.visit(held)
+        completed, _ = self.completed_job(days=0)
+        links = {t[2] for t in self.tasks()}
+        self.assertEqual(links, {
+            reverse('dashboard:job_in_progress') + f'?job=j{held.pk}#missing-report-heading-{held.pk}',
+            reverse('dashboard:job_completed') + f'?job=j{completed.pk}#missing-report-heading-{completed.pk}',
+        })
+        for url in links:
+            self.assertContains(self.client.get(url), 'Submit a missing report')
+
+    def test_assigned_job_with_recorded_work_links_to_generic_report_form(self):
+        job = self.job(Job.ASSIGNED)
+        self.visit(job)
+        url = self.tasks()[0][2]
+        self.assertEqual(url, reverse('jobs:detail', args=[job.pk]) + f'#missing-report-heading-{job.pk}')
+        self.assertContains(self.client.get(url), 'Submit a missing report')
+
+    def test_reports_not_due_for_today_no_work_or_other_handyman(self):
+        self.visit(self.job(), days=0)  # an ongoing job's report is not yet overdue
+        self.job()
+        self.visit(self.job(Job.CANCELLED))
+        self.visit(self.job(handyman=self.other))
+        recorded = self.job()
+        self.visit(recorded)
+        ProgressReport.objects.create(job=recorded, author=self.worker,
+                                      report_date=(self.now - timedelta(days=1)).date(),
+                                      details='Already done', percent_complete=30)
+        self.assertEqual(self.tasks(), [])
+
+    def test_finalised_reviewed_paid_and_archived_jobs_do_not_have_tasks(self):
+        legacy = self.job(Job.COMPLETED, completed_at=self.now)
+        self.visit(legacy)  # no completion record
+        reviewed, completion = self.completed_job()
+        completion.reviewed_at = self.now
+        completion.reviewed_by = self.admin
+        completion.save(update_fields=['reviewed_at', 'reviewed_by'])
+        paid, _ = self.completed_job()
+        invoice = Invoice.objects.create(number='INV-TASK-TEST', total_amount=10, due_date=self.now.date())
+        HandymanPayout.objects.create(
+            job=paid, handyman=self.worker, invoice=invoice, number='PAY-TASK-TEST',
+            amount=1, date_paid=self.now.date(), method='bank_transfer', recorded_by=self.admin)
+        archived, _ = self.completed_job()
+        ArchiveEntry.objects.create(user=self.worker, kind=ArchiveEntry.JOBS,
+                                    object_id=archived.pk, archived_at=self.now)
+        # A completed job can also be hidden by its archived parent request.
+        parent = ServiceRequest.objects.create(customer=self.customer, status=ServiceRequest.STATUS_COMPLETED)
+        archived_parent = self.job(Job.COMPLETED, service_request=parent, completed_at=self.now)
+        self.visit(archived_parent)
+        JobCompletion.objects.create(job=archived_parent, deadline=self.now)
+        ArchiveEntry.objects.create(user=self.worker, kind=ArchiveEntry.REQUESTS,
+                                    object_id=parent.pk, archived_at=self.now)
+        self.assertEqual(self.tasks(), [])
+
+    def test_missing_report_tasks_paginate_before_non_job_actions(self):
+        jobs = [self.job() for _ in range(7)]
+        for job in jobs:
+            self.visit(job)
+        sr = ServiceRequest.objects.create(customer=self.customer)
+        ServiceRequestAssignment.objects.create(service_request=sr, handyman=self.worker)
+        first = self.client.get(self.url)
+        second = self.client.get(self.url, {'todo_page': 2})
+        self.assertEqual(first.context['todo_pagination']['total'], 8)
+        self.assertEqual(len(first.context['todo']), 5)
+        self.assertTrue(all(t[0] == 'Submit missing daily report' for t in first.context['todo']))
+        self.assertEqual([t[0] for t in second.context['todo']],
+                         ['Submit missing daily report', 'Submit missing daily report', 'New request to answer'])

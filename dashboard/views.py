@@ -109,6 +109,47 @@ def report_customer(request):
 # jobs.clock_in / clock_out / report / evidence / complete / payout, payments estimate / material /
 # receipt pages) with ?next= or a hidden `next`, so the handyman comes back to the same page.
 
+def _missing_report_todos(handyman, works):
+    """Offer one task per job with actionable missing dates, using the report rules."""
+    from django.db.models import Exists, OuterRef, Prefetch
+    from jobs.models import Job, ProgressReport, TimeLog
+    from jobs.report_warnings import missing_report_dates
+
+    # Limit the bulk read to jobs in this handyman's work list, with recorded
+    # visits and reporting still open. Exclude archived jobs before loading logs.
+    # The shared missing_report_dates() also checks completed-job finalisation.
+    jobs = in_lists(
+        Job.objects.filter(handyman=handyman, pk__in=[w.job.pk for w in works if w.job])
+        .filter(Q(status__in=Job.OPEN_STATUSES) |
+                Q(status=Job.COMPLETED, completion__isnull=False,
+                  completion__reviewed_at__isnull=True, payout__isnull=True))
+        .filter(Exists(TimeLog.objects.filter(job_id=OuterRef('pk')))),
+        'jobs', handyman,
+    ).select_related('completion', 'payout').prefetch_related(
+        Prefetch('time_logs', queryset=TimeLog.objects.only('job_id', 'arrived_at', 'clocked_out_at')),
+        Prefetch('reports', queryset=ProgressReport.objects.only('job_id', 'report_date')),
+    )
+    now = timezone.now()
+    tasks = []
+    for job in jobs:
+        dates = missing_report_dates(job, now=now)
+        if not dates:
+            continue
+        if job.status == Job.COMPLETED:
+            url = reverse('dashboard:job_completed') + f'?job=j{job.pk}'
+        elif job.status in (Job.IN_PROGRESS, Job.ON_HOLD):
+            url = reverse('dashboard:job_in_progress') + f'?job=j{job.pk}'
+        else:
+            # A recorded work date on an assigned job can be reported on the
+            # job detail page, which also uses the shared missing-report form.
+            url = reverse('jobs:detail', args=[job.pk])
+        count = len(dates)
+        title = 'Submit missing daily report' if count == 1 else 'Submit missing daily reports'
+        detail = f'{job.reference} · {count} outstanding work date{"s" if count != 1 else ""}'
+        tasks.append((dates[0], job.pk, (title, detail, f'{url}#missing-report-heading-{job.pk}')))
+    return [task for _, _, task in sorted(tasks)]
+
+
 @role_required('handyman')
 def handyman_dashboard(request):
     from bookings.models import ServiceRequestAssignment
@@ -132,16 +173,24 @@ def handyman_dashboard(request):
     ]
     done_month = [w for w in works if w.job and w.job.status == Job.COMPLETED and w.job.completed_at
                   and timezone.localtime(w.job.completed_at).date().replace(day=1) == today.replace(day=1)]
-    upcoming = sorted(
+    booked = sorted(
         [w for w in works if w.job and w.job.status == Job.ASSIGNED and w.job.scheduled_start],
         key=lambda w: (w.job.scheduled_start, w.job.pk),
     )
-    # Booked work due today (or earlier) must not be pushed off the first page
-    # by estimates, material requests, or new offers.
-    todo = [
-        ('Start the job today', f'{w.ref} · {w.address}', reverse('dashboard:assigned_jobs') + f'?job={w.key}')
-        for w in upcoming if timezone.localtime(w.job.scheduled_start).date() <= today
-    ]
+    today_tasks, overdue_tasks, upcoming = [], [], []
+    for w in booked:
+        booked_date = timezone.localtime(w.job.scheduled_start).date()
+        url = reverse('dashboard:assigned_jobs') + f'?job={w.key}'
+        if booked_date < today:
+            overdue_tasks.append(('Overdue booked job', f'{w.ref} · {booked_date:%d %b %Y} · {w.address}', url))
+            continue
+        upcoming.append(w)
+        if booked_date == today:
+            today_tasks.append(('Start the job today', f'{w.ref} · {w.address}', url))
+
+    # Actual work due today first, followed by overdue unstarted jobs and
+    # actionable daily reports, before quotes, receipts and new offers.
+    todo = today_tasks + overdue_tasks + _missing_report_todos(request.user, works)
     for index, a in enumerate(new_requests):
         # Later offers must open the inbox page that actually contains them.
         inbox_page = index // HANDYMAN_PAGE_SIZE + 1
