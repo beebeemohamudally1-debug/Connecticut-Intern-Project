@@ -20,7 +20,7 @@
     overdue         -> text such as "1 day overdue" (empty if not late),
                        worked out from job.due_date
     latest_note     -> latest ProgressReport.details
-    last_report     -> latest ProgressReport.updated_at
+    last_report     -> most recently saved ProgressReport.updated_at (independent of work date)
     timeline        -> list of events, oldest first: kind ('assigned',
                        'started', 'report', 'delay'), title, when, text.
                        Built from job.created_at, the first TimeLog, each
@@ -99,6 +99,16 @@
       <div>
         <p class="jd-delay-title">Flagged for review</p>
         <p class="jd-delay-text">{{ job.flag_reason }}</p>
+      </div>
+    </div>
+    {% endif %}
+    {% if job.missing_report_dates %}
+    <div class="jd-delay">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 7v5M12 16h.01"/></svg>
+      <div>
+        <p class="jd-delay-title">Missing daily report{{ job.missing_report_dates|pluralize }} ({{ job.missing_report_dates|length }})</p>
+        <p class="jd-delay-text">Recorded work dates without a report:</p>
+        <p class="jd-delay-text">{% for day in job.missing_report_dates %}{{ day|date:"d M Y" }}{% if not forloop.last %}, {% endif %}{% endfor %}</p>
       </div>
     </div>
     {% endif %}

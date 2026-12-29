@@ -1,0 +1,27 @@
+{% if missing_report_dates %}
+<section class="sec" aria-labelledby="missing-report-heading-{{ report_job.pk }}">
+  <div style="background:#fff4df;color:#805310;border-radius:8px;padding:12px;margin-bottom:12px">
+    <strong id="missing-report-heading-{{ report_job.pk }}">Missing daily report{{ missing_report_dates|pluralize }} ({{ missing_report_dates|length }})</strong>
+    <p>Reports are outstanding for {% for day in missing_report_dates %}{{ day|date:"d M Y" }}{% if not forloop.last %}, {% endif %}{% endfor %}.</p>
+    {% if missing_report_blocker %}<p>{{ missing_report_blocker }}</p>{% endif %}
+  </div>
+  {% if not missing_report_blocker %}
+  <details>
+    <summary>Submit a missing report</summary>
+    <form class="wk-form" method="post" action="{% url 'jobs:missing_report' report_job.pk %}">
+      {% csrf_token %}
+      <input type="hidden" name="next" value="{{ here }}">
+      <label class="field" for="missing-date-{{ report_job.pk }}">Work date</label>
+      <select class="input in" id="missing-date-{{ report_job.pk }}" name="report_date" required>
+        {% for day in missing_report_dates %}<option value="{{ day|date:'Y-m-d' }}">{{ day|date:"d M Y" }}</option>{% endfor %}
+      </select>
+      <label class="field" for="missing-details-{{ report_job.pk }}">What was done on this date?</label>
+      <textarea class="input in" id="missing-details-{{ report_job.pk }}" name="details" rows="4" required></textarea>
+      <label class="field" for="missing-progress-{{ report_job.pk }}">Overall progress on that date (%)</label>
+      <input class="input in" id="missing-progress-{{ report_job.pk }}" name="percent_complete" type="number" min="0" max="100" required>
+      <button class="btn" type="submit">Save missing report</button>
+    </form>
+  </details>
+  {% endif %}
+</section>
+{% endif %}

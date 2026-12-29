@@ -10,6 +10,7 @@ urlpatterns = [
     path('<int:pk>/clock-in/', views.clock_in, name='clock_in'),
     path('<int:pk>/clock-out/', views.clock_out, name='clock_out'),
     path('<int:pk>/report/', views.submit_report, name='report'),
+    path('<int:pk>/report/missing/', views.submit_missing_report, name='missing_report'),
     path('<int:pk>/evidence/', views.upload_evidence, name='evidence'),
     path('<int:pk>/complete/', views.complete_job, name='complete'),
     path('<int:pk>/payout/<slug:stage>/', views.payout_stage, name='payout'),
