@@ -54,7 +54,7 @@
     <div class="dr-top">
       <p class="dr-date">
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
-        <span class="mut">Date</span> <strong>{{ r.report_date|date:"d M Y" }}</strong> <span class="mut">&middot; {{ r.updated_at|date:"H:i" }}</span>
+        <span class="mut">Date</span> <strong>{{ r.report_date|date:"d M Y" }}</strong> <span class="mut">&middot; Last saved {{ r.updated_at|date:"d M Y, H:i" }}</span>
       </p>
       <span class="dr-chip">{{ r.percent }}% complete</span>
     </div>

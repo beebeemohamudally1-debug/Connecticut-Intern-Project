@@ -30,6 +30,7 @@
   </div>
 
   <div class="card"><h2>Work reports</h2>
+    {% if role == 'handyman' %}{% include "jobs/_missing_report_form.html" with report_job=job here=request.get_full_path %}{% endif %}
     {% for r in reports %}<div class="thread-item"><b>{{ r.report_date|date:"d/m/Y" }}</b> · {{ r.percent_complete }}% complete<br>{{ r.details }}</div>
     {% empty %}<p class="mut">No reports yet.</p>{% endfor %}
   </div>

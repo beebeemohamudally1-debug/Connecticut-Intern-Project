@@ -23,7 +23,7 @@
 {% block crumb %}Notifications{% endblock %}
 
 {% block content %}
-<link rel="stylesheet" href="{% static 'notifications/css/admin_notifications.css' %}?v=3">
+<link rel="stylesheet" href="{% static 'notifications/css/admin_notifications.css' %}?v=5">
 
 <div class="bar">
   <div>
@@ -55,6 +55,7 @@
   <button class="btn o" type="button" data-mark-all>Mark all as read</button>
 </div>
 
+{% include "accounts/_row_flash.html" %}
 <div class="nt-layout">
   <section class="card nt-card" aria-labelledby="nt-recent" data-notifications
            data-read-all-url="{% url 'notifications:mark_all_as_read' %}" data-csrf="{{ csrf_token }}">
@@ -94,6 +95,12 @@
           <p class="mut nt-time"><span>{{ n.created_at|date:"M j · g:i A" }}</span> · <span data-state>{% if n.is_read %}Read{% else %}Unread{% endif %}</span></p>
         </div>
 
+        <span class="ra-row nt-acts">
+          {% if not n.is_read %}<button class="nt-act is-read" type="button" data-mark-one title="Mark as read" aria-label="Mark as read: {{ n.title }}"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></button>{% endif %}
+          <button class="nt-act is-delete" type="button" title="Delete" aria-label="Delete: {{ n.title }}" data-ra data-ra-url="{% url 'notifications:delete_notification' n.id %}"
+            data-ra-title="Delete this notification?" data-ra-text="“{{ n.title }}” is removed from your notifications. This cannot be undone."
+            data-ra-confirm="Delete" data-ra-tone="bad"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1L5 6M10 11v6M14 11v6"/></svg></button>
+        </span>
         <span class="nt-dot" aria-hidden="true"></span>
         <svg class="ico nt-check" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
       </li>
@@ -108,6 +115,7 @@
 
     {% include "accounts/_pager.html" %}
   </section>
+  {% include "accounts/_row_actions.html" %}
 
 
 </div>
@@ -118,5 +126,5 @@
 {% endblock %}
 
 {% block page_js %}
-<script src="{% static 'notifications/js/admin_notifications.js' %}?v=3"></script>
+<script src="{% static 'notifications/js/admin_notifications.js' %}?v=4"></script>
 {% endblock %}

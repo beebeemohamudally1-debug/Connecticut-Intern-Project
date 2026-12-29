@@ -368,6 +368,27 @@ class CustomerCancelTests(Base):
         self.assertFalse(Notification.objects.filter(recipient=self.anna, title__contains='buy the materials').exists())
         self.told(self.customer, 'We contact you about the refund')
 
+    def test_reported_transfer_on_a_partly_paid_job_is_still_checked_after_the_refund(self):
+        """Cancelling records a refund of the part already paid. The transfer reported before that must still be
+        confirmed, so that it can be refunded too; after that the invoice takes no more payments."""
+        _, invoice = self.accept_quote()
+        self.pay(invoice, Decimal('400'))
+        rest = invoice.total_amount - Decimal('400')
+        report = self.report(invoice, str(rest - 50))
+        self.cancel()
+        invoice.refresh_from_db()
+        self.assertTrue(invoice.closed_by_refund)
+        url = reverse('payments:invoice_record_payment', args=[invoice.pk])
+        self.assertContains(self.page(self.admin, 'payments:invoice_list'), f'href="{url}"')
+        response = self.page(self.admin, 'payments:invoice_record_payment', invoice.pk, post={
+            'amount': rest - 50, 'date_received': timezone.localdate(), 'reference': 'REP',
+            'token': '22222222-2222-4222-8222-222222222222', 'submission': report.pk})
+        self.assertRedirects(response, reverse('payments:refund_create', args=[invoice.pk]))
+        invoice.refresh_from_db()
+        self.assertEqual(invoice.refundable, rest - 50)
+        self.assertTrue(invoice.refuses_payments)
+        self.assertNotContains(self.page(self.admin, 'payments:invoice_list'), f'href="{url}"')
+
     def test_declined_by_the_admin_is_recorded_too(self):
         sr = ServiceRequest.objects.create(customer=self.customer, chosen_handyman=self.bruno, service_category='Plumbing')
         services.send_request(sr)

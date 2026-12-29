@@ -127,3 +127,18 @@ def mark_my_notifications_read(request):
     updated = Notification.objects.filter(recipient=request.user, is_read=False).update(is_read=True)
     return JsonResponse({'success': True, 'updated': updated})
 
+
+
+@require_POST
+@admin_required
+def delete_notification(request, notification_id):
+    """Delete one of your own notifications (Notifications row action, section 6.12). Other people's copies
+    of the same news are separate records and stay."""
+    from django.contrib import messages
+    from accounts.row_actions import back
+    deleted, _ = Notification.objects.filter(id=notification_id, recipient=request.user).delete()
+    if deleted:
+        messages.success(request, 'Notification deleted.')
+    else:
+        messages.info(request, 'That notification was already deleted.')
+    return back(request, 'accounts_admin:notifications')

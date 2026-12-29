@@ -125,6 +125,8 @@ class TheMoney(NewPriceBase):
         self.next(self.bruno, reason='unavailable')
         new, money = self.approve(self.price())
         self.assertEqual((money.credit, new.balance), (D('400'), D('1250')))
+        page = self.page(self.customer, 'payments:my_invoices')              # not "Partly refunded": the money moved
+        self.assertContains(page, f'Replaced by {new.number}')
 
     def test_extra_materials_invoice_counts_too(self):
         self.first, self.old = self.paid()

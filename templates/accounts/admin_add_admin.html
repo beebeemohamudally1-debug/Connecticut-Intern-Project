@@ -1,0 +1,52 @@
+{% extends "base_admin.html" %}
+{% load static %}
+{% comment %}
+  Manage Users - Add Admin (section 6.12, Action buttons). View: accounts.admin_user_actions.add_admin.
+  Creates an administrator account with no password: the new administrator sets it with "Forgot password?"
+  on the admin sign-in page (an emailed code proves the address). Nobody types a password for someone else.
+{% endcomment %}
+
+{% block title %}Add Admin | Users | HandyConnect{% endblock %}
+{% block page %}users{% endblock %}
+{% block crumb %}Users{% endblock %}
+
+{% block content %}
+<link rel="stylesheet" href="{% static 'css/admin_row_actions.css' %}?v=10">
+
+<a class="back" href="{% url 'accounts_admin:users' %}">&larr; Back to Manage Users</a>
+<div class="bar">
+  <div>
+    <h1>Add Admin</h1>
+    <p class="sub">Give another person access to the administrator portal.</p>
+  </div>
+</div>
+
+<form class="card aa-form" method="post" novalidate>
+  {% csrf_token %}
+  <h2>Administrator details</h2>
+  <p class="mut">They receive an email explaining how to set their own password.</p>
+
+  <div class="aa-fields">
+    {% for field in form %}
+    <label class="aa-field{% if field.errors %} has-error{% endif %}">
+      <span class="aa-label">{{ field.label }} <span class="aa-req" aria-hidden="true">*</span></span>
+      <input class="in" type="{% if field.name == 'email' %}email{% else %}text{% endif %}" name="{{ field.html_name }}"
+             value="{{ field.value|default:'' }}" maxlength="{{ field.field.max_length }}" required
+             autocomplete="{% if field.name == 'email' %}off{% elif field.name == 'first_name' %}given-name{% else %}family-name{% endif %}"
+             {% if field.errors %}aria-invalid="true"{% endif %}>
+      {% if field.errors %}<span class="aa-err">{{ field.errors|join:" " }}</span>{% endif %}
+    </label>
+    {% endfor %}
+  </div>
+
+  <div class="aa-note">
+    <strong>How they sign in</strong>
+    <span>On the admin sign-in page they choose <em>Forgot password?</em>, enter this email and confirm the code sent to it. Then they choose their password.</span>
+  </div>
+
+  <div class="aa-foot">
+    <a class="btn o" href="{% url 'accounts_admin:users' %}">Cancel</a>
+    <button class="btn ra-add" type="submit">Create admin account</button>
+  </div>
+</form>
+{% endblock %}

@@ -187,6 +187,12 @@ class _Records:
                    > sum(r.amount for r in i.refunds.all() if r.status != Refund.CANCELLED)
                    for i in self.live_invoices() if i.invoice_type in (Invoice.JOB, Invoice.ADDITIONAL))
 
+    def refund_closed_invoice(self):
+        """A job or extra-materials invoice not paid in full with a refund recorded on it (Invoice.closed_by_refund)."""
+        from payments.models import Invoice, Refund
+        return any(i.status == Invoice.ISSUED and i.invoice_type in (Invoice.JOB, Invoice.ADDITIONAL)
+                   and any(r.status != Refund.CANCELLED for r in i.refunds.all()) for i in self.invoices)
+
     def payment_to_check(self):
         """A transfer the customer reported that an administrator has not checked yet."""
         from payments.models import InvoicePayment
@@ -365,6 +371,10 @@ def _quotation_stage(rec, quote):
             return make(QUOTATION_HELD, 'The higher material cost was returned to the handyman.', 'Handyman')
         payment = rec.payment_state()
         if payment != 'paid':
+            if rec.refund_closed_invoice():
+                return make(AWAITING_PAYMENT, 'A refund was recorded on the invoice, so no more payments are taken; '
+                                              'the administrator decides what happens to the request.', 'Admin',
+                            label='Refund recorded')
             if rec.payment_to_check():
                 return make(AWAITING_PAYMENT, 'A payment is waiting to be checked.', 'Admin')
             if rec.invoice_missing():
@@ -566,7 +576,8 @@ def _visit_days(visit, logged):
     def days(event):
         """(date before, date after) saved on a proposal or a move, else (None, None)."""
         found = None
-        if event.event_type in (AppointmentEvent.CREATED, AppointmentEvent.RESCHEDULED):
+        if event.event_type in (AppointmentEvent.CREATED, AppointmentEvent.RESCHEDULED,
+                                AppointmentEvent.RESCHEDULE_ACCEPTED):
             found = _EVENT_DAY.match(f'{event.detail} ')
         try:
             return tuple(date.fromisoformat(d) if d else None for d in found.groups()) if found else (None, None)
@@ -638,6 +649,8 @@ def timeline_of(sr):
                 kind = 'Credit' if refund.kind == Refund.CREDIT else 'Refund'
                 events.append((refund.completed_at, f'{kind} of MUR {refund.amount:,.2f} sent'))
     labels = {AppointmentEvent.CREATED: 'date proposed for {date}', AppointmentEvent.RESCHEDULED: 'moved to {date}',
+              AppointmentEvent.RESCHEDULE_ACCEPTED: 'moved to {date}',
+              AppointmentEvent.RESCHEDULE_DECLINED: 'move request declined',
               AppointmentEvent.CUSTOMER_ACCEPTED: 'date accepted by the customer',
               AppointmentEvent.CUSTOMER_REJECTED: 'date declined by the customer',
               AppointmentEvent.CONFIRMED: 'booked for {date}', AppointmentEvent.COMPLETED: 'visit done',

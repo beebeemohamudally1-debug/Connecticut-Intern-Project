@@ -1,0 +1,2 @@
+{% load static %}<link rel="stylesheet" href="{% static 'css/admin_row_actions.css' %}?v=10">
+{% if messages %}<div class="ra-flash" role="status">{% for message in messages %}<p class="{% if message.tags == 'error' %}is-error{% elif message.tags == 'info' %}is-info{% endif %}">{{ message }}</p>{% endfor %}</div>{% endif %}

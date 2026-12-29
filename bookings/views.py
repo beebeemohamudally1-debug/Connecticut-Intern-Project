@@ -224,10 +224,38 @@ def admin_requests(request):
                         exact={'service': 'service', 'stage': 'stage', 'handyman': 'handyman_id'})
     pager = paginate(request, filter_by_age(request, shown, lambda r: r['created']), noun='request',
                      order='Newest first')
+    for r in pager.rows:
+        r['actions'] = _decline_action(r['record'])          # Decline (section 6.12)
     return render(request, 'bookings/admin_service_requests.html',
                   {'page': {'rows': pager.rows, 'stats': stats, 'services': services, 'handymen': handymen,
                             'stages': [c for c in stages.STAGE_CHOICES if c[0] != stages.ARCHIVED]},
                    'pager': pager, 'any_rows': bool(rows)})
+
+
+def can_decline(sr):
+    """The same rule as services.decline_request: only before a handyman accepts, and not once it is
+    booked, completed or cancelled."""
+    responses = getattr(sr, 'responses', None)
+    if responses is None:
+        responses = list(sr.handyman_responses.all())
+    return (sr.status not in (ServiceRequest.STATUS_CANCELLED, ServiceRequest.STATUS_COMPLETED,
+                              ServiceRequest.STATUS_BOOKED)
+            and not any(a.status == ServiceRequestAssignment.STATUS_ACCEPTED for a in responses))
+
+
+def _decline_action(sr):
+    if not can_decline(sr):
+        return []
+    responses = getattr(sr, 'responses', None) or list(sr.handyman_responses.all())
+    waiting = sum(a.status == ServiceRequestAssignment.STATUS_SENT for a in responses)
+    notes = [f'The offer waiting for {"the handyman" if waiting == 1 else f"{waiting} handymen"} is withdrawn, '
+             'so nobody can accept it.'] if waiting else []
+    from accounts.row_actions import invoice_notes
+    notes += invoice_notes(sr.invoices.all())
+    return [{'label': 'Decline', 'tone': 'bad', 'url': reverse('bookings:admin_decline_request', args=[sr.pk]),
+             'title': f'Decline {sr.reference}?', 'confirm': 'Decline request', 'notes': notes,
+             'reason': 'optional', 'reason_label': 'Reason for the customer', 'reason_max': 300,
+             'text': f'The request is cancelled and {_name(sr.customer)} is told. This cannot be undone.'}]
 
 
 @role_required('admin')
@@ -323,7 +351,8 @@ def admin_decline_request(request, pk):
         messages.success(request, f'{sr.reference} was declined. The customer has been notified.')
     except ValidationError as error:
         messages.error(request, ' '.join(error.messages))
-    return redirect('bookings:admin_request_detail', pk=pk)
+    from accounts.row_actions import back
+    return back(request, 'bookings:admin_request_detail', pk)
 
 
 @require_POST

@@ -26,6 +26,7 @@ def cancel_unpaid_invoices(service_request, notify=True):
             invoice.status = Invoice.CANCELLED
             invoice.save(update_fields=['status'])
             cancelled.append(invoice)
+    kept = [i for i in kept if not i.closed_by_refund]      # a refund is already recorded: nothing to decide
     if kept and notify:
         ref = service_request.reference
         notify_admins('other', f"Check the money on cancelled request {ref}",

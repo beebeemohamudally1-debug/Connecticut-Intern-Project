@@ -3,7 +3,7 @@
 {% block page %}invoices{% endblock %}
 {% block content %}
 {% include "payments/_messages.html" %}
-<div class="bar">
+<div class="bar" style="flex-wrap:wrap">{# a longer refund badge must not push Archive off a phone screen #}
   <div>
     <div class="lab">Your request</div>
     <h1>Inspection fee</h1>

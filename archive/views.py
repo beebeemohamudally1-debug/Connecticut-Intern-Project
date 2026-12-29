@@ -59,6 +59,9 @@ def archive_list(request):
     query.pop('page', None)
     pager = Pager(page, query, 'record', 'Latest archived first')
     pager.rows = records.rows_for(pager.rows, user, role)
+    if role == 'admin':
+        for row in pager.rows:
+            row['actions'] = [_unarchive_action(row, user, role)]
     return render(request, 'archive/list.html', {
         'base': base_template_for(user), 'role': role, 'rows': pager.rows, 'pager': pager, 'any_rows': any_rows,
         # A job normally goes with its request, so this type is only offered when a job is archived on its own
@@ -66,6 +69,22 @@ def archive_list(request):
         'filtered': bool(kind or month or text), 'days': services.archive_after_days(),
         'person_label': {'admin': 'Person', 'handyman': 'Customer', 'customer': 'Handyman'}[role],
     })
+
+
+def _unarchive_action(row, user, role):
+    """The Unarchive button of a row (admin portal), with the warning pop-up of the admin lists."""
+    kind, record = row['kind'], row['record']
+    with_request = services.holder(kind, record, user, role)[0] != kind
+    if with_request:
+        text = 'It was archived with its request, so the whole request comes back to your lists.'
+    elif kind == services.REQUESTS:
+        text = 'The request comes back to your lists, with the records that were archived with it.'
+    else:
+        text = 'It comes back to your lists.'
+    return {'label': 'Unarchive', 'tone': 'warn', 'url': reverse('archive:unarchive', args=[kind, record.pk]),
+            'fields': 'stay=1', 'title': f'Unarchive {row["reference"]}?',
+            'confirm': 'Unarchive its request' if with_request else 'Unarchive', 'text': text,
+            'notes': ['It is not archived automatically again. Only the admin portal changes.']}
 
 
 @role_required(*ALL_ROLES)
@@ -151,4 +170,6 @@ def unarchive_record(request, kind, pk):
         if target != kind:              # it was archived with its request, so the whole request came back
             kind, record = target, _own_record(target, target_pk, user, role)
         messages.success(request, f'{services.reference(record)} is back in your lists.')
+    if request.POST.get('stay') and _came_from(request):        # a button in the Archive list: stay there
+        return redirect(_came_from(request))
     return redirect(_normal_page(kind, record, user, role))

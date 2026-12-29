@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import cancel_views, thread_views, views
+from . import cancel_views, reschedule_views, thread_views, views
 
 app_name = 'bookings'
 
@@ -13,6 +13,9 @@ urlpatterns = [
     path('my/requests/<int:pk>/cancel/', cancel_views.cancel_request, name='cancel_request'),
     path('my/appointments/', views.my_appointments, name='my_appointments'),
     path('my/appointments/<int:pk>/respond/', views.appointment_respond, name='appointment_respond'),
+    path('appointments/<int:pk>/reschedule/', reschedule_views.reschedule_ask, name='reschedule_ask'),
+    path('appointments/<int:pk>/reschedule/open/', reschedule_views.reschedule_open, name='reschedule_open'),
+    path('reschedule/<int:pk>/answer/', reschedule_views.reschedule_answer, name='reschedule_answer'),
     path('my/inspections/<int:pk>/answer/', views.customer_answer_inspection, name='customer_answer_inspection'),
     path('attachments/<int:pk>/', views.attachment_file, name='attachment_file'),
     # Handyman request inbox
