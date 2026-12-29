@@ -34,9 +34,9 @@ bookings/handymen.py filters eligible profiles by approval, active account, susp
 Required: BRN number/document and ID before approval, server-persisted availability, job quota and eligibility checks at acceptance as well as selection. Quota number/period remain open. The current respond_to_assignment() checks ownership, unanswered status and cancellation but does not recheck subscription or quota. Do not assume that picker filtering alone prevents acceptance after eligibility changes.
 
 4. Dashboard and performance
-Partial. dashboard/views.py:handyman_dashboard() and dashboard/handyman_work.py:work_for() supply real request/job data, new/active/in-progress counts, completed-this-month count, actionable tasks, upcoming work, materials, earnings and recent notifications. Summary lists are intentionally limited; they are not full history lists.
+Implemented. dashboard/views.py:handyman_dashboard() and dashboard/handyman_work.py:work_for() supply real request/job data, new/active/in-progress counts, completed-this-month count, actionable tasks, upcoming work, materials, earnings and recent notifications. The four dashboard lists paginate independently (five per page) rather than discarding rows. Jobs due today or earlier come before other To do items. Dashboard pagination preserves the selected reporting period, and changing the period preserves list positions.
 
-Required: completed jobs per week/month, average approved rating, response rate/time, average completion time, on-time arrival, single-visit completion, acceptance/cancellation rate and upheld complaints. The v4 combined ranking score must follow team agreement on weights, minimum data and new-provider treatment. Current star-rating ordering is not a combined performance score.
+Implemented performance cards in dashboard/performance.py: completed jobs, average approved rating, response rate/time, average time on site, on-time arrival, single-visit completion, acceptance/cancellation rate and upheld complaints, with current and previous week/month filters. The v4 combined ranking score must follow team agreement on weights, minimum data and new-provider treatment. Current star-rating ordering is not a combined performance score.
 
 5. Job Requests and optional inspection (1.2–1.10, I.1–I.6)
 Partial. The redesigned inbox reads ServiceRequestAssignment records belonging to the signed-in handyman, with request/customer details and attachments. New and answered lists are independent. bookings:handyman_respond calls bookings/services.py:respond_to_assignment(); acceptance sets the request to Assigned, rejection returns it to reviewing and notifies the customer to choose another. The response note and timestamp are saved. Direct customer choice is supported by the bookings service; legacy admin forwarding remains.
@@ -117,9 +117,10 @@ Partial. payments/pdf_documents.py and pdf_views.py provide access-controlled qu
 
 V4 requires bank transfer only, receipts for confirmed partial payments with remaining balance, and scheduling only when fully paid. Partial payment and bank-transfer infrastructure exists; legacy payment choices and all cross-portal transitions require joint verification. Do not introduce an online payment gateway or assume cash is permitted by the agreed requirements.
 
-18. Pagination (implemented in this change)
+18. Pagination
 V4 section 8 requires new lists to show 5–10 items per page. The implementation uses five records per page, server-side Django Paginator, reusable markup and responsive styling.
 Page	List / parameter
+Dashboard	To do (todo_page), materials (materials_page), booked jobs (upcoming_page), notifications (recent_page) independently
 Job Requests	New (new_page) and answered (answered_page) independently
 Assigned Jobs	Work list (page)
 Job In Progress	Work list (page)
@@ -200,9 +201,9 @@ Materials	Verify hold/resume, receipt review, refund/credit and customer materia
 Completion	Customer confirmation, dispute and financial eligibility pending
 Payout	Per-job implementation; grouped cycle and bank-only enforcement outstanding
 Billing	Separate subscription page; grace/custom plans and access rules outstanding
-Performance	Real dashboard; v4 metrics and ranking outstanding
+Performance	Real dashboard and performance cards; combined ranking outstanding
 PDF	Endpoints exist; itemisation, branding and download coverage need review
-Pagination	Six pages complete; remaining lists subject to team coordination
+Pagination	Seven handyman pages complete, including the four dashboard lists; other lists subject to team coordination
 
 
 Open decisions from v4 section 13: ranking weights/minimum data/new-provider treatment; platform fee; price ranges/thresholds; response and quotation validity windows; extra labour; dispute time limits; cancellation/refund/no-show/penalty rules; contingency; payout frequency/day/cutoff; subscription plans/cycles/due dates/grace; quota count/period; location at material requests and location-off handling. Proposed exceptions include unanswered requests, cancellation/withdrawal, no-show evidence, reminders, location-off flags and unused materials. Do not silently convert proposals into agreed requirements.

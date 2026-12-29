@@ -434,7 +434,7 @@ def work_for(user, statuses=None):
                        .filter(handyman=user, status=ServiceRequestAssignment.STATUS_ACCEPTED)
                        .select_related('service_request', 'service_request__customer')
                        .prefetch_related('service_request__attachments')
-                       .order_by('-responded_at', '-sent_at'))
+                       .order_by('-responded_at', '-sent_at', '-pk'))
     ids = [a.service_request_id for a in assignments]
     jobs = _group(Job.objects.filter(handyman=user, service_request_id__in=ids).exclude(status=Job.CANCELLED)
                   .order_by('-created_at'), lambda j: j.service_request_id)
@@ -443,7 +443,7 @@ def work_for(user, statuses=None):
                        lambda e: e.request_id)
     purchases = _group(MaterialPurchaseRequest.objects.filter(handyman=user, request_id__in=ids)
                        .select_related('quotation', 'quotation__payment').prefetch_related('receipts')
-                       .order_by('created_at'), lambda p: p.request_id)
+                       .order_by('created_at', 'pk'), lambda p: p.request_id)
     labour = _group(Quotation.objects.filter(request_id__in=ids, quotation_type=Quotation.LABOUR)
                     .exclude(status=Quotation.CANCELLED).order_by('-created_at'), lambda q: q.request_id)
     service = _group(Quotation.objects.filter(request_id__in=ids, quotation_type=Quotation.SERVICE,
@@ -470,7 +470,7 @@ def work_for(user, statuses=None):
         out.append(w)
     # Jobs not reached through an accepted request (created directly by an administrator)
     for job in (Job.objects.filter(handyman=user).exclude(status=Job.CANCELLED).exclude(pk__in=seen)
-                .select_related('customer', 'service_request')):
+                .select_related('customer', 'service_request').order_by('-created_at', '-pk')):
         if job.service_request_id in ids:
             continue
         if statuses is not None and job.status not in statuses:
