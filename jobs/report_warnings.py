@@ -23,13 +23,30 @@ def unreported_work_dates(intervals, reported, *, now, tz, include_today=False):
     return sorted(covered.difference(reported))
 
 
+def _completed_reporting_open(job, *, lock=False):
+    """Use the same finalisation rule for actionable warnings and late submissions."""
+    from payments.completion import JobCompletion
+    from payments.payouts import HandymanPayout
+
+    if lock:
+        completion = JobCompletion.objects.select_for_update().filter(job_id=job.pk).first()
+        return (completion is not None and not completion.is_reviewed
+                and not HandymanPayout.objects.filter(job_id=job.pk).exists())
+    # These reverse one-to-one relationships can be selected together in Work Progress.
+    completion = getattr(job, 'completion', None)
+    return (completion is not None and not completion.is_reviewed
+            and getattr(job, 'payout', None) is None)
+
+
 def missing_report_dates(job, *, logs=None, reports=None, now=None):
-    """Use the actual TimeLog intervals, not the appointment or elapsed calendar days."""
+    """Outstanding work dates which can still be reported; finalised jobs are read-only."""
     from django.utils import timezone
 
     from .models import Job
 
     if job.status not in Job.OPEN_STATUSES + (Job.COMPLETED,):
+        return []
+    if job.status == Job.COMPLETED and not _completed_reporting_open(job):
         return []
     now = now or timezone.now()
     logs = job.time_logs.all() if logs is None else logs
@@ -53,8 +70,6 @@ def missing_report_dates(job, *, logs=None, reports=None, now=None):
 def missing_report_blocker(job, user, *, lock=False):
     """A late report is a new historical entry, not permission to edit reviewed work."""
     from archive.services import is_archived
-    from payments.completion import JobCompletion
-    from payments.payouts import HandymanPayout
 
     from .models import Job
 
@@ -66,12 +81,8 @@ def missing_report_blocker(job, user, *, lock=False):
         return ''
     if job.status != Job.COMPLETED:
         return 'This job is no longer open.'
-    completions = JobCompletion.objects.filter(job=job)
-    if lock:
-        completions = completions.select_for_update()
-    completion = completions.first()
-    if completion is None or completion.is_reviewed or HandymanPayout.objects.filter(job=job).exists():
-        return 'This job is already finalised or reviewed. Contact the administrator about missing reports.'
+    if not _completed_reporting_open(job, lock=lock):
+        return 'This job is already finalised or reviewed. Missing reports cannot be added.'
     return ''
 
 

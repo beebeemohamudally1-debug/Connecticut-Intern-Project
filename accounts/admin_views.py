@@ -397,6 +397,7 @@ def work_progress(request):
     """Keep pending visit reviews visible even if a booking was cancelled or archived."""
     jobs = (with_filed_at(Job.objects.all(), 'jobs', request.user, 'admin')
             .select_related('customer', 'handyman', 'service_request').prefetch_related('reports', 'time_logs')
+            .select_related('completion', 'payout')
             .annotate(has_visit_review=Exists(VisitAttempt.objects.filter(
                 job_id=OuterRef('pk'), status=VisitAttempt.ABSENT, reviewed_at__isnull=True)),
                 has_location_warning=Exists(VisitLocationIssue.objects.filter(job_id=OuterRef('pk'))))
@@ -560,7 +561,7 @@ def job_progress(request, pk):
         'status': status, 'status_label': label, 'percent': _job_percent(j, latest),
         'overdue': overdue, 'latest_note': latest.details if latest else '',
         'missing_report_dates': missing_report_dates(j, logs=logs, reports=reports),
-        'last_report': latest.updated_at if latest else None,
+        'last_report': max((r.updated_at for r in reports), default=None),
         'is_flagged': j.is_flagged, 'flag_reason': j.flag_reason, 'timeline': timeline,
         'reports_url': reverse('accounts_admin:work_progress_reports', args=[j.pk]),
         # ?from=job so the Evidence page's back link returns here

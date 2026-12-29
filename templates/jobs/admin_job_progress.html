@@ -20,7 +20,7 @@
     overdue         -> text such as "1 day overdue" (empty if not late),
                        worked out from job.due_date
     latest_note     -> latest ProgressReport.details
-    last_report     -> latest ProgressReport.updated_at
+    last_report     -> most recently saved ProgressReport.updated_at (independent of work date)
     timeline        -> list of events, oldest first: kind ('assigned',
                        'started', 'report', 'delay'), title, when, text.
                        Built from job.created_at, the first TimeLog, each

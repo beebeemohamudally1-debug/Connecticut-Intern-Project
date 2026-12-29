@@ -2,7 +2,7 @@ from datetime import date
 
 from django.contrib import messages
 from django.contrib.auth import get_user_model
-from django.db import transaction
+from django.db import IntegrityError, OperationalError, transaction
 from django.db.models import Q
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -228,26 +228,56 @@ def clock_out(request, pk):
     return _back(request, pk)
 
 
+def _report_write_conflict(exc):
+    """Recognise report uniqueness conflicts and transient database write contention.
+
+    Handle these only after exiting atomic(), including failures during commit.
+    Other database errors must still be raised, rather than silently hidden.
+    """
+    detail = str(exc).lower()
+    if isinstance(exc, IntegrityError):
+        if ('one_report_per_job_day' in detail
+                or 'unique constraint failed: jobs_progressreport.job_id, jobs_progressreport.report_date' in detail):
+            return 'A report for this work date was saved in another session. Refresh the page before trying again.'
+        return ''
+    cause = exc.__cause__
+    sqlite_code = getattr(cause, 'sqlite_errorcode', None)
+    sqlstate = getattr(cause, 'sqlstate', None) or getattr(cause, 'pgcode', None)
+    if ((sqlite_code is not None and sqlite_code & 0xff in (5, 6))
+            or sqlstate in ('40001', '40P01', '55P03')
+            or any(s in detail for s in ('database is locked', 'database table is locked',
+                                         'database schema is locked'))):
+        return 'The system is busy. Your report was not saved. Refresh the page before trying again.'
+    return ''
+
+
 @require_POST
 @role_required('handyman')
 def submit_report(request, pk):
-    with transaction.atomic():
-        job = get_object_or_404(Job.objects.select_for_update(), pk=pk, handyman=request.user)
-        if not job.is_open:
-            messages.error(request, 'This job is no longer open.')
-            return _back(request, pk)
-        report_date = timezone.localdate()
-        today = job.reports.filter(report_date=report_date).first()
-        form = ProgressReportForm(request.POST, instance=today)
-        if form.is_valid():
+    try:
+        with transaction.atomic():
+            job = get_object_or_404(Job.objects.select_for_update(), pk=pk, handyman=request.user)
+            if not job.is_open:
+                messages.error(request, 'This job is no longer open.')
+                return _back(request, pk)
+            report_date = timezone.localdate()
+            today = job.reports.filter(report_date=report_date).first()
+            form = ProgressReportForm(request.POST, instance=today)
+            if not form.is_valid():
+                messages.error(request, 'Report not saved: ' + '; '.join(
+                    e for errs in form.errors.values() for e in errs))
+                return _back(request, pk)
             report = form.save(commit=False)
             report.job, report.author = job, request.user
             report.report_date = report_date
             report.save()
-            messages.success(request, "Today's work report saved.")
-        else:
-            messages.error(request, 'Report not saved: ' + '; '.join(
-                e for errs in form.errors.values() for e in errs))
+    except (OperationalError, IntegrityError) as exc:
+        message = _report_write_conflict(exc)
+        if not message:
+            raise
+        messages.error(request, message)
+    else:
+        messages.success(request, "Today's work report saved.")
     return _back(request, pk)
 
 
@@ -255,29 +285,40 @@ def submit_report(request, pk):
 @role_required('handyman')
 def submit_missing_report(request, pk):
     """Accept a new report only for an outstanding, recorded work date."""
-    with transaction.atomic():
-        job = get_object_or_404(Job.objects.select_for_update(), pk=pk, handyman=request.user)
-        blocker = missing_report_blocker(job, request.user, lock=True)
-        if blocker:
-            messages.error(request, blocker)
-            return _back(request, pk)
-        try:
-            report_date = date.fromisoformat(request.POST.get('report_date', ''))
-        except ValueError:
-            report_date = None
-        if report_date not in missing_report_dates(job):
-            messages.error(request, 'Choose an outstanding work date without a report.')
-            return _back(request, pk)
-        form = ProgressReportForm(request.POST)
-        if form.is_valid():
+    try:
+        with transaction.atomic():
+            job = get_object_or_404(Job.objects.select_for_update(), pk=pk, handyman=request.user)
+            blocker = missing_report_blocker(job, request.user, lock=True)
+            if blocker:
+                messages.error(request, blocker)
+                return _back(request, pk)
+            try:
+                report_date = date.fromisoformat(request.POST.get('report_date', ''))
+            except ValueError:
+                report_date = None
+            if report_date is not None and job.reports.filter(report_date=report_date).exists():
+                messages.error(request, 'A report already exists for this work date. Refresh the page.')
+                return _back(request, pk)
+            if report_date not in missing_report_dates(job):
+                messages.error(request, 'Choose an outstanding work date without a report.')
+                return _back(request, pk)
+            form = ProgressReportForm(request.POST)
+            if not form.is_valid():
+                messages.error(request, 'Report not saved: ' + '; '.join(
+                    e for errs in form.errors.values() for e in errs))
+                return _back(request, pk)
             report = form.save(commit=False)
             report.job, report.author, report.report_date = job, request.user, report_date
             report.save()
-            messages.success(request, f'Work report for {report_date:%d %b %Y} saved.')
-        else:
-            messages.error(request, 'Report not saved: ' + '; '.join(
-                e for errs in form.errors.values() for e in errs))
+    except (OperationalError, IntegrityError) as exc:
+        message = _report_write_conflict(exc)
+        if not message:
+            raise
+        messages.error(request, message)
+    else:
+        messages.success(request, f'Work report for {report_date:%d %b %Y} saved.')
     return _back(request, pk)
+
 
 @require_POST
 @role_required('handyman')
