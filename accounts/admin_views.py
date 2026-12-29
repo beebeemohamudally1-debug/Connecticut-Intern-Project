@@ -406,6 +406,10 @@ def _get_job(pk):
 @role_required('admin')
 def work_progress(request):
     """Keep pending visit reviews visible even if a booking was cancelled or archived."""
+    from django.db.models import Prefetch
+    from jobs.distance_checks import distance_policy, distance_warning_count
+
+    policy = distance_policy()
     jobs = (with_filed_at(Job.objects.all(), 'jobs', request.user, 'admin')
             .select_related('customer', 'handyman', 'service_request').prefetch_related('reports', 'time_logs')
             .select_related('completion', 'payout')
@@ -413,7 +417,11 @@ def work_progress(request):
                 job_id=OuterRef('pk'), status=VisitAttempt.ABSENT, reviewed_at__isnull=True)),
                 has_location_warning=Exists(VisitLocationIssue.objects.filter(job_id=OuterRef('pk'))))
             .filter(Q(has_visit_review=True)
-                    | (Q(filed_at__isnull=True) & ~Q(status=Job.CANCELLED))))
+                    | (Q(filed_at__isnull=True) & ~Q(status=Job.CANCELLED)))
+            .select_related('address_location')
+            .prefetch_related('time_logs', Prefetch('visit_attempts',
+                queryset=VisitAttempt.objects.filter(status=VisitAttempt.ABSENT, reported_at__isnull=False),
+                to_attr='distance_attempts')))
     rows = []
     now = timezone.now()
     for j in jobs:
@@ -429,6 +437,7 @@ def work_progress(request):
             'missing_report_count': len(missing_dates),
             'report_status': 'missing' if missing_dates else 'current',
             'visit_review_archived': j.has_visit_review and j.filed_at is not None,
+            'distance_warning_count': distance_warning_count(j, j.time_logs.all(), j.distance_attempts, policy),
             'url': reverse('accounts_admin:work_progress_job', args=[j.pk]),
         })
     services = sorted({r['service'] for r in rows})
@@ -508,6 +517,25 @@ def job_progress(request, pk):
     journeys = {a.time_log_id: a for a in visit_data['visit_attempts'] if a.time_log_id}
     logs = sorted(j.time_logs.all(), key=lambda t: t.arrived_at)
     started = logs[0].arrived_at if logs else None
+    from jobs.distance_checks import (
+        absence_assessment, confirmation_token, confirmed_location, distance_policy,
+        reference_coordinates, time_log_assessments,
+    )
+    from jobs.forms import JobAddressLocationForm
+
+    policy = distance_policy()
+    location = confirmed_location(j)
+    reference = reference_coordinates(j)
+    archived = is_archived('jobs', j, request.user)
+    address_form = None
+    if not archived and j.address.strip():
+        initial = {'address_snapshot': j.address, 'confirmation_token': confirmation_token(j)}
+        if location:
+            initial.update(latitude=location.latitude, longitude=location.longitude)
+        address_form = JobAddressLocationForm(initial=initial)
+    for attempt in visit_data['visit_exceptions']:
+        attempt.distance_assessment = absence_assessment(attempt, reference, policy)
+
     visits = []
     total_duration = timedelta()
 
@@ -517,7 +545,9 @@ def job_progress(request, pk):
         if duration is not None:
             total_duration += duration
 
+        clock_in_distance, clock_out_distance = time_log_assessments(log, reference, policy)
         visits.append({
+            'clock_in_distance': clock_in_distance, 'clock_out_distance': clock_out_distance,
             'number': number,
             'departed_at': journeys[log.pk].departed_at if log.pk in journeys else None,
             'arrived_at': log.arrived_at,
@@ -621,7 +651,10 @@ def job_progress(request, pk):
     }
     return render(request, 'jobs/admin_job_progress.html', {
         'job': job, 'record': j, **visit_data, 'location_issues': j.location_issues.all(),
-        'visit_review_archived': is_archived('jobs', j, request.user),
+        'visit_review_archived': archived,
+        'address_location': location, 'address_location_form': address_form,
+        'address_location_stale': not location and getattr(j, 'address_location', None) is not None,
+        'distance_policy': policy,
     })
 
 

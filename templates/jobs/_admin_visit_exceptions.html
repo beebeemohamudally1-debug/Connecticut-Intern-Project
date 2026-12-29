@@ -14,8 +14,9 @@
         {% if attempt.latitude != None and attempt.longitude != None %}
         <p>Location: {{ attempt.latitude|unlocalize }}, {{ attempt.longitude|unlocalize }} · Accuracy {{ attempt.accuracy|floatformat:1 }} m.
             <a href="https://www.google.com/maps/search/?api=1&amp;query={{ attempt.latitude|unlocalize }},{{ attempt.longitude|unlocalize }}" target="_blank" rel="noopener noreferrer">View attempt on map</a>
-            {% if visit_job.address %} · <a href="https://www.google.com/maps/dir/?api=1&amp;origin={{ attempt.latitude|unlocalize }},{{ attempt.longitude|unlocalize }}&amp;destination={{ visit_job.address|urlencode }}" target="_blank" rel="noopener noreferrer">Compare with job address on map</a>{% endif %}</p>
+            {% if visit_job.address %} · <a href="https://www.google.com/maps/dir/?api=1&amp;origin={{ attempt.latitude|unlocalize }},{{ attempt.longitude|unlocalize }}&amp;destination={% if address_location %}{{ address_location.latitude|unlocalize }},{{ address_location.longitude|unlocalize }}{% else %}{{ visit_job.address|urlencode }}{% endif %}" target="_blank" rel="noopener noreferrer">Compare with job address on map</a>{% endif %}</p>
         {% endif %}
+        {% include "jobs/_distance_assessment.html" with assessment=attempt.distance_assessment %}
         {% if attempt.photo %}
         <a href="{% url 'jobs:visit_photo' attempt.pk %}" target="_blank" rel="noopener noreferrer"><img class="visit-photo" loading="lazy" src="{% url 'jobs:visit_photo' attempt.pk %}" alt="Photographic evidence of the unsuccessful visit"></a>
         {% endif %}

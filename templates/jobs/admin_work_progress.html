@@ -116,6 +116,7 @@
             {% if j.visit_review_archived %}<span class="b ye">Unarchive to review</span>{% endif %}
             {% if j.has_location_warning %}<span class="b ye">Location warning</span>{% endif %}
             {% if j.missing_report_count %}<span class="b ye">Missing report ({{ j.missing_report_count }})</span>{% endif %}
+            {% if j.distance_warning_count %}<span class="b ye">Distance warning ({{ j.distance_warning_count }})</span>{% endif %}
           </div>
         </td>
         <td data-label="Action"><span class="ra-row">
