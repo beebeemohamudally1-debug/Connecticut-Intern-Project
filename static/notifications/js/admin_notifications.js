@@ -72,9 +72,35 @@
   function setRead(item) {
     item.dataset.read = '1';
     item.classList.remove('unread');
+    var one = item.querySelector('[data-mark-one]');
+    if (one) one.remove();
     var state = item.querySelector('[data-state]');
     if (state) state.textContent = 'Read';
   }
+
+  // "Mark as read" button of one row (section 6.12): the same save as clicking the row, without opening it
+  items.forEach(function (item) {
+    var button = item.querySelector('[data-mark-one]');
+    if (!button) return;
+    button.addEventListener('click', async function (event) {
+      event.stopPropagation();
+      if (!isUnread(item) || item.dataset.saving === '1') return;
+      item.dataset.saving = '1';
+      button.disabled = true;
+      try {
+        await save(item.dataset.readUrl);
+        setRead(item);
+        updateCounts(1);
+        notifyUpdated(item.dataset.notificationId);
+      } catch (error) {
+        console.error(error);
+        alert('Could not mark notification as read. Please try again.');
+        button.disabled = false;
+      } finally {
+        delete item.dataset.saving;
+      }
+    });
+  });
 
   items.forEach(function (item) {
     item.addEventListener('click', async function (event) {

@@ -22,6 +22,7 @@ from . import skill_requests as skill_rules
 from .admin_skill_forms import SkillForm, pending_skill_references
 from .admin_views import _initials, _person_name
 from .paging import filter_rows, paginate
+from .row_actions import back
 
 REQ = HandymanProfileRequest
 # Words used on the pages for the request actions (the model says Add / Modify / Remove)
@@ -66,12 +67,15 @@ def skills(request):
         'active': s.is_active,
         'view_url': reverse('accounts_admin:skill_detail', args=[s.pk]),
         'edit_url': reverse('accounts_admin:skill_edit', args=[s.pk]),
+        'status_url': reverse('accounts_admin:skill_availability', args=[s.pk]),
     } for s in qs]
     for r in rows:
         r['status_key'] = 'active' if r['active'] else 'inactive'
         r['category_key'] = r['category'] or '-'          # '-' = the "No category" filter
     pager = paginate(request, filter_rows(request, rows, search=('name', 'category'),
                                           exact={'category': 'category_key', 'status': 'status_key'}), noun='skill')
+    for r in pager.rows:
+        r['actions'] = [_status_action(r)]              # Deactivate / Reactivate (section 6.12)
     page = {
         'stats': {
             'total': len(rows),
@@ -83,6 +87,27 @@ def skills(request):
         'categories': _categories(),
     }
     return render(request, 'services/admin_skills.html', {'page': page, 'pager': pager, 'any_rows': bool(rows)})
+
+
+def _status_action(row):
+    """Deactivate or Reactivate a skill from its row, with the same warning as on the skill page."""
+    name = row['name']
+    if not row['active']:
+        return {'label': 'Reactivate', 'tone': 'ok', 'url': row['status_url'], 'fields': 'is_active=true',
+                'title': f'Reactivate {name}?', 'confirm': 'Reactivate skill',
+                'text': 'Handymen will be able to choose it for their profile again.'}
+    notes = []
+    if row['handymen']:
+        one = row['handymen'] == 1
+        notes.append(f"{row['handymen']} handyman{'' if one else 'men'} already {'has' if one else 'have'} it and "
+                     f"{'keeps' if one else 'keep'} it on their profile.")
+    pending = pending_skill_references(name).count()
+    if pending:
+        notes.append(f"{pending} pending skill request{'' if pending == 1 else 's'} name{'s' if pending == 1 else ''} "
+                     'this skill: a request to add it cannot be approved while it is inactive.')
+    return {'label': 'Deactivate', 'tone': 'bad', 'url': row['status_url'], 'fields': 'is_active=false',
+            'title': f'Deactivate {name}?', 'confirm': 'Deactivate skill', 'notes': notes,
+            'text': 'It will no longer be available for new handyman skill selections. You can reactivate it later.'}
 
 
 @role_required('admin')
@@ -155,7 +180,7 @@ def skill_availability(request, pk):
             skill.is_active = active
             skill.save(update_fields=['is_active', 'updated_at'])
         messages.success(request, f'{skill.name} {"reactivated" if skill.is_active else "deactivated"}.')
-    return redirect('accounts_admin:skill_detail', pk=pk)
+    return back(request, 'accounts_admin:skill_detail', pk)
 
 
 @role_required('admin')
@@ -172,10 +197,13 @@ def skill_requests(request):
         'status_label': r.get_status_display(),
         'submitted': f'{r.submitted_at:%d %b %Y}',
         'url': reverse('accounts_admin:skill_request_detail', args=[r.pk]),
+        'record': r,
     } for r in _skill_requests().order_by('-submitted_at')]
     pager = paginate(request, filter_rows(request, rows, search=('ref', 'handyman', 'skill', 'current'),
                                           exact={'status': 'status', 'change': 'action'}),
                      noun='request', order='Newest first')
+    for row in pager.rows:
+        row['actions'] = _decision_actions(row) if row['status'] == REQ.STATUS_PENDING else []
     page = {
         'rows': pager.rows,
         'pending': sum(1 for r in rows if r['status'] == REQ.STATUS_PENDING),
@@ -184,6 +212,48 @@ def skill_requests(request):
     }
     return render(request, 'services/admin_skill_requests.html', {'page': page, 'pager': pager,
                                                                   'any_rows': bool(rows)})
+
+
+def _profile_block(r, who):
+    """Why the handyman's own skills stop an approval, or '' (the same checks as skill_requests.decide)."""
+    profile = HandymanProfile.objects.filter(user=r.handyman).first()
+    if profile is None:
+        return f'{who} has no handyman profile, so the request cannot be approved. Reject the request instead.'
+
+    def has(name):
+        return profile.skills.filter(name__iexact=name).exists()
+
+    if r.action in (REQ.ACTION_MODIFY, REQ.ACTION_REMOVE) and not has(r.current_value):
+        return (f'{r.current_value} is no longer on {who}\'s profile, so there is nothing to '
+                f'{"change" if r.action == REQ.ACTION_MODIFY else "remove"}. Reject the request instead.')
+    if r.action in (REQ.ACTION_ADD, REQ.ACTION_MODIFY) and has(r.requested_value):
+        return f'{r.requested_value} is already on {who}\'s profile. Reject the request instead.'
+    return ''
+
+
+def _decision_actions(row):
+    """Approve / Reject a pending skill request from its row (the same rules as the request page)."""
+    r, ref, who, name = row['record'], row['ref'], row['handyman'], row['skill']
+    known = Skill.objects.filter(name__iexact=name).first()
+    blocked = ''
+    if r.action != REQ.ACTION_REMOVE and known is None:
+        blocked = f'{name} is not in the skill catalogue yet. Open the request to choose its category before approving.'
+    elif r.action != REQ.ACTION_REMOVE and not known.is_active:
+        blocked = f'{known.name} is deactivated in the skill catalogue, so it cannot be added. Reject the request instead.'
+    blocked = _profile_block(r, who) or blocked
+    what = {REQ.ACTION_ADD: f'{name} is added to {who}\'s profile.',
+            REQ.ACTION_MODIFY: f"{r.current_value} is replaced by {name} on {who}'s profile.",
+            REQ.ACTION_REMOVE: f"{name} is removed from {who}'s profile."}.get(r.action, '')
+    return [
+        {'label': 'Approve', 'tone': 'ok', 'url': row['url'], 'fields': 'decision=approve',
+         'title': f'Approve {ref}?', 'confirm': 'Approve', 'blocked': blocked,
+         'link': row['url'] if blocked else '', 'link_label': 'Open request',
+         'text': f'{what} {who} is told. A decision is final.'},
+        {'label': 'Reject', 'tone': 'bad', 'url': row['url'], 'fields': 'decision=reject',
+         'title': f'Reject {ref}?', 'confirm': 'Reject', 'reason': 'required', 'reason_name': 'admin_note',
+         'reason_label': f'Reason (shown to {who})', 'reason_max': skill_rules.MAX_NOTE,
+         'text': f"Nothing changes on {who}'s profile. A decision is final."},
+    ]
 
 
 @role_required('admin')
@@ -196,9 +266,11 @@ def skill_request_detail(request, pk):
                                  request.POST.get('category', ''))
         except ValidationError as error:
             messages.error(request, ' '.join(error.messages))
+            if request.POST.get('next'):              # sent from a list row: back to that list with the reason
+                return back(request, 'accounts_admin:skill_request_detail', pk)
         else:
             messages.success(request, f'{_request_ref(r)} {r.get_status_display().lower()}. {_person_name(r.handyman)} was told.')
-            return redirect('accounts_admin:skill_request_detail', pk=pk)
+            return back(request, 'accounts_admin:skill_request_detail', pk)
     more = skill_rules.details(r)
     name = _request_skill(r)
     skill = Skill.objects.select_related('category').filter(name__iexact=name).first()

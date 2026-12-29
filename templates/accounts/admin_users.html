@@ -12,6 +12,8 @@
   'Active'. stats.pending counts the handymen waiting for approval. url is the
   Customer Details or Handyman Profile page.
   Registration approve / reject is on Registration Verification (admin_verification.py).
+  Row actions (section 6.12): u.actions from accounts/admin_user_actions.py (Suspend / Reactivate / Delete with a
+  warning pop-up, templates/accounts/_row_actions.html); + Add Admin opens accounts_admin:add_admin.
   page.users is one page (pager: accounts/paging.py, 5 per page); the search (q), role and status filters
   are done by the server from the address (a get form sent by static/js/admin_filters.js).
   Pending Registrations opens ?status=pending.
@@ -29,7 +31,9 @@
     <h1>Manage Users</h1>
     <p class="sub">Manage customer and handyman accounts, applications and verification.</p>
   </div>
+  <a class="btn o ra-add" href="{% url 'accounts_admin:add_admin' %}">+ Add Admin</a>
 </div>
+{% include "accounts/_row_flash.html" %}
 
 <section class="um-stats" aria-label="User totals">
   <div class="card um-stat">
@@ -80,6 +84,7 @@
         <option value="pending"{% if request.GET.status == 'pending' %} selected{% endif %}>Pending</option>
         <option value="rejected"{% if request.GET.status == 'rejected' %} selected{% endif %}>Rejected</option>
         <option value="suspended"{% if request.GET.status == 'suspended' %} selected{% endif %}>Suspended</option>
+        <option value="deleted"{% if request.GET.status == 'deleted' %} selected{% endif %}>Deleted</option>
       </select>
     </label>
     <a class="btn o s" href="{% url 'accounts_admin:users' %}">Clear Filters</a>
@@ -107,7 +112,7 @@
           <span class="b {% if u.status == 'Active' %}gr{% elif u.status == 'Suspended' or u.status == 'Rejected' %}re{% elif u.status == 'Pending' %}ye{% endif %}">{{ u.status }}</span>{% if u.status == 'Active' and u.sub_note %}<span class="u-sub">{{ u.sub_note }}</span>{% endif %}
         </td>
         <td data-label="Actions">
-          <a class="btn o s" href="{{ u.url|default:'#' }}">{% if u.status == 'Pending' %}Verify{% else %}View{% endif %}<span class="sr-only"> {{ u.name }}</span></a>
+          <span class="ra-row"><a class="btn o s" href="{{ u.url|default:'#' }}">{% if u.status == 'Pending' %}Verify{% else %}View{% endif %}<span class="sr-only"> {{ u.name }}</span></a>{% for a in u.actions %}{% include "accounts/_ra_button.html" with what=u.name %}{% endfor %}</span>
         </td>
       </tr>
       {% endfor %}
@@ -118,6 +123,7 @@
 
   {% include "accounts/_pager.html" %}
 </section>
+{% include "accounts/_row_actions.html" %}
 {% endblock %}
 
 {% block page_js %}

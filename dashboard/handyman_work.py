@@ -484,7 +484,9 @@ def job_extras(job):
     logs = list(job.time_logs.all())
     worked = sum((l.duration for l in logs if l.duration), timedelta())
     reports = list(job.reports.prefetch_related('photos'))
+    from jobs.report_warnings import missing_report_context
     return {
+        **missing_report_context(job, job.handyman, logs=logs, reports=reports),
         'logs': logs,
         'open_log': next((l for l in logs if l.clocked_out_at is None), None),
         'hours': round(worked.total_seconds() / 3600, 1),

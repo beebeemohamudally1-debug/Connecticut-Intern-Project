@@ -29,6 +29,7 @@
     <p class="sub">Review the skills handymen ask to add, change or remove.</p>
   </div>
 </div>
+{% include "accounts/_row_flash.html" %}
 
 <section class="card lq-card">
   <h2 class="sk-title">Skill Requests{% if page.pending %} <span class="sk-count is-wait">{{ page.pending }} pending</span>{% endif %}</h2>
@@ -74,7 +75,7 @@
         <td data-label="Change"><span class="sk-chg is-{{ r.action }}">{{ r.action_label }}</span></td>
         <td data-label="Submitted">{{ r.submitted }}</td>
         <td data-label="Status"><span class="b sk-st is-{{ r.status }}">{{ r.status_label }}</span></td>
-        <td data-label=""><a class="btn o s" href="{{ r.url }}">{% if r.status == 'pending' %}Review{% else %}View{% endif %}</a></td>
+        <td data-label=""><span class="ra-row"><a class="btn o s" href="{{ r.url }}">{% if r.status == 'pending' %}Review{% else %}View{% endif %}</a>{% for a in r.actions %}{% include "accounts/_ra_button.html" with what=r.ref %}{% endfor %}</span></td>
       </tr>
       {% endfor %}
     </tbody>
@@ -84,6 +85,7 @@
 
   {% include "accounts/_pager.html" %}
 </section>
+{% include "accounts/_row_actions.html" %}
 {% endblock %}
 
 {% block page_js %}

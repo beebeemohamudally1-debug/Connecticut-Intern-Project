@@ -149,3 +149,23 @@
 @media (min-width: 641px) {
   .nt-text { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 }
+
+/* Row actions (section 6.12): Mark as read and Delete on each notification */
+.nt-acts { flex-shrink: 0; align-self: center; justify-content: flex-end; min-width: 74px; }
+.nt-act {
+  display: inline-grid; place-items: center; flex: none;
+  width: 34px; height: 34px; padding: 0; color: var(--muted); cursor: pointer;
+  background: var(--white); border: 1px solid transparent; border-radius: 50%;
+  transition: color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+.nt-item:not(.unread) .nt-act { background: var(--grey-bg); }
+.nt-act .ico { width: 16px; height: 16px; }
+.nt-act:hover { box-shadow: 0 3px 8px rgba(20, 45, 72, 0.14); }
+.nt-act.is-read:hover { color: var(--green); background: #E1F4EC; }
+.nt-act.is-delete:hover { color: var(--red); background: #FCE9E9; }
+.nt-act:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.nt-act:disabled { opacity: 0.5; cursor: wait; }
+@media (max-width: 767px) {
+  .nt-item { flex-wrap: wrap; }
+  .nt-acts { order: 5; width: 100%; justify-content: flex-end; }
+}

@@ -37,6 +37,7 @@
   </div>
 </div>
 
+{% include "accounts/_row_flash.html" %}
 <section class="lq-stats" aria-label="Skill totals">
   <div class="card lq-stat lq-s-pending">
     <div class="lq-stat-top"><p class="lq-stat-label">All skills</p>
@@ -109,8 +110,8 @@
         <td data-label="Updated">{% if s.updated_at %}<time datetime="{{ s.updated_at|date:'c' }}" title="{{ s.updated_at|date:'d M Y, H:i' }}">{{ s.updated_at|date:"d M Y" }}</time>{% else %}<span class="mut" title="Not recorded yet">—</span>{% endif %}</td>
         <td data-label="Status">{% if s.active %}<span class="b sk-st is-on">Active</span>{% else %}<span class="b sk-st is-off">Inactive</span>{% endif %}</td>
         <td data-label="" class="sk-acts">
-          <a class="btn o s" href="{{ s.view_url }}">View</a>
-          <a class="btn s sk-edit" href="{{ s.edit_url }}">Edit</a>
+          <span class="ra-row"><a class="btn o s" href="{{ s.view_url }}">View</a>
+          <a class="btn s sk-edit" href="{{ s.edit_url }}">Edit</a>{% for a in s.actions %}{% include "accounts/_ra_button.html" with what=s.name %}{% endfor %}</span>
         </td>
       </tr>
       {% endfor %}
@@ -121,6 +122,7 @@
 
   {% include "accounts/_pager.html" %}
 </section>
+{% include "accounts/_row_actions.html" %}
 {% endblock %}
 
 {% block page_js %}

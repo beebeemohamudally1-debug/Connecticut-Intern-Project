@@ -1,7 +1,9 @@
 from datetime import timedelta
 from decimal import Decimal
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.db import OperationalError, IntegrityError
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -107,13 +109,57 @@ class JobAddressLocationTests(TestCase):
 
     def test_invalid_and_unconfirmed_input(self):
         for data in ({'latitude': '91'}, {'longitude': '181'}, {'latitude': 'NaN'},
-                     {'longitude': '0.1234567'}, {'confirmed': ''}, {'address_snapshot': 'other'}):
+                     {'longitude': 'Infinity'}, {'latitude': '90.00000001'},
+                     {'longitude': '-180.00000001'}, {'latitude': 'not-a-number'},
+                     {'confirmed': ''}, {'address_snapshot': 'other'}):
             with self.subTest(data=data):
                 self.confirm(**data)
                 self.assertFalse(JobAddressLocation.objects.exists())
         Job.objects.filter(pk=self.job.pk).update(address='')
         self.confirm()
         self.assertFalse(JobAddressLocation.objects.exists())
+
+    def test_full_precision_map_coordinates_are_rounded(self):
+        from jobs.forms import JobAddressLocationForm
+
+        form = JobAddressLocationForm()
+        for field in ('latitude', 'longitude'):
+            self.assertEqual(form.fields[field].widget.attrs['step'], 'any')
+        self.confirm(latitude='-20.16089123456789', longitude='57.123456789')
+        pin = JobAddressLocation.objects.get(job=self.job)
+        self.assertEqual(pin.latitude, Decimal('-20.160891'))
+        self.assertEqual(pin.longitude, Decimal('57.123457'))
+        self.confirm(latitude='-89.9999999', longitude='179.9999999')
+        pin.refresh_from_db()
+        self.assertEqual(pin.latitude, Decimal('-90.000000'))
+        self.assertEqual(pin.longitude, Decimal('180.000000'))
+
+    def test_busy_confirmation_does_not_claim_success(self):
+        for correction in (False, True):
+            with self.subTest(correction=correction):
+                JobAddressLocation.objects.all().delete()
+                if correction:
+                    self.confirm()
+                    self.client.get(self.detail)  # consume previous success message
+                token = confirmation_token(Job.objects.get(pk=self.job.pk))
+                with patch.object(JobAddressLocation.objects, 'update_or_create',
+                                  side_effect=OperationalError('database is locked')):
+                    self.confirm(longitude='1')
+                self.assertEqual(confirmation_token(Job.objects.get(pk=self.job.pk)), token)
+                response = self.client.get(self.detail)
+                self.assertContains(response, 'The system is busy. The address location was not saved.')
+                self.assertNotContains(response, 'Address location confirmed. Distance checks have been recalculated.')
+
+    def test_unique_conflict_and_unrelated_database_errors(self):
+        with patch.object(JobAddressLocation.objects, 'update_or_create',
+                          side_effect=IntegrityError('UNIQUE constraint failed: jobs_jobaddresslocation.job_id')):
+            self.confirm()
+        self.assertContains(self.client.get(self.detail), 'Another administrator confirmed this address.')
+        self.assertFalse(JobAddressLocation.objects.exists())
+        with patch.object(JobAddressLocation.objects, 'update_or_create',
+                          side_effect=OperationalError('unrelated database failure')):
+            with self.assertRaises(OperationalError):
+                self.client.post(self.url, self.values())
 
     def test_role_method_archive_and_csrf(self):
         self.assertEqual(self.client.get(self.url).status_code, 405)

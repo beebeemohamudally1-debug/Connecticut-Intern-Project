@@ -143,14 +143,14 @@
         </td>
         <td data-label="Amount"><span class="lq-amt">MUR {% if q %}{{ p.material_total|floatformat:"2g" }}{% else %}{{ p.estimated_cost|floatformat:"2g" }}{% endif %}</span><span class="lq-sub">{% if q %}Quotation {{ q.number }}{% else %}Handyman estimate{% endif %}</span></td>
         <td data-label="Updated">{% firstof q.responded_at|date:"d M Y" p.reviewed_at|date:"d M Y" p.created_at|date:"d M Y" %}</td>
-        <td data-label="">
+        <td data-label=""><span class="ra-row">
           {% if st == 'admin' %}<button class="btn o s" type="button" data-open="mr-{{ p.pk }}">Review</button>
           {% elif st == 'revision' and q %}<a class="btn o s" href="{% url 'payments:quotation_detail_admin' q.pk %}?from=materials">Review update</a>
           {% elif st == 'receipts' %}<button class="btn o s" type="button" data-open="rc-{{ p.pk }}">Receipts</button>
           {% elif st == 'accepted' and p.receipt_list %}<button class="btn o s" type="button" data-open="rc-{{ p.pk }}">View</button>
           {% elif q %}<a class="btn o s" href="{% url 'payments:quotation_detail_admin' q.pk %}?from=materials">View</a>
           {% else %}<button class="btn o s" type="button" data-open="mr-{{ p.pk }}">View</button>{% endif %}
-        </td>
+        </span></td>
       </tr>
       {% endwith %}
       {% endfor %}
@@ -161,6 +161,7 @@
 
   {% include "accounts/_pager.html" %}
 </section>
+{% include "accounts/_row_actions.html" %}
 
 {# ---------- Purchase request pop-ups: review (submitted) or read only (sent back, rejected) ---------- #}
 {% for p in purchase_requests %}

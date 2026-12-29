@@ -62,6 +62,7 @@ All URLs are in `accounts/admin_urls.py` (namespace `accounts_admin`, under `/ad
 
 | URL | Name | Template | Data |
 |---|---|---|---|
+| `users/add-admin/` | `add_admin` | `accounts/admin_add_admin.html` | form for a new administrator account |
 | `users/handyman/<id>/verify/` | `handyman_verify` | `accounts/admin_handyman_verify.html` | the handyman's real application and uploaded documents |
 | `users/handyman/<id>/documents/` | `handyman_documents` | `accounts/admin_handyman_verify.html` | the same page, opened from an approved handyman |
 | `notifications/` | `notifications` | `notifications/admin_notifications.html` | real notifications for the logged-in admin |
@@ -254,6 +255,7 @@ The admin pages stay in the admin portal (the jobs app's own `job_list.html` and
 
 - The overview lists every job except cancelled ones. `status` is `assigned`, `in_progress`, `completed` or `delayed` (`delayed` comes from `job.is_delayed`, not a stored status).
 - Progress is the latest report's `percent_complete` (0 with no report, 100 once the job is completed).
+- A separate automatic Missing report badge counts recorded work dates without a daily report; choose Missing daily reports in the report filter to see those jobs. Job Progress Details lists the dates, and Daily Work Reports shows both the work date and the actual last-saved timestamp. The warning is due after the local work day ends (or at job completion), recalculated from time logs and reports, and clears when a missing report is submitted or the completed job becomes read-only for reporting (reviewed, payout recorded, or legacy completed job without a completion record). Existing reports remain unchanged. Last report shows the most recent save timestamp, even for a late entry for an older work date; progress still follows the latest work date (100% for completed jobs). It does not change job status, the manual flag, or payout eligibility. The existing cancelled/archived visit-review visibility policy is unchanged.
 - The timeline is built from `created_at`, the first `TimeLog`, each `ProgressReport`, a missed due date, `completed_at` and the flag. Only the assignment and the latest 3 events are shown, so it fits one screen; every report is on Daily Work Reports.
 - `WorkEvidence` belongs to a job and can be explicitly linked to a `ProgressReport` through the optional `report` foreign key. Report-specific photo counts and galleries use this direct relationship rather than the upload date. General job evidence displays all photographs, including those without a linked report. Photos open through `jobs:evidence_file`.
 - The notes card shows `completion_notes` once the job is completed, and the report's details before that.
@@ -303,6 +305,20 @@ The admin pages stay in the admin portal (the jobs app's own `job_list.html` and
 3. **Availability:** no field, so the profile shows "Not recorded".
 4. **Job history:** a pop-up on the Handyman Profile lists the 6 newest jobs, each opening its Job Progress page.
 5. **Service and skill requests:** approving a service request updates `HandymanProfile.services`. Approving or rejecting a skill request is saved; approval updates the handyman's skills. Manage Skills supports adding, editing, deactivating and reactivating catalogue skills. Deactivation prevents new selections and approvals of inactive skills, without removing existing profile memberships. Names cannot be duplicated (ignoring case), and renaming must wait until pending requests naming the skill have been resolved. Category is optional. The Updated column shows the last recorded catalogue save or availability change (in the site's time zone). Skills already present when the timestamp migration is applied show a dash until their next save; this does not invent historical dates. Handyman profile membership changes do not change the catalogue timestamp.
+
+## Row action buttons (section 6.12)
+Twelve lists have action buttons in their rows, next to View. Section 6.12: Manage Users, Manage Skills, Skill Requests, Request History, Service Quotations (held ones), Appointments, Private Feedback and Notifications. Added after it: Manage Services (Deactivate, Reactivate), Handyman Service Requests (Approve, Reject), Work Progress (Flag, Unflag) and Archive (Unarchive, admin portal only).
+
+- **Shared parts:** `accounts/_ra_button.html` (one button), `accounts/_row_actions.html` with `static/js/admin_row_actions.js` (the one warning pop-up) and `accounts/_row_flash.html` (the saved or refused message). The view gives each row its `actions`; the options are listed at the top of `_row_actions.html`.
+- **Manage Users** shows a deleted account as **Deleted** (its own status and filter), not Suspended.
+- **Archive** is greyed out on Request History, Service Quotations, Material Quotations, Appointments, Work Progress, Complaints, Help Centre and Payments while the record cannot be archived (`archive_button ... explain=True`); the pop-up says when it can be. A row with two other actions leaves it out, so a list row never gets crowded.
+- **Notifications** use two round icon buttons (Mark as read, Delete) with a tooltip, not the outlined ones.
+- **Size:** every button inside `.ra-row` has the same height, font and corners, set once in `static/css/admin_row_actions.css`.
+- **Return to the list:** the pop-up sends `next`, and the action ends with `back()` (`accounts/row_actions.py`), which only follows addresses on this site.
+- **Blocked actions** stay visible but greyed out; the pop-up says why. The server checks every rule again.
+- **Delete a user** is refused while `open_work()` finds anything: open jobs, offers, accepted requests, appointments, finished jobs not paid out or not confirmed, payouts not confirmed, unpaid invoices, refunds being processed, subscription transfers to check, open complaints and unpaid penalties. Suspend only lists them. An unpaid subscription invoice is mentioned but does not stop a delete.
+- **Invoices in the pop-ups:** `invoice_notes()` says what really happens to each invoice when a request or a visit is cancelled.
+- **Add Admin** (`users/add-admin/`, `accounts/admin_add_admin.html`, `accounts/admin_user_actions.py`): creates an administrator with no password and emails them; they set it with **Forgot password?** on the admin sign-in page.
 
 ## Appointments (connected to the backend)
 Built from the low-fi and high-fi, with the same pieces as Service Quotations. Only admins can open the admin pages.

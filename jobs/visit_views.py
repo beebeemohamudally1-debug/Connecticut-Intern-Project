@@ -1,8 +1,9 @@
 """Handyman visit actions, private evidence and administrator review."""
 from django.contrib import messages
-from django.db import transaction
+from django.db import IntegrityError, OperationalError, transaction
 from django.http import FileResponse, Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect
+from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
@@ -162,33 +163,63 @@ def location_issue(request, pk):
     return JsonResponse({'recorded': True})
 
 
+def _address_confirmation_conflict(exc):
+    """Recognise expected write contention, but do not hide unrelated DB errors."""
+    detail = str(exc).lower()
+    cause = exc.__cause__
+    if isinstance(exc, IntegrityError):
+        constraint = getattr(getattr(cause, 'diag', None), 'constraint_name', '') or ''
+        if ('unique constraint failed: jobs_jobaddresslocation.job_id' in detail
+                or constraint == 'jobs_jobaddresslocation_job_id_key'):
+            return 'Another administrator confirmed this address. Refresh the page before trying again.'
+        return ''
+    sqlite_code = getattr(cause, 'sqlite_errorcode', None)
+    sqlstate = getattr(cause, 'sqlstate', None) or getattr(cause, 'pgcode', None)
+    if ((sqlite_code is not None and sqlite_code & 0xff in (5, 6))
+            or sqlstate in ('40001', '40P01', '55P03')
+            or any(s in detail for s in ('database is locked', 'database table is locked',
+                                         'database schema is locked'))):
+        return 'The system is busy. The address location was not saved. Refresh the page before trying again.'
+    return ''
+
+
 @require_POST
 @role_required('admin')
-@transaction.atomic
 def confirm_job_address(request, pk):
     from .distance_checks import confirmation_token
     from .forms import JobAddressLocationForm
     from .models import JobAddressLocation
 
-    job = get_object_or_404(Job.objects.select_for_update(), pk=pk)
-    form = JobAddressLocationForm(request.POST)
-    if is_archived('jobs', job, request.user):
-        messages.error(request, 'Unarchive the job before confirming its address location.')
-    elif not job.address.strip():
-        messages.error(request, 'No booked address is available to confirm.')
-    elif not form.is_valid():
-        messages.error(request, 'Address location not saved: ' + '; '.join(
-            str(error) for errors in form.errors.values() for error in errors))
-    elif (form.cleaned_data['address_snapshot'] != job.address
-          or form.cleaned_data['confirmation_token'] != confirmation_token(job)):
-        messages.error(request, 'The address or its confirmation has changed. Review the current details and try again.')
+    saved = False
+    try:
+        with transaction.atomic():
+            job = get_object_or_404(Job.objects.select_for_update(), pk=pk)
+            form = JobAddressLocationForm(request.POST)
+            if is_archived('jobs', job, request.user):
+                messages.error(request, 'Unarchive the job before confirming its address location.')
+            elif not job.address.strip():
+                messages.error(request, 'No booked address is available to confirm.')
+            elif not form.is_valid():
+                messages.error(request, 'Address location not saved: ' + '; '.join(
+                    str(error) for errors in form.errors.values() for error in errors))
+            elif (form.cleaned_data['address_snapshot'] != job.address
+                  or form.cleaned_data['confirmation_token'] != confirmation_token(job)):
+                messages.error(request, 'The address or its confirmation has changed. Review the current details and try again.')
+            else:
+                JobAddressLocation.objects.update_or_create(job=job, defaults={
+                    'address_snapshot': job.address,
+                    'latitude': form.cleaned_data['latitude'],
+                    'longitude': form.cleaned_data['longitude'],
+                    'confirmed_at': timezone.now(),
+                    'confirmed_by': request.user,
+                })
+                saved = True
+    except (OperationalError, IntegrityError) as exc:
+        message = _address_confirmation_conflict(exc)
+        if not message:
+            raise
+        messages.error(request, message)
     else:
-        JobAddressLocation.objects.update_or_create(job=job, defaults={
-            'address_snapshot': job.address,
-            'latitude': form.cleaned_data['latitude'],
-            'longitude': form.cleaned_data['longitude'],
-            'confirmed_at': timezone.now(),
-            'confirmed_by': request.user,
-        })
-        messages.success(request, 'Address location confirmed. Distance checks have been recalculated.')
-    return redirect(admin_url(job) + '#job-address-location')
+        if saved:
+            messages.success(request, 'Address location confirmed. Distance checks have been recalculated.')
+    return redirect(reverse('accounts_admin:work_progress_job', args=[pk]) + '#job-address-location')

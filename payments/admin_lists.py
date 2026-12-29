@@ -15,12 +15,11 @@ def _name(user):
     return (user.get_full_name() or user.username) if user else ''
 
 
-def quotation_status(q, *, checks=True):
-    """Service Quotations / Material Quotations tabs. checks=False: the Material Quotations tab, which has no
-    held or returned filter (as before)."""
-    if checks and q.status == Quotation.HELD:
+def quotation_status(q):
+    """Service Quotations / Material Quotations tabs."""
+    if q.status == Quotation.HELD:
         return 'held'
-    if checks and q.status == Quotation.RETURNED:
+    if q.status == Quotation.RETURNED:
         return 'returned'
     if q.status == Quotation.DRAFT:
         return 'draft'
