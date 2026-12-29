@@ -16,6 +16,7 @@
 
 {% with r=review job=review.job customer=review.customer %}
 <a class="back" href="{% url 'reviews:admin_reviews' %}">&larr; Back to Private Feedback</a>
+{% include "accounts/_row_flash.html" %}
 
 <div class="bar">
   <div>

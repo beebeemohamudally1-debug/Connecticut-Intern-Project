@@ -1,0 +1,42 @@
+{% load l10n %}
+<div class="jd-address-location" id="job-address-location">
+    {% if record.address %}
+        <p>Job address: {{ record.address }} · <a class="jd-map-link" href="https://www.google.com/maps/search/?api=1&amp;query={{ record.address|urlencode }}" target="_blank" rel="noopener noreferrer">View address on map</a></p>
+    {% else %}
+        <p class="mut">No booked address is recorded.</p>
+    {% endif %}
+    {% if address_location %}
+        <p><strong>Confirmed address location:</strong>
+            {{ address_location.latitude|unlocalize }}, {{ address_location.longitude|unlocalize }}
+            · <a class="jd-map-link" href="https://www.google.com/maps/search/?api=1&amp;query={{ address_location.latitude|unlocalize }},{{ address_location.longitude|unlocalize }}" target="_blank" rel="noopener noreferrer">View confirmed pin</a>
+        </p>
+        <p class="mut">Confirmed {{ address_location.confirmed_at|date:"d M Y, H:i" }}{% if address_location.confirmed_by %} by {{ address_location.confirmed_by.get_full_name|default:address_location.confirmed_by.username }}{% endif %}.</p>
+    {% else %}
+        <p class="mut">{% if address_location_stale %}The previous confirmation does not match the current address. {% endif %}Until an administrator confirms the booked address location, automatic distance warnings are unavailable.</p>
+    {% endif %}
+    {% if distance_policy %}
+        <p class="mut">Straight-line tolerance: {{ distance_policy.tolerance_m|floatformat:"-1" }} m. Maximum accepted GPS uncertainty: {{ distance_policy.max_accuracy_m|floatformat:"-1" }} m. Warnings are informational and account for reported accuracy; they do not prove attendance or change working time or payments.</p>
+    {% else %}
+        <p class="mut">Distance checks are unavailable because the distance settings are invalid.</p>
+    {% endif %}
+    {% if address_location_form %}
+        <details class="jd-address-confirm">
+            <summary>{% if address_location %}Correct address coordinates{% else %}Confirm address coordinates{% endif %}</summary>
+            <p class="mut">Check the booked address with the customer or a trusted map pin, then enter the matching latitude and longitude (decimal degrees). Do not use the handyman's visit reading as the address reference.</p>
+            <form method="post" action="{% url 'jobs:confirm_job_address' record.pk %}">
+                {% csrf_token %}
+                {{ address_location_form.address_snapshot }}
+                {{ address_location_form.confirmation_token }}
+                <div class="jd-address-fields">
+                    <div>{{ address_location_form.latitude.label_tag }}{{ address_location_form.latitude }}</div>
+                    <div>{{ address_location_form.longitude.label_tag }}{{ address_location_form.longitude }}</div>
+                </div>
+                <label class="jd-address-checkbox">{{ address_location_form.confirmed }} {{ address_location_form.confirmed.label }}</label>
+                <p class="mut">Saving recalculates comparisons for all recorded visits to this job. Original readings remain unchanged.</p>
+                <button class="jd-address-save" type="submit">Save confirmed location</button>
+            </form>
+        </details>
+    {% elif visit_review_archived %}
+        <p class="mut">Unarchive this job before changing the confirmed address location.</p>
+    {% endif %}
+</div>

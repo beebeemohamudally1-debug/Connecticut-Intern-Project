@@ -106,7 +106,7 @@
                         <td>{{ service.handymen_count }}</td>
                         <td>—</td>
 
-                        <td>
+                        <td><span class="ra-row">
                             <a href="{% url 'accounts_admin:view_service' service.pk %}"
                             class="btn o s">
                                 View
@@ -116,7 +116,8 @@
                             class="btn o s">
                                 Edit
                             </a>
-                        </td>
+                            {% for a in service.ra_actions %}{% include "accounts/_ra_button.html" with what=service.name %}{% endfor %}
+                        </span></td>
                     </tr>
                 {% endfor %}
             </tbody>
@@ -132,6 +133,7 @@
     {% include "accounts/_pager.html" %}
 
 </section>
+{% include "accounts/_row_actions.html" %}
 
 <style>
     .service-actions,

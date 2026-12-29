@@ -1,12 +1,15 @@
 
+from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods, require_POST
 
 from accounts.paging import filter_by_age, filter_rows, paginate
+from accounts.row_actions import back
 from jobs.models import Job
 from .forms import ReviewForm, ReviewAssessmentForm
 from .models import Review
@@ -132,6 +135,8 @@ def admin_reviews(request):
     shown = filter_rows(request, reviews, search=('search_text',))
     pager = paginate(request, filter_by_age(request, shown, lambda r: timezone.localdate(r.created_at)),
                      noun=('feedback', 'feedback'), order='Newest first')
+    for r in pager.rows:
+        r.ra_actions = _assess_actions(r)               # Approve / Reject (section 6.12)
 
     return render(
         request,
@@ -152,6 +157,23 @@ def admin_reviews(request):
             ).count(),
         }
     )
+
+
+def _assess_actions(review):
+    """Approve or Reject pending feedback from its row, with the same form as the feedback page."""
+    if review.status != Review.PENDING:
+        return []
+    ref = f'FB-{review.pk:04d}'
+    return [
+        {'label': 'Approve', 'tone': 'ok', 'url': reverse('reviews:approve_review', args=[review.pk]),
+         'title': f'Approve {ref}?', 'confirm': 'Approve', 'reason': 'optional', 'reason_name': 'assessment_note',
+         'reason_label': 'Assessment note', 'reason_max': 1000,
+         'text': f'The {review.rating}-star feedback counts in the handyman\'s rating. The decision is final.'},
+        {'label': 'Reject', 'tone': 'bad', 'url': reverse('reviews:reject_review', args=[review.pk]),
+         'title': f'Reject {ref}?', 'confirm': 'Reject', 'reason': 'required', 'reason_name': 'assessment_note',
+         'reason_label': 'Reason for rejecting', 'reason_max': 1000,
+         'text': 'The feedback does not count in the handyman\'s rating. The decision is final.'},
+    ]
 
 
 # ==========================================
@@ -195,7 +217,11 @@ def _assess_review(request, review_id, decision):
             pk=review_id
         )
 
+        from_row = bool(request.POST.get('next'))       # sent from a Private Feedback row
         if review.status != Review.PENDING:
+            if from_row:
+                messages.error(request, 'This feedback was already assessed.')
+                return back(request, 'reviews:admin_reviews')
             raise PermissionDenied(
                 'Only pending reviews can be assessed.'
             )
@@ -205,6 +231,9 @@ def _assess_review(request, review_id, decision):
             decision=decision
         )
 
+        if not form.is_valid() and from_row:
+            messages.error(request, ' '.join(e for errors in form.errors.values() for e in errors))
+            return back(request, 'reviews:admin_reviews')
         if not form.is_valid():
             return render(
                 request,
@@ -230,10 +259,8 @@ def _assess_review(request, review_id, decision):
             'updated_at'
         ])
 
-    return redirect(
-        'reviews:review_detail',
-        review_id=review.pk
-    )
+    messages.success(request, f'FB-{review.pk:04d} {review.get_status_display().lower()}.')
+    return back(request, 'reviews:review_detail', review.pk)
 
 
 @login_required

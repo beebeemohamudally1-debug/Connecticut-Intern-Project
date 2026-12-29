@@ -49,6 +49,14 @@ def has_open_visit(service_request):
                                       status__in=[Appointment.STATUS_PENDING, Appointment.STATUS_CONFIRMED]).exists()
 
 
+def fee_used(service_request):
+    """A visit was made on this request, so a paid fee has been earned: it is never offered back, even when a
+    later visit (for example a replacement handyman's) is cancelled or not needed."""
+    from bookings.models import Appointment
+    return Appointment.objects.filter(service_request=service_request, appointment_type=Appointment.TYPE_INSPECTION,
+                                      status=Appointment.STATUS_COMPLETED).exists()
+
+
 def _money_held(invoice):
     """Confirmed money not refunded yet, or a transfer the customer reported that is not checked yet."""
     return invoice.refundable > 0 or invoice.payments.filter(status=InvoicePayment.PENDING).exists()
@@ -93,8 +101,8 @@ def cancel_for_visit(service_request):
         invoice.status = Invoice.CANCELLED
         invoice.save(update_fields=['status'])
         return f' Invoice {invoice.number} was cancelled too, so there is nothing to pay.'
-    if invoice.status == Invoice.PAID and invoice.refundable <= 0:
-        return ''                                         # already refunded
+    if invoice.status == Invoice.PAID and (invoice.refundable <= 0 or fee_used(service_request)):
+        return ''                                         # already refunded, or used by an earlier visit
     notify_admins(
         'other', 'Inspection cancelled after payment',
         f'{service_request.reference} \u00b7 The visit was cancelled, but {invoice.number} has money confirmed or '
@@ -108,7 +116,7 @@ def refund_if_held(service_request):
     customer. Confirmed money: the admin records the refund. A transfer only reported: the admin first checks it
     arrived, so the customer is not promised a refund of money not received. Returns True if money is held."""
     invoice = live_invoice(service_request)
-    if invoice is None or not _money_held(invoice):
+    if invoice is None or not _money_held(invoice) or (invoice.status == Invoice.PAID and fee_used(service_request)):
         return False
     ref, url = service_request.reference, reverse('payments:invoice_detail', args=[invoice.pk])
     if invoice.refundable > 0:

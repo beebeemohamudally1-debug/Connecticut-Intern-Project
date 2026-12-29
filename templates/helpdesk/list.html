@@ -523,6 +523,8 @@
                         </td>
 
                         <td>
+                            {% load archive_tags %}
+                            {% if is_admin %}<span class="ra-row"><a class="btn o s" href="{% url 'helpdesk:detail' ticket.pk %}">View</a>{% archive_button 'tickets' ticket stay=True explain=True %}</span>{% else %}
 
                             <a class="hc-view"
                                href="{% url 'helpdesk:detail' ticket.pk %}">
@@ -530,7 +532,7 @@
                                 View
 
                             </a>
-                            {% load archive_tags %}{% archive_button 'tickets' ticket stay=True %}
+                            {% archive_button 'tickets' ticket stay=True %}{% endif %}
 
                         </td>
 
@@ -690,5 +692,6 @@
 
 </div>
 
+{% if is_admin %}{% include "accounts/_row_actions.html" %}{% endif %}
 {% endblock %}
 {% block page_js %}{% if is_admin %}{% load static %}<script src="{% static 'js/admin_filters.js' %}?v=2"></script>{% endif %}{% endblock %}

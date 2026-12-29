@@ -20,7 +20,7 @@
     overdue         -> text such as "1 day overdue" (empty if not late),
                        worked out from job.due_date
     latest_note     -> latest ProgressReport.details
-    last_report     -> latest ProgressReport.updated_at
+    last_report     -> most recently saved ProgressReport.updated_at (independent of work date)
     timeline        -> list of events, oldest first: kind ('assigned',
                        'started', 'report', 'delay'), title, when, text.
                        Built from job.created_at, the first TimeLog, each
@@ -42,7 +42,7 @@
 
 {% block content %}
 {% include "archive/_toast.html" %}
-<link rel="stylesheet" href="{% static 'jobs/css/admin_job_progress.css' %}?v=3">
+<link rel="stylesheet" href="{% static 'jobs/css/admin_job_progress.css' %}?v=4">
 {% url 'accounts_admin:work_progress' as overview_url %}
 
 <a class="jd-back" href="{{ overview_url|default:'#' }}">&larr; Work Progress Overview</a>
@@ -99,6 +99,16 @@
       <div>
         <p class="jd-delay-title">Flagged for review</p>
         <p class="jd-delay-text">{{ job.flag_reason }}</p>
+      </div>
+    </div>
+    {% endif %}
+    {% if job.missing_report_dates %}
+    <div class="jd-delay">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 7v5M12 16h.01"/></svg>
+      <div>
+        <p class="jd-delay-title">Missing daily report{{ job.missing_report_dates|pluralize }} ({{ job.missing_report_dates|length }})</p>
+        <p class="jd-delay-text">Recorded work dates without a report:</p>
+        <p class="jd-delay-text">{% for day in job.missing_report_dates %}{{ day|date:"d M Y" }}{% if not forloop.last %}, {% endif %}{% endfor %}</p>
       </div>
     </div>
     {% endif %}
@@ -312,10 +322,7 @@
 
     </div>
 
-    {% if record.address %}
-    <p>Job address: {{ record.address }} · <a class="jd-map-link" href="https://www.google.com/maps/search/?api=1&amp;query={{ record.address|urlencode }}" target="_blank" rel="noopener noreferrer">View address on map</a></p>
-    <p class="mut">The address is stored as text, not a verified coordinate. Compare the locations on a map; automatic distance warnings are unavailable. GPS accuracy is an estimate, not proof of attendance.</p>
-    {% endif %}
+    {% include "jobs/_job_address_location.html" %}
     <div class="jd-visit-list">
 
         {% for visit in job.visits %}
@@ -362,7 +369,7 @@
                             View on map
                         </a>
                         {% if record.address %}
-                        <a class="jd-map-link" href="https://www.google.com/maps/dir/?api=1&amp;origin={{ visit.clock_in_latitude|unlocalize }},{{ visit.clock_in_longitude|unlocalize }}&amp;destination={{ record.address|urlencode }}" target="_blank" rel="noopener noreferrer">Compare with job address on map</a>
+                        <a class="jd-map-link" href="https://www.google.com/maps/dir/?api=1&amp;origin={{ visit.clock_in_latitude|unlocalize }},{{ visit.clock_in_longitude|unlocalize }}&amp;destination={% if address_location %}{{ address_location.latitude|unlocalize }},{{ address_location.longitude|unlocalize }}{% else %}{{ record.address|urlencode }}{% endif %}" target="_blank" rel="noopener noreferrer">Compare with job address on map</a>
                         {% endif %}
 
                     {% else %}
@@ -372,6 +379,7 @@
                         </p>
 
                     {% endif %}
+                    {% include "jobs/_distance_assessment.html" with assessment=visit.clock_in_distance %}
 
                 </div>
 
@@ -410,7 +418,7 @@
                                 View on map
                             </a>
                             {% if record.address %}
-                            <a class="jd-map-link" href="https://www.google.com/maps/dir/?api=1&amp;origin={{ visit.clock_out_latitude|unlocalize }},{{ visit.clock_out_longitude|unlocalize }}&amp;destination={{ record.address|urlencode }}" target="_blank" rel="noopener noreferrer">Compare with job address on map</a>
+                            <a class="jd-map-link" href="https://www.google.com/maps/dir/?api=1&amp;origin={{ visit.clock_out_latitude|unlocalize }},{{ visit.clock_out_longitude|unlocalize }}&amp;destination={% if address_location %}{{ address_location.latitude|unlocalize }},{{ address_location.longitude|unlocalize }}{% else %}{{ record.address|urlencode }}{% endif %}" target="_blank" rel="noopener noreferrer">Compare with job address on map</a>
                             {% endif %}
 
                         {% else %}
@@ -422,6 +430,7 @@
                         {% endif %}
 
                     {% endif %}
+                    {% include "jobs/_distance_assessment.html" with assessment=visit.clock_out_distance %}
 
                 </div>
 

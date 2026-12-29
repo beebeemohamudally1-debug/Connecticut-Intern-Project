@@ -24,6 +24,7 @@ from payments.models import Invoice, Quotation, inspection_fee
 
 from .admin_views import _initials, _person_name
 from .paging import filter_rows, paginate
+from .row_actions import back, invoice_notes
 
 SLOT_TIMES = {'morning': '08:00 - 12:00', 'afternoon': '13:00 - 17:00'}
 TYPE_LABEL = {Appointment.TYPE_INSPECTION: 'Inspection', Appointment.TYPE_SERVICE: 'Service'}
@@ -96,6 +97,38 @@ def _row(a):
     }
 
 
+def _row_actions(row):
+    """Reschedule and Cancel from the list, with the same rules as the appointment page: only a pending or
+    confirmed appointment, and a service visit cannot be moved or cancelled once work started
+    (propose_reschedule, cancel_appointment)."""
+    a = row['record']
+    if a.status not in (Appointment.STATUS_PENDING, Appointment.STATUS_CONFIRMED):
+        return []
+    notes, blocked, fixed = [], '', ''
+    if a.appointment_type == Appointment.TYPE_SERVICE:
+        job = (Job.objects.filter(service_request=a.service_request).exclude(status=Job.CANCELLED)
+               .order_by('-created_at').first())
+        if job and job.status in (Job.IN_PROGRESS, Job.ON_HOLD, Job.COMPLETED):
+            blocked = 'Work on this job has already started, so the appointment cannot be cancelled.'
+            if a.status == Appointment.STATUS_CONFIRMED and job.handyman_id == a.handyman_id:
+                fixed = 'Work on this job has already started, so the appointment cannot be rescheduled.'
+        elif job:
+            notes = [f'Job {job.reference} is cancelled too, and the request goes back to scheduling.',
+                     'Money already paid is not refunded automatically: record a refund on the invoice if needed.']
+    else:
+        fee = live_invoice(a.service_request)
+        notes = invoice_notes([fee] if fee else [], visit=True)
+    acts = [{'label': 'Reschedule', 'tone': 'warn', 'title': f'Reschedule {row["ref"]}?', 'blocked': fixed,
+             'link': row['url'], 'link_label': 'Open appointment'} if fixed else
+            {'label': 'Reschedule', 'tone': 'warn', 'href': reverse('accounts_admin:appointment_reschedule', args=[a.pk])}]
+    acts.append({'label': 'Cancel', 'tone': 'bad', 'url': reverse('accounts_admin:appointment_cancel', args=[a.pk]),
+                 'title': f'Cancel {row["ref"]}?', 'confirm': 'Cancel appointment', 'cancel_label': 'Keep appointment', 'notes': notes,
+                 'blocked': blocked, 'link': row['url'] if blocked else '', 'link_label': 'Open appointment',
+                 'reason': 'required', 'reason_label': 'Reason (sent to the customer and handyman)', 'reason_max': 300,
+                 'text': f'{row["type_label"]} on {a.appointment_date:%d %b %Y} ({row["slot"]}) is cancelled.'})
+    return acts
+
+
 def _all():
     return (Appointment.objects.select_related('service_request', 'service_request__customer', 'handyman')
             .order_by('-appointment_date', 'time_slot'))
@@ -113,6 +146,8 @@ def appointments(request):
     if keep:
         shown = [r for r in shown if keep(r['date'])]
     pager = paginate(request, shown, noun='appointment', order='Newest date first')
+    for r in pager.rows:
+        r['actions'] = _row_actions(r)                   # Reschedule / Cancel (section 6.12)
     page = {
         'rows': pager.rows,
         'counts': {'all': len(rows),
@@ -482,4 +517,4 @@ def appointment_cancel(request, pk):
         messages.success(request, 'Appointment cancelled.')
     except ValidationError as error:
         messages.error(request, ' '.join(error.messages))
-    return redirect('accounts_admin:appointment_detail', pk=pk)
+    return back(request, 'accounts_admin:appointment_detail', pk)

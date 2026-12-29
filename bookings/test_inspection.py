@@ -922,3 +922,26 @@ class PaymentBoxTests(InspectionBase):
         r = self.open()
         self.assertNotContains(r, 'How to pay')
         self.assertContains(r, 'Transfer being checked')
+
+
+class InspectionListBadgeTests(InspectionBase):
+    """The customer's invoice list shows the inspection fee's real state."""
+
+    def test_refunded_inspection_fee_in_the_list(self):
+        inspection = request_inspection(self.req, self.handyman, 'Pipe is behind the wall')
+        answer_inspection(inspection, self.customer, True)
+        visit = create_appointment_proposal(
+            service_request=self.req, handyman=self.handyman, appointment_type='inspection',
+            day=timezone.localdate() + timedelta(days=2), slot='morning', notes='', actor=self.admin)
+        self.client.force_login(self.customer)
+        listing = reverse('payments:my_invoices')
+        self.assertContains(self.client.get(listing), 'due ')
+        invoice = pay_fee(self.req, self.admin)
+        page = self.client.get(listing).content.decode()
+        self.assertNotIn('due ', page)
+        cancel_appointment(visit, self.admin, 'Customer away')
+        Refund.objects.create(invoice=invoice, kind=Refund.REFUND, reason=Refund.REASON_CHOICES[0][0],
+                              amount=invoice.total_amount, status=Refund.COMPLETED)
+        page = self.client.get(listing).content.decode()
+        self.assertIn('>Refunded<', page)
+        self.assertNotIn('>Paid<', page)

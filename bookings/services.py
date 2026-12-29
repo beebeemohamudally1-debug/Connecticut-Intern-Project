@@ -789,10 +789,7 @@ def close_inspection(service_request, handyman):
     ).update(status=InspectionRequest.CLOSED)
     if not closed:
         return
-    # A paid visit was cancelled: the money goes back. Never once a visit was made: an earlier handyman's fee is used
-    visited = service_request.appointments.filter(appointment_type=Appointment.TYPE_INSPECTION,
-                                                  status=Appointment.STATUS_COMPLETED).exists()
-    held = not visited and refund_if_held(service_request)
+    held = refund_if_held(service_request)          # a paid visit was cancelled: the money goes back
     if accepted and not held:
         _notify(service_request.customer, 'service_request', 'Inspection not needed',
                 f'{_name(handyman)} priced {service_request.reference} without the inspection visit, '

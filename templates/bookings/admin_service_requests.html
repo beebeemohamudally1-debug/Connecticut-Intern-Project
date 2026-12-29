@@ -120,7 +120,7 @@
         <td data-label="Handyman selected">{% if r.handyman %}{{ r.handyman }}{% if r.sample %} <span class="sr-sample" title="Sample: the backend does not store the customer's choice yet">Sample</span>{% endif %}{% else %}<span class="mut">Not chosen</span>{% endif %}</td>
         <td data-label="Received">{{ r.created_label }}</td>
         <td data-label="Stage"><span class="b sr-st tone-{{ r.tone }}" title="{{ r.stage_label }}">{{ r.stage_short }}</span>{% if r.waiting != 'Nobody' %}<span class="sr-stage">Waiting on {{ r.waiting|lower }}</span>{% endif %}</td>
-        <td data-label=""><a class="btn o s" href="{{ r.url }}">View</a>{% load archive_tags %}{% archive_button 'requests' r.record stay=True %}</td>
+        <td data-label=""><span class="ra-row"><a class="btn o s" href="{{ r.url }}">View</a>{% for a in r.actions %}{% include "accounts/_ra_button.html" with what=r.ref %}{% endfor %}{% load archive_tags %}{% archive_button 'requests' r.record stay=True explain=True others=r.actions %}</span></td>
       </tr>
       {% endfor %}
     </tbody>
@@ -130,6 +130,7 @@
 
   {% include "accounts/_pager.html" %}
 </section>
+{% include "accounts/_row_actions.html" %}
 {% endblock %}
 
 {% block page_js %}

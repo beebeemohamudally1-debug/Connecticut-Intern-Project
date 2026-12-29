@@ -1,6 +1,7 @@
 """Second review of T11: a replacement handyman after a revised, declined or expired quotation can ask for an
 inspection and be answered, and a materials-only quotation is not asked for labour hours."""
 from datetime import timedelta
+from decimal import Decimal
 
 from django.urls import reverse
 from django.utils import timezone
@@ -8,11 +9,12 @@ from django.utils import timezone
 from accounts.models import User
 from bookings.models import Appointment, InspectionRequest, ServiceRequestAssignment as Offer
 from site_settings.models import SiteSettings
-from bookings.services import (answer_inspection, can_answer_inspection, confirm_appointment,
+from notifications.models import Notification
+from bookings.services import (answer_inspection, cancel_appointment, can_answer_inspection, confirm_appointment,
                                create_appointment_proposal, request_inspection)
 
 from .models import Invoice, Quotation
-from .quotations import (check_quotation, decline_service_quotation, expire_quotation,
+from .quotations import (check_quotation, confirm_materials_provider, decline_service_quotation, expire_quotation,
                          revise_service_quotation)
 from .test_quotation_review import ReviewBase
 from . import test_site_duty
@@ -75,17 +77,54 @@ class ReplacementInspectionTests(ReviewBase):
         visit.refresh_from_db()
         self.assertEqual(visit.status, 'completed')
 
-    def test_quoting_without_a_visit_does_not_refund_the_earlier_handymans_fee(self):
+    def used_fee(self):
+        """The first handyman's visit: made, and its fee paid."""
         Appointment.objects.create(service_request=self.req, handyman=self.handyman, time_slot='morning',
                                    appointment_type='inspection', appointment_date=timezone.localdate(),
                                    status='completed')
-        fee = Invoice.objects.create(request=self.req, invoice_type=Invoice.INSPECTION, total_amount='500',
-                                     due_date=timezone.localdate(), status=Invoice.PAID)
+        fee = Invoice.issue_inspection(self.admin, self.req, timezone.localdate(), 'Visit', fee=Decimal('500'))
+        fee.record_payment(self.admin, amount=fee.total_amount, date_received=timezone.localdate(), clear=True)
+        fee.refresh_from_db()
+        self.assertEqual((fee.status, fee.refundable), (Invoice.PAID, Decimal('500')))
+        return fee
+
+    def test_cancelling_the_replacement_visit_leaves_the_used_fee_alone(self):
+        fee = self.used_fee()
+        decline_service_quotation(self.customer, self.submit())
+        new = self.replacement()
+        self.check_new_handyman_is_answered(new, accept=True)
+        day = timezone.localdate() + timedelta(days=5)
+        schedule = lambda: create_appointment_proposal(
+            service_request=self.req, handyman=new, appointment_type='inspection', day=day, slot='morning',
+            notes='', actor=self.admin)
+        visit = schedule()
+        Notification.objects.all().delete()
+        cancel_appointment(visit, self.admin, 'The handyman is ill')
+        self.assertFalse(Notification.objects.filter(title='Inspection cancelled after payment').exists())
+        for note in Notification.objects.filter(recipient=self.customer):
+            self.assertNotIn('refund', note.message.lower())
+        fee.refresh_from_db()
+        self.assertEqual((fee.status, fee.refundable), (Invoice.PAID, Decimal('500')))
+        schedule()                                                        # rescheduling works as before
+        self.assertEqual(Invoice.objects.filter(invoice_type=Invoice.INSPECTION).get().pk, fee.pk)
+
+    def test_an_unused_fee_is_still_offered_back(self):
+        request_inspection(self.req, self.handyman, 'I need to see the pipes')
+        answer_inspection(InspectionRequest.objects.get(), self.customer, True)
+        visit = create_appointment_proposal(service_request=self.req, handyman=self.handyman,
+                                            appointment_type='inspection', slot='morning', notes='', actor=self.admin,
+                                            day=timezone.localdate() + timedelta(days=5))
+        fee = Invoice.objects.get(invoice_type=Invoice.INSPECTION)
+        fee.record_payment(self.admin, amount=fee.total_amount, date_received=timezone.localdate(), clear=True)
+        cancel_appointment(visit, self.admin, 'The handyman is ill')
+        self.assertTrue(Notification.objects.filter(title='Inspection cancelled after payment').exists())
+
+    def test_quoting_without_a_visit_does_not_refund_the_earlier_handymans_fee(self):
+        fee = self.used_fee()
         decline_service_quotation(self.customer, self.submit())
         new = self.replacement()
         request_inspection(self.req, new, 'I need to see the pipes')
         self.handyman = new
-        from notifications.models import Notification
         self.submit(materials=[])
         self.assertEqual(InspectionRequest.objects.get().status, InspectionRequest.CLOSED)
         self.assertFalse(Notification.objects.filter(title__icontains='refund').exists())
@@ -120,3 +159,15 @@ class OnSiteMaterialsHoursTests(test_site_duty.SiteDutyTests):
         extra = self.send_on_site()
         self.assertNotIn('Missing hours', extra.hold_reasons)
         self.assertNotIn('Materials:', extra.hold_reasons)
+
+
+class HeldRowActionTests(ReviewBase):
+    def test_approve_in_the_list_is_blocked_until_the_provider_is_confirmed(self):
+        self.req.materials_confirmed_at = None
+        self.req.save()
+        q = self.submit()
+        self.login(self.admin)
+        url = reverse('payments:quotation_list')
+        self.assertContains(self.client.get(url), 'data-ra-blocked="Confirm who provides the materials first."')
+        confirm_materials_provider(self.admin, q, 'handyman')
+        self.assertNotContains(self.client.get(url), 'data-ra-blocked="Confirm who provides')

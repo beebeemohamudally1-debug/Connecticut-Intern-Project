@@ -8,6 +8,7 @@ from django.utils import timezone
 from django.urls import reverse
 
 from .thread_models import RequestMessage, WorkReminder  # noqa: F401  (they live in thread_models.py)
+from .reschedule_models import RescheduleRequest  # noqa: F401  (it lives in reschedule_models.py)
 
 class ServiceRequest(models.Model):
     SLOT_MORNING = 'morning'
@@ -272,6 +273,8 @@ class AppointmentEvent(models.Model):
 
     CREATED = 'created'
     RESCHEDULED = 'rescheduled'
+    RESCHEDULE_ACCEPTED = 'reschedule_accepted'
+    RESCHEDULE_DECLINED = 'reschedule_declined'
     CUSTOMER_ACCEPTED = 'customer_accepted'
     CUSTOMER_REJECTED = 'customer_rejected'
     CONFIRMED = 'confirmed'
@@ -280,6 +283,8 @@ class AppointmentEvent(models.Model):
     EVENT_CHOICES = [
         (CREATED, 'Proposal sent'),
         (RESCHEDULED, 'Alternative proposed'),
+        (RESCHEDULE_ACCEPTED, 'Visit moved by agreement'),
+        (RESCHEDULE_DECLINED, 'Move request declined'),
         (CUSTOMER_ACCEPTED, 'Customer accepted'),
         (CUSTOMER_REJECTED, 'Customer declined'),
         (CONFIRMED, 'Appointment confirmed'),

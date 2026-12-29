@@ -1,6 +1,7 @@
 from django import forms
 from django.core.validators import FileExtensionValidator
 import math
+from decimal import Decimal, ROUND_HALF_UP
 from .models import Job, ProgressReport, WorkEvidence, validate_file_size
 from django.utils import timezone
 
@@ -130,3 +131,22 @@ class AbsenceForm(InMixin, LocationForm):
 class VisitReviewForm(InMixin, forms.Form):
     note = forms.CharField(label='Review and instructions', max_length=1000,
                            widget=forms.Textarea(attrs={'rows': 3}))
+
+
+class AddressCoordinateField(forms.DecimalField):
+    """Validate the original map coordinate, then round to the stored precision."""
+    def clean(self, value):
+        value = super().clean(value)
+        if value is None:
+            return None
+        return value.quantize(Decimal('0.000001'), rounding=ROUND_HALF_UP)
+
+
+class JobAddressLocationForm(InMixin, forms.Form):
+    latitude = AddressCoordinateField(min_value=-90, max_value=90, localize=False,
+                                      widget=forms.NumberInput(attrs={'step': 'any'}))
+    longitude = AddressCoordinateField(min_value=-180, max_value=180, localize=False,
+                                       widget=forms.NumberInput(attrs={'step': 'any'}))
+    confirmed = forms.BooleanField(label='I have confirmed that this pin matches the booked address.')
+    address_snapshot = forms.CharField(max_length=255, strip=False, widget=forms.HiddenInput)
+    confirmation_token = forms.CharField(required=False, max_length=64, widget=forms.HiddenInput)

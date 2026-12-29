@@ -1016,3 +1016,45 @@ class NormalListTests(Base):
         run_archive()
         self.assertEqual(look(), before)
         self.assertTrue(all(any(counts) for counts in before[1:]), before)
+
+
+class InvoiceRefundBadgeTests(Base):
+    """The customer's Archive shows refunds on invoices, like their invoice list; the admin keeps the invoice status."""
+
+    def setUp(self):
+        super().setUp()
+        self.sr = self.finished()
+        self.inv = self.sr.invoices.get()
+        Refund.objects.create(invoice=self.inv, amount=1000, reason='other', status=Refund.COMPLETED,
+                              kind=Refund.REFUND)
+        run_archive()
+
+    def row(self, user):
+        self.client.force_login(user)
+        rows = self.client.get(LIST + '?type=invoices').context['rows']
+        return next(r for r in rows if r['reference'] == self.inv.number)
+
+    def detail(self, user, kind, pk):
+        self.client.force_login(user)
+        return self.client.get(reverse('archive:detail', args=[kind, pk])).content.decode()
+
+    def test_customer_sees_refunded(self):
+        r = self.row(self.customer)
+        self.assertEqual((r['status_label'], r['status']), ('Refunded', 'closed'))
+        self.assertIn('Refunded', self.detail(self.customer, 'invoices', self.inv.pk))
+        self.assertIn('refunded', self.detail(self.customer, 'requests', self.sr.pk))
+
+    def test_admin_keeps_the_invoice_status(self):
+        r = self.row(self.admin)
+        self.assertEqual((r['status_label'], r['status']), (self.inv.status_label, 'paid'))
+        page = self.detail(self.admin, 'invoices', self.inv.pk)
+        self.assertNotIn('>Refunded<', page)
+
+    def test_paid_without_refund_unchanged_for_the_customer(self):
+        Refund.objects.update(status=Refund.CANCELLED)
+        r = self.row(self.customer)
+        self.assertEqual((r['status_label'], r['status']), (self.inv.status_label, 'paid'))
+
+    def test_part_refund_keeps_paid(self):
+        Refund.objects.update(amount=100)
+        self.assertEqual(self.row(self.customer)['status_label'], self.inv.status_label)

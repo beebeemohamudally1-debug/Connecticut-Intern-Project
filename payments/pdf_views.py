@@ -138,13 +138,21 @@ def invoice_pdf(request, pk):
     confirmed = invoice.confirmed_total
     if confirmed:
         rows.append(('Payments confirmed', confirmed))
-    rows.append(('Balance due', invoice.balance))
-    details.append(f'Payment due by: {invoice.due_date:%d/%m/%Y}')
-    if invoice.payment_instructions:
-        details.append(f'Payment instructions: {invoice.payment_instructions}')
+    if invoice.closed_by_refund:                # money is going back: no balance or deadline
+        rows.append(('Refunded or being refunded', invoice.refunded_total))
+    rows.append(('Balance due', 0 if invoice.closed_by_refund else invoice.balance))
+    takes_payments = invoice.status == Invoice.ISSUED and not invoice.closed_by_refund
+    if takes_payments:                          # paid or closed by a refund: no deadline or bank details
+        details.append(f'Payment due by: {invoice.due_date:%d/%m/%Y}')
+        if invoice.payment_instructions:
+            details.append(f'Payment instructions: {invoice.payment_instructions}')
+    status = invoice.get_status_display()
+    if invoice.closed_by_refund:
+        from .invoice_display import customer_badge
+        status = customer_badge(invoice)        # Refunded, Refund in progress or Partly refunded
     return payment_document_pdf(
         'Invoice', invoice.number, invoice.issued_at.date(), _user_lines(customer), rows,
-        '\n'.join(details), invoice.get_status_display(),
+        '\n'.join(details), status,
     )
 
 

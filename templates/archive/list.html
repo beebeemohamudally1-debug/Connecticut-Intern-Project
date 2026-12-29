@@ -11,6 +11,7 @@
 {% block crumbs %} / Archive{% endblock %}
 
 {% block content %}
+{% if role == 'admin' %}{% include "archive/_toast.html" %}{% endif %}
 <div class="arc">
   <header class="arc-head">
     <h1>Archive</h1>
@@ -39,7 +40,7 @@
           <td data-label="{{ person_label }}">{{ r.person }}</td>
           <td data-label="Status"><span class="arc-status is-{{ r.status }}">{{ r.status_label }}</span></td>
           <td data-label="Archived">{{ r.archived }}</td>
-          <td class="arc-go"><a class="arc-btn is-small" href="{{ r.url }}">View<span class="arc-sr"> {{ r.reference }}</span></a></td>
+          <td class="arc-go">{% if r.actions %}<span class="ra-row"><a class="btn o s" href="{{ r.url }}">View<span class="arc-sr"> {{ r.reference }}</span></a>{% for a in r.actions %}{% include "accounts/_ra_button.html" with what=r.reference %}{% endfor %}</span>{% else %}<a class="arc-btn is-small" href="{{ r.url }}">View<span class="arc-sr"> {{ r.reference }}</span></a>{% endif %}</td>
         </tr>
         {% endfor %}
       </tbody>
@@ -63,4 +64,5 @@
     {% endif %}
   </section>
 </div>
+{% if role == 'admin' %}{% include "accounts/_row_actions.html" %}{% endif %}
 {% endblock %}

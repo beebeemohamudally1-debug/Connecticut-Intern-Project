@@ -18,6 +18,7 @@ from bookings.models import HandymanProfileRequest, ServiceRequest
 from complaints.models import Complaint, ComplaintMessage
 from dashboard.permissions import role_required
 from jobs.models import Job, VisitAttempt, VisitLocationIssue
+from jobs.report_warnings import missing_report_dates
 from notifications.models import Notification
 from payments.models import Invoice, Quotation
 from payments.payouts import HandymanPayout
@@ -187,9 +188,11 @@ def users(request):
         'email': u.email, 'status': _account_status(u), 'url': _user_url(u),
         # an approved handyman who cannot take new requests: no paid subscription
         'sub_note': STATE_LABELS[subs.get(u.pk, NEW)] if u.role == 'handyman' and subs.get(u.pk, NEW) not in (ACTIVE, CANCELLING) else '',
-        'role_key': u.role,
+        'role_key': u.role, 'user': u,
     } for u in accounts]
     for r in rows:
+        if not r['user'].is_active:
+            r['status'] = 'Deleted'                      # its own status in this list, not "Suspended"
         r['status_key'] = r['status'].lower()
     stats = {
         'total': len(rows),
@@ -199,6 +202,9 @@ def users(request):
     }
     shown = filter_rows(request, rows, search=('name', 'email'), exact={'role': 'role_key', 'status': 'status_key'})
     pager = paginate(request, shown, noun='account')
+    from .admin_user_actions import row_actions          # Suspend / Reactivate / Delete (section 6.12)
+    for r in pager.rows:
+        r['actions'] = row_actions(r['user'], r['url'])
     return render(request, 'accounts/admin_users.html', {'page': {'stats': stats, 'users': pager.rows}, 'pager': pager,
                                                          'any_rows': bool(rows)})
 
@@ -394,32 +400,68 @@ def _get_job(pk):
 @role_required('admin')
 def work_progress(request):
     """Keep pending visit reviews visible even if a booking was cancelled or archived."""
+    from django.db.models import Prefetch
+    from jobs.distance_checks import distance_policy, distance_warning_count
+
+    policy = distance_policy()
     jobs = (with_filed_at(Job.objects.all(), 'jobs', request.user, 'admin')
-            .select_related('customer', 'handyman', 'service_request').prefetch_related('reports')
+            .select_related('customer', 'handyman', 'service_request').prefetch_related('reports', 'time_logs')
+            .select_related('completion', 'payout')
             .annotate(has_visit_review=Exists(VisitAttempt.objects.filter(
                 job_id=OuterRef('pk'), status=VisitAttempt.ABSENT, reviewed_at__isnull=True)),
                 has_location_warning=Exists(VisitLocationIssue.objects.filter(job_id=OuterRef('pk'))))
             .filter(Q(has_visit_review=True)
-                    | (Q(filed_at__isnull=True) & ~Q(status=Job.CANCELLED))))
+                    | (Q(filed_at__isnull=True) & ~Q(status=Job.CANCELLED)))
+            .select_related('address_location')
+            .prefetch_related('time_logs', Prefetch('visit_attempts',
+                queryset=VisitAttempt.objects.filter(status=VisitAttempt.ABSENT, reported_at__isnull=False),
+                to_attr='distance_attempts')))
     rows = []
+    now = timezone.now()
     for j in jobs:
         status, label = _job_state(j)
         latest = next(iter(j.reports.all()), None)
+        missing_dates = missing_report_dates(j, now=now)
         rows.append({
             'record': j, 'reference': j.reference, 'service': j.service_name,
             'customer': _person_name(j.customer), 'handyman': _person_name(j.handyman),
             'percent': _job_percent(j, latest), 'due': j.due_date,
             'status': status, 'status_label': label, 'is_flagged': j.is_flagged,
             'has_visit_review': j.has_visit_review, 'has_location_warning': j.has_location_warning,
+            'missing_report_count': len(missing_dates),
+            'report_status': 'missing' if missing_dates else 'current',
             'visit_review_archived': j.has_visit_review and j.filed_at is not None,
+            'distance_warning_count': distance_warning_count(j, j.time_logs.all(), j.distance_attempts, policy),
             'url': reverse('accounts_admin:work_progress_job', args=[j.pk]),
         })
     services = sorted({r['service'] for r in rows})
     shown = filter_rows(request, rows, search=('reference', 'customer', 'handyman'),
-                        exact={'service': 'service', 'status': 'status'})
+                        exact={'service': 'service', 'status': 'status', 'report_status': 'report_status'})
     pager = paginate(request, shown, noun='assigned job')
+    for r in pager.rows:
+        r['actions'] = _flag_action(r)                      # Flag / Remove flag
     return render(request, 'jobs/admin_work_progress.html', {'page': {'services': services, 'jobs': pager.rows},
                                                              'pager': pager, 'any_rows': bool(rows)})
+
+def flag_mark(job):
+    """Which flag this is (when it was set), so an old page cannot remove a newer one."""
+    return f'{job.flagged_at.timestamp():.6f}' if job.flagged_at else ''
+
+
+def _flag_action(row):
+    """Flag a job, or remove its flag, from its row (jobs:flag). Not for a job in the archive: it is read only."""
+    job = row['record']
+    if job.filed_at is not None:
+        return []
+    url = reverse('jobs:flag', args=[job.pk])
+    if job.is_flagged:
+        return [{'label': 'Unflag', 'tone': 'ok', 'url': url, 'fields': f'want=clear&seen={flag_mark(job)}',
+                 'title': f'Remove the flag on {job.reference}?', 'confirm': 'Remove flag',
+                 'notes': [f'Flagged because: {job.flag_reason}'], 'text': 'The flag and its reason are deleted.'}]
+    return [{'label': 'Flag', 'tone': 'warn', 'url': url, 'fields': 'want=flag', 'title': f'Flag {job.reference}?',
+             'confirm': 'Flag job', 'reason': 'required', 'reason_label': 'What looks wrong?', 'reason_max': 1000,
+             'text': 'Only administrators see the flag. The job itself does not change.'}]
+
 
 def _format_work_duration(duration):
     """Format a working duration as hours and minutes."""
@@ -469,6 +511,25 @@ def job_progress(request, pk):
     journeys = {a.time_log_id: a for a in visit_data['visit_attempts'] if a.time_log_id}
     logs = sorted(j.time_logs.all(), key=lambda t: t.arrived_at)
     started = logs[0].arrived_at if logs else None
+    from jobs.distance_checks import (
+        absence_assessment, confirmation_token, confirmed_location, distance_policy,
+        reference_coordinates, time_log_assessments,
+    )
+    from jobs.forms import JobAddressLocationForm
+
+    policy = distance_policy()
+    location = confirmed_location(j)
+    reference = reference_coordinates(j)
+    archived = is_archived('jobs', j, request.user)
+    address_form = None
+    if not archived and j.address.strip():
+        initial = {'address_snapshot': j.address, 'confirmation_token': confirmation_token(j)}
+        if location:
+            initial.update(latitude=location.latitude, longitude=location.longitude)
+        address_form = JobAddressLocationForm(initial=initial)
+    for attempt in visit_data['visit_exceptions']:
+        attempt.distance_assessment = absence_assessment(attempt, reference, policy)
+
     visits = []
     total_duration = timedelta()
 
@@ -478,7 +539,9 @@ def job_progress(request, pk):
         if duration is not None:
             total_duration += duration
 
+        clock_in_distance, clock_out_distance = time_log_assessments(log, reference, policy)
         visits.append({
+            'clock_in_distance': clock_in_distance, 'clock_out_distance': clock_out_distance,
             'number': number,
             'departed_at': journeys[log.pk].departed_at if log.pk in journeys else None,
             'arrived_at': log.arrived_at,
@@ -513,7 +576,7 @@ def job_progress(request, pk):
         timeline.append({'kind': 'started', 'title': 'Work started', 'when': started,
                          'text': f'{handyman} arrived on site.'})
     for r in reversed(reports):                # oldest first
-        timeline.append({'kind': 'report', 'title': f'Daily report added · {r.percent_complete}%',
+        timeline.append({'kind': 'report', 'title': f'Daily report for {r.report_date:%d %b %Y} · {r.percent_complete}%',
                          'when': r.updated_at, 'text': r.details})
     overdue = ''
     if j.is_delayed:
@@ -554,7 +617,8 @@ def job_progress(request, pk):
         'scheduled': j.scheduled_start,
         'status': status, 'status_label': label, 'percent': _job_percent(j, latest),
         'overdue': overdue, 'latest_note': latest.details if latest else '',
-        'last_report': latest.updated_at if latest else None,
+        'missing_report_dates': missing_report_dates(j, logs=logs, reports=reports),
+        'last_report': max((r.updated_at for r in reports), default=None),
         'is_flagged': j.is_flagged, 'flag_reason': j.flag_reason, 'timeline': timeline,
         'reports_url': reverse('accounts_admin:work_progress_reports', args=[j.pk]),
         # ?from=job so the Evidence page's back link returns here
@@ -581,7 +645,10 @@ def job_progress(request, pk):
     }
     return render(request, 'jobs/admin_job_progress.html', {
         'job': job, 'record': j, **visit_data, 'location_issues': j.location_issues.all(),
-        'visit_review_archived': is_archived('jobs', j, request.user),
+        'visit_review_archived': archived,
+        'address_location': location, 'address_location_form': address_form,
+        'address_location_stale': not location and getattr(j, 'address_location', None) is not None,
+        'distance_policy': policy,
     })
 
 
