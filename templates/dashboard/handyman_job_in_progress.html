@@ -134,6 +134,8 @@
             {% endif %}
         </section>
 
+        {% include "jobs/_missing_report_form.html" with report_job=w.job %}
+
         <section class="sec" aria-labelledby="rep-h">
             <h3 id="rep-h">
                 Today's report

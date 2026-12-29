@@ -28,7 +28,7 @@
 /* ---------- Search and filters ---------- */
 .wp-tools {
   display: grid;
-  grid-template-columns: minmax(200px, 1fr) 180px 180px auto;
+  grid-template-columns: minmax(160px, 1fr) repeat(3, minmax(130px, 180px)) auto;
   gap: 16px;
   margin-bottom: 16px;
 }
@@ -75,6 +75,14 @@ tr[data-status="completed"] .wp-track::-moz-progress-bar { background: #11836D; 
 
 /* A delayed job also shows its due date in amber */
 tr[data-status="delayed"] td[data-label="Due Date"] { color: #A66A16; font-weight: 600; }
+
+/* Keep independent warnings together in the status cell, including on mobile. */
+.wp-status-pills { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
+.wp-status-pills .b { white-space: normal; max-width: 100%; }
+@media (max-width: 1200px) {
+  .wp-tools { grid-template-columns: 1fr 1fr; }
+  .wp-search { grid-column: 1 / -1; }
+}
 
 /* ---------- Status pills (Figma): soft tint, coloured text and dot ---------- */
 .wp-table .b {

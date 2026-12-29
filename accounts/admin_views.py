@@ -18,6 +18,7 @@ from bookings.models import HandymanProfileRequest, ServiceRequest
 from complaints.models import Complaint, ComplaintMessage
 from dashboard.permissions import role_required
 from jobs.models import Job, VisitAttempt, VisitLocationIssue
+from jobs.report_warnings import missing_report_dates
 from notifications.models import Notification
 from payments.models import Invoice, Quotation
 from payments.payouts import HandymanPayout
@@ -395,28 +396,33 @@ def _get_job(pk):
 def work_progress(request):
     """Keep pending visit reviews visible even if a booking was cancelled or archived."""
     jobs = (with_filed_at(Job.objects.all(), 'jobs', request.user, 'admin')
-            .select_related('customer', 'handyman', 'service_request').prefetch_related('reports')
+            .select_related('customer', 'handyman', 'service_request').prefetch_related('reports', 'time_logs')
+            .select_related('completion', 'payout')
             .annotate(has_visit_review=Exists(VisitAttempt.objects.filter(
                 job_id=OuterRef('pk'), status=VisitAttempt.ABSENT, reviewed_at__isnull=True)),
                 has_location_warning=Exists(VisitLocationIssue.objects.filter(job_id=OuterRef('pk'))))
             .filter(Q(has_visit_review=True)
                     | (Q(filed_at__isnull=True) & ~Q(status=Job.CANCELLED))))
     rows = []
+    now = timezone.now()
     for j in jobs:
         status, label = _job_state(j)
         latest = next(iter(j.reports.all()), None)
+        missing_dates = missing_report_dates(j, now=now)
         rows.append({
             'record': j, 'reference': j.reference, 'service': j.service_name,
             'customer': _person_name(j.customer), 'handyman': _person_name(j.handyman),
             'percent': _job_percent(j, latest), 'due': j.due_date,
             'status': status, 'status_label': label, 'is_flagged': j.is_flagged,
             'has_visit_review': j.has_visit_review, 'has_location_warning': j.has_location_warning,
+            'missing_report_count': len(missing_dates),
+            'report_status': 'missing' if missing_dates else 'current',
             'visit_review_archived': j.has_visit_review and j.filed_at is not None,
             'url': reverse('accounts_admin:work_progress_job', args=[j.pk]),
         })
     services = sorted({r['service'] for r in rows})
     shown = filter_rows(request, rows, search=('reference', 'customer', 'handyman'),
-                        exact={'service': 'service', 'status': 'status'})
+                        exact={'service': 'service', 'status': 'status', 'report_status': 'report_status'})
     pager = paginate(request, shown, noun='assigned job')
     return render(request, 'jobs/admin_work_progress.html', {'page': {'services': services, 'jobs': pager.rows},
                                                              'pager': pager, 'any_rows': bool(rows)})
@@ -513,7 +519,7 @@ def job_progress(request, pk):
         timeline.append({'kind': 'started', 'title': 'Work started', 'when': started,
                          'text': f'{handyman} arrived on site.'})
     for r in reversed(reports):                # oldest first
-        timeline.append({'kind': 'report', 'title': f'Daily report added · {r.percent_complete}%',
+        timeline.append({'kind': 'report', 'title': f'Daily report for {r.report_date:%d %b %Y} · {r.percent_complete}%',
                          'when': r.updated_at, 'text': r.details})
     overdue = ''
     if j.is_delayed:
@@ -554,7 +560,8 @@ def job_progress(request, pk):
         'scheduled': j.scheduled_start,
         'status': status, 'status_label': label, 'percent': _job_percent(j, latest),
         'overdue': overdue, 'latest_note': latest.details if latest else '',
-        'last_report': latest.updated_at if latest else None,
+        'missing_report_dates': missing_report_dates(j, logs=logs, reports=reports),
+        'last_report': max((r.updated_at for r in reports), default=None),
         'is_flagged': j.is_flagged, 'flag_reason': j.flag_reason, 'timeline': timeline,
         'reports_url': reverse('accounts_admin:work_progress_reports', args=[j.pk]),
         # ?from=job so the Evidence page's back link returns here
