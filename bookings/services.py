@@ -7,7 +7,7 @@ from django.db import transaction, IntegrityError
 from django.urls import reverse
 from django.utils import timezone
 
-from accounts.models import User
+from accounts.models import User, HandymanProfile
 from jobs.models import Job
 from notifications.models import Notification
 from notifications.services import notify_admins
@@ -15,7 +15,7 @@ from payments.cancellation import cancel_unpaid_invoices
 from payments.inspection_fee import cancel_for_visit, fee_covered, issue_for_visit, move_deadline, refund_if_held
 from payments.models import Invoice, Quotation, inspection_fee
 
-from .handymen import forward_block
+from .handymen import forward_block, job_limit, job_limit_reached
 from .models import Appointment, AppointmentEvent, InspectionRequest, ServiceRequest, ServiceRequestAssignment
 from .slots import slot_start
 
@@ -102,6 +102,8 @@ def send_request(service_request, customer_url=''):
     handyman = sr.chosen_handyman
     if forward_block(handyman):
         raise ValidationError('That handyman cannot take new requests. Choose another one.')
+    if job_limit_reached(handyman):
+        raise ValidationError('That handyman is fully booked right now. Choose another one.')
     if sr.handyman_responses.filter(handyman=handyman).exists():
         raise ValidationError('That handyman has already received this request. Choose another one.')
     assignment = ServiceRequestAssignment(service_request=sr, handyman=handyman,
@@ -181,6 +183,9 @@ def forward_request(service_request, admin_user):
     if existing:
         raise ValidationError('This request has already been sent to the chosen handyman.')
 
+    if job_limit_reached(handyman):
+        raise ValidationError('The chosen handyman has reached the open-job limit.')
+
     assignment = ServiceRequestAssignment(
         service_request=service_request,
         handyman=handyman,
@@ -210,6 +215,11 @@ def respond_to_assignment(assignment, handyman, accept, note=''):
         raise ValidationError('This request has already been answered.')
     if assignment.service_request.status == ServiceRequest.STATUS_CANCELLED:
         raise ValidationError('This request was cancelled.')
+    if accept:
+        HandymanProfile.objects.select_for_update().filter(user=handyman).first()
+        if job_limit_reached(handyman):
+            raise ValidationError(f'You have reached the limit of {job_limit()} open jobs. '
+                                  'Finish a job before you accept a new request. You can still decline.')
     assignment.status = (ServiceRequestAssignment.STATUS_ACCEPTED if accept
                          else ServiceRequestAssignment.STATUS_REJECTED)
     assignment.responded_at = timezone.now()

@@ -47,6 +47,7 @@ class Site:
         self.processing_fee_percent = _decimal(row.processing_fee_percent, 'PROCESSING_FEE_PERCENT', '15.00')
         self.inspection_fee = _decimal(row.inspection_fee, 'INSPECTION_FEE', '500.00')
         self.quotation_hold_amount = _decimal(row.quotation_hold_amount, 'QUOTATION_HOLD_AMOUNT', None)
+        self.handyman_job_limit = row.handyman_job_limit or _setting('HANDYMAN_JOB_LIMIT', None) or None
 
     @property
     def has_logo(self):

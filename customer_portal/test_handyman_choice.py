@@ -12,6 +12,14 @@ from reviews.models import Review
 from services.models import ServiceArea, ServiceCategory
 
 
+def a_weekday():
+    """A working day at least three days ahead: a handyman who works weekdays cannot be asked for a weekend."""
+    day = date.today() + timedelta(days=3)
+    while day.weekday() > 4:
+        day += timedelta(days=1)
+    return day
+
+
 class ChooseHandymanTests(TestCase):
     def setUp(self):
         self.plumbing = ServiceCategory.objects.get_or_create(name='Plumbing')[0]
@@ -39,7 +47,7 @@ class ChooseHandymanTests(TestCase):
         data = {'service_category': 'Plumbing', 'region': 'Moka', 'handyman': str(self.anna.pk),
                 'title': 'Leaking tap', 'problem_description': 'The kitchen tap leaks.',
                 'service_address': '1 Rue Royale', 'contact_name': 'Pat', 'contact_phone': '57123456',
-                'preferred_date': (date.today() + timedelta(days=3)).isoformat(),
+                'preferred_date': a_weekday().isoformat(),
                 'preferred_slot': 'morning', 'access_notes': 'Blue gate', 'materials_provider': 'customer'}
         data.update(changes)
         return self.client.post(self.url, data)

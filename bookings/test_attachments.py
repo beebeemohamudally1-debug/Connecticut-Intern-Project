@@ -27,6 +27,14 @@ def png(name='photo.png', size=(12, 12)):
     return SimpleUploadedFile(name, buffer.getvalue(), content_type='image/png')
 
 
+def a_weekday():
+    """A working day at least three days ahead: a handyman who works weekdays cannot be asked for a weekend."""
+    day = date.today() + timedelta(days=3)
+    while day.weekday() > 4:
+        day += timedelta(days=1)
+    return day
+
+
 @override_settings(MEDIA_ROOT=TEMP_MEDIA)
 class RequestPhotoTests(TestCase):
     @classmethod
@@ -52,7 +60,7 @@ class RequestPhotoTests(TestCase):
         data = {'service_category': 'Plumbing', 'region': 'Moka', 'handyman': str(self.handyman.pk), 'title': 'Leaking tap',
                 'problem_description': 'The kitchen tap leaks.', 'service_address': '1 Rue Royale',
                 'contact_name': 'Pat Customer', 'contact_phone': '57123456',
-                'preferred_date': (date.today() + timedelta(days=3)).isoformat(),
+                'preferred_date': a_weekday().isoformat(),
                 'preferred_slot': 'morning', 'access_notes': '', 'materials_provider': 'customer',
                 'attachments': files}
         return self.client.post(reverse('customer_portal:new_request'), data)
