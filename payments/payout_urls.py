@@ -1,6 +1,7 @@
 from django.urls import path
 
 from . import payout_views as views
+from . import weekly_payouts
 
 # Added to payments/urls.py with:   urlpatterns += payout_urlpatterns
 urlpatterns = [
@@ -12,4 +13,5 @@ urlpatterns = [
     # handyman
     path('handyman/earnings/', views.my_earnings, name='my_earnings'),
     path('handyman/payouts/<int:pk>/confirm/', views.payout_confirm, name='payout_confirm'),
+    path('payouts/weekly/', weekly_payouts.weekly_payouts, name='weekly_payouts'),
 ]

@@ -2,6 +2,7 @@
 {% block title %}Handyman payouts | HandyConnect{% endblock %}
 {% block page %}payouts{% endblock %}
 {% block content %}
+<a href="{% url 'payments:weekly_payouts' %}">Weekly payouts</a>
 <div class="lab">Admin · Payouts</div>
 <h1>Handyman payouts</h1>
 <p class="sub">Handymen are paid by bank transfer once the customer confirmed the job (or the deadline passed), you reviewed the job and its expenses, and the customer's payment is cleared. Payouts are grouped into one statement per handyman and cycle.</p>
