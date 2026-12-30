@@ -1,0 +1,27 @@
+{% extends "dashboard/handyman_base.html" %}
+{% load static %}
+{% comment %}
+  My performance. View: dashboard.views.performance. The measures: dashboard/performance.py, shown by
+  dashboard/_performance.html (the same cards as the dashboard). The chart: dashboard/ranking.py weekly_jobs.
+  Context: performance, weeks [{start, end, jobs, height, now}], week_count
+{% endcomment %}
+{% block title %}My performance | HandyConnect{% endblock %}
+{% block page %}performance{% endblock %}
+{% block crumbs %} &rsaquo; Performance{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'dashboard/css/handyman_performance.css' %}?v=2">{% endblock %}
+{% block content %}
+<h1 class="page-title">My performance</h1>
+<p class="page-sub">Your measures for a period, and how each one is counted. Only you and the administrator see them.</p>
+
+<section class="card" aria-labelledby="wk-h" style="margin-bottom:18px">
+    <h2 id="wk-h">Completed jobs, last {{ week_count }} weeks</h2>
+    <ol class="weeks">
+        {% for w in weeks %}<li{% if w.now %} class="is-now"{% endif %} tabindex="0">
+            <span class="weeks-tip">{{ w.start|date:"j M" }} to {{ w.end|date:"j M" }}: {{ w.jobs }} job{{ w.jobs|pluralize }}</span>
+            <span class="weeks-plot" aria-hidden="true">{% if w.jobs %}<b>{{ w.jobs }}</b><i style="height:{{ w.height }}%"></i>{% else %}<i class="is-zero"></i>{% endif %}</span>
+            <span class="weeks-day" aria-hidden="true">{% if w.now %}This week{% elif forloop.counter0|divisibleby:3 %}{{ w.start|date:"j M" }}{% endif %}</span></li>{% endfor %}
+    </ol>
+</section>
+
+{% include "dashboard/_performance.html" with title="Measures" %}
+{% endblock %}

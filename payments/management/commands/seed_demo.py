@@ -579,7 +579,7 @@ class Command(BaseCommand):
         ArchiveSchedule.objects.all().delete()          # so the next visit to the website starts the archive
 
     def subscriptions(self, admin, handymen):
-        """Handyman subscriptions: Marcus paid monthly (listed), Alex lapsed a few days ago (cannot take new
+        """Handyman subscriptions: Marcus paid monthly (listed), Alex lapsed after the grace period (cannot take new
         requests until he pays). Jean (suspended) and Amir (pending approval) have none."""
         from payments.subscriptions import HandymanSubscription
         today = timezone.localdate()
@@ -588,8 +588,8 @@ class Command(BaseCommand):
             invoice = sub.subscribe('monthly', by=handyman)
             invoice.record_payment(admin, amount=invoice.total_amount, date_received=today, method='bank_transfer',
                                    reference='DEMO-SUB', clear=True)
-            if lapsed:   # last month's payment, which ran out 4 days ago
-                start, end = today - timedelta(days=34), today - timedelta(days=4)
+            if lapsed:   # an older payment, which ran out 12 days ago: after the grace period
+                start, end = today - timedelta(days=42), today - timedelta(days=12)
                 Invoice.objects.filter(pk=invoice.pk).update(period_start=start, period_end=end)
                 HandymanSubscription.objects.filter(pk=sub.pk).update(expires_on=end)
 

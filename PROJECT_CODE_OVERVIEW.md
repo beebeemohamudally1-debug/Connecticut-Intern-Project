@@ -173,7 +173,7 @@ The job summary report is admin-only and filters jobs by created date and job st
 ## Remaining booking decisions and limits
 
 - The project does not specify an inspection-fee amount or how such a fee is issued/paid. Inspection scheduling remains possible without an inspection-fee record; the fee policy needs a product decision before it can be enforced.
-- Time slots remain Morning (08:00–12:00) and Afternoon (13:00–17:00). There is no working-hours/day-off model for handyman availability.
+- Time slots remain Morning (09:00–12:00) and Afternoon (13:00–17:00), from `bookings/slots.py`. There is no working-hours/day-off model for handyman availability.
 - Customer request attachments are not stored yet. The request form currently collects text/contact information and a preferred date/slot.
 - Notifications are persisted in-app and available through authenticated JSON endpoints; email/SMS delivery is not configured.
 - Login routes still use the separate authentication frontend stubs described in `FRONTEND_AUTH_README.md`; the booking routes require authenticated sessions.

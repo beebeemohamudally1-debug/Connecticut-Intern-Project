@@ -27,7 +27,7 @@
   <tbody>{% for r in records %}<tr><td data-label="Request"><a class="cp-link" href="{{ r.url|default:'#' }}">{{ r.request_ref }} · {{ r.service }}</a></td><td data-label="Quotation">{{ r.quotation_label|default:"Not issued" }}</td><td data-label="Appointment">{{ r.appointment_label|default:"Not confirmed" }}</td><td data-label="Progress">{{ r.progress_label }}</td></tr>
   {% empty %}<tr class="cp-empty-row"><td colspan="4">{% if filtered %}No requests match.{% else %}No requests yet.{% endif %}</td></tr>{% endfor %}</tbody></table></div>
   {% include "customer/_pager.html" with pager=records_pager pager_label="Pages of requests" %}
-  <p class="cp-tiny">AM = Morning 09:00–12:00 · PM = Afternoon 13:00–17:00</p></section>
+  <p class="cp-tiny">AM = {{ slots.0.1 }} · PM = {{ slots.1.1 }}</p></section>
 <section class="cp-panel cp-paged" id="history-payments"><h2>Offline payment history</h2>
   <div class="cp-table-wrap"><table class="cp-table is-stack" data-hook="history-payments"><thead><tr><th scope="col">Job / payment</th><th scope="col" class="is-num">Amount · MUR</th><th scope="col">Paid date / method</th><th scope="col">Status</th><th scope="col"><span class="cp-sr">Receipt</span></th></tr></thead>
   <tbody>{% for p in payments %}<tr><td data-label="Job">{{ p.job_ref }}</td><td class="is-num is-strong" data-label="Amount">{{ p.amount }}</td><td data-label="Paid">{{ p.paid_label|default:"—" }}</td><td data-label="Status">{% include "customer/_badge.html" with tone=p.status_tone label=p.status_label %}</td><td data-label="">{% if p.receipt_url %}<a class="cp-link" href="{{ p.receipt_url }}">{{ p.receipt_label|default:"View receipt" }}</a>{% endif %}</td></tr>

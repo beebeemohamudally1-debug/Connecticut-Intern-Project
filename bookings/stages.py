@@ -77,10 +77,19 @@ class Stage:
     note: str = ''          # a short reason, e.g. "A complaint is open on the job."
     unanswered: bool = False    # the Declined stage, reached because the handyman did not answer in time
     no_other: bool = False      # ...and nobody else can be offered the request, so it stays with that handyman
+    left: str = ''          # the handyman who had accepted is gone: 'withdrew' (he left), 'replaced' (an administrator
+                            # gave the job to someone else) or 'price' (the customer declined his price on a paid job).
+                            # Never 'declined': he had accepted (review of 23 Dec).
+    money: str = ''         # a cancelled request: 'refund' (to be refunded), 'decide' (the administrator decides),
+                            # 'kept' (kept for a reason, nothing to do) or '' (nothing paid). See _cancelled_stage.
 
     @property
     def short(self):
         """The label for small badges."""
+        if self.key == DECLINED and self.left:
+            return {'withdrew': 'Handyman withdrew', 'replaced': 'Handyman replaced', 'price': 'New price declined'}[self.left]
+        if self.key == CANCELLED and self.money in ('refund', 'decide'):
+            return {'refund': 'Cancelled · refund due', 'decide': 'Cancelled · to decide'}[self.money]
         if self.key == DECLINED:
             return 'Handyman not answered' if self.unanswered else 'Handyman declined'
         return self.label
@@ -97,9 +106,10 @@ class Stage:
         return 'wait'
 
 
-def make(key, note='', waiting_on=None, label=None, unanswered=False, no_other=False):
+def make(key, note='', waiting_on=None, label=None, unanswered=False, no_other=False, money='', left=''):
     number, default_label, default_waiting = STAGES[key]
-    return Stage(key, label or default_label, number, waiting_on or default_waiting, note, unanswered, no_other)
+    return Stage(key, label or default_label, number, waiting_on or default_waiting, note, unanswered, no_other, left,
+                 money)
 
 
 # ------------------------------------------------------------------ loading
@@ -112,7 +122,7 @@ def with_records(queryset):
     return queryset.prefetch_related(
         'handyman_responses__handyman', 'labour_estimates', 'inspection_requests', 'appointments__events',
         Prefetch('quotations', queryset=Quotation.objects.select_related('payment')),
-        Prefetch('invoices', queryset=Invoice.objects.prefetch_related('payments', 'refunds')),
+        Prefetch('invoices', queryset=Invoice.objects.prefetch_related('payments', 'refunds', 'kept_amounts')),
         Prefetch('jobs', queryset=Job.objects.select_related('completion', 'payout').prefetch_related(
             Prefetch('complaints', queryset=Complaint.objects.all()),
             Prefetch('tickets', queryset=Ticket.objects.all()),
@@ -170,6 +180,13 @@ class _Records:
             return 'partial'
         return 'paid'
 
+    def job_money(self):
+        """Checked money on the job that was not refunded: it counts towards the next handyman's price."""
+        from payments.models import Invoice, InvoicePayment, Refund
+        return any(sum(p.amount for p in i.payments.all() if p.status == InvoicePayment.CLEARED)
+                   > sum(r.amount for r in i.refunds.all() if r.status != Refund.CANCELLED)
+                   for i in self.live_invoices() if i.invoice_type in (Invoice.JOB, Invoice.ADDITIONAL))
+
     def refund_closed_invoice(self):
         """A job or extra-materials invoice not paid in full with a refund recorded on it (Invoice.closed_by_refund)."""
         from payments.models import Invoice, Refund
@@ -188,6 +205,46 @@ class _Records:
         unpaid = any(q.status == Quotation.ACCEPTED and q.quotation_type != Quotation.EXTRA
                      and getattr(q, 'payment', None) is None for q in self.quotations)
         return unpaid and not any(i.invoice_type == Invoice.JOB and i.status == Invoice.ISSUED for i in self.invoices)
+
+    def cancelled_money(self):
+        """A cancelled request: (to be refunded, for the administrator to decide, kept for a reason), in MUR.
+        To be refunded: refunds recorded and not sent yet. Kept: an inspection fee, once the visit was marked done
+        (Visit Done), and what the rules or an administrator keep (payments/kept.py). To decide: any other checked
+        money not refunded, and transfers reported but not checked."""
+        from payments.kept import kept_on
+        from payments.models import Invoice, InvoicePayment, Refund
+        from .models import Appointment
+        refund = decide = kept = Decimal('0')
+        visit_done = any(a.status == Appointment.STATUS_COMPLETED for a in self.inspections())
+        for invoice in self.invoices:
+            cleared = sum((p.amount for p in invoice.payments.all() if p.status == InvoicePayment.CLEARED), Decimal('0'))
+            refunds = [r for r in invoice.refunds.all() if r.status != Refund.CANCELLED]
+            refund += sum((r.amount for r in refunds if r.status == Refund.PENDING), Decimal('0'))
+            left = max(cleared - sum((r.amount for r in refunds), Decimal('0')), Decimal('0'))
+            if invoice.invoice_type == Invoice.INSPECTION and visit_done:
+                kept += left
+            else:
+                known = min(kept_on(invoice), left)
+                kept += known
+                decide += left - known
+            if invoice.status != Invoice.CANCELLED:
+                decide += sum((p.amount for p in invoice.payments.all() if p.status == InvoicePayment.PENDING), Decimal('0'))
+        return refund, decide, kept
+
+    def kept_for(self):
+        """Why money of a cancelled request is kept, in a few words."""
+        from payments.models import Invoice
+        from .models import Appointment
+        why = {'fee': 'processing fee', 'materials': 'materials already bought', 'decision': "administrator's decision"}
+        found = [why[k.kind] for i in self.invoices for k in i.kept_amounts.all() if k.amount]
+        if (any(a.status == Appointment.STATUS_COMPLETED for a in self.inspections())
+                and any(i.invoice_type == Invoice.INSPECTION and i.status == Invoice.PAID for i in self.invoices)):
+            found.append('inspection fee')
+        return ', '.join(dict.fromkeys(found))
+
+    def receipts_pending(self):
+        """The refund of a cancelled request waits for the review of the material receipts."""
+        return any(k.waits_for_receipts for i in self.invoices for k in i.kept_amounts.all())
 
     def refund_owed(self):
         """Checked money on the request that has not been refunded yet (recorded refunds not sent count too)."""
@@ -337,6 +394,31 @@ def _quotation_stage(rec, quote):
     return make(QUOTING)                                                       # draft
 
 
+def _handyman_left(rec):
+    """The handyman left the job (withdrew, or an administrator reassigned it) and nobody has taken it yet.
+    Unpaid: the customer chooses another handyman. Paid: an administrator finds the next one, who sets his own price
+    (bookings/cancellation.py)."""
+    from .models import ServiceRequestAssignment as Offer
+    if not any(a.status == Offer.STATUS_ENDED for a in rec.answers):
+        return None
+    latest = rec.answers[-1]
+    if latest.status == Offer.STATUS_ACCEPTED:
+        return None                                     # the new handyman took it: the usual steps go on
+    paid = rec.job_money() or rec.payment_state() in ('paid', 'partial') or rec.payment_to_check()
+    if latest.status == Offer.STATUS_SENT:
+        return make(SUBMITTED, 'Offered to a new handyman, who sets his own price.' if paid else '')
+    if latest.status == Offer.STATUS_ENDED:
+        left = 'withdrew' if latest.ended_by_role == 'handyman' else 'replaced'
+        gone = 'The handyman withdrew from the job.' if left == 'withdrew' else 'The handyman was taken off the job.'
+        if latest.end_reason == Offer.END_PRICE:
+            left, gone = 'price', "The customer declined the new handyman's price."
+    else:                                               # the next handyman asked declined: a real decline
+        left, gone = '', 'The new handyman declined the job.'
+    if paid:
+        return make(DECLINED, f'{gone} An administrator finds a new handyman.', 'Admin', left=left)
+    return make(DECLINED, f'{gone} The customer chooses another handyman.', left=left)
+
+
 def _fee_refunded(rec):
     """Same answer as payments.inspection_fee.fee_refunded, from the loaded records."""
     from payments.models import Invoice, InvoicePayment, Refund
@@ -373,6 +455,25 @@ def _visit_stage(rec, visit):
     return make(INSPECTION, 'Waiting for the customer to pay the inspection fee.', 'Customer')
 
 
+def _cancelled_stage(rec):
+    """Cancelled: what happens to the money (review of 23 Dec). A refund due, money the administrator still has to
+    decide on, and money kept for a reason are three different things."""
+    refund, decide, kept = rec.cancelled_money()
+    if rec.receipts_pending():
+        return make(CANCELLED, 'Review the material receipts: the refund is then worked out by itself.', 'Admin', money='decide')
+    if refund > 0:
+        extra = f' MUR {decide:,.2f} more to decide on.' if decide > 0 else ''
+        extra += f' MUR {kept:,.2f} kept: {rec.kept_for()}.' if kept > 0 else ''
+        return make(CANCELLED, f'To be refunded: MUR {refund:,.2f}.{extra}', 'Admin', money='refund')
+    if decide > 0:
+        return make(CANCELLED, f'The administrator decides what happens to MUR {decide:,.2f}.', 'Admin', money='decide')
+    if kept > 0:
+        why = rec.kept_for()
+        return make(CANCELLED, f'MUR {kept:,.2f} inspection fee kept: the visit took place.' if why == 'inspection fee'
+                    else f'MUR {kept:,.2f} kept: {why}.', money='kept')
+    return make(CANCELLED)
+
+
 def stage_of(sr):
     """Where this service request has got to. See the module notes."""
     from jobs.models import Job
@@ -383,10 +484,7 @@ def stage_of(sr):
         return make(ARCHIVED)
     rec = _Records(sr)
     if sr.status == ServiceRequest.STATUS_CANCELLED:
-        owed = rec.refund_owed()
-        if owed > 0:
-            return make(CANCELLED, f'Refund to send: MUR {owed:,.2f}.', 'Admin')
-        return make(CANCELLED)
+        return _cancelled_stage(rec)
     live_jobs = [j for j in rec.jobs if j.status != Job.CANCELLED]
     if live_jobs:
         stage = _job_stage(rec, live_jobs[-1])
@@ -396,6 +494,9 @@ def stage_of(sr):
         return make(COMPLETED)
     if rec.service_appointments(Appointment.STATUS_CONFIRMED):
         return make(BOOKED)
+    left = _handyman_left(rec)
+    if left is not None:
+        return left
 
     main = [q for q in rec.quotations if q.quotation_type in (Quotation.SERVICE, Quotation.LABOUR)
             and q.status not in (Quotation.CANCELLED, Quotation.REPLACED)]
@@ -505,8 +606,13 @@ def timeline_of(sr):
     events = [(sr.created_at, f'Request {sr.reference} submitted')]
     for answer in rec.answers:
         events.append((answer.sent_at, f'Sent to {_name(answer.handyman)}'))
-        if answer.responded_at and answer.status == ServiceRequestAssignment.STATUS_ACCEPTED:
+        if answer.responded_at and answer.status in (ServiceRequestAssignment.STATUS_ACCEPTED, ServiceRequestAssignment.STATUS_ENDED):
             events.append((answer.responded_at, f'Accepted by {_name(answer.handyman)}'))
+            if answer.ended_at and answer.end_reason != ServiceRequestAssignment.END_CUSTOMER_CANCELLED:
+                name = _name(answer.handyman)
+                events.append((answer.ended_at, f'{name} withdrew' if answer.ended_by_role == 'handyman' else
+                               f'Price of {name} declined by the customer' if answer.end_reason == ServiceRequestAssignment.END_PRICE
+                               else f'{name} replaced: {answer.get_end_reason_display().lower()}'))
         elif answer.responded_at and answer.status == ServiceRequestAssignment.STATUS_REJECTED:
             events.append((answer.responded_at, f'Declined by {_name(answer.handyman)}'))
     for ask in rec.inspection_asks:
@@ -535,9 +641,11 @@ def timeline_of(sr):
         events.append((invoice.issued_at, f'Invoice {invoice.number} issued'))
         for payment in invoice.payments.all():
             if payment.status == InvoicePayment.CLEARED and payment.cleared_at:
-                events.append((payment.cleared_at, f'Payment cleared on {invoice.number}'))
+                events.append((payment.cleared_at, f'MUR {payment.amount:,.2f} already paid moved to {invoice.number}'
+                               if payment.credit_from_id else f'Payment cleared on {invoice.number}'))
         for refund in invoice.refunds.all():
-            if refund.status == Refund.COMPLETED and refund.completed_at:
+            if refund.status == Refund.COMPLETED and refund.completed_at and not (
+                    refund.kind == Refund.CREDIT and refund.reason == Refund.NEW_PRICE):       # told by the payment above
                 kind = 'Credit' if refund.kind == Refund.CREDIT else 'Refund'
                 events.append((refund.completed_at, f'{kind} of MUR {refund.amount:,.2f} sent'))
     labels = {AppointmentEvent.CREATED: 'date proposed for {date}', AppointmentEvent.RESCHEDULED: 'moved to {date}',
