@@ -6,7 +6,7 @@ archiving or unarchiving in one portal never changes the other two. The administ
 What can be archived:
     request         completed or cancelled. Its jobs, appointments, quotations and paid invoices go with it
     appointment     completed or cancelled
-    quotation       declined or cancelled, or its request is finished. Replaced versions are never in the lists
+    quotation       declined, expired or cancelled, or its request is finished. Replaced versions are never in the lists
     invoice         paid
     complaint       resolved
     ticket          closed
@@ -259,7 +259,8 @@ def _finished(kind):
     if kind == APPOINTMENTS:
         return Q(status__in=[Appointment.STATUS_COMPLETED, Appointment.STATUS_CANCELLED])
     if kind == QUOTATIONS:          # an accepted one is needed until the work is over
-        return Q(status__in=[Quotation.DECLINED, Quotation.CANCELLED]) | Q(request__status__in=FINISHED)
+        return (Q(status__in=[Quotation.DECLINED, Quotation.CANCELLED, Quotation.EXPIRED])
+                | Q(request__status__in=FINISHED))
     if kind == JOBS:
         return Q(status__in=[Job.COMPLETED, Job.CANCELLED])
     # paid, or closed by a refund (Invoice.closed_by_refund): no more money is coming in. _OPEN_INVOICE still holds
@@ -279,7 +280,8 @@ def is_finished(kind, record):
         return record.status in FINISHED
     if kind == QUOTATIONS:
         return record.status != Quotation.REPLACED and (
-            record.status in (Quotation.DECLINED, Quotation.CANCELLED) or record.request.status in FINISHED)
+            record.status in (Quotation.DECLINED, Quotation.CANCELLED, Quotation.EXPIRED)
+            or record.request.status in FINISHED)
     if kind == INVOICES:
         return record.status == Invoice.PAID or record.closed_by_refund
     return record.status in {

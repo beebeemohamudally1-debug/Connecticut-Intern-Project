@@ -219,6 +219,10 @@ ADMIN_DEFAULT_PASSWORD = 'demo12345'
 # After this many hours without an answer, the customer may choose another handyman.
 HANDYMAN_RESPONSE_HOURS = 24
 
+# A Service Quotation the customer has not answered expires after this many days. The admin Settings page
+# overrides it.
+QUOTATION_VALID_DAYS = 14
+
 # A handyman who has not answered after this many hours is reminded once (spec leaves the hours open).
 UNANSWERED_REMINDER_HOURS = 12
 

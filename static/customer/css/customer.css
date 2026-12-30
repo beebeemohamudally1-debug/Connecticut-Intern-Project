@@ -420,3 +420,13 @@
   .cp-table.is-stack td.is-num { text-align: right; }
   .cp-table.is-stack td[data-label=""]::before { display: none; }
 }
+
+/* Quotation page: materials the customer supplies, each with a photo */
+.cp-supplies { list-style: none; margin: 0; padding: 0; }
+.cp-supplies li { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; padding: 14px 0; border-top: 1px solid var(--cp-line, #DCE3EA); }
+.cp-supplies img, .cp-supply-blank { width: 72px; height: 72px; border-radius: 8px; border: 1px solid var(--cp-line, #DCE3EA); }
+.cp-supplies img { display: block; object-fit: cover; }
+.cp-supply-blank { display: grid; place-items: center; background: var(--cp-bg); color: var(--cp-muted); }
+.cp-supply-text { flex: 1 1 160px; min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.cp-supplies form { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.cp-supplies input[type=file] { max-width: 220px; font-size: 13px; }

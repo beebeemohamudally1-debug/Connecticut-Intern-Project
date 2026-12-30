@@ -31,6 +31,7 @@ from bookings.unanswered import no_other_handyman
 from bookings.models import ServiceRequestAssignment as Offer
 from django.conf import settings
 from bookings.services import (
+    without_released,
     can_answer_inspection, can_choose_another, latest_inspection, respond_to_appointment, send_request,
 )
 from bookings.services import can_answer_inspection, can_choose_another, latest_inspection, send_request
@@ -48,9 +49,20 @@ def _latest_offer(sr):
 
 def _shown_quote(sr):
     """The latest quotation the customer was sent: held or returned ones (quotation checks) stay hidden."""
-    return (sr.quotations.exclude(status__in=['draft', 'held', 'returned'])
+    quotations = sr.quotations.all()
+    latest = sr.handyman_responses.order_by('-sent_at', '-pk').first()
+    if latest and latest.status != Offer.STATUS_RELEASED:      # someone new has it: the earlier handyman's are history
+        quotations = without_released(sr, quotations, 'labour_estimate__handyman')
+    return (quotations.exclude(status__in=['draft', 'held', 'returned'])
             .exclude(quotation_type__in=['final', 'extra'])
             .exclude(status='replaced', sent_at__isnull=True).order_by('-created_at').first())
+
+
+def _closed_quote(offer):
+    """Why a released handyman's quotation ended: 'expired', or 'declined' by the customer."""
+    last = (offer.service_request.quotations.filter(quotation_type='service', labour_estimate__handyman=offer.handyman,
+                                                    status__in=['declined', 'expired']).order_by('-created_at', '-pk').first())
+    return 'expired' if last and last.status == 'expired' else 'declined'
 
 
 # Request stage tone (bookings/stages.py) -> the customer portal's badge tone
@@ -277,6 +289,8 @@ def _heading(sr, offer):
         return 'This job is complete.'
     if offer and offer.status == Offer.STATUS_REJECTED:
         return 'This handyman declined your request.'
+    if offer and offer.status == Offer.STATUS_RELEASED:
+        return 'Choose another handyman to continue.'
     return 'Your request is in good hands.'
 
 
@@ -289,7 +303,8 @@ def _inspection(sr):
     can_answer = can_answer_inspection(ask)
     if ask.status == ask.REQUESTED and not can_answer:
         return None                                  # cancelled or already quoted before the customer answered
-    visited = sr.appointments.filter(appointment_type=Appointment.TYPE_INSPECTION, status=Appointment.STATUS_COMPLETED).exists()
+    visited = sr.appointments.filter(appointment_type=Appointment.TYPE_INSPECTION, status=Appointment.STATUS_COMPLETED,
+                                     handyman=ask.handyman).exists()
     tone, note = {
         ask.REQUESTED: ('warn', f'{name} needs to see the job before giving you a price.'),
         ask.ACCEPTED: ('ok', 'You accepted this visit and its fee.' + (' The visit is done.' if visited else
@@ -329,6 +344,11 @@ def _banner(sr, offer, name, choose, just_sent, inspection=None, stuck=False):
     if offer and offer.status == Offer.STATUS_REJECTED:
         return {'tone': 'bad', 'icon': 'i-alert', 'title': f'{name} declined your request',
                 'text': 'Choose another handyman below and we will send it to them straight away.'}
+    if offer and offer.status == Offer.STATUS_RELEASED:
+        return {'tone': 'warn', 'icon': 'i-alert',
+                'title': (f'The quotation from {name} expired' if _closed_quote(offer) == 'expired'
+                          else f'You declined the quotation from {name}'),
+                'text': f'Choose another handyman below. Your request keeps its reference, {sr.reference}.'}
     if stuck:
         return {'tone': 'warn', 'icon': 'i-clock', 'title': f'No answer from {name} yet',
                 'text': f'No other handyman is available for this request yet, so it stays with {name}, who can still '
@@ -352,6 +372,8 @@ def _steps(sr, offer, name, submitted):
         answer = ('done', f'{name} accepted', timezone.localtime(offer.responded_at).strftime('%B %d, %Y') if offer and offer.responded_at else 'Accepted')
     elif offer and offer.status == Offer.STATUS_REJECTED:
         answer = ('bad', f'{name} declined', 'Choose another handyman.')
+    elif offer and offer.status == Offer.STATUS_RELEASED:
+        answer = ('bad', f'Quotation from {name} {_closed_quote(offer)}', 'Choose another handyman.')
     else:
         answer = ('now', 'Handyman response', f'Waiting for {name} to accept or decline.')
     received = {'state': 'done', 'title': 'Request received', 'text': f'{submitted} · Your details are saved'}

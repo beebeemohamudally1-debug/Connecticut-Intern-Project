@@ -26,7 +26,7 @@ class ListPagesBase(TestCase):
         self.client.force_login(self.admin)
 
     def request_for(self, customer):
-        req = ServiceRequest.objects.create(customer=customer)
+        req = ServiceRequest.objects.create(customer=customer, materials_confirmed_at=timezone.now())
         ServiceRequestAssignment.objects.create(service_request=req, handyman=self.handyman, status='accepted')
         return req
 

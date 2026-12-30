@@ -287,7 +287,7 @@ class PaymentValuesTests(ServiceFlowBase):
         held = self.submit()                                                  # 2050 is above 2000
         self.assertEqual(held.status, 'held')
         self.assertIn('High amount', held.hold_reasons)
-        req2 = ServiceRequest.objects.create(customer=self.customer)
+        req2 = ServiceRequest.objects.create(customer=self.customer, materials_confirmed_at=timezone.now())
         ServiceRequestAssignment.objects.create(service_request=req2, handyman=self.handyman, status='accepted')
         self.req = req2
         self.assertEqual(self.submit(materials=[]).status, 'sent')           # 1150 goes straight to the customer

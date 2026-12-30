@@ -23,6 +23,7 @@ urlpatterns = [
     path('quotations/new/<int:request_id>/', views.quotation_create, name='quotation_create'),
     path('quotations/<int:pk>/', views.quotation_detail_admin, name='quotation_detail_admin'),
     path('quotations/<int:pk>/check/', views.quotation_check, name='quotation_check'),
+    path('quotations/<int:pk>/materials-provider/', views.quotation_confirm_provider, name='quotation_confirm_provider'),
     path('quotations/<int:pk>/edit/', views.quotation_edit, name='quotation_edit'),
     path('quotations/<int:pk>/send/', views.quotation_send, name='quotation_send'),
     path('quotations/<int:pk>/send-to-handyman/', views.quotation_send_to_handyman, name='quotation_send_to_handyman'),
@@ -63,6 +64,8 @@ urlpatterns = [
     # customer
     path('my/quotations/', views.my_quotations, name='my_quotations'),
     path('my/quotations/<int:pk>/', views.quotation_detail, name='quotation_detail'),
+    path('my/quotations/materials/<int:pk>/photo/', views.customer_material_upload, name='customer_material_upload'),
+    path('quotations/materials/<int:pk>/photo/', views.customer_material_photo, name='customer_material_photo'),
     path('my/payments/', views.payment_history, name='payment_history'),
     path('my/invoices/', views.my_invoices, name='my_invoices'),
     path('my/invoices/<int:pk>/', views.invoice_detail, name='invoice_detail'),
