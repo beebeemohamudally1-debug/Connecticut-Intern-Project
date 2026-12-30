@@ -4,6 +4,7 @@ from decimal import Decimal
 from unittest.mock import patch
 
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -22,6 +23,7 @@ from services.models import ServiceArea, ServiceCategory
 from . import cancellation, services
 from .cancellation import PlanChanged, already_paid, cancel_plan, earlier_price
 from .models import Appointment, ServiceRequest, ServiceRequestAssignment as Offer
+from .stages import stage_of
 
 NOTE = 'My van broke down this week.'
 
@@ -509,6 +511,23 @@ class WithdrawTests(Base):
         services.respond_to_assignment(Offer.objects.get(handyman=self.bruno), self.bruno, True)
         self.refresh()
         self.assertEqual(can_quote(self.bruno, self.sr), '')
+        self.assertEqual(stage_of(self.sr).note, "Waiting for the handyman's quotation.")
+
+    def test_the_price_of_the_first_handyman_says_nothing_about_the_next(self):
+        """Specification v6, 11.3 item 7: it said "The labour estimate is approved" (V13)."""
+        for paid in (False, True):
+            with self.subTest(paid=paid), transaction.atomic():
+                self.paid() if paid else self.quote()
+                self.reassign(reason='no_show')
+                services.respond_to_assignment(Offer.objects.get(handyman=self.bruno), self.bruno, True)
+                self.refresh()
+                stage = stage_of(self.sr)
+                self.assertEqual((stage.key, stage.note), ('assigned', "Waiting for the handyman's quotation."))
+                page = self.page(self.admin, 'bookings:admin_request_detail', self.sr.pk)
+                self.assertNotContains(page, 'The labour estimate is approved')
+                self.assertNotContains(page, 'Prepare Quotation')
+                self.assertContains(page, 'Waiting for the handyman&#x27;s quotation.')
+                transaction.set_rollback(True)
 
 
 # ============================================================ the administrator reassigns

@@ -27,7 +27,7 @@ from .cancellation import (already_paid, cancel_plan, cancelled_summary, materia
                            reassign_issue)
 from .handymen import forward_block as _forward_block, one_pool, other_handymen as _other_handymen
 from .models import (Appointment, HandymanProfileRequest, InspectionRequest, ServiceRequest, ServiceRequestAssignment, ServiceRequestAttachment)
-from .stages import stage_of, timeline_of
+from .stages import early_estimates, stage_of, timeline_of
 from .waiting import is_watching, only_other_days, watch_for_handyman, what_is_needed
 from .services import (
     can_choose_another, cancel_appointment, change_handyman, confirm_appointment, create_appointment_proposal,
@@ -152,7 +152,8 @@ def _quotation_step(sr):
                  Quotation.RETURNED: 'Quote returned',
                  Quotation.DECLINED: 'Quote declined'}.get(quote.status, 'Quote sent')
         return (text, 'View Quotation', quote_url, stage)
-    est = sr.labour_estimates.order_by('-created_at').first()
+    est = next(reversed(early_estimates(sr.labour_estimates.order_by('created_at', 'pk'), sr.handyman_responses.all(),
+                                        sr.quotations.all())), None)
     if est is None:
         # The handyman may need to visit first: the inspection (with its fee) is scheduled here
         inspection = sr.appointments.filter(appointment_type=Appointment.TYPE_INSPECTION).exclude(

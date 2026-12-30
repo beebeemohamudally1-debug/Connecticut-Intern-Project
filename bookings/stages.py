@@ -397,6 +397,17 @@ def _quotation_stage(rec, quote):
     return make(QUOTING)                                                       # draft
 
 
+def early_estimates(estimates, answers, quotations):
+    """The labour estimates of requests started the earlier way that still count, oldest first: those of the handyman
+    who has the request now (specification v6, V13). The estimate behind a Service Quotation is only its labour amount,
+    and the one of a handyman who left says nothing about the next one. Same rule as payments.quotations.can_quote."""
+    from payments.models import Quotation
+    from .models import ServiceRequestAssignment as Offer
+    behind = {q.labour_estimate_id for q in quotations if q.quotation_type == Quotation.SERVICE}
+    now = next((a.handyman_id for a in answers if a.status == Offer.STATUS_ACCEPTED), None)
+    return [e for e in estimates if e.pk not in behind and now in (None, e.handyman_id)]
+
+
 def _handyman_left(rec):
     """The handyman left the job (withdrew, or an administrator reassigned it) and nobody has taken it yet.
     Unpaid: the customer chooses another handyman. Paid: an administrator finds the next one, who sets his own price
@@ -527,8 +538,9 @@ def stage_of(sr):
     if ask and ask.status == InspectionRequest.ACCEPTED:
         return make(INSPECTION, 'The customer accepted the inspection; the administrator schedules it.')
 
-    if rec.estimates:                                           # requests started the earlier way
-        estimate = rec.estimates[-1]
+    estimates = early_estimates(rec.estimates, rec.answers, rec.quotations)
+    if estimates:                                               # requests started the earlier way
+        estimate = estimates[-1]
         if estimate.status == LabourEstimate.SUBMITTED:
             return make(QUOTING, 'The labour estimate is waiting for the administrator.', 'Admin')
         if estimate.status == LabourEstimate.APPROVED:
