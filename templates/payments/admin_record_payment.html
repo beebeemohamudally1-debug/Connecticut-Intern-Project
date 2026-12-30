@@ -13,7 +13,7 @@
       {{ form.token }}{{ form.submission }}
       <div class="f2">
         {% if invoice.is_subscription %}
-        <div><label>Invoice for</label><input class="in" value="{{ invoice.get_subscription_plan_display }} subscription" readonly></div>
+        <div><label>Invoice for</label><input class="in" value="{{ invoice.plan_label }} subscription" readonly></div>
         <div><label>Handyman</label><input class="in" value="{{ invoice.subscription.handyman.get_full_name|default:invoice.subscription.handyman.username }}" readonly></div>
         {% else %}
         <div><label>Job reference</label><input class="in" value="{{ invoice.request.reference }}" readonly></div>
@@ -27,13 +27,13 @@
       <div style="display:flex;gap:12px;margin-top:24px">
         <button class="btn" type="submit">Confirm payment</button>
       </div>
-      <p class="sub" style="margin:12px 0 0">{% if part_payment_allowed %}Enter only what arrived. If it is less than the balance, the rest stays outstanding and the customer gets a receipt for this part.{% else %}This invoice is paid in one transfer for the full amount.{% endif %} Pressing the button twice, or refreshing the page, never records the payment twice.</p>
+      <p class="sub" style="margin:12px 0 0">{% if invoice.request_cancelled %}This job was cancelled, so nothing is owed. Confirm only the transfer the customer reported, if it arrived: you then record its refund.{% elif part_payment_allowed %}Enter only what arrived. If it is less than the balance, the rest stays outstanding and the customer gets a receipt for this part.{% else %}This invoice is paid in one transfer for the full amount.{% endif %} Pressing the button twice, or refreshing the page, never records the payment twice.</p>
     </form>
   </div>
   <div class="card">
     <h2>Invoice {{ invoice.number }}</h2>
     {% if invoice.is_subscription %}
-    <div class="row"><span class="mut">{{ invoice.get_subscription_plan_display }} subscription</span><span>MUR {{ invoice.total_amount|floatformat:"2g" }}</span></div>
+    <div class="row"><span class="mut">{{ invoice.plan_label }} subscription</span><span>MUR {{ invoice.total_amount|floatformat:"2g" }}</span></div>
     {% elif invoice.is_inspection %}
     <div class="row"><span class="mut">Inspection fee</span><span>MUR {{ invoice.total_amount|floatformat:"2g" }}</span></div>
     {% else %}
@@ -42,27 +42,31 @@
     {% endif %}
     <div class="row t"><span>Invoice total</span><span>MUR {{ invoice.total_amount|floatformat:"2g" }}</span></div>
     <div class="row"><span class="mut">Confirmed so far</span><span>MUR {{ confirmed|floatformat:"2g" }}</span></div>
+    {% if not invoice.nothing_due %}
     <div class="row t"><span>Remaining balance</span><span>MUR {{ balance|floatformat:"2g" }}</span></div>
     <div class="row"><span class="mut">Deadline</span><span>{{ invoice.due_date|date:"d/m/Y" }}</span></div>
+    {% endif %}
     <div class="row"><span class="mut">Status</span><span class="b ye">{{ invoice.status_label }}</span></div>
 
     <h2 style="margin-top:24px">Confirmed transfers</h2>
     {% for p in cleared %}
     <div class="row"><span>MUR {{ p.amount|floatformat:"2g" }} <span class="mut">· {{ p.date_received|date:"d/m/Y" }} · {{ p.reference }}</span></span>
-      <span>{% if p.receipt %}<a href="{% url 'payments:receipt_detail' p.receipt.pk %}">{{ p.receipt.number }}</a> <span class="mut">· MUR {{ p.receipt.balance_after|floatformat:"2g" }} left</span>{% endif %}</span></div>
+      <span>{% if p.receipt %}<a href="{% url 'payments:receipt_detail' p.receipt.pk %}">{{ p.receipt.number }}</a>{% if not invoice.nothing_due %} <span class="mut">· MUR {{ p.receipt.balance_after|floatformat:"2g" }} left</span>{% endif %}{% endif %}</span></div>
     {% empty %}<p class="sub">None yet.</p>{% endfor %}
 
     {% if pending %}
     <h2 style="margin-top:24px">Reported by the customer</h2>
     {% for p in pending %}
     <div class="row"><span>MUR {{ p.amount|floatformat:"2g" }} <span class="mut">· {{ p.date_received|date:"d/m/Y" }} · {{ p.reference }}</span></span>
-      <span>{% if p.proof %}<a href="{% url 'payments:transfer_proof' p.pk %}" target="_blank" rel="noopener">Proof</a> · {% endif %}<a href="?submission={{ p.pk }}">Use these details</a></span></div>
+      <span>{% if p.proof %}<a href="{% url 'payments:transfer_proof' p.pk %}" target="_blank" rel="noopener">Proof</a> · {% endif %}<a href="?submission={{ p.pk }}">Use these details</a>
+        {% if confirmed %}<form method="post" action="{% url 'payments:reported_transfer_close' p.pk %}" style="display:inline">{% csrf_token %} · <button class="btn o s" type="submit" onclick="return confirm('Close this transfer? The customer is told that the money did not arrive.')">It did not arrive</button></form>{% endif %}</span></div>
     {% endfor %}
     <p class="sub">Nothing changes on the invoice until you confirm the transfer.</p>
     {% endif %}
 
     {% if not confirmed %}
     <form method="post" action="{% url 'payments:invoice_cancel' invoice.pk %}" style="margin-top:16px">{% csrf_token %}
+      {% if invoice.pending_payments %}<label class="sub" style="display:flex;gap:8px;align-items:flex-start;margin-bottom:10px"><input type="checkbox" name="no_money_received" value="1" style="margin-top:3px"> No money arrived: I checked the bank. The reported transfer is closed and its sender is told.</label>{% endif %}
       <button class="btn o" type="submit" onclick="return confirm('Cancel invoice {{ invoice.number }}?')">Cancel invoice</button>
     </form>
     {% else %}

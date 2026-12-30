@@ -1,0 +1,23 @@
+/* My performance page: the chart of the last weeks. The measures use dashboard/css/performance.css. */
+
+/* the last weeks */
+.weeks{display:flex;align-items:flex-end;gap:8px;margin:20px 0 0;padding:0;list-style:none}
+.weeks li{position:relative;flex:1 1 0;min-width:0;border-radius:6px;outline-offset:4px}
+.weeks-plot{display:flex;flex-direction:column;justify-content:flex-end;align-items:center;height:150px;border-bottom:1px solid var(--line-strong)}
+.weeks-plot b{margin-bottom:4px;font-size:12px;font-weight:600;color:var(--ink)}
+.weeks-plot i{display:block;width:100%;max-width:36px;min-height:6px;flex-shrink:1;border-radius:4px 4px 0 0;background:var(--navy)}
+.weeks-plot i.is-zero{min-height:0;height:0}
+.weeks li:hover i,.weeks li:focus-visible i{background:var(--orange)}
+.weeks-day{display:block;height:18px;margin-top:8px;font-size:12px;line-height:18px;text-align:center;white-space:nowrap;color:var(--muted)}
+.weeks .is-now .weeks-day{font-weight:600;color:var(--ink)}
+.weeks-tip{position:absolute;bottom:calc(100% - 8px);left:50%;z-index:2;padding:6px 10px;border-radius:6px;font-size:12px;white-space:nowrap;color:#FFFFFF;background:var(--navy);transform:translateX(-50%);opacity:0;pointer-events:none}
+.weeks li:hover .weeks-tip,.weeks li:focus-visible .weeks-tip{opacity:1}
+.weeks li:nth-child(-n+2) .weeks-tip{left:0;transform:none}
+.weeks li:nth-last-child(-n+2) .weeks-tip{left:auto;right:0;transform:none}
+
+@media (max-width:767px){
+    .weeks{gap:4px}
+    .weeks-plot{height:120px}
+    .weeks li:not(:first-child):not(.is-now) .weeks-day{visibility:hidden}
+    .weeks .is-now .weeks-day{direction:rtl}
+}

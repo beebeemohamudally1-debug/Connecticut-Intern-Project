@@ -26,7 +26,7 @@
 .type-job, .payout-confirmed, .sub-active { color: #11836D; background: #E6F6EF; }
 .type-inspection, .sub-awaiting { color: #2866B1; background: #ECF3FA; }
 .type-subscription { color: #6B4FB3; background: #F1EDFB; }
-.type-additional, .payout-paid, .sub-cancelling, .sub-expiring { color: #A66A16; background: #FFF4DF; }
+.type-additional, .payout-paid, .sub-cancelling, .sub-expiring, .sub-grace { color: #A66A16; background: #FFF4DF; }
 .sub-lapsed, .sub-cancelled { color: #C84C55; background: #FDEBEC; }
 
 @media (max-width: 1023px) {
@@ -51,4 +51,10 @@
     font-weight: 600; color: var(--muted); text-align: left; }
   html:not(.rp-preview) .rp-table td.rp-empty { display: block; text-align: center; }
   html:not(.rp-preview) .rp-table td.rp-empty::before { content: none; }
+}
+
+/* The Subscriptions Report has six cards: keep them in one row on a computer */
+@media (min-width: 1024px) {
+  .rp-stats:has(> :nth-child(6)) { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .rp-stats:has(> :nth-child(6)) .rp-stat { padding: 10px 14px; }
 }

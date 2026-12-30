@@ -23,7 +23,7 @@ from django.urls import reverse
 
 from bookings.models import ServiceRequest
 from dashboard.permissions import role_required
-from payments.invoice_display import customer_badge
+from payments.invoice_display import customer_badge, nothing_due_note
 from payments.models import Invoice, MaterialPurchaseRequest, MaterialReceipt, Quotation
 from payments.quotations import approved_materials, final_waiting_for, latest_higher_cost
 
@@ -233,15 +233,15 @@ def payment_status(request, request_id):
         receipt = invoice.receipts.order_by('-issued_at', '-pk').first()      # the latest receipt
         inv = {
             'number': invoice.number, 'total': _money(invoice.total_amount),
-            # A refund recorded on an invoice not paid in full closes it: the refund state, not "Awaiting payment"
-            'status': customer_badge(invoice) if invoice.closed_by_refund else invoice.get_status_display(),
-            'tone': ('closed' if invoice.closed_by_refund else 'paid' if invoice.status == Invoice.PAID
+            # Nothing is due (a refund, a cancelled job, a new handyman): say that, not "Awaiting payment"
+            'status': customer_badge(invoice) if invoice.nothing_due else invoice.get_status_display(),
+            'tone': ('closed' if invoice.nothing_due else 'paid' if invoice.status == Invoice.PAID
                      else 'late' if invoice.is_overdue else 'wait'),
-            'closed': invoice.closed_by_refund,
+            'closed': invoice.nothing_due,
             'due': f'{invoice.due_date:%d %b %Y}', 'overdue': invoice.is_overdue,
             'saved': (f'{_money(saved.amount)} reported by the customer, awaiting verification' if saved else
                       'A refund was recorded, so no more payments are taken.' if invoice.closed_by_refund else ''),
-            'confirmed': _money(invoice.confirmed_total), 'balance': _money(0 if invoice.closed_by_refund else invoice.balance),
+            'confirmed': _money(invoice.confirmed_total), 'balance': _money(0 if invoice.nothing_due else invoice.balance),
             
             'receipt': receipt.number if receipt else '',
             # View Receipt pop-up (the payments team's receipt page is for customers only)
@@ -252,20 +252,29 @@ def payment_status(request, request_id):
                 'by': receipt.payment.recorded_by.get_full_name() or receipt.payment.recorded_by.username,
             } if receipt else None),
             'pay_url': (reverse('payments:invoice_record_payment', args=[invoice.pk]) + back
-                        if invoice.status == Invoice.ISSUED and not invoice.closed_by_refund else ''),
+                        if invoice.status == Invoice.ISSUED and not invoice.refuses_payments else ''),
         }
 
     if invoice and invoice.status == Invoice.ISSUED:
         paid += invoice.confirmed_total     # part payments confirmed on the job invoice (the quotations count once paid in full)
-    closed = bool(invoice and invoice.closed_by_refund)
+    closed, cancelled = bool(invoice and invoice.nothing_due), sr.status == ServiceRequest.STATUS_CANCELLED
+    if cancelled:
+        closed_label, closed_note = 'Job cancelled', 'This job was cancelled, so nothing is owed. ' + (
+            'Check the transfer the customer reported: confirm it if it arrived, then refund it.'
+            if inv and inv['pay_url'] else 'No more payments are taken.')
+    elif closed and not invoice.closed_by_refund:
+        closed_label, closed_note = invoice.status_label, nothing_due_note(invoice)
+    else:
+        closed_label, closed_note = 'Refund recorded', ('A refund was recorded on the job invoice, so no more payments '
+                                                        'are taken. Decide what happens to the request.')
     page = {
-        'closed': closed,
+        'closed': closed or cancelled, 'closed_label': closed_label, 'closed_note': closed_note,
         'request_id': sr.pk, 'reference': sr.reference, 'customer': _person_name(sr.customer),
         'service': sr.service_category or 'Service request',
         'checks': [{'label': l, 'detail': d, 'ok': ok} for l, d, ok in checks],
         'ready': ready, 'rows': rows, 'all_paid': all_paid,
-        'owed': _money(owed), 'paid': _money(paid), 'left': _money(0 if closed else owed - paid),
-        'refunded': _money(_refunded(invoice)) if closed else '',
+        'owed': _money(owed), 'paid': _money(paid), 'left': _money(0 if closed or cancelled else owed - paid),
+        'refunded': _money(_refunded(invoice)) if invoice and invoice.closed_by_refund else '',
         'purchase': purchase,
         'receipts': [{
             'id': r.pk, 'number': n, 'amount': _money(r.amount_spent), 'status': r.status, 'label': r.get_status_display(),
@@ -283,11 +292,11 @@ def payment_status(request, request_id):
                         + (final_waiting_for(purchase) or 'it is on its way.').lower())
                        if service and purchase and materials_used else ''),
         'schedule_url': (reverse('accounts_admin:appointment_schedule', args=['service']) + f'?request={sr.pk}'
-                         if all_paid else ''),
+                         if all_paid and not cancelled else ''),
         'invoice': inv,
         # Issue Invoice only once everything is checked and nothing is paid yet
         'issue_url': (reverse('payments:invoice_issue', args=[sr.pk]) + back
-                      if (ready or (service and service.status == Quotation.ACCEPTED)) and not inv and rows
+                      if not cancelled and (ready or (service and service.status == Quotation.ACCEPTED)) and not inv and rows
                       and not any(r['status'] == 'Paid' for r in rows) else ''),
         'invoices_url': reverse('payments:invoice_list'),
     }

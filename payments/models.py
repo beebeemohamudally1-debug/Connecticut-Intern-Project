@@ -1014,7 +1014,6 @@ class Invoice(models.Model):
     TYPE_CHOICES = [(JOB, 'Job invoice'), (INSPECTION, 'Inspection fee'), (SUBSCRIPTION, 'Handyman subscription'),
                     (ADDITIONAL, 'Extra materials')]
     PREFIXES = {JOB: 'INV', INSPECTION: 'INS', SUBSCRIPTION: 'SUB', ADDITIONAL: 'ADD'}
-    PLAN_CHOICES = [('monthly', 'Monthly'), ('yearly', 'Yearly')]
     ISSUED, PAID, CANCELLED = 'issued', 'paid', 'cancelled'
     STATUS_CHOICES = [(ISSUED, 'Awaiting payment'), (PAID, 'Paid'), (CANCELLED, 'Cancelled')]
 
@@ -1023,7 +1022,9 @@ class Invoice(models.Model):
     # Job and inspection invoices belong to a service request. Subscription invoices belong to a subscription.
     request = models.ForeignKey('bookings.ServiceRequest', null=True, blank=True, on_delete=models.PROTECT, related_name='invoices')
     subscription = models.ForeignKey('payments.HandymanSubscription', null=True, blank=True, on_delete=models.PROTECT, related_name='invoices')
-    subscription_plan = models.CharField(max_length=10, blank=True, choices=PLAN_CHOICES)
+    subscription_plan = models.CharField(max_length=30, blank=True)    # the plan's code (payments/plans.py)
+    plan_name = models.CharField(max_length=40, blank=True)            # the plan's name and length when this was issued:
+    plan_months = models.PositiveSmallIntegerField(null=True, blank=True)    # a later edit of the plan changes nothing here
     period_start = models.DateField(null=True, blank=True)     # subscription: first and last day this payment covers
     period_end = models.DateField(null=True, blank=True)
     labour_quotation = models.ForeignKey(Quotation, null=True, blank=True, on_delete=models.PROTECT, related_name='labour_invoices')
@@ -1038,6 +1039,8 @@ class Invoice(models.Model):
     status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=ISSUED)
     issued_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.PROTECT, related_name='invoices_issued')   # empty = issued by the system
     issued_at = models.DateTimeField(auto_now_add=True)
+    # A cancelled invoice whose money moved to the invoice of a new handyman's price (payments/new_price.py)
+    replaced_by = models.ForeignKey('self', null=True, blank=True, on_delete=models.PROTECT, related_name='replaces')
 
     class Meta:
         ordering = ['-issued_at']
@@ -1079,13 +1082,43 @@ class Invoice(models.Model):
         return self.invoice_type == self.SUBSCRIPTION
 
     @property
+    def plan_label(self):
+        """The plan's name as it was when this subscription invoice was issued."""
+        return self.plan_name or self.subscription_plan.replace('-', ' ').capitalize() or 'Handyman'
+
+    @property
     def is_additional(self):
         """The invoice for a higher material cost the customer approved (spec 5.5a, 5.12)."""
         return self.invoice_type == self.ADDITIONAL
 
     @property
     def is_overdue(self):
-        return self.status == self.ISSUED and self.due_date < timezone.localdate() and not self.closed_by_refund
+        return self.status == self.ISSUED and self.due_date < timezone.localdate() and not self.nothing_due
+
+    @property
+    def nothing_due(self):
+        """Not paid in full, but no money is asked for: the job was cancelled, a refund was recorded, or a new handyman
+        still has to send his price. The customer's pages, the administrator's pages and the PDF all follow this: no
+        balance, no deadline and no bank details (the words for it are in payments/invoice_display.py)."""
+        return self.status == self.ISSUED and (self.request_cancelled or self.closed_by_refund or self.on_pause)
+
+    @property
+    def on_pause(self):
+        """The handyman left a job that is partly paid: nothing is due until the next one sends his own price, which
+        gets a new invoice (payments/new_price.py)."""
+        if (self.status != self.ISSUED or self.invoice_type not in (self.JOB, self.ADDITIONAL)
+                or self.request_id is None or self.request_cancelled):
+            return False
+        if self.labour_quotation_id and self.labour_quotation.status == Quotation.CANCELLED:
+            return True
+        offers = set(self.request.handyman_responses.values_list('status', flat=True))
+        return 'ended' in offers and 'accepted' not in offers
+
+    @property
+    def request_cancelled(self):
+        """The job was cancelled after part of this was paid or reported: nothing more is owed, and the
+        administrator handles the money already received (bookings/cancellation.py)."""
+        return self.status == self.ISSUED and self.request_id is not None and self.request.status == 'cancelled'
 
     @property
     def processing_fee(self):
@@ -1106,8 +1139,10 @@ class Invoice(models.Model):
         if self.is_subscription:
             return self.subscription.handyman
         from bookings.models import ServiceRequestAssignment      # local import avoids a circular import
-        assignment = (ServiceRequestAssignment.objects.filter(service_request=self.request, status='accepted')
-                      .select_related('handyman').first())
+        # On a cancelled request nobody is "accepted" any more: show the one who had the job
+        wanted = ['accepted', 'ended'] if self.request.status == 'cancelled' else ['accepted']
+        assignment = (ServiceRequestAssignment.objects.filter(service_request=self.request, status__in=wanted)
+                      .select_related('handyman').order_by('status', '-sent_at').first())
         return assignment.handyman if assignment else None
 
     # ---- issuing ----
@@ -1262,7 +1297,11 @@ class Invoice(models.Model):
         if state == 'paid':
             return 'Paid'
         if state == 'cancelled':
-            return 'Cancelled'
+            return f'Replaced by {self.replaced_by.number}' if self.replaced_by_id else 'Cancelled'
+        if self.request_cancelled:
+            return 'Job cancelled'
+        if self.on_pause:
+            return 'Waiting for the new price'
         if self.is_overdue:
             return 'Overdue'
         return 'Partly paid' if state == 'partial' else 'Awaiting payment'
@@ -1317,17 +1356,33 @@ class Invoice(models.Model):
     REFUND_CLOSED_MESSAGE = ("A refund was recorded on this invoice, so it takes no more payments. If the payment "
                              "should count, cancel the refund first; if it was already completed, return the money "
                              "to the customer.")
+    JOB_CANCELLED_MESSAGE = ("This job was cancelled, so nothing is owed. Only a transfer the customer reported can "
+                             "still be confirmed, so that it can be refunded.")
 
     @property
     def closed_by_refund(self):
         """Not paid in full, but a refund was recorded: money is going back, so no more payments are taken."""
         return self.status == self.ISSUED and self.refunds.exclude(status=Refund.CANCELLED).exists()
 
+    @property
+    def refuses_payments(self):
+        """Nothing can be confirmed on it. On a cancelled job a transfer the customer reported still has to be checked:
+        the administrator confirms that one, so that it can be refunded, or closes it (bookings/cancellation.py)."""
+        if self.request_cancelled:
+            return not self.pending_payments.exists()
+        return self.closed_by_refund
+
+    @property
+    def refusal(self):
+        """Why refuses_payments, for the administrator."""
+        return self.JOB_CANCELLED_MESSAGE if self.request_cancelled else self.REFUND_CLOSED_MESSAGE
+
     def _confirm(self, by, amount, date_received, reference, token, submission):
         if self.status != self.ISSUED:
             raise ValidationError("A payment can only be confirmed for an invoice that is awaiting payment.")
-        if self.closed_by_refund:
-            raise ValidationError(self.REFUND_CLOSED_MESSAGE)
+        # On a cancelled job only the reported transfer itself, never another payment while it waits
+        if self.refuses_payments or self.request_cancelled and submission is None:
+            raise ValidationError(self.refusal)
         if amount is None or amount <= 0:
             raise ValidationError("The amount must be greater than zero.")
         if amount.as_tuple().exponent < -2:
@@ -1374,13 +1429,15 @@ class Invoice(models.Model):
         _require_role(by, 'admin', "Only an administrator can record a payment.")
         if self.status != self.ISSUED:
             raise ValidationError("A payment can only be recorded for an invoice that is awaiting payment.")
-        if self.closed_by_refund:
-            raise ValidationError(self.REFUND_CLOSED_MESSAGE)
+        if self.closed_by_refund or self.request_cancelled:
+            raise ValidationError(self.refusal)
         return InvoicePayment.objects.create(invoice=self, amount=amount, date_received=date_received,
                                              method=BANK_TRANSFER, reference=reference, status=InvoicePayment.PENDING)
 
     def _mark_paid(self, by, payment):
-        if self.invoice_type == self.JOB:
+        # On a cancelled request the money is only confirmed so it can be refunded: the quotation is not "paid"
+        # or the handyman was replaced (on_pause) and the money counts towards the next one's price
+        if self.invoice_type == self.JOB and not self.request_cancelled and not self.on_pause:
             # Keep the existing payment ledger in step: one Payment per quotation, written once, when
             # the invoice is paid in full
             for quotation in (self.labour_quotation, self.material_quotation):
@@ -1400,8 +1457,7 @@ class Invoice(models.Model):
         if self.invoice_type == self.SUBSCRIPTION:
             # Paying extends the handyman's listing: the receipt shows the period that is now covered
             self.period_start, self.period_end = self.subscription.activate_after_payment(
-                self.subscription_plan or None
-            )
+                self.subscription_plan or None, self.plan_months)
             self.save(update_fields=['period_start', 'period_end'])
 
         self.status = self.PAID
@@ -1488,12 +1544,37 @@ class Invoice(models.Model):
             return Refund.objects.create(invoice=invoice, payment=payment, kind=kind, reason=reason,
                                          amount=amount, note=(note or '').strip(), created_by=by)
 
+    def _close_report(self, payment, result):
+        payment.status = InvoicePayment.CLOSED
+        payment.save(update_fields=['status'])
+        if payment.submitted_by_id:
+            from notifications.services import notify_user          # local import avoids a circular import
+            notify_user(payment.submitted_by, 'other', f'Transfer for {self.number} closed',
+                        f'The transfer of MUR {payment.amount:,.2f} you reported for invoice {self.number} '
+                        f'did not arrive, {result}. Contact us if you did pay.')
+
     @transaction.atomic
-    def cancel(self, by):
+    def close_report(self, by, payment):
+        """The administrator checked the bank and one reported transfer never arrived. The invoice stays as it is
+        (use cancel() to cancel an unpaid one)."""
+        _require_role(by, 'admin', "Only an administrator can close a reported transfer.")
+        type(self).objects.select_for_update().get(pk=self.pk)
+        payment.refresh_from_db()
+        if payment.invoice_id != self.pk or payment.status != InvoicePayment.PENDING:
+            raise ValidationError("This transfer is not waiting to be checked any more.")
+        self._close_report(payment, 'so it was closed')
+
+    @transaction.atomic
+    def cancel(self, by, no_money_received=False):
+        """no_money_received: the administrator checked the bank and the transfers reported on this invoice never
+        arrived. They are then closed, and whoever reported them is told. Without it, a reported transfer blocks
+        the cancellation, so it is never left unanswered on a cancelled invoice."""
         _require_role(
             by, 'admin',
             "Only an administrator can cancel an invoice."
         )
+        locked = type(self).objects.select_for_update().get(pk=self.pk)     # a payment recorded at this moment
+        self.status = locked.status
 
         if self.status != self.ISSUED:
             raise ValidationError(
@@ -1507,6 +1588,16 @@ class Invoice(models.Model):
                 "so it cannot be cancelled. Handle the paid amount "
                 "as a refund or credit first."
             )
+
+        reported = list(self.pending_payments)
+        if reported and not no_money_received:
+            raise ValidationError(
+                f"A transfer of MUR {reported[0].amount:,.2f} was reported on this invoice and is not checked yet. "
+                "Check the bank first. If the money arrived, record the payment and refund it. If it did not, "
+                "tick \"No money arrived\" and cancel again."
+            )
+        for payment in reported:
+            self._close_report(payment, 'so it was closed and the invoice was cancelled')
 
         self.status = self.CANCELLED
         self.save(update_fields=['status'])
@@ -1544,8 +1635,9 @@ class InvoicePayment(models.Model):
 
     PENDING  = the customer reported a transfer (reference and optional proof); nobody has checked the bank yet.
     CLEARED  = an administrator checked the bank and confirmed the amount actually received.
-    CLOSED   = a report that was still waiting when the invoice was paid in full by other transfers. It is kept
-               for the record, but it no longer needs checking and it does not count towards the balance."""
+    CLOSED   = a report that was still waiting when the invoice was paid in full by other transfers, or when an
+               administrator cancelled the invoice after checking that the money never arrived. It is kept for the
+               record, but it no longer needs checking and it does not count towards the balance."""
 
     PENDING, CLEARED, CLOSED = 'pending', 'cleared', 'closed'
     STATUS_CHOICES = [(PENDING, 'Awaiting verification'), (CLEARED, 'Confirmed'), (CLOSED, 'Closed')]
@@ -1567,6 +1659,10 @@ class InvoicePayment(models.Model):
     token = models.UUIDField(null=True, blank=True, unique=True, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
     cleared_at = models.DateTimeField(null=True, blank=True)
+    # Not a new transfer: money of a replaced invoice that counts towards this one (payments/new_price.py). It has no
+    # receipt of its own, and reports of money received leave it out: the original transfer is already counted.
+    credit_from = models.OneToOneField('payments.Refund', null=True, blank=True, on_delete=models.PROTECT,
+                                       related_name='credited_as')
 
     class Meta:
         constraints = [
@@ -1614,9 +1710,9 @@ class Refund(models.Model):
 
     REFUND, CREDIT = 'refund', 'credit'
     KIND_CHOICES = [(REFUND, 'Refund'), (CREDIT, 'Credit')]
-    CANCELLED_JOB, DISPUTE, UNUSED_MATERIALS, OVERPAYMENT, OTHER = (
-        'cancelled_job', 'dispute', 'unused_materials', 'overpayment', 'other')
-    REASON_CHOICES = [(CANCELLED_JOB, 'Cancelled paid job'), (DISPUTE, 'Dispute outcome'),
+    CANCELLED_JOB, DISPUTE, UNUSED_MATERIALS, OVERPAYMENT, NEW_PRICE, OTHER = (
+        'cancelled_job', 'dispute', 'unused_materials', 'overpayment', 'new_price', 'other')
+    REASON_CHOICES = [(CANCELLED_JOB, 'Cancelled paid job'), (DISPUTE, 'Dispute outcome'), (NEW_PRICE, "New handyman's price"),
                       (UNUSED_MATERIALS, 'Unused materials'), (OVERPAYMENT, 'Overpayment'), (OTHER, 'Other')]
     PENDING, COMPLETED, CANCELLED = 'pending', 'completed', 'cancelled'
     STATUS_CHOICES = [(PENDING, 'Being processed'), (COMPLETED, 'Completed'), (CANCELLED, 'Cancelled')]
@@ -1673,6 +1769,8 @@ class Refund(models.Model):
 from .payouts import HandymanPayout, PayoutBatch  # noqa: E402,F401
 from .completion import JobCompletion  # noqa: E402,F401
 from .bank_details import HandymanBankDetails  # noqa: E402,F401
+from .kept import KeptAmount  # noqa: E402,F401
+from .plans import SubscriptionPlan  # noqa: E402,F401
 from .subscriptions import HandymanSubscription, SubscriptionReminder  # noqa: E402,F401
 
 

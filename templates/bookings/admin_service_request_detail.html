@@ -13,7 +13,9 @@
     chosen handyman cannot receive new requests), subscriptions_url,
     quotation_step (accepted only: text, button label, url - where the labour estimate / service
     quotation stands), appointment_url, job_url, show_response, list_url,
-    decline_url (review / rejected only: Decline Request pop-up, optional reason, request becomes Cancelled).
+    decline_url (review / rejected only: Decline Request pop-up, optional reason, request becomes Cancelled),
+    reassign_url and cancel_url (once a handyman accepted, until work starts: bookings/cancel_views.py),
+    asked (every handyman who was asked), cancelled (the request, when it is cancelled).
   The next action depends on the state:
     review    -> Forward Request (pop-up)
     forwarded -> wait for the handyman's answer
@@ -32,6 +34,7 @@
 {% block content %}
 <link rel="stylesheet" href="{% static 'payments/css/admin_quotation_lists.css' %}">
 <link rel="stylesheet" href="{% static 'bookings/css/admin_service_requests.css' %}?v=5">
+<link rel="stylesheet" href="{% static 'bookings/css/admin_reassign.css' %}?v=2">
 
 <a class="back" href="{{ page.list_url }}">&larr; Back to Request History</a>
 <div class="bar">
@@ -81,6 +84,84 @@
 </div>
 
 
+{% if page.cancelled %}
+<section class="card sr-box sr-cut">
+  <h2>Cancelled</h2>
+  <dl class="sr-dl">
+    <div><dt>When</dt><dd>{{ page.cancelled.cancelled_at|default:page.cancelled.updated_at|date:"d M Y, H:i" }}</dd></div>
+    <div><dt>By</dt><dd>{% if page.cancelled.cancelled_by %}{{ page.cancelled.cancelled_by.get_full_name|default:page.cancelled.cancelled_by.username }} ({{ page.cancelled.cancelled_by.get_role_display|lower }}){% else %}<span class="mut">Not recorded</span>{% endif %}</dd></div>
+    <div class="sr-wide"><dt>Reason</dt><dd class="sr-text">{{ page.cancelled.cancel_reason|default:"Not recorded" }}</dd></div>
+  </dl>
+  {% with m=page.money %}
+  <ul class="sr-money" aria-label="What happens to the money">
+    {% for r in m.refunds %}<li><span>{{ r.customer_status }}<span class="mut">{{ r.invoice.number }}{% if r.reference %} &middot; bank reference {{ r.reference }}{% endif %}</span></span><strong>MUR {{ r.amount|floatformat:"2g" }}</strong></li>{% endfor %}
+    {% for label, amount, note in m.kept %}<li><span>Kept: {{ label|lower }}{% if note %}<span class="mut">{{ note }}</span>{% endif %}</span><strong>MUR {{ amount|floatformat:"2g" }}</strong></li>{% endfor %}
+    {% if m.waits %}<li><span>Waiting for the material receipts<span class="mut">Review them. The refund is then worked out and created by itself.</span></span><strong>MUR {{ m.open|floatformat:"2g" }}</strong></li>
+    {% else %}{% for invoice, amount in m.open_rows %}<li><span>To decide<span class="mut">{{ invoice.number }}: refund it, or keep it and say why.</span></span><strong>MUR {{ amount|floatformat:"2g" }}</strong></li>{% endfor %}{% endif %}
+    {% if not m.refunds and not m.kept and not m.open_rows %}<li><span>Nothing was paid, so there is nothing to refund.</span></li>{% endif %}
+  </ul>
+  <div class="ra-btns">
+    {% if m.waits %}<a class="btn" href="#materials-bought">Review the receipts</a>
+    {% elif not m.waits %}{% for invoice, amount in m.open_rows %}<a class="btn" href="{% url 'payments:refund_create' invoice.pk %}">Refund {{ invoice.number }}</a>{% endfor %}{% if m.open_rows %}<button class="btn o" type="button" data-open="modal-keep">Keep the money</button>{% endif %}{% endif %}
+    <a class="btn o" href="{% url 'payments:refund_list' %}">Refunds and credits</a>
+  </div>
+  {% if m.open_rows and not m.waits %}
+  <dialog class="ql-modal" id="modal-keep" aria-labelledby="kp-title">
+    <form method="post" action="{% url 'bookings:admin_keep_rest' page.pk %}">
+      {% csrf_token %}
+      <h2 id="kp-title" class="sr-center">Keep MUR {{ m.open|floatformat:"2g" }}?</h2>
+      <p class="mut sr-center">This money is not refunded. The customer reads your reason.</p>
+      <label class="sr-label" for="kp-note">Reason</label>
+      <textarea class="in" id="kp-note" name="note" rows="3" minlength="10" maxlength="500" required placeholder="For example: the handyman came at 09:10 and nobody was at home"></textarea>
+      <div class="ql-btns"><button class="btn o" type="button" data-close>Close</button><button class="btn soft-red" type="submit">Keep the money</button></div>
+    </form>
+  </dialog>
+  {% endif %}
+  {% endwith %}
+</section>
+{% endif %}
+
+{% if page.materials %}
+<section class="card sr-box sr-cut" id="materials-bought">
+  <h2>Materials already bought</h2>
+  <p class="mut">Bought by a handyman who is no longer on this request. The materials stay with the customer, who paid for them. Repay the handyman what is approved here: it is not part of a job payout.</p>
+  <ul class="sr-money">
+    {% for row in page.materials %}{% with name=row.handyman.get_full_name|default:row.handyman.username %}
+    {% for r in row.waiting %}<li><span>{{ name }}: receipt to review<span class="mut">Uploaded {{ r.created_at|date:"d M Y" }}{% if r.image %} &middot; <a href="{{ r.image.url }}" target="_blank" rel="noopener">View image</a>{% endif %}</span></span>
+      <span class="sr-review"><strong>MUR {{ r.amount_spent|floatformat:"2g" }}</strong>
+        <form method="post" action="{% url 'payments:receipt_action' r.pk %}">{% csrf_token %}<input type="hidden" name="next" value="{{ request.path }}#materials-bought"><button class="btn soft-green s" type="submit" name="action" value="approve">Approve</button></form>
+        <button class="btn soft-red s" type="button" data-open="modal-receipt-{{ r.pk }}">Reject</button></span></li>{% endfor %}
+    {% if row.approved %}<li><span>To repay {{ name }}<span class="mut">From approved receipts</span></span><strong>MUR {{ row.approved|floatformat:"2g" }}</strong></li>{% endif %}
+    {% endwith %}{% endfor %}
+  </ul>
+  {% for row in page.materials %}{% for r in row.waiting %}<dialog class="ql-modal" id="modal-receipt-{{ r.pk }}" aria-labelledby="rr-title-{{ r.pk }}">
+    <form method="post" action="{% url 'payments:receipt_action' r.pk %}">
+      {% csrf_token %}<input type="hidden" name="next" value="{{ request.path }}#materials-bought"><input type="hidden" name="action" value="reject">
+      <h2 id="rr-title-{{ r.pk }}" class="sr-center">Reject this receipt?</h2>
+      <p class="mut sr-center">MUR {{ r.amount_spent|floatformat:"2g" }} is then refunded to the customer, and the handyman is not repaid.</p>
+      <label class="sr-label" for="rr-note-{{ r.pk }}">Reason</label>
+      <textarea class="in" id="rr-note-{{ r.pk }}" name="note" rows="3" required placeholder="For example: the amount does not match the image"></textarea>
+      <div class="ql-btns"><button class="btn o" type="button" data-close>Close</button><button class="btn soft-red" type="submit">Reject Receipt</button></div>
+    </form>
+  </dialog>{% endfor %}{% endfor %}
+</section>
+{% endif %}
+
+{% if page.asked %}
+<section class="card sr-box sr-cut">
+  <h2>Handymen asked</h2>
+  <ul class="sr-asked">
+    {% for a in page.asked %}<li>
+      <div><a href="{% url 'accounts_admin:handyman_profile' a.pk %}">{{ a.name }}</a>
+        <span class="mut">Asked {{ a.sent|date:"d M Y" }}{% if a.answered %} &middot; answered {{ a.answered|date:"d M Y" }}{% endif %}{% if a.ended %} &middot; ended {{ a.ended|date:"d M Y" }}{% endif %}</span>
+        {% if a.why or a.note %}<p>{{ a.why }}{% if a.why and a.note %}: {% endif %}{{ a.note }}</p>{% endif %}
+        {% if a.no_show %}<a href="{% url 'payments:penalty_list' %}?user={{ a.pk }}&amp;request={{ page.pk }}">Record a penalty</a>{% endif %}</div>
+      <span class="sr-resp is-{{ a.tone }}">{{ a.label }}</span>
+    </li>{% endfor %}
+  </ul>
+</section>
+{% endif %}
+
 {% if page.inspections %}
 <section class="card sr-box sr-inspection">
   <h2>Inspection Request</h2>
@@ -111,12 +192,16 @@
       {% elif page.state == 'accepted' %}{{ page.quotation_step.0 }}
       {% elif page.state == 'rejected' %}The customer has been told to choose another handyman.
       {% elif page.state == 'released' %}The quotation was declined or expired. The customer can now choose another handyman.
+      {% elif page.state == 'left' %}{{ page.handyman }} left the job and nothing is paid. The customer has been told to choose another handyman. You can also choose one.
+      {% elif page.state == 'reassign' %}The customer already paid and nobody is on this job. Reassign it: the new handyman sets his own price and what the customer paid counts towards it. Or cancel it and refund the customer.
       {% elif page.state == 'booked' %}The service is booked.{% if page.job_url %} Follow the work in Work Progress.{% endif %}
       {% elif page.state == 'completed' %}The job is completed.
       {% else %}This request was cancelled.{% endif %}
     </p>
   </div>
   <div class="sr-actions">
+    {% if page.cancel_url %}<a class="btn soft-red" href="{{ page.cancel_url }}">Cancel and refund</a>{% endif %}
+    {% if page.reassign_url %}<a class="btn {% if page.state == 'reassign' or page.state == 'left' %}o sr-main{% else %}soft-blue{% endif %}" href="{{ page.reassign_url }}">Reassign handyman</a>{% endif %}
     {% if page.decline_url %}<button class="btn soft-red" type="button" data-open="modal-decline">Decline Request</button>{% endif %}
     {% if page.state == 'review' and page.handyman_block == 'subscription' or page.state == 'review' and page.handyman_block == 'approval' %}<button class="btn o sr-main" type="button" disabled title="{% if page.handyman_block == 'subscription' %}{{ page.handyman }}'s subscription is not active{% else %}{{ page.handyman }} is not approved{% endif %}">Forward Request</button>
     {% elif page.state == 'review' and page.handyman_pk %}<button class="btn o sr-main" type="button" data-open="modal-forward">Forward Request</button>

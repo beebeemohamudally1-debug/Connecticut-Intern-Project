@@ -1,7 +1,10 @@
+from django import forms
 from django.contrib import admin
 
 from .models import (DocumentCounter, HandymanSubscription, Invoice, InvoicePayment, LabourEstimate, MaterialPurchaseRequest,
-                     MaterialReceipt, Payment, Quotation, QuotationLine, Receipt, Refund, SubscriptionReminder)
+                     MaterialReceipt, Payment, Quotation, QuotationLine, Receipt, Refund, SubscriptionPlan,
+                     SubscriptionReminder)
+from .plans import plan_choices
 
 admin.site.register(LabourEstimate)
 admin.site.register(MaterialPurchaseRequest)
@@ -58,6 +61,26 @@ class HandymanSubscriptionAdmin(admin.ModelAdmin):
     list_display = ('handyman', 'plan', 'expires_on', 'auto_renew', 'cancelled_at')
     list_filter = ('plan', 'auto_renew')
     search_fields = ('handyman__username', 'handyman__email')
+
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+        if db_field.name == 'plan':                     # only a plan that exists
+            return forms.ChoiceField(choices=plan_choices(), label='Plan')
+        return super().formfield_for_dbfield(db_field, request, **kwargs)
+
+
+@admin.register(SubscriptionPlan)
+class SubscriptionPlanAdmin(admin.ModelAdmin):
+    """Read only: plans are changed on the Manage plans page, which checks the rules."""
+    list_display = ('name', 'code', 'price', 'months', 'is_active', 'updated_by', 'updated_at')
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 admin.site.register(SubscriptionReminder)
