@@ -166,6 +166,7 @@
       });
       /* options nobody covers say so (they stay selectable; the message below explains) */
       var mark = function (select, covered) {
+        if (!select.options) return;          /* a hidden field (the choose-another page) has no options to mark */
         Array.prototype.forEach.call(select.options, function (o) {
           if (!o.value) return;
           if (o.getAttribute('data-label') === null) {
