@@ -244,7 +244,6 @@
         {% else %}
         <button class="cp-btn is-primary" name="accept" value="1" type="submit" data-cp-confirm="Accept this quotation for MUR {{ quotation.total_amount }}? You will then get an invoice to pay by bank transfer.">Accept quotation</button>
         <button class="cp-btn is-light" name="decline" value="1" type="submit" data-cp-confirm="Decline this quotation?{% if quotation.is_service %} This handyman is released and you can choose another one for the same request. If you only want a change, use Request revision instead.{% else %} You can request help again later.{% endif %}">Decline quotation</button>
-        <button class="cp-btn is-light" name="decline" value="1" type="submit" data-cp-confirm="Decline this quotation? You can request help again later.">Decline quotation</button>
         {% endif %}
       </form>
       <hr class="cp-divider">

@@ -251,12 +251,17 @@ def handyman_dashboard(request):
     })
 
 
+def _released_ids(sr):
+    """The handymen whose part ended because their quotation was declined or expired."""
+    from bookings.models import ServiceRequestAssignment
+    return {a.handyman_id for a in sr.handyman_responses.all() if a.status == ServiceRequestAssignment.STATUS_RELEASED}
+
+
 def _has_current_quotation(sr):
     """A quotation that still counts: earlier versions, declined and expired ones, and anything from a released
     handyman are history (bookings.services.current_quotations, read from the prefetched records here)."""
-    from bookings.models import ServiceRequestAssignment
-    gone = {a.handyman_id for a in sr.handyman_responses.all() if a.status == ServiceRequestAssignment.STATUS_RELEASED}
-    return any(q.status not in ('declined', 'expired', 'replaced')
+    gone = _released_ids(sr)
+    return any(q.status not in ('cancelled', 'declined', 'expired', 'replaced')
                and (q.labour_estimate is None or q.labour_estimate.handyman_id not in gone)
                for q in sr.quotations.all())
 
@@ -354,8 +359,8 @@ def job_requests(request):
             and sr.status == ServiceRequest.STATUS_ASSIGNED
             and a.inspection is None
             and not _has_current_quotation(sr)
-            and not any(q.status != 'cancelled' for q in sr.quotations.all())
             and not any(v.appointment_type == Appointment.TYPE_INSPECTION and v.status != Appointment.STATUS_CANCELLED
+                        and v.handyman_id not in _released_ids(sr)
                         for v in sr.appointments.all())       # an earlier handyman already visited
         )
         # the inspection visit (not a cancelled one), and whether it can be marked as done
@@ -365,8 +370,6 @@ def job_requests(request):
         a.visit_can_be_done = bool(a.visit and can_complete_inspection(a.visit))
         a.fee_refunded = bool(a.inspection and a.inspection.status == 'accepted' and fee_refunded(sr))
         a.can_quote_now = sr.status == ServiceRequest.STATUS_ASSIGNED and not _has_current_quotation(sr)
-        a.can_quote_now = (sr.status == ServiceRequest.STATUS_ASSIGNED
-                           and not any(q.status != 'cancelled' for q in sr.quotations.all()))
 
     return render(
         request,

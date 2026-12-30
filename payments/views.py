@@ -738,7 +738,9 @@ def _sent_or_held_message(request, quotation):
 
 
 def _quotation_form_page(request, service_request, *, form, rows, supplies=(), quotation=None):
+    from bookings.cancellation import earlier_price           # local import avoids a circular import
     return render(request, 'payments/handyman_quotation_form.html', {
+        'price': earlier_price(service_request),              # the customer already paid the first handyman's price
         'form': form, 'rows': rows or [{}], 'supplies': list(supplies) or [{}],
         # The customer's own list: not when the handyman buys the materials (unless rows are already filled in)
         # The handyman's priced materials: not when the customer provides them (unless rows are already filled in)
@@ -746,11 +748,6 @@ def _quotation_form_page(request, service_request, *, form, rows, supplies=(), q
                                or any(row.get('description') for row in rows)),
         'customer_supplies': (service_request.materials_provider != ServiceRequest.MATERIALS_HANDYMAN
                               or any(row.get('description') for row in supplies)), 'service_request': service_request, 'quotation': quotation,
-def _quotation_form_page(request, service_request, *, form, rows, quotation=None):
-    from bookings.cancellation import earlier_price           # local import avoids a circular import
-    return render(request, 'payments/handyman_quotation_form.html', {
-        'price': earlier_price(service_request),              # the customer already paid the first handyman's price
-        'form': form, 'rows': rows or [{}], 'service_request': service_request, 'quotation': quotation,
         'fee_percent': processing_fee_percent(),
     })
 
@@ -1294,16 +1291,15 @@ def quotation_detail(request, pk):
     if request.method == 'POST':
         done = False
 
+        money = new_price.position(quotation)       # a new handyman's price on a job that is already invoiced
+
         if quotation.past_validity and service_quotes.expire_quotation(quotation):     # the daily command has not run yet
             if can_choose_another(quotation.request):
                 messages.info(request, 'This quotation has expired. You can choose another handyman.')
             else:
                 messages.info(request, 'This quotation has expired. Our team will contact you about the next step.')
 
-        elif 'accept' in request.POST:
-        money = new_price.position(quotation)       # a new handyman's price on a job that is already invoiced
-
-        if money is not None and 'accept' in request.POST:
+        elif money is not None and 'accept' in request.POST:
             if _run(request, lambda: new_price.approve(quotation, request.user, request.POST.get('seen', '')),
                     'You approved the new price. '
                     + (f'Pay the difference of MUR {money.to_pay:,.2f} from your Invoices.' if money.to_pay else
@@ -1313,13 +1309,13 @@ def quotation_detail(request, pk):
                 service_quotes.notify_handyman_answer(quotation)
             return redirect('payments:quotation_detail', pk=pk)
 
-        if money is not None and (money.paid or money.unchecked) and 'decline' in request.POST:
+        elif money is not None and (money.paid or money.unchecked) and 'decline' in request.POST:
             if _run(request, lambda: new_price.decline(quotation, request.user),
                     'You declined the price. Your payment is safe: we look for another handyman.'):
                 return redirect('customer_portal:request_submitted', pk=quotation.request_id)
             return redirect('payments:quotation_detail', pk=pk)
 
-        if 'accept' in request.POST:
+        elif 'accept' in request.POST:
             done = _run(
                 request,
                 lambda: quotation.accept(request.user),

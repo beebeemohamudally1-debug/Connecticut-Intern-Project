@@ -298,14 +298,10 @@ def admin_request_detail(request, pk):
         'response': {
             'label': {'review': 'Not yet forwarded', 'forwarded': 'Waiting for answer', 'cancelled': 'Cancelled'}.get(state)
                      or (latest.get_status_display() if latest else 'Not yet forwarded'),
-            'tone': 'bad' if state == 'cancelled' else {'accepted': 'ok', 'rejected': 'bad', 'released': 'bad'}.get(latest.status if latest else '', 'wait'),
-            # A cancelled request shows that instead of the handyman's last answer
-            'details': details['cancelled'] if state == 'cancelled' else (
-                latest.response_note if latest and latest.response_note and state != 'released' else details.get(state, '')),
-            'tone': 'bad' if state == 'cancelled' else {'accepted': 'ok', 'rejected': 'bad', 'ended': 'bad'}.get(latest.status if latest else '', 'wait'),
+            'tone': 'bad' if state == 'cancelled' else {'accepted': 'ok', 'rejected': 'bad', 'ended': 'bad', 'released': 'bad'}.get(latest.status if latest else '', 'wait'),
             # A cancelled request shows that instead of the handyman's last answer
             'details': (sr.cancel_reason or details['cancelled']) if state == 'cancelled' else (
-                latest.response_note if latest and latest.response_note and state not in ('left', 'reassign') else details.get(state, '')),
+                latest.response_note if latest and latest.response_note and state not in ('left', 'reassign', 'released') else details.get(state, '')),
             'on': f'{timezone.localtime(latest.responded_at):%d %b %Y}' if latest and latest.responded_at and state != 'cancelled' else '',
         },
         'handyman_pk': handyman.pk if handyman else '',
@@ -315,8 +311,7 @@ def admin_request_detail(request, pk):
         'forward_url': reverse('bookings:admin_forward_request', args=[sr.pk]),
         'notify_url': reverse('bookings:admin_notify_rejection', args=[sr.pk]),
         # Decline: any time before a handyman accepts
-        'decline_url': reverse('bookings:admin_decline_request', args=[sr.pk]) if state in ('review', 'forwarded', 'rejected', 'released') else '',
-        'decline_url': reverse('bookings:admin_decline_request', args=[sr.pk]) if state in ('review', 'forwarded', 'rejected') and not can_reassign else '',
+        'decline_url': reverse('bookings:admin_decline_request', args=[sr.pk]) if state in ('review', 'forwarded', 'rejected', 'released') and not can_reassign else '',
         # Somebody accepted it before: give it to another handyman, or cancel it and refund
         'reassign_url': reverse('bookings:admin_reassign', args=[sr.pk]) if can_reassign else '',
         'cancel_url': reverse('bookings:admin_cancel_request', args=[sr.pk]) if can_reassign and cancel_plan(sr).allowed else '',

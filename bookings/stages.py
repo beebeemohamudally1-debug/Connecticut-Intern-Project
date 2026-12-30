@@ -86,12 +86,11 @@ class Stage:
     @property
     def short(self):
         """The label for small badges."""
-        if self.key == DECLINED and not self.label.startswith('Quotation '):   # a quotation ending keeps its own
         if self.key == DECLINED and self.left:
             return {'withdrew': 'Handyman withdrew', 'replaced': 'Handyman replaced', 'price': 'New price declined'}[self.left]
         if self.key == CANCELLED and self.money in ('refund', 'decide'):
             return {'refund': 'Cancelled · refund due', 'decide': 'Cancelled · to decide'}[self.money]
-        if self.key == DECLINED:
+        if self.key == DECLINED and not self.label.startswith('Quotation '):   # a quotation ending keeps its own
             return 'Handyman not answered' if self.unanswered else 'Handyman declined'
         return self.label
 
@@ -123,8 +122,6 @@ def with_records(queryset):
     return queryset.prefetch_related(
         'handyman_responses__handyman', 'labour_estimates', 'inspection_requests', 'appointments__events',
         Prefetch('quotations', queryset=Quotation.objects.select_related('payment', 'labour_estimate')),
-        Prefetch('invoices', queryset=Invoice.objects.prefetch_related('payments', 'refunds')),
-        Prefetch('quotations', queryset=Quotation.objects.select_related('payment')),
         Prefetch('invoices', queryset=Invoice.objects.prefetch_related('payments', 'refunds', 'kept_amounts')),
         Prefetch('jobs', queryset=Job.objects.select_related('completion', 'payout').prefetch_related(
             Prefetch('complaints', queryset=Complaint.objects.all()),
@@ -423,6 +420,8 @@ def _without_released(rec):
     rec.estimates = [e for e in rec.estimates if e.handyman_id not in gone]
     rec.appointments = [a for a in rec.appointments if a.handyman_id not in gone]
     rec.inspection_asks = [a for a in rec.inspection_asks if a.handyman_id not in gone]
+
+
 def _handyman_left(rec):
     """The handyman left the job (withdrew, or an administrator reassigned it) and nobody has taken it yet.
     Unpaid: the customer chooses another handyman. Paid: an administrator finds the next one, who sets his own price
@@ -523,13 +522,12 @@ def stage_of(sr):
         return make(COMPLETED)
     if rec.service_appointments(Appointment.STATUS_CONFIRMED):
         return make(BOOKED)
-    left = _handyman_left(rec)
-    if left is not None:
-        return left
-
     latest = rec.answers[-1] if rec.answers else None
     if latest and latest.status == ServiceRequestAssignment.STATUS_RELEASED:
         return _choosing_another(rec, latest.handyman_id)
+    left = _handyman_left(rec)
+    if left is not None:
+        return left
     _without_released(rec)
 
     main = [q for q in rec.quotations if q.quotation_type in (Quotation.SERVICE, Quotation.LABOUR)
@@ -639,7 +637,8 @@ def timeline_of(sr):
     events = [(sr.created_at, f'Request {sr.reference} submitted')]
     for answer in rec.answers:
         events.append((answer.sent_at, f'Sent to {_name(answer.handyman)}'))
-        if answer.responded_at and answer.status in (ServiceRequestAssignment.STATUS_ACCEPTED, ServiceRequestAssignment.STATUS_ENDED):
+        if answer.responded_at and answer.status in (ServiceRequestAssignment.STATUS_ACCEPTED, ServiceRequestAssignment.STATUS_ENDED,
+                                                  ServiceRequestAssignment.STATUS_RELEASED):
             events.append((answer.responded_at, f'Accepted by {_name(answer.handyman)}'))
             if answer.ended_at and answer.end_reason != ServiceRequestAssignment.END_CUSTOMER_CANCELLED:
                 name = _name(answer.handyman)

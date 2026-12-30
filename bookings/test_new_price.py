@@ -14,6 +14,7 @@ from payments.kept import KeptAmount
 from payments.models import Invoice, InvoicePayment, MaterialReceipt, Quotation, Refund, request_payment_state
 from payments.overdue import remind_overdue
 from payments.payouts import payable_limit
+from payments.quotations import submit_service_quotation
 
 from . import cancellation, services
 from .cancellation import cancel_plan
@@ -232,7 +233,22 @@ class TheCustomerDeclines(NewPriceBase):
         quotation = self.price(who=self.anna)
         self.answer(quotation, decline='1')
         self.refresh()
-        self.assertEqual(self.offer.status, 'accepted')
+        self.assertEqual(self.offer.status, 'released')       # spec 11.5: the customer chooses another handyman
+
+    def test_the_new_price_waits_for_the_materials_to_be_confirmed_again(self):
+        self.first, self.old = self.paid()
+        self.next(self.bruno, reason='no_show')
+        self.assertIsNone(self.sr.materials_confirmed_at)
+        quotation = submit_service_quotation(
+            self.bruno, self.sr, work_to_do='Replace the leaking kitchen tap and test it', parts_or_areas='Kitchen sink',
+            labour_amount='1000', materials=[{'description': 'Mixer tap', 'quantity': 1, 'unit_price': '500'}])
+        self.assertEqual(quotation.status, 'held')
+        self.page(self.admin, 'payments:quotation_confirm_provider', quotation.pk, post={'provider': 'handyman'})
+        self.page(self.admin, 'payments:quotation_check', quotation.pk, post={'action': 'approve'})
+        quotation.refresh_from_db()
+        self.assertEqual(quotation.status, 'sent')
+        new, _ = self.approve(quotation)
+        self.assertEqual(new.status, 'paid')
 
 
 class ReportedTransfers(NewPriceBase):

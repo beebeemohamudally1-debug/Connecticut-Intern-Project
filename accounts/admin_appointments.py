@@ -55,11 +55,6 @@ def _payment_checks(sr):
     must be accepted and paid too. The quotations are the ones bookings.services.service_payment_readiness
     checks, so a Service Quotation (labour and materials together) counts as the service quotation here too.
     """
-    quotes = list(sr.quotations.exclude(status__in=[Quotation.CANCELLED, Quotation.DECLINED, Quotation.EXPIRED,
-                                                Quotation.REPLACED])
-                  .select_related('payment').order_by('-created_at')) if sr else []
-    labour = next((q for q in quotes if q.quotation_type == Quotation.LABOUR), None)
-    material = next((q for q in quotes if q.quotation_type == Quotation.MATERIAL), None)
     readiness = service_payment_readiness(sr) if sr else {'labour': None, 'material': None, 'ready': False}
     labour, material = readiness['labour'], readiness['material']
 

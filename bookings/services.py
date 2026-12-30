@@ -119,25 +119,20 @@ def send_request(service_request, customer_url=''):
 
 
 def can_choose_another(service_request):
-    """True when the customer may pick someone else: the last handyman declined, has not answered within
-    HANDYMAN_RESPONSE_HOURS, or was released because their quotation was declined or expired."""
-    """True when the customer may pick someone else: the last handyman declined, left the job, or has not
-    answered within HANDYMAN_RESPONSE_HOURS. Never once the job is paid (bookings/cancellation.py)."""
+    """True when the customer may pick someone else: the last handyman declined, left the job, has not answered
+    within HANDYMAN_RESPONSE_HOURS, or was released because their quotation was declined or expired. Never once
+    the job is paid (bookings/cancellation.py)."""
     if service_request.status in (ServiceRequest.STATUS_CANCELLED, ServiceRequest.STATUS_COMPLETED,
                                   ServiceRequest.STATUS_BOOKED):
         return False
     latest = service_request.handyman_responses.order_by('-sent_at', '-pk').first()
     if latest is None:
         return False
-    if latest.status in (ServiceRequestAssignment.STATUS_REJECTED, ServiceRequestAssignment.STATUS_RELEASED):
-        return True
-    if latest.status != ServiceRequestAssignment.STATUS_SENT:
-        return False
-    return latest.sent_at <= timezone.now() - timedelta(hours=settings.HANDYMAN_RESPONSE_HOURS)
     if latest.status == ServiceRequestAssignment.STATUS_SENT:
         free = latest.sent_at <= timezone.now() - timedelta(hours=settings.HANDYMAN_RESPONSE_HOURS)
-    else:           # declined, or accepted and then left the job
-        free = latest.status in (ServiceRequestAssignment.STATUS_REJECTED, ServiceRequestAssignment.STATUS_ENDED)
+    else:           # declined, accepted and then left the job, or released by their quotation
+        free = latest.status in (ServiceRequestAssignment.STATUS_REJECTED, ServiceRequestAssignment.STATUS_ENDED,
+                                 ServiceRequestAssignment.STATUS_RELEASED)
     from .cancellation import already_paid
     return free and not already_paid(service_request)      # already paid: the administrator finds the next one
 
@@ -157,7 +152,7 @@ def without_released(service_request, records, handyman='handyman'):
 def current_quotations(service_request):
     """The quotations that still count for the handyman who has the request now. Earlier versions, declined and
     expired ones, and anything from a released handyman stay saved as history."""
-    closed = [Quotation.DECLINED, Quotation.EXPIRED, Quotation.REPLACED]
+    closed = [Quotation.CANCELLED, Quotation.DECLINED, Quotation.EXPIRED, Quotation.REPLACED]
     return without_released(service_request, service_request.quotations.exclude(status__in=closed),
                             'labour_estimate__handyman')
 
@@ -678,7 +673,6 @@ def request_inspection(service_request, handyman, reason):
             handyman=handyman, status=ServiceRequestAssignment.STATUS_ACCEPTED).exists():
         raise ValidationError('You can request an inspection only for a request you accepted and have not booked.')
     if current_quotations(sr).exists():
-    if Quotation.objects.filter(request=sr).exclude(status=Quotation.CANCELLED).exists():
         raise ValidationError('A quotation already exists for this request.')
     if sr.inspection_requests.filter(handyman=handyman).exists():
         raise ValidationError('You already requested an inspection for this request.')
@@ -715,19 +709,20 @@ def can_answer_inspection(inspection):
         and sr.status == ServiceRequest.STATUS_ASSIGNED
         and sr.handyman_responses.filter(handyman=inspection.handyman_id,
                                          status=ServiceRequestAssignment.STATUS_ACCEPTED).exists()
-        and not current_quotations(sr).exists()
-        and not has_active_inspection_visit(sr, inspection.handyman_id)
-        and not sr.quotations.exclude(status=Quotation.CANCELLED).exists()     # an earlier handyman's price
+        and not current_quotations(sr).exists()     # includes an earlier handyman's price
         and not has_active_inspection_visit(sr)
     )
 
 
 def has_active_inspection_visit(service_request, handyman=None):
-    """A visit that is proposed, confirmed or done. `handyman` (or their id): only that handyman's visits."""
+    """A visit that is proposed, confirmed or done. `handyman` (or their id): only that handyman's visits.
+    Without it, the visits of handymen released by a declined or expired quotation do not count."""
     visits = service_request.appointments.filter(
         appointment_type=Appointment.TYPE_INSPECTION).exclude(status=Appointment.STATUS_CANCELLED)
     if handyman is not None:
         visits = visits.filter(handyman=handyman)
+    else:
+        visits = without_released(service_request, visits)
     return visits.exists()
 
 

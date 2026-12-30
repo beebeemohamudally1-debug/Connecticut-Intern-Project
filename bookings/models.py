@@ -108,10 +108,9 @@ class ServiceRequestAssignment(models.Model):
     STATUS_SENT = 'sent'
     STATUS_ACCEPTED = 'accepted'
     STATUS_REJECTED = 'rejected'
-    STATUS_WITHDRAWN = 'withdrawn'
-    STATUS_RELEASED = 'released'      # accepted, then the customer declined the quotation or it expired
     STATUS_WITHDRAWN = 'withdrawn'      # taken back before the handyman answered
     STATUS_ENDED = 'ended'              # the handyman accepted, then left or was replaced, or the request was cancelled
+    STATUS_RELEASED = 'released'      # accepted, then the customer declined the quotation or it expired
     STATUS_CHOICES = [
         (STATUS_SENT, 'Sent'),
         (STATUS_ACCEPTED, 'Accepted'),

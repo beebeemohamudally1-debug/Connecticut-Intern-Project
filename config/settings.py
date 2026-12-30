@@ -225,6 +225,7 @@ HANDYMAN_RESPONSE_HOURS = 24
 # A Service Quotation the customer has not answered expires after this many days. The admin Settings page
 # overrides it.
 QUOTATION_VALID_DAYS = 14
+
 # The order of handymen in lists: 'stars' = star rating first. 'score' = a combined score of rating, response rate and
 # on-time arrival (dashboard/ranking.py). Keep 'stars' until there is enough data for the score to be fair.
 HANDYMAN_RANKING_MODE = 'stars'
