@@ -118,16 +118,18 @@ class ServiceRequestAssignment(models.Model):
     ASKED = (STATUS_SENT, STATUS_ACCEPTED, STATUS_REJECTED, STATUS_ENDED)
 
     # Why an accepted offer ended, and who ended it. The performance pages count these.
-    END_NO_SHOW, END_UNAVAILABLE, END_CUSTOMER_CANCELLED, END_PRICE, END_OTHER = (
-        'no_show', 'unavailable', 'customer_cancelled', 'price_declined', 'other')
+    END_NO_SHOW, END_UNAVAILABLE, END_CUSTOMER_CANCELLED, END_PRICE, END_NO_QUOTATION, END_OTHER = (
+        'no_show', 'unavailable', 'customer_cancelled', 'price_declined', 'no_quotation', 'other')
     END_REASON_CHOICES = [
         (END_NO_SHOW, 'Did not show up'),
         (END_UNAVAILABLE, 'Not available any more'),
         (END_CUSTOMER_CANCELLED, 'Request cancelled'),
         (END_PRICE, 'Price declined'),
+        (END_NO_QUOTATION, 'No quotation in time'),
         (END_OTHER, 'Other'),
     ]
-    ENDED_BY_CHOICES = [('customer', 'Customer'), ('handyman', 'Handyman'), ('admin', 'Administrator')]
+    ENDED_BY_CHOICES = [('customer', 'Customer'), ('handyman', 'Handyman'), ('admin', 'Administrator'),
+                        ('system', 'Automatic')]          # a time limit (bookings/deadlines.py)
 
     service_request = models.ForeignKey(
         ServiceRequest,
@@ -189,6 +191,20 @@ class HandymanWatch(models.Model):
 
     def __str__(self):
         return f'{self.service_request.reference} waits for a handyman'
+
+
+class DeadlineNotice(models.Model):
+    """A step of bookings/deadlines.py that was done for a request, so it happens once however often the task runs."""
+    service_request = models.ForeignKey(ServiceRequest, on_delete=models.CASCADE, related_name='deadline_notices')
+    kind = models.CharField(max_length=20)                      # for example 'quote_reminder'
+    key = models.CharField(max_length=60)                       # whose turn, and since when: a new wait is a new key
+    sent_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['service_request', 'kind', 'key'], name='one_deadline_step')]
+
+    def __str__(self):
+        return f'{self.service_request.reference} {self.kind}'
 
 
 class Appointment(models.Model):

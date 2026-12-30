@@ -59,6 +59,10 @@
             aria-selected="{% if tab == 'handymen' %}true{% else %}false{% endif %}"{% if tab != 'handymen' %} tabindex="-1"{% endif %} data-tab="handymen">
       <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg>
       Handymen</button>
+    <button class="st-tab" type="button" role="tab" id="tab-limits" aria-controls="panel-limits"
+            aria-selected="{% if tab == 'limits' %}true{% else %}false{% endif %}"{% if tab != 'limits' %} tabindex="-1"{% endif %} data-tab="limits">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+      Time limits</button>
   </div>
 
   {# ---------- Company ---------- #}
@@ -144,6 +148,15 @@
     <p class="st-intro">Applies to new requests. Jobs a handyman already holds are not taken away.</p>
     <div class="st-grid">
       {% include "site_settings/_field.html" with f=form.handyman_job_limit type="number" min="1" max="100" ph="No limit" help="The most open jobs one handyman can hold. At the limit they are not offered to customers and cannot accept more. Empty: no limit." %}
+    </div>
+  </div>
+
+  {# ---------- Time limits ---------- #}
+  <div class="st-panel" role="tabpanel" id="panel-limits" aria-labelledby="tab-limits"{% if tab != 'limits' %} hidden{% endif %}>
+    <p class="st-intro">When a handyman accepts a request and sends no quotation. Days on which the customer or the administrator has to act do not count.</p>
+    <div class="st-grid">
+      {% include "site_settings/_field.html" with f=form.quote_remind_days type="number" min="1" max="60" ph=saved.quote_remind_days help="The handyman gets one reminder after this many days." %}
+      {% include "site_settings/_field.html" with f=form.quote_release_days type="number" min="1" max="60" ph=saved.quote_release_days help="Then the customer can choose another handyman, and it counts as the handyman's cancellation. Later than the reminder." %}
     </div>
   </div>
 

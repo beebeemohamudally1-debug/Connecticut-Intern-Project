@@ -356,7 +356,8 @@ def _banner(sr, offer, name, choose, just_sent, replacing=False, inspection=None
     if sr.status == 'completed':
         return {'tone': 'ok', 'icon': 'i-check', 'title': 'Job completed', 'text': 'Thanks for using HandyConnect.'}
     if replacing:
-        why = (f'You declined the price of {name}.' if offer.end_reason == Offer.END_PRICE else f'{name} cannot do this job.')
+        why = (f'You declined the price of {name}.' if offer.end_reason == Offer.END_PRICE else
+               f'{name} did not send a price in time.' if offer.end_reason == Offer.END_NO_QUOTATION else f'{name} cannot do this job.')
         return {'tone': 'warn', 'icon': 'i-clock', 'title': 'We are finding you another handyman',
                 'text': f'{why} Your payment is safe. The next handyman sends you his own price: what you paid counts '
                         'towards it, so you pay only the difference or get it back.'}
@@ -390,7 +391,8 @@ def _banner(sr, offer, name, choose, just_sent, replacing=False, inspection=None
         return {'tone': 'bad', 'icon': 'i-alert', 'title': f'{name} declined your request',
                 'text': nobody if stuck else 'Choose another handyman below and we will send it to them straight away.'}
     if offer and offer.status == Offer.STATUS_ENDED:
-        return {'tone': 'warn', 'icon': 'i-alert', 'title': f'{name} can no longer do this job',
+        return {'tone': 'warn', 'icon': 'i-alert', 'title': f'{name} did not send a quotation in time' if offer.end_reason == Offer.END_NO_QUOTATION
+                else f'{name} can no longer do this job',
                 'text': f'You have paid nothing for the job. {nobody}' if stuck else
                         'You have paid nothing for the job. Choose another handyman below and we will send it to them straight away.'}
     if stuck:
@@ -420,7 +422,8 @@ def _steps(sr, offer, name, submitted, replacing=False, stuck=False):
     elif offer and offer.status == Offer.STATUS_REJECTED:
         answer = ('bad', f'{name} declined', choose)
     elif offer and offer.status == Offer.STATUS_ENDED:
-        answer = ('bad', f'You declined the price of {name}' if offer.end_reason == Offer.END_PRICE else f'{name} left the job',
+        answer = ('bad', f'You declined the price of {name}' if offer.end_reason == Offer.END_PRICE else
+                  f'{name} sent no quotation in time' if offer.end_reason == Offer.END_NO_QUOTATION else f'{name} left the job',
                   choose)
     else:
         answer = ('now', 'Handyman response', f'Waiting for {name} to accept or decline.')

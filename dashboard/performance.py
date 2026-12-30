@@ -35,7 +35,8 @@ Cancellation rate       of the jobs given to the handyman in the period (job cre
                         a job cancelled later still counts against the period it was given in. The job record does
                         not say who cancelled, so customer and office cancellations are included.
                         Withdrawals (spec 6.8) count too: a request the handyman accepted and then withdrew from
-                        (ended_by_role 'handyman', in the period of ended_at) is one cancelled piece of work. When it
+                        (ended_by_role 'handyman', in the period of ended_at), or lost because he sent no quotation in
+                        time (bookings/deadlines.py), is one cancelled piece of work. When it
                         also had a job given in the period, that job is counted once, not twice.
 Reviews                 approved reviews written in the period. Upheld complaints: complaints against the handyman
                         resolved in the period with an outcome in settings.UPHELD_COMPLAINT_OUTCOMES (default rework
@@ -46,7 +47,7 @@ are open team decisions (spec section 13), so nothing is combined or ranked."""
 from datetime import datetime, time, timedelta
 
 from django.conf import settings
-from django.db.models import Avg
+from django.db.models import Avg, Q
 from django.utils import timezone
 
 from bookings.models import ServiceRequestAssignment
@@ -167,8 +168,8 @@ def performance_for(handyman, period='week', today=None):
     cancelled_n = given.filter(status=Job.CANCELLED).count()
     # Withdrawals in the period: each is one cancelled piece of work, unless its job is already counted above
     withdrew = ServiceRequestAssignment.objects.filter(
-        handyman=handyman, status=ServiceRequestAssignment.STATUS_ENDED, ended_by_role='handyman',
-        ended_at__gte=start, ended_at__lt=end)
+        Q(ended_by_role='handyman') | Q(end_reason=ServiceRequestAssignment.END_NO_QUOTATION),
+        handyman=handyman, status=ServiceRequestAssignment.STATUS_ENDED, ended_at__gte=start, ended_at__lt=end)
     withdrawals = withdrew.count()
     # Older jobs have no request. A NULL inside NOT IN matches nothing, so they would hide every withdrawal
     with_job = given.filter(service_request__isnull=False).values('service_request_id')

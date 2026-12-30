@@ -3,6 +3,7 @@ from decimal import Decimal
 from django import forms
 
 from .models import SiteSettings
+from .values import Site
 
 LOGO_MAX_BYTES = 2 * 1024 * 1024
 LOGO_TYPES = {'PNG', 'JPEG'}
@@ -14,6 +15,7 @@ TABS = {
     'payments': ['bank_name', 'account_number', 'processing_fee_percent', 'inspection_fee',
                  'quotation_hold_amount'],
     'handymen': ['handyman_job_limit'],
+    'limits': ['quote_remind_days', 'quote_release_days'],
 }
 
 
@@ -22,7 +24,7 @@ class SiteSettingsForm(forms.ModelForm):
 
     class Meta:
         model = SiteSettings
-        fields = TABS['company'] + ['logo', 'brn', 'vat_number'] + TABS['payments'] + TABS['handymen']
+        fields = TABS['company'] + ['logo', 'brn', 'vat_number'] + TABS['payments'] + TABS['handymen'] + TABS['limits']
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -61,6 +63,21 @@ class SiteSettingsForm(forms.ModelForm):
 
     def clean_handyman_job_limit(self):
         return self._amount('handyman_job_limit', 1, 100, 'Enter a number from 1 to 100, or leave it empty for no limit.')
+
+    def clean_quote_remind_days(self):
+        return self._amount('quote_remind_days', 1, 60, 'Enter a number of days from 1 to 60.')
+
+    def clean_quote_release_days(self):
+        return self._amount('quote_release_days', 1, 60, 'Enter a number of days from 1 to 60.')
+
+    def clean(self):
+        data = super().clean()
+        if 'quote_remind_days' in data and 'quote_release_days' in data:
+            # An empty box uses the value in grey, so compare what will really be used
+            used = Site(SiteSettings(quote_remind_days=data['quote_remind_days'], quote_release_days=data['quote_release_days']))
+            if used.quote_release_days <= used.quote_remind_days:
+                self.add_error('quote_release_days', f'This must be later than the reminder ({used.quote_remind_days} days).')
+        return data
 
     def tab_with_error(self):
         for tab, names in TABS.items():

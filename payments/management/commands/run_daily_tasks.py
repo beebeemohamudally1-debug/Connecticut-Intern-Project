@@ -2,7 +2,7 @@
 
     python manage.py run_daily_tasks
 
-It runs, in this order: send_work_reminders, send_unanswered_reminders, notify_waiting_customers, send_overdue_reminders, run_subscriptions, confirm_completed_jobs,
+It runs, in this order: send_work_reminders, send_unanswered_reminders, notify_waiting_customers, send_overdue_reminders, run_deadlines, run_subscriptions, confirm_completed_jobs,
 expire_quotations, archive_tickets. A task that fails does not stop the others; the command ends with an error code
 if any task failed, so the scheduler (Windows Task Scheduler, cron, the host) shows the failure. Running it twice in
 one day is harmless, because each task already ignores work it has done.
@@ -18,6 +18,7 @@ TASKS = [
     ('send_unanswered_reminders', False),
     ('notify_waiting_customers', False),
     ('send_overdue_reminders', False),
+    ('run_deadlines', False),
     ('run_subscriptions', False),
     ('confirm_completed_jobs', False),
     ('expire_quotations', True),

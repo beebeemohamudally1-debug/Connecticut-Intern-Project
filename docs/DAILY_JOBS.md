@@ -9,6 +9,7 @@ stop the others:
 | `send_overdue_reminders` | Reminds customers of invoices past their due date |
 | `send_unanswered_reminders` | Reminds a handyman of a request he has not answered, then gives it back to the customer |
 | `notify_waiting_customers` | Tells customers who asked for it that a handyman can take their request now |
+| `run_deadlines` | Reminds a handyman who accepted a request and sent no quotation, then gives it to somebody else (Settings, tab Time limits) |
 | `run_subscriptions` | Sends handymen their subscription invoices and the reminders before and after the paid period ends |
 | `confirm_completed_jobs` | Confirms completed jobs the customer did not answer in time |
 | `expire_quotations` | Closes quotations past their validity, where that work is installed |

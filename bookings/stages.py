@@ -79,7 +79,8 @@ class Stage:
     unanswered: bool = False    # the Declined stage, reached because the handyman did not answer in time
     no_other: bool = False      # the Declined stage, and nobody else can be offered the request (bookings/waiting.py)
     left: str = ''          # the handyman who had accepted is gone: 'withdrew' (he left), 'replaced' (an administrator
-                            # gave the job to someone else) or 'price' (the customer declined his price on a paid job).
+                            # gave the job to someone else), 'price' (the customer declined his price on a paid job)
+                            # or 'silent' (he sent no quotation in time, bookings/deadlines.py).
                             # Never 'declined': he had accepted (review of 23 Dec).
     money: str = ''         # a cancelled request: 'refund' (to be refunded), 'decide' (the administrator decides),
                             # 'kept' (kept for a reason, nothing to do) or '' (nothing paid). See _cancelled_stage.
@@ -88,7 +89,8 @@ class Stage:
     def short(self):
         """The label for small badges."""
         if self.key == DECLINED and self.left:
-            return {'withdrew': 'Handyman withdrew', 'replaced': 'Handyman replaced', 'price': 'New price declined'}[self.left]
+            return {'withdrew': 'Handyman withdrew', 'replaced': 'Handyman replaced', 'price': 'New price declined',
+                    'silent': 'No quotation in time'}[self.left]
         if self.key == CANCELLED and self.money in ('refund', 'decide'):
             return {'refund': 'Cancelled · refund due', 'decide': 'Cancelled · to decide'}[self.money]
         if self.key == DECLINED and self.no_other and not self.unanswered:
@@ -426,6 +428,8 @@ def _handyman_left(rec):
         gone = 'The handyman withdrew from the job.' if left == 'withdrew' else 'The handyman was taken off the job.'
         if latest.end_reason == Offer.END_PRICE:
             left, gone = 'price', "The customer declined the new handyman's price."
+        elif latest.end_reason == Offer.END_NO_QUOTATION:
+            left, gone = 'silent', 'The handyman sent no quotation in time.'
     else:                                               # the next handyman asked declined: a real decline
         left, gone = '', 'The new handyman declined the job.'
     if paid:
@@ -636,6 +640,7 @@ def timeline_of(sr):
             if answer.ended_at and answer.end_reason != ServiceRequestAssignment.END_CUSTOMER_CANCELLED:
                 name = _name(answer.handyman)
                 events.append((answer.ended_at, f'{name} withdrew' if answer.ended_by_role == 'handyman' else
+                               f'{name} sent no quotation in time' if answer.end_reason == ServiceRequestAssignment.END_NO_QUOTATION else
                                f'Price of {name} declined by the customer' if answer.end_reason == ServiceRequestAssignment.END_PRICE
                                else f'{name} replaced: {answer.get_end_reason_display().lower()}'))
         elif answer.responded_at and answer.status == ServiceRequestAssignment.STATUS_REJECTED:

@@ -416,6 +416,12 @@ class Work:
         return ask.get_status_display()
 
     @property
+    def quote_by(self):
+        """The last day for the quotation ('' when it is not his turn): bookings/deadlines.py."""
+        from bookings.deadlines import quote_by
+        return quote_by(self.sr, self.assignment) if self.assignment else ''
+
+    @property
     def inspection(self):
         """The Inspection box: the visit, the request for one, or the button (bookings/inspections.py)."""
         if not hasattr(self, '_inspection'):

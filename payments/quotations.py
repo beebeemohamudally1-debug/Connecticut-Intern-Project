@@ -123,7 +123,7 @@ def can_quote(handyman, service_request):
         return "This request uses the earlier estimate process."
     # The customer pays for the visit, so the price comes after it
     if service_request.appointments.filter(appointment_type='inspection', status__in=['pending', 'confirmed']).exists():
-        return ("An inspection visit is scheduled. Mark it as done on Job Requests before you send the quotation, "
+        return ("An inspection visit is scheduled. Mark it as done on Assigned Jobs before you send the quotation, "
                 "or ask the administrator to cancel it.")
     return ""
 
@@ -266,6 +266,11 @@ def submit_service_quotation(handyman, service_request, *, work_to_do, parts_or_
     materials = clean_materials(materials)
     service = _clean_service(service, service_request)
     with transaction.atomic():
+        # Under the lock of the request: the time limit may give it to somebody else at this moment (bookings/deadlines.py)
+        type(service_request).objects.select_for_update().get(pk=service_request.pk)
+        reason = can_quote(handyman, service_request)
+        if reason:
+            raise ValidationError(reason)
         quotation = _build(service_request, handyman, work_to_do=work_to_do, parts_or_areas=parts_or_areas,
                            labour=labour, materials=materials, note=note, service=service)
         from bookings.services import close_inspection      # local import avoids a circular import

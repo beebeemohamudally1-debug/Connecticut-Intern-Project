@@ -45,7 +45,7 @@ from .services import _name, _require_admin, _slot_start, _withdraw_open_offers
 from .slots import slot_end
 from .waiting import somebody_may_be_free, stop_watching, tell_who_is_next
 
-CUSTOMER, HANDYMAN, ADMIN = 'customer', 'handyman', 'admin'
+CUSTOMER, HANDYMAN, ADMIN, SYSTEM = 'customer', 'handyman', 'admin', 'system'
 REASON_MAX = 300                 # ServiceRequest.cancel_reason
 NOTE_MIN, NOTE_MAX = 10, 500     # what a handyman writes when he leaves a job
 JOB_INVOICES = (Invoice.JOB, Invoice.ADDITIONAL)

@@ -49,6 +49,9 @@ class Site:
         self.quotation_hold_amount = _decimal(row.quotation_hold_amount, 'QUOTATION_HOLD_AMOUNT', None)
         self.handyman_job_limit = row.handyman_job_limit or _setting('HANDYMAN_JOB_LIMIT', None) or None
 
+        self.quote_remind_days = row.quote_remind_days or _setting('QUOTE_REMIND_DAYS', 2)
+        self.quote_release_days = row.quote_release_days or _setting('QUOTE_RELEASE_DAYS', 4)
+
     @property
     def has_logo(self):
         return bool(self.row.logo)

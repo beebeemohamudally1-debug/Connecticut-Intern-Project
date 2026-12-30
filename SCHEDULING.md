@@ -11,6 +11,7 @@ It runs, in order, and carries on if one fails (it then exits with an error nami
 | `send_work_reminders` | Reminds the customer and the handyman before the work date (once per request and date) |
 | `send_unanswered_reminders` | Reminds a handyman of a request he has not answered (after `UNANSWERED_REMINDER_HOURS`, default 12), then tells the customer to choose another once `HANDYMAN_RESPONSE_HOURS` (24) have passed. Each message is sent once per offer. Best run every hour (see below) |
 | `send_overdue_reminders` | Reminds customers of invoices past their due date |
+| `run_deadlines` | A handyman who accepted and sends no quotation: one reminder, then the customer can choose another (Settings, tab Time limits: 2 and 4 days) |
 | `run_subscriptions` | Renews plans and sends their reminders |
 | `confirm_completed_jobs` | Confirms completed jobs the customer has not confirmed in time |
 | `expire_quotations` | Expires quotations the customer did not answer by their validity date (skipped where that command is not installed yet) |

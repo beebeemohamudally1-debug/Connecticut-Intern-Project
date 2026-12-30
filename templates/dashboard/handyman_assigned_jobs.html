@@ -10,7 +10,7 @@
 {% block title %}Assigned Jobs | HandyConnect{% endblock %}
 {% block page %}assigned-jobs{% endblock %}
 {% block crumbs %} &rsaquo; Assigned Jobs{% endblock %}
-{% block extra_head %}<link rel="stylesheet" href="{% static 'dashboard/css/handyman_work.css' %}?v=5">{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'dashboard/css/handyman_work.css' %}?v=6">{% endblock %}
 {% block content %}
 <h1 class="page-title">Assigned Jobs</h1>
 <p class="page-sub">Jobs you accepted: send your quotation, sort out the materials, then start the work on the booked day.</p>
@@ -55,6 +55,7 @@
         {% if w.can_use_payments and not w.uses_old_estimate and not w.job or w.service_quotation %}
         <section class="sec" aria-labelledby="quo-h">
             <h3 id="quo-h">Quotation</h3>
+            {% with by=w.quote_by %}{% if by %}<p class="due-by">Send your quotation by {{ by }}. After that the customer can choose another handyman.</p>{% endif %}{% endwith %}
             {% with q=w.service_quotation %}
             {% if q %}
             <div class="mat">

@@ -7,13 +7,15 @@ Whatever is saved there is used across the whole website and on every PDF, so no
 
 **Where:** Admin portal → sidebar → **System** → **Settings** (`/admin-portal/settings/`). Only administrators can open it.
 
-## The three tabs
+## The tabs
 
 | Tab | Fields | Where they show |
 |---|---|---|
 | **Company** | Company name, address, phone, email, support hours | Next to the logo on every page, browser tab titles, copyright lines, PDF footer, Contact page |
 | **Logo and PDFs** | Logo (PNG or JPG, up to 2 MB), BRN, VAT number | Logo on every page and PDF; BRN and VAT in every PDF footer. A preview shows the PDF header and footer before saving |
 | **Payments** | Bank name, account number, processing fee %, inspection fee, quotation hold amount | Payment instructions on new invoices, fee on new quotations, new inspection invoices, quotation checks |
+| **Handymen** | Open jobs per handyman | The job limit: at the limit a handyman is not offered to customers and cannot accept more. Empty means no limit |
+| **Time limits** | Days until the reminder, days until the request goes to somebody else | A handyman who accepted a request and sends no quotation (`bookings/deadlines.py`). Empty means 2 and 4 days |
 
 Every field is optional. An empty box shows the value in use in grey, and that value keeps being used (the old value from `config/settings.py`, for example a 15% fee or "BRN: Not configured").
 

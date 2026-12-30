@@ -42,6 +42,13 @@ class SiteSettings(models.Model):
         'Open jobs per handyman', null=True, blank=True,
         validators=[MinValueValidator(1), MaxValueValidator(100)])
 
+    # Time limits (bookings/deadlines.py)
+    quote_remind_days = models.PositiveSmallIntegerField(
+        'Remind the handyman after (days)', null=True, blank=True, validators=[MinValueValidator(1), MaxValueValidator(60)])
+    quote_release_days = models.PositiveSmallIntegerField(
+        'Give the request to somebody else after (days)', null=True, blank=True,
+        validators=[MinValueValidator(1), MaxValueValidator(60)])
+
     # Record
     updated_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,
                                    on_delete=models.SET_NULL, related_name='+')
