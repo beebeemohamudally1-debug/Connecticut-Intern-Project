@@ -153,7 +153,7 @@ def _missing_report_todos(handyman, works):
 @role_required('handyman')
 def handyman_dashboard(request):
     from bookings.models import ServiceRequestAssignment
-    from jobs.models import Job
+    from jobs.models import Job, VisitAttempt
     from payments.payouts import handyman_earnings
     from .handyman_work import work_for
     from .performance import performance_for
@@ -177,25 +177,31 @@ def handyman_dashboard(request):
         [w for w in works if w.job and w.job.status == Job.ASSIGNED and w.job.scheduled_start],
         key=lambda w: (w.job.scheduled_start, w.job.pk),
     )
+    # A pending unsuccessful visit blocks clock-in until an administrator reviews it.
+    # Keep the booking visible, but do not prompt the handyman to start.
+    pending_review_jobs = set(VisitAttempt.objects.filter(
+        job_id__in=[w.job.pk for w in booked],
+        status=VisitAttempt.ABSENT, reviewed_at__isnull=True,
+    ).values_list('job_id', flat=True))
     today_tasks, overdue_tasks, upcoming = [], [], []
     for w in booked:
         booked_date = timezone.localtime(w.job.scheduled_start).date()
         url = reverse('dashboard:assigned_jobs') + f'?job={w.key}'
         if booked_date < today:
-            overdue_tasks.append(('Overdue booked job', f'{w.ref} · {booked_date:%d %b %Y} · {w.address}', url))
+            if w.job.pk not in pending_review_jobs:
+                overdue_tasks.append(('Overdue booked job', f'{w.ref} · {booked_date:%d %b %Y} · {w.address}', url))
             continue
         upcoming.append(w)
-        if booked_date == today:
+        if booked_date == today and w.job.pk not in pending_review_jobs:
             today_tasks.append(('Start the job today', f'{w.ref} · {w.address}', url))
 
     # Actual work due today first, followed by overdue unstarted jobs and
     # actionable daily reports, before quotes, receipts and new offers.
     todo = today_tasks + overdue_tasks + _missing_report_todos(request.user, works)
-    for index, a in enumerate(new_requests):
-        # Later offers must open the inbox page that actually contains them.
-        inbox_page = index // HANDYMAN_PAGE_SIZE + 1
+    for a in new_requests:
+        # Resolve the request's current inbox position when the link is opened.
         todo.append(('New request to answer', f'{a.service_request.reference} · {a.service_request.service_category or "Service request"}',
-                     reverse('dashboard:job_requests') + f'?new_page={inbox_page}#new-requests'))
+                     reverse('dashboard:job_requests') + f'?request={a.service_request_id}#new-requests'))
     for w in works:
         if w.can_revise_estimate:
             todo.append(('Revise your labour estimate', f'{w.ref} · {w.estimate.admin_note}',
@@ -277,11 +283,29 @@ def job_requests(request):
         service_request__in=in_archive('requests', request.user, 'handyman').values('pk'),
     )
 
+    # A dashboard link identifies a request, not a potentially stale page.
+    # Only pending offers belonging to this handyman can influence the page.
+    selected_page = None
+    try:
+        selected_pk = int(request.GET.get('request', ''))
+    except (TypeError, ValueError):
+        selected_pk = None
+    if selected_pk is not None and 0 < selected_pk <= 2**63 - 1:
+        target = new_requests.filter(service_request_id=selected_pk).values('pk', 'sent_at').first()
+        if target is not None:
+            ahead = new_requests.filter(
+                Q(sent_at__gt=target['sent_at']) |
+                Q(sent_at=target['sent_at'], pk__gt=target['pk'])
+            ).count()
+            selected_page = ahead // HANDYMAN_PAGE_SIZE + 1
+
     new_pagination = paginate(
         request,
         new_requests,
         parameter='new_page',
         anchor='new-requests',
+        page_number=selected_page,
+        drop_parameters=('request',),
     )
 
     answered_pagination = paginate(
@@ -289,6 +313,10 @@ def job_requests(request):
         answered_requests,
         parameter='answered_page',
         anchor='answered-requests',
+        drop_parameters=('request',),
+        # Once there, normal navigation keeps the resolved page instead of
+        # repeatedly jumping to the request as the inbox changes.
+        set_parameters={'new_page': new_pagination['page'].number} if selected_page is not None else None,
     )
 
     answered = list(answered_pagination['page'].object_list)

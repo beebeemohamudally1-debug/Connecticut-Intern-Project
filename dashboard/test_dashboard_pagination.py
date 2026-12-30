@@ -10,7 +10,7 @@ from django.utils import timezone
 
 from archive.models import ArchiveEntry
 from bookings.models import ServiceRequest, ServiceRequestAssignment
-from jobs.models import Job, ProgressReport, TimeLog
+from jobs.models import Job, ProgressReport, TimeLog, VisitAttempt
 from notifications.models import Notification
 from payments.middleware import SESSION_KEY
 from payments.models import Invoice, MaterialPurchaseRequest
@@ -124,10 +124,64 @@ class DashboardPaginationTests(TestCase):
     def test_older_offer_links_to_its_inbox_page(self):
         r = self.get_page(todo_page=3)
         task = next(t for t in r.context['todo'] if self.offers[0].service_request.reference in t[1])
-        self.assertTrue(task[2].endswith('?new_page=3#new-requests'))
+        self.assertTrue(task[2].endswith(f'?request={self.offers[0].service_request_id}#new-requests'))
         inbox = self.client.get(task[2])
         self.assertEqual(inbox.status_code, 200)
+        self.assertEqual(inbox.context['new_pagination']['page'].number, 3)
         self.assertIn(self.offers[0], inbox.context['new'])
+        # Moving the answered list must keep the resolved pending page.
+        url = inbox.context['answered_pagination']['next_url']
+        self.assertNotIn('request', parse_qs(urlsplit(url).query))
+        moved = self.client.get(reverse('dashboard:job_requests') + url)
+        self.assertEqual(moved.context['new_pagination']['page'].number, 3)
+        self.assertEqual(moved.context['answered_pagination']['page'].number, 2)
+        # Explicit pending-page navigation must no longer force the selection.
+        url = moved.context['new_pagination']['previous_url']
+        self.assertNotIn('request', parse_qs(urlsplit(url).query))
+        moved = self.client.get(reverse('dashboard:job_requests') + url)
+        self.assertEqual(moved.context['new_pagination']['page'].number, 2)
+        self.assertEqual(moved.context['answered_pagination']['page'].number, 2)
+
+    def test_stable_request_link_follows_new_and_withdrawn_offers(self):
+        ServiceRequestAssignment.objects.filter(
+            pk__in=[a.pk for a in self.offers[5:]]
+        ).update(status=ServiceRequestAssignment.STATUS_WITHDRAWN)
+        target = self.offers[0]
+        tasks = self.get_page(todo_page=2).context['todo']
+        link = next(t[2] for t in tasks if target.service_request.reference in t[1])
+        self.assertEqual(link, reverse('dashboard:job_requests') +
+                         f'?request={target.service_request_id}#new-requests')
+
+        def assert_current_page(number):
+            response = self.client.get(link)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.context['new_pagination']['page'].number, number)
+            self.assertIn(target, response.context['new'])
+
+        assert_current_page(1)
+        sr = ServiceRequest.objects.create(customer=self.customer, service_category='Newer offer')
+        newer = ServiceRequestAssignment.objects.create(
+            service_request=sr, handyman=self.handyman, status=ServiceRequestAssignment.STATUS_SENT)
+        ServiceRequestAssignment.objects.filter(pk=newer.pk).update(sent_at=self.today + timedelta(seconds=1))
+        assert_current_page(2)
+        newer.status = ServiceRequestAssignment.STATUS_WITHDRAWN
+        newer.save(update_fields=['status'])
+        assert_current_page(1)
+
+    def test_request_selection_ignores_invalid_other_and_non_pending_ids(self):
+        other = ServiceRequestAssignment.objects.get(
+            handyman=self.other, status=ServiceRequestAssignment.STATUS_SENT)
+        non_pending = ServiceRequestAssignment.objects.filter(
+            handyman=self.handyman, status=ServiceRequestAssignment.STATUS_ACCEPTED).first()
+        for value in ('invalid', '-1', '9' * 40, '999999999', other.service_request_id,
+                      non_pending.service_request_id):
+            with self.subTest(value=value):
+                response = self.client.get(reverse('dashboard:job_requests'), {
+                    'request': value, 'new_page': 2, 'answered_page': 2})
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.context['new_pagination']['page'].number, 2)
+                self.assertEqual(response.context['answered_pagination']['page'].number, 2)
+                self.assertNotContains(response, 'Private other offer')
 
     def test_each_navigation_preserves_other_pages_and_period(self):
         params = {'period': 'month', 'todo_page': '2', 'materials_page': '2',
@@ -259,6 +313,37 @@ class DashboardTaskTests(TestCase):
         self.assertEqual([w.job.pk for w in r.context['upcoming']], [today.pk, future.pk])
         self.assertEqual([t[0] for t in r.context['todo']], ['Start the job today', 'Overdue booked job'])
         self.assertIn(yesterday.reference, r.context['todo'][1][1])
+
+    def test_pending_absence_hides_start_tasks_until_review(self):
+        blocked_today = self.job(Job.ASSIGNED, scheduled_start=self.now - timedelta(hours=3))
+        blocked_overdue = self.job(Job.ASSIGNED, scheduled_start=self.now - timedelta(days=2))
+        normal_today = self.job(Job.ASSIGNED, scheduled_start=self.now - timedelta(hours=1))
+        normal_overdue = self.job(Job.ASSIGNED, scheduled_start=self.now - timedelta(days=1))
+        for job in (blocked_today, blocked_overdue):
+            VisitAttempt.objects.create(job=job, status=VisitAttempt.ABSENT,
+                                        reported_at=self.now, note='No access')
+        VisitAttempt.objects.create(job=normal_today, status=VisitAttempt.TRAVELLING,
+                                    departed_at=self.now)
+        VisitAttempt.objects.create(job=normal_overdue, status=VisitAttempt.ABSENT,
+                                    reviewed_at=self.now, reviewed_by=self.admin)
+
+        def start_tasks():
+            response = self.client.get(self.url)
+            self.assertEqual(response.status_code, 200)
+            return {t[2]: t[0] for t in response.context['todo']
+                    if t[0] in ('Start the job today', 'Overdue booked job')}
+
+        def job_url(job):
+            return reverse('dashboard:assigned_jobs') + f'?job=j{job.pk}'
+
+        expected = {job_url(normal_today): 'Start the job today',
+                    job_url(normal_overdue): 'Overdue booked job'}
+        self.assertEqual(start_tasks(), expected)
+        VisitAttempt.objects.filter(job__in=(blocked_today, blocked_overdue)).update(
+            reviewed_at=self.now, reviewed_by=self.admin)
+        expected[job_url(blocked_today)] = 'Start the job today'
+        expected[job_url(blocked_overdue)] = 'Overdue booked job'
+        self.assertEqual(start_tasks(), expected)
 
     def test_in_progress_text_does_not_claim_clocked_in(self):
         self.job(Job.IN_PROGRESS)
