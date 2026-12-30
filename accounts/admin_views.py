@@ -14,6 +14,7 @@ from django.utils import timezone
 from accounts.models import HandymanProfile
 from accounts.paging import filter_rows, paginate
 from archive.services import in_lists, is_archived, with_filed_at
+from bookings.handymen import job_limit, open_job_counts
 from bookings.models import HandymanProfileRequest, ServiceRequest
 from complaints.models import Complaint, ComplaintMessage
 from dashboard.performance import performance_for
@@ -293,6 +294,8 @@ def handyman_profile(request, pk):
         'subscription': _subscription(u),
         'completed': sum(1 for j in jobs if j.status == Job.COMPLETED),
         'assigned': sum(1 for j in jobs if j.is_open),
+        'open_jobs': open_job_counts().get(u.pk, 0), 'job_limit': job_limit(),
+        'paused': profile if profile and profile.is_paused else None,
         'performance': performance_for(u, request.GET.get('period', 'week')), 'ranking': ranking_label(),
         'skills': skills,
         'services': services,

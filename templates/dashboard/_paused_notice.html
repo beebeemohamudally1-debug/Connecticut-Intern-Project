@@ -1,0 +1,12 @@
+{% comment %}
+  "You are not in the list": shown while the handyman takes no new jobs. Context: paused (his HandymanProfile, or None).
+{% endcomment %}
+{% if paused %}
+<div class="notice paused" role="status">
+    <strong>You are not in the list</strong>
+    <p>Customers cannot choose you{% if paused.paused_until %} until {{ paused.paused_until|date:"j M Y" }}{% endif %}. Your current jobs go on as usual.</p>
+    <form method="post" action="{% url 'dashboard:take_jobs_again' %}">{% csrf_token %}
+        <input type="hidden" name="next" value="{{ request.get_full_path }}">
+        <button class="btn-o" type="submit">Take jobs again</button></form>
+</div>
+{% endif %}

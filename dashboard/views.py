@@ -151,6 +151,16 @@ def _missing_report_todos(handyman, works):
     return [task for _, _, task in sorted(tasks)]
 
 
+def _taking_jobs(user):
+    """Whether this handyman is offered to customers now: the job limit, his open jobs, and his own pause."""
+    from accounts.models import HandymanProfile
+    from bookings.handymen import job_limit, open_job_counts
+    limit, open_jobs = job_limit(), open_job_counts().get(user.pk, 0)
+    profile = HandymanProfile.objects.filter(user=user).first()
+    return {'job_limit': limit, 'open_jobs': open_jobs, 'at_limit': bool(limit) and open_jobs >= limit,
+            'paused': profile if profile and profile.is_paused else None}
+
+
 @role_required('handyman')
 def handyman_dashboard(request):
     from bookings.models import ServiceRequestAssignment
@@ -247,6 +257,7 @@ def handyman_dashboard(request):
         'performance': performance,
         'performance_period_links': period_links,
         'earnings': handyman_earnings(request.user),
+        **_taking_jobs(request.user),
         **lists,
     })
 
@@ -334,8 +345,6 @@ def job_requests(request):
     new = list(new_pagination['page'].object_list)
     for a in new:
         a.price = earlier_price(a.service_request)         # a job that is already paid: he sees the first price
-    from bookings.handymen import job_limit, open_job_counts
-    limit, open_jobs = job_limit(), open_job_counts().get(request.user.pk, 0)
     answered = list(answered_pagination['page'].object_list)
     for a in answered:
         sr = a.service_request
@@ -364,9 +373,7 @@ def job_requests(request):
         {
             'new': new,
             'answered': answered,
-            'job_limit': limit,
-            'open_jobs': open_jobs,
-            'at_limit': bool(limit) and open_jobs >= limit,
+            **_taking_jobs(request.user),
             'new_pagination': new_pagination,
             'answered_pagination': answered_pagination,
         }
@@ -590,6 +597,21 @@ def handyman_profile(request):
         messages.error(request, 'Nothing was saved yet. Check the fields marked below.')
     form.photo_lost = bool(request.FILES)          # a browser never sends a chosen file twice
     return _profile_page(request, form=form)
+
+
+@role_required('handyman')
+@require_POST
+def take_jobs_again(request):
+    """The handyman ends his pause: customers see him in the list again."""
+    from django.utils.http import url_has_allowed_host_and_scheme
+    from accounts.models import HandymanProfile
+
+    HandymanProfile.objects.filter(user=request.user).update(paused=False, paused_until=None, updated_at=timezone.now())
+    messages.success(request, 'You take new jobs again. Customers can choose you.')
+    nxt = request.POST.get('next', '')
+    if nxt and url_has_allowed_host_and_scheme(nxt, allowed_hosts={request.get_host()}, require_https=request.is_secure()):
+        return redirect(nxt)
+    return redirect('dashboard:handyman_dashboard')
 
 
 @role_required('handyman')

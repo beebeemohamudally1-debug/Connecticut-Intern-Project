@@ -11,6 +11,7 @@ from dashboard.permissions import role_required
 
 from . import cancellation
 from .cancellation import PlanChanged, cancel_plan
+from .handymen import job_limit
 from .models import ServiceRequest, ServiceRequestAssignment as Offer
 
 CANCEL_REASONS = [
@@ -145,14 +146,15 @@ def admin_reassign(request, pk):
     current = cancellation.accepted_offer(sr)
     handymen = cancellation.replacements(sr)
     sent = {'handyman': request.POST.get('handyman', ''), 'reason': request.POST.get('reason', ''),
-            'note': request.POST.get('note', '')}
+            'note': request.POST.get('note', ''), 'over_limit': request.POST.get('over_limit') == 'on'}
     if request.method == 'POST':
         chosen = next((h for h in handymen if h['id'] == sent['handyman']), None)
         if chosen is None:
             messages.error(request, 'Choose one of the handymen in the list.')
         else:
             try:
-                cancellation.reassign(sr, request.user, chosen['user'], reason=sent['reason'], note=sent['note'])
+                cancellation.reassign(sr, request.user, chosen['user'], reason=sent['reason'], note=sent['note'],
+                                      over_limit=sent['over_limit'])
             except ValidationError as error:
                 messages.error(request, ' '.join(error.messages))
             else:
@@ -162,6 +164,7 @@ def admin_reassign(request, pk):
             .order_by('-ended_at', '-pk').first())
     return render(request, 'bookings/admin_reassign.html', {
         'sr': sr, 'back': back, 'current': current, 'left': left, 'handymen': handymen, 'sent': sent,
+        'any_full': any(h['full'] for h in handymen), 'job_limit': job_limit(),
         'reasons': REPLACE_REASONS, 'order': ranking_label(), 'price': cancellation.earlier_price(sr),
         'paid': cancellation.already_paid(sr), 'first': cancellation.reassign_first(sr),
         'waiting': sr.handyman_responses.select_related('handyman').filter(status=Offer.STATUS_SENT).first()})

@@ -7,15 +7,16 @@
 {% endcomment %}
 {% block title %}Dashboard | HandyConnect{% endblock %}
 {% block page %}dashboard{% endblock %}
-{% block extra_head %}<link rel="stylesheet" href="{% static 'dashboard/css/handyman_work.css' %}">{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'dashboard/css/handyman_work.css' %}?v=4">{% endblock %}
 {% block content %}
 <h1 class="page-title">Welcome back, {{ hc_first }}</h1>
 <p class="page-sub">Here is what needs you today.</p>
 {% include "payments/_messages.html" %}
+{% include "dashboard/_paused_notice.html" %}
 
 <div class="stats">
     <a class="stat" href="{% url 'dashboard:job_requests' %}" style="color:inherit;text-decoration:none"><span>New requests</span><strong>{{ stats.new }}</strong><small>Waiting for your answer</small></a>
-    <a class="stat" href="{% url 'dashboard:assigned_jobs' %}" style="color:inherit;text-decoration:none"><span>Active jobs</span><strong>{{ stats.active }}</strong><small>Accepted, not finished</small></a>
+    <a class="stat" href="{% url 'dashboard:assigned_jobs' %}" style="color:inherit;text-decoration:none"><span>Active jobs</span><strong>{{ stats.active }}</strong><small>{% if job_limit %}Open jobs: {{ open_jobs }} of {{ job_limit }}{% else %}Accepted, not finished{% endif %}</small></a>
     <a class="stat" href="{% url 'dashboard:job_in_progress' %}" style="color:inherit;text-decoration:none"><span>In progress</span><strong>{{ stats.in_progress }}</strong><small>Started or on hold</small></a>
     <a class="stat" href="{% url 'dashboard:job_completed' %}" style="color:inherit;text-decoration:none"><span>Completed this month</span><strong>{{ stats.done_month }}</strong><small>Submitted as done</small></a>
 </div>

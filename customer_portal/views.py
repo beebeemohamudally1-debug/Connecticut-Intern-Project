@@ -26,7 +26,7 @@ from payments.models import Quotation, Refund, inspection_fee
 from services.models import ServiceArea, ServiceCategory
 from django.db import transaction
 from bookings.attachments import check_photos, save_photos
-from bookings.handymen import available_on, handyman_choices, job_limit_reached, other_handymen
+from bookings.handymen import available_on, handyman_choices, is_paused, job_limit_reached, other_handymen
 from bookings.unanswered import no_other_handyman
 from bookings.models import ServiceRequestAssignment as Offer
 from django.conf import settings
@@ -208,6 +208,8 @@ def new_request(request):
             err['handyman'] = 'Choose a handyman.'
         elif chosen is None and v['handyman'].isdigit() and job_limit_reached(User(pk=int(v['handyman']))):
             err['handyman'] = 'That handyman is fully booked right now. Choose another.'
+        elif chosen is None and v['handyman'].isdigit() and is_paused(v['handyman']):
+            err['handyman'] = 'That handyman is not taking new jobs right now. Choose another.'
         elif (chosen is None or v['service_category'] not in chosen['categories']
                 or v['region'] not in chosen['regions']):
             err['handyman'] = 'That handyman is not available for this category and region. Choose another.'

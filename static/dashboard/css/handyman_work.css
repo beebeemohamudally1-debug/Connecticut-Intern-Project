@@ -80,3 +80,4 @@ a.btn,a.btn-o{text-decoration:none}
 .wk-item .pill,.jd-head .pill,.mat-top .pill{white-space:normal;max-width:100%;overflow-wrap:break-word;line-height:1.35;border-radius:14px;text-align:left}
 .wk-item,.wk>.card{min-width:0}
 .jd-head>div{min-width:0}.jd-head>.jd-stage{flex:0 1 auto;max-width:55%}   /* the limit is on the block, so the pill wraps between words */
+.notice.paused form{margin-top:10px}

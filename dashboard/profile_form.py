@@ -3,6 +3,7 @@ from django import forms
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Q
+from django.utils import timezone
 
 from accounts import auth_messages as M
 from accounts.models import HandymanProfile
@@ -32,20 +33,25 @@ class HandymanProfileForm(forms.ModelForm):
         queryset=ServiceArea.objects.none(), error_messages={
             'required': M.PROVIDER_ERRORS['regions'], 'invalid_choice': 'Choose regions from the list.',
             'invalid_pk_value': 'Choose regions from the list.'})
+    paused = forms.BooleanField(required=False)
+    paused_until = forms.DateField(required=False, error_messages={'invalid': 'Choose a date, or leave it empty.'})
     new_photo = forms.FileField(required=False, error_messages=dict.fromkeys(
         ('invalid', 'missing', 'empty'), 'Choose a JPG or PNG image.'))
     remove_photo = forms.BooleanField(required=False)
 
     class Meta:
         model = HandymanProfile
-        fields = ['availability', 'years_experience', 'bio', 'service_areas']
+        fields = ['availability', 'paused', 'paused_until', 'years_experience', 'bio', 'service_areas']
         error_messages = {'availability': {'required': 'Choose when you usually work.',
                                            'invalid_choice': 'Choose when you usually work from the list.'}}
 
     def __init__(self, *args, instance, **kwargs):
         user = instance.user
         kwargs['initial'] = {'first_name': user.first_name, 'last_name': user.last_name,
-                             'phone': normalise_phone(user.phone), **kwargs.get('initial', {})}
+                             'phone': normalise_phone(user.phone),
+                             # a pause whose date has come is over: the form shows it switched off
+                             'paused': instance.is_paused, 'paused_until': instance.paused_until if instance.is_paused else None,
+                             **kwargs.get('initial', {})}
         super().__init__(*args, instance=instance, **kwargs)
         # A region the administrator switched off stays selectable for the handymen who already have it
         self.fields['service_areas'].queryset = ServiceArea.objects.filter(
@@ -69,6 +75,15 @@ class HandymanProfileForm(forms.ModelForm):
             raise ValidationError(M.CUSTOMER_ERRORS['phone'])
         return phone
 
+    def clean(self):
+        data = super().clean()
+        if not data.get('paused'):
+            data['paused_until'] = None
+            self.errors.pop('paused_until', None)               # a date without the switch means nothing
+        elif data.get('paused_until') and data['paused_until'] <= timezone.localdate():
+            self.add_error('paused_until', 'Choose a day after today, or leave it empty.')
+        return data
+
     def clean_new_photo(self):
         upload = self.cleaned_data.get('new_photo')
         return prepare_photo(upload) if upload else None
@@ -90,7 +105,7 @@ class HandymanProfileForm(forms.ModelForm):
                 elif data.get('remove_photo'):
                     profile.photo = ''
                 # Only these columns: the administrator may be changing the account status at the same moment
-                profile.save(update_fields=['availability', 'years_experience', 'bio', 'photo', 'updated_at'])
+                profile.save(update_fields=['availability', 'paused', 'paused_until', 'years_experience', 'bio', 'photo', 'updated_at'])
                 self._save_m2m()
                 if old_photo and old_photo != profile.photo.name:
                     transaction.on_commit(lambda: storage.delete(old_photo), robust=True)

@@ -51,3 +51,4 @@ a.tab{display:inline-flex;align-items:center;color:var(--muted)}a.tab.active{col
 .refs .ref-time{display:flex;align-items:center;gap:6px;margin-top:8px;font-size:13px}.ref-time svg{flex-shrink:0;color:var(--orange)}.ref-time.is-none,.ref-time.is-none svg{color:var(--muted)}
 .reqs li{align-items:flex-start}.reqs .b{flex-shrink:0}.rq strong{overflow-wrap:anywhere}.rq .rq-note{margin-top:4px;font-size:12px;line-height:1.5;overflow-wrap:anywhere}
 #s-form [aria-invalid="true"]{border-color:var(--danger)}
+.pause{border:0;margin:0 0 16px;padding:0;min-width:0}.pause .check{display:flex;align-items:center;min-height:36px;margin:0}.pause .check input{margin:0}.pause .muted{margin:0 0 12px}.pause .err{margin:-10px 0 14px}

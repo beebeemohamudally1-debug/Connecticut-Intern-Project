@@ -39,7 +39,7 @@ from payments.cancellation import cancel_unpaid_invoices
 from payments.kept import Bought, KeptAmount, kept_on, open_fee, share
 from payments.models import Invoice, MaterialPurchaseRequest, MaterialReceipt, Quotation, Refund
 
-from .handymen import forward_block, other_handymen
+from .handymen import forward_block, is_paused, job_limit, job_limit_reached, other_handymen
 from .models import Appointment, AppointmentEvent, ServiceRequest, ServiceRequestAssignment as Offer
 from .services import _name, _require_admin, _slot_start, _withdraw_open_offers
 from .slots import slot_end
@@ -656,9 +656,10 @@ def reassign_first(sr):
 
 
 @transaction.atomic
-def reassign(service_request, admin, handyman, *, reason='', note=''):
+def reassign(service_request, admin, handyman, *, reason='', note='', over_limit=False):
     """Offer the request to another handyman. The one who had accepted it is released first (reason needed);
-    an offer nobody answered is taken back. Returns the new offer."""
+    an offer nobody answered is taken back. A handyman at the job limit needs over_limit=True: the administrator saw the
+    warning and sends it anyway. Returns the new offer."""
     _require_admin(admin)
     sr = ServiceRequest.objects.select_for_update().select_related('customer').get(pk=service_request.pk)
     _lock_work_and_money(sr)
@@ -670,8 +671,13 @@ def reassign(service_request, admin, handyman, *, reason='', note=''):
         raise ValidationError(first[0])
     if forward_block(handyman):
         raise ValidationError('That handyman cannot take new requests now. Choose another one.')
+    if is_paused(handyman):
+        raise ValidationError('That handyman is not taking new jobs right now. Choose another one.')
     if sr.handyman_responses.filter(handyman=handyman).exists():
         raise ValidationError('That handyman was already asked for this request. Choose another one.')
+    if job_limit_reached(handyman) and not over_limit:
+        raise ValidationError(f'{_name(handyman)} is at the limit of {job_limit()} open jobs. Tick "Send it even if the '
+                              'handyman is at the job limit", or choose another handyman.')
     current, note = accepted_offer(sr), (note or '').strip()[:NOTE_MAX]
     if current:
         if reason not in (Offer.END_NO_SHOW, Offer.END_UNAVAILABLE, Offer.END_OTHER):
@@ -708,8 +714,9 @@ def reassign(service_request, admin, handyman, *, reason='', note=''):
 
 
 def replacements(sr):
-    """Handymen who can take this request over: approved, subscribed, right service, not asked before."""
-    return other_handymen(sr)
+    """Handymen who can take this request over: approved, subscribed, not paused, right service, not asked before. The
+    ones at the job limit ('full') and those who usually work on other days ('off_day') are in the list, marked."""
+    return other_handymen(sr, for_admin=True)
 
 
 # ------------------------------------------------------------------ the next handyman on a paid job

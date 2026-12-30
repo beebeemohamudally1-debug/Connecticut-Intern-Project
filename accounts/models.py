@@ -77,6 +77,9 @@ class HandymanProfile(models.Model):
     decision_notes = models.TextField(blank=True)
     bio = models.TextField(blank=True)
     availability = models.CharField(max_length=12, choices=AVAILABILITY_CHOICES, default=WEEKDAYS)
+    # "Not taking new jobs": the handyman switches it on himself. Use is_paused, a pause with a date ends by itself.
+    paused = models.BooleanField('Not taking new jobs', default=False)
+    paused_until = models.DateField('Back on', null=True, blank=True)       # the first day he takes jobs again
     years_experience = models.PositiveSmallIntegerField(null=True, blank=True, validators=[MaxValueValidator(60)])
     # Private folder: opened only through dashboard.views.handyman_photo. Prepared by accounts/photos.py.
     photo = models.ImageField(upload_to='handyman_photos/%Y/%m/', blank=True)
@@ -94,6 +97,11 @@ class HandymanProfile(models.Model):
     @property
     def is_approved(self):
         return self.status == self.STATUS_ACTIVE
+
+    @property
+    def is_paused(self):
+        """True while the handyman takes no new jobs. Same rule as bookings.handymen.not_paused()."""
+        return self.paused and (self.paused_until is None or timezone.localdate() < self.paused_until)
 
     @property
     def photo_url(self):

@@ -13,7 +13,7 @@
 {% block title %}My Profile | HandyConnect{% endblock %}
 {% block page %}profile{% endblock %}
 {% block crumbs %} / My Profile{% endblock %}
-{% block page_css %}<link rel="stylesheet" href="{% static 'dashboard/css/handyman_profile.css' %}?v=2">{% endblock %}
+{% block page_css %}<link rel="stylesheet" href="{% static 'dashboard/css/handyman_profile.css' %}?v=3">{% endblock %}
 {% block content %}
 <h1 class="page-title">My profile</h1>
 <p class="page-sub">Manage your details, skills and work history. The administrator reviews every new skill.</p>
@@ -79,6 +79,16 @@
             <label class="field" for="id_availability">When you usually work</label>
             <select class="input" id="id_availability" name="availability">{% for value, label in form.fields.availability.choices %}<option value="{{ value }}"{% if form.availability.value == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
             {% for e in form.availability.errors %}<p class="err" id="e-availability">{{ e }}</p>{% endfor %}
+
+            <fieldset class="pause">
+                <legend class="field">New jobs</legend>
+                <label class="check"><input type="checkbox" id="id_paused" name="paused" aria-describedby="h-paused"{% if form.paused.value %} checked{% endif %}> Not taking new jobs</label>
+                <p class="muted small" id="h-paused">Customers cannot choose you while this is on. Jobs you already have, and requests already sent to you, go on.</p>
+                <label class="field" for="id_paused_until">Back on (optional)</label>
+                <input class="input" id="id_paused_until" name="paused_until" type="date" value="{{ form.paused_until.value|date:'Y-m-d'|default:form.paused_until.value|default_if_none:'' }}" aria-describedby="h-until{% if form.paused_until.errors %} e-paused_until{% endif %}"{% if form.paused_until.errors %} aria-invalid="true"{% endif %}>
+                {% for e in form.paused_until.errors %}<p class="err" id="e-paused_until">{{ e }}</p>{% endfor %}
+                <p class="muted small" id="h-until">You are in the list again from this day. Leave it empty to switch it off yourself.</p>
+            </fieldset>
 
             <fieldset class="regions"{% if form.service_areas.errors %} aria-describedby="e-service_areas"{% endif %}>
                 <legend class="field">Regions where you work <i>*</i></legend>

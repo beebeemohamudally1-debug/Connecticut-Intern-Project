@@ -1,5 +1,10 @@
-"""Which handymen can be offered a request. Shared by the request pages and the workflow."""
+"""Which handymen can be offered a request. Shared by the request pages and the workflow.
+
+A customer sees a handyman who is approved, subscribed, taking new jobs (not paused), below the job limit, right for the
+service, and who usually works on the preferred day. An administrator who reassigns a job also sees the handymen at the
+limit and those who usually work on other days, marked as such: other_handymen(sr, for_admin=True)."""
 from django.db.models import Avg, Count, Q
+from django.utils import timezone
 
 from accounts.models import HandymanProfile
 from jobs.models import Job
@@ -10,8 +15,9 @@ from reviews.models import Review
 
 def available_on(availability, day):
     """True when a handyman who usually works `availability` can be asked for `day` (a date).
-    'On request' means they agree each job themselves, so no date is ruled out."""
-    if day is None:
+    'On request' means they agree each job themselves, so no date is ruled out. A preferred day that has passed rules
+    nobody out either: the handyman proposes the real date."""
+    if day is None or day < timezone.localdate():
         return True
     if availability == HandymanProfile.WEEKDAYS:
         return day.weekday() < 5
@@ -22,8 +28,7 @@ def available_on(availability, day):
 
 def open_job_counts():
     """{handyman id: open jobs}. A request the handyman accepted and that is not booked yet counts,
-    and so does every job that is not finished (assigned, in progress or on hold)."""
-    from jobs.models import Job
+    and so does every job that is not finished (assigned, in progress or on hold). Call it once for a list."""
     from .models import ServiceRequest, ServiceRequestAssignment
     counts = {}
     jobs = Job.objects.filter(status__in=Job.OPEN_STATUSES).values('handyman').annotate(n=Count('pk'))
@@ -48,6 +53,27 @@ def job_limit_reached(handyman):
     return bool(limit) and open_job_counts().get(handyman.pk, 0) >= limit
 
 
+def not_paused():
+    """Filter for HandymanProfile: the handymen who take new jobs. Same rule as HandymanProfile.is_paused."""
+    return Q(paused=False) | Q(paused_until__lte=timezone.localdate())
+
+
+def is_paused(handyman):
+    return HandymanProfile.objects.filter(user=handyman).exclude(not_paused()).exists()
+
+
+def refusal(handyman):
+    """Why this handyman cannot be sent a new request now, in a sentence ('' when he can). An offer that is already
+    with him is not affected by a pause: he can still accept it."""
+    if forward_block(handyman):
+        return 'That handyman cannot take new requests. Choose another one.'
+    if is_paused(handyman):
+        return 'That handyman is not taking new jobs right now. Choose another one.'
+    if job_limit_reached(handyman):
+        return 'That handyman is fully booked right now. Choose another one.'
+    return ''
+
+
 def forward_block(handyman):
     """Why a request cannot be sent to this handyman ('' when it can): not approved, or no paid subscription."""
     if handyman is None:
@@ -59,14 +85,14 @@ def forward_block(handyman):
 
 
 def eligible_profiles():
-    """Approved, active, not suspended and subscribed."""
+    """Approved, active, not suspended, subscribed and not paused."""
     return HandymanProfile.objects.filter(
-        status=HandymanProfile.STATUS_ACTIVE, user__in=subscribed_handymen(), user__is_suspended=False)
+        not_paused(), status=HandymanProfile.STATUS_ACTIVE, user__in=subscribed_handymen(), user__is_suspended=False)
 
 
-def handyman_choices():
+def handyman_choices(include_full=False):
     """Eligible handymen as the pickers show them, best rated first (dashboard.ranking.rank).
-    The page narrows this list to the chosen category and region."""
+    The page narrows this list to the chosen category and region. include_full: also those at the job limit."""
     approved = Q(user__handyman_jobs__review__status=Review.APPROVED)
     profiles = (eligible_profiles()
                 .annotate(rating=Avg('user__handyman_jobs__review__rating', filter=approved),
@@ -76,7 +102,8 @@ def handyman_choices():
     limit, open_jobs = job_limit(), open_job_counts()
     choices = []
     for p in profiles:
-        if limit and open_jobs.get(p.user_id, 0) >= limit:
+        full = bool(limit) and open_jobs.get(p.user_id, 0) >= limit
+        if full and not include_full:
             continue                                    # fully booked: not offered to customers
         name = p.user.get_full_name() or p.user.username
         words = name.split()
@@ -84,6 +111,7 @@ def handyman_choices():
                         'initials': ''.join(w[0] for w in (words[:1] + words[1:][-1:])).upper(),
                         'photo': p.photo_url, 'availability': p.get_availability_display(),
                         'availability_code': p.availability,
+                        'full': full, 'open_jobs': open_jobs.get(p.user_id, 0),
                         'experience': p.years_experience,
                         'bio': p.bio, 'rating': p.rating, 'reviews': p.reviews, 'jobs': p.jobs,
                         'categories': [c.name for c in p.categories.all()],
@@ -92,13 +120,15 @@ def handyman_choices():
     return rank(choices)
 
 
-def other_handymen(sr):
+def other_handymen(sr, for_admin=False):
     """Eligible handymen who have not been offered this request yet, for its category and preferred day.
     A request with an old free-text category matches no list entry, so every eligible handyman is
-    offered for it."""
+    offered for it. for_admin: see the top of this file."""
     offered = {str(pk) for pk in sr.handyman_responses.values_list('handyman_id', flat=True)}
-    choices = [c for c in handyman_choices() if c['id'] not in offered
-               and available_on(c['availability_code'], sr.preferred_date)]
+    choices = [{**c, 'off_day': not available_on(c['availability_code'], sr.preferred_date)}
+               for c in handyman_choices(include_full=for_admin) if c['id'] not in offered]
+    if not for_admin:
+        choices = [c for c in choices if not c['off_day']]
     category = sr.service_category or 'Any'
     if ServiceCategory.objects.filter(name=category).exists():
         return [c for c in choices if category in c['categories']]

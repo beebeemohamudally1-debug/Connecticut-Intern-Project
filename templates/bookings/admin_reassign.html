@@ -12,7 +12,7 @@
 {% block content %}
 <link rel="stylesheet" href="{% static 'payments/css/admin_quotation_lists.css' %}">
 <link rel="stylesheet" href="{% static 'bookings/css/admin_service_requests.css' %}?v=2">
-<link rel="stylesheet" href="{% static 'bookings/css/admin_reassign.css' %}">
+<link rel="stylesheet" href="{% static 'bookings/css/admin_reassign.css' %}?v=2">
 <a class="back" href="{{ back }}">&larr; Back to Service Request Details</a>
 <div class="bar"><div><h1>Reassign handyman</h1><p class="sub">{{ sr.reference }} &middot; {{ sr.service_category|default:"Service request" }} for {{ sr.customer.get_full_name|default:sr.customer.username }}</p></div></div>
 {% include "payments/_messages.html" %}
@@ -31,8 +31,11 @@
           <span class="ra-face" aria-hidden="true">{{ h.initials }}{% if h.photo %}<img src="{{ h.photo }}" alt="" loading="lazy" onerror="this.remove()">{% endif %}</span>
           <span class="ra-who"><strong>{{ h.name }}</strong>
             <span>{% if h.reviews %}★ {{ h.rating|floatformat:1 }} ({{ h.reviews }} review{{ h.reviews|pluralize }}){% else %}No reviews yet{% endif %}{% if h.jobs %} &middot; {{ h.jobs }} completed job{{ h.jobs|pluralize }}{% endif %} &middot; Usually works: {{ h.availability|lower }}{% if h.experience %} &middot; {{ h.experience }} year{{ h.experience|pluralize }} of experience{% endif %}</span>
-            <span>Covers {{ h.regions|join:", "|default:"no region yet" }}</span></span></label>{% endfor %}
+            <span>Covers {{ h.regions|join:", "|default:"no region yet" }}</span>
+            {% if h.full %}<span class="ra-warn">At the job limit: {{ h.open_jobs }} open job{{ h.open_jobs|pluralize }}, the limit is {{ job_limit }}</span>{% endif %}
+            {% if h.off_day %}<span class="ra-warn">The customer prefers {{ sr.preferred_date|date:"l d M" }}, a day this handyman does not usually work</span>{% endif %}</span></label>{% endfor %}
       </div></fieldset>
+      {% if any_full %}<label class="ra-over"><input type="checkbox" name="over_limit"{% if sent.over_limit %} checked{% endif %}> Send it even if the handyman is at the job limit</label>{% endif %}
       {% if current %}
       <fieldset class="ra-set"><legend>Why is {{ current.handyman.get_full_name|default:current.handyman.username }} replaced?</legend><div class="ra-options">
         {% for value, label in reasons %}<label class="ra-option"><input type="radio" name="reason" value="{{ value }}" required{% if sent.reason == value %} checked{% endif %}><span>{{ label }}</span></label>{% endfor %}
@@ -43,7 +46,7 @@
       <div class="ra-btns"><button class="btn" type="submit">Send the offer</button><a class="btn o" href="{{ back }}">Keep it as it is</a></div>
     </form>
     {% else %}
-    <p class="ra-empty">No other handyman can take this job now. They need to be approved, have an active subscription, offer this service, and not have been asked before. You can come back later, or cancel the request and refund the customer.</p>
+    <p class="ra-empty">No other handyman can take this job now. They need to be approved, have an active subscription, take new jobs, offer this service, and not have been asked before. You can come back later, or cancel the request and refund the customer.</p>
     <div class="ra-btns"><a class="btn soft-red" href="{% url 'bookings:admin_cancel_request' sr.pk %}">Cancel and refund</a><a class="btn o" href="{{ back }}">Go back</a></div>
     {% endif %}
   </section>

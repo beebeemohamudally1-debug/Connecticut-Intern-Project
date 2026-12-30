@@ -71,6 +71,7 @@
       <div><dt>Phone</dt><dd>{{ handyman.phone }}</dd></div>
       <div><dt>Service areas</dt><dd>{{ handyman.areas }}</dd></div>
       <div><dt>Availability</dt><dd>{{ handyman.availability }}</dd></div>
+      <div><dt>New jobs</dt><dd>{% if handyman.paused %}Not taking new jobs{% if handyman.paused.paused_until %} until {{ handyman.paused.paused_until|date:"d M Y" }}{% endif %}{% elif handyman.job_limit and handyman.open_jobs >= handyman.job_limit %}At the job limit{% else %}Takes new jobs{% endif %}</dd></div>
       <div><dt>Experience</dt><dd>{{ handyman.experience }}</dd></div>
       {% if handyman.about %}<div class="hp-about"><dt>About</dt><dd>{{ handyman.about|linebreaksbr }}</dd></div>{% endif %}
     </dl>
@@ -80,6 +81,7 @@
     <h2>Job Summary</h2>
     <div class="row"><span>Completed jobs</span><strong>{{ handyman.completed }}</strong></div>
     <div class="row"><span>Assigned jobs</span><strong>{{ handyman.assigned }}</strong></div>
+    <div class="row"><span>Open jobs</span><strong>{{ handyman.open_jobs }}{% if handyman.job_limit %} of {{ handyman.job_limit }}{% endif %}</strong></div>
     <div class="row"><span>Account status</span><strong class="state {% if handyman.status == 'Suspended' or handyman.status == 'Rejected' %}bad{% elif handyman.status == 'Active' %}ok{% endif %}" data-status>{{ handyman.status }}</strong></div>
     <div class="row"><span>Registered</span><strong>{{ handyman.registered }}</strong></div>
     <div class="row"><span>Subscription</span><a class="state hp-sub {{ handyman.subscription.tone }}" href="{{ handyman.subscription.url }}">{{ handyman.subscription.text }}</a></div>
