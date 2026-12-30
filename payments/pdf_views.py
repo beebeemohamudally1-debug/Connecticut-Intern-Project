@@ -73,6 +73,14 @@ def quotation_pdf(request, pk):
     note = (quotation.handyman_note or '').strip()
     if note and note != (quotation.work_description or '').strip():
         detail_parts.append(f'Handyman note: {quotation.handyman_note}')
+    if quotation.estimated_hours:
+        detail_parts.append(f'Estimated time: {quotation.hours_text}')
+    if quotation.valid_until:
+        detail_parts.append(f'Valid until: {quotation.valid_until:%d/%m/%Y}')
+    supplied = [f'- {item.quantity} x {item.description}' for item in quotation.customer_materials.all()]
+    if supplied:
+        detail_parts.append('Materials the customer supplies (not in the total):')
+        detail_parts.extend(supplied)
     if quotation.based_on_id:
         detail_parts.append(f'Completes quotation {quotation.based_on.number}')
     if quotation.extra_for_id:

@@ -31,8 +31,8 @@ from .stages import stage_of, timeline_of
 from .services import (
     can_choose_another, cancel_appointment, change_handyman, confirm_appointment, create_appointment_proposal,
     decline_request, forward_request, notify_customer_rejection, propose_reschedule,
-    respond_to_appointment, respond_to_assignment, send_request, request_inspection, answer_inspection, latest_inspection, complete_inspection
-)
+    respond_to_appointment, respond_to_assignment, send_request, request_inspection, answer_inspection, latest_inspection, complete_inspection,
+    without_released)
 
 # Page state -> label shown in the list and on the details page
 STATES = {
@@ -40,6 +40,7 @@ STATES = {
     'forwarded': 'Forwarded',      # sent, waiting for the handyman's answer
     'accepted': 'Accepted',
     'rejected': 'Rejected',
+    'released': 'Choosing another',  # the quotation was declined or expired; the customer picks another handyman
     'left': 'Handyman left',             # nothing paid: the customer chooses another one
     'reassign': 'Needs a new handyman',  # already paid: the administrator finds one
     'booked': 'Booked',
@@ -69,6 +70,7 @@ def _state(sr, latest):
     return {ServiceRequestAssignment.STATUS_ENDED: 'left',
             ServiceRequestAssignment.STATUS_SENT: 'forwarded',
             ServiceRequestAssignment.STATUS_ACCEPTED: 'accepted',
+            ServiceRequestAssignment.STATUS_RELEASED: 'released',
             ServiceRequestAssignment.STATUS_REJECTED: 'rejected'}[latest.status]
 
 
@@ -116,7 +118,8 @@ def _quotation_step(sr):
     Returns (text, button label, url, stage); no button while the admin can only wait. Estimates open
     their own pop-up on the Labour estimates tab (#est-<id>). stage is the short label on the list page.
     """
-    quote = (sr.quotations.filter(quotation_type__in=[Quotation.SERVICE, Quotation.LABOUR])
+    quote = (without_released(sr, sr.quotations.all(), 'labour_estimate__handyman')
+             .filter(quotation_type__in=[Quotation.SERVICE, Quotation.LABOUR])
              .exclude(status__in=[Quotation.CANCELLED, Quotation.REPLACED]).order_by('-created_at').first())
     if quote:
         quote_url = reverse('payments:quotation_detail_admin', args=[quote.pk])
@@ -151,10 +154,10 @@ def _quotation_step(sr):
                  Quotation.RETURNED: 'Quote returned',
                  Quotation.DECLINED: 'Quote declined'}.get(quote.status, 'Quote sent')
         return (text, 'View Quotation', quote_url, stage)
-    est = sr.labour_estimates.order_by('-created_at').first()
+    est = without_released(sr, sr.labour_estimates.all()).order_by('-created_at').first()
     if est is None:
         # The handyman may need to visit first: the inspection (with its fee) is scheduled here
-        inspection = sr.appointments.filter(appointment_type=Appointment.TYPE_INSPECTION).exclude(
+        inspection = without_released(sr, sr.appointments.filter(appointment_type=Appointment.TYPE_INSPECTION)).exclude(
             status=Appointment.STATUS_CANCELLED).first()
         if inspection and inspection.status == Appointment.STATUS_COMPLETED:
             return ("The inspection is done. Waiting for the handyman's quotation.",
@@ -270,6 +273,7 @@ def admin_request_detail(request, pk):
         'forwarded': "Waiting for the handyman's answer.",
         'accepted': 'Accepted the request.',
         'rejected': 'No reason given.',
+        'released': 'Accepted the request, but the quotation was declined or expired.',
         'left': latest.end_note if latest else '', 'reassign': latest.end_note if latest else '',
         'cancelled': 'The request was cancelled.',
     }
@@ -294,10 +298,10 @@ def admin_request_detail(request, pk):
         'response': {
             'label': {'review': 'Not yet forwarded', 'forwarded': 'Waiting for answer', 'cancelled': 'Cancelled'}.get(state)
                      or (latest.get_status_display() if latest else 'Not yet forwarded'),
-            'tone': 'bad' if state == 'cancelled' else {'accepted': 'ok', 'rejected': 'bad', 'ended': 'bad'}.get(latest.status if latest else '', 'wait'),
+            'tone': 'bad' if state == 'cancelled' else {'accepted': 'ok', 'rejected': 'bad', 'ended': 'bad', 'released': 'bad'}.get(latest.status if latest else '', 'wait'),
             # A cancelled request shows that instead of the handyman's last answer
             'details': (sr.cancel_reason or details['cancelled']) if state == 'cancelled' else (
-                latest.response_note if latest and latest.response_note and state not in ('left', 'reassign') else details.get(state, '')),
+                latest.response_note if latest and latest.response_note and state not in ('left', 'reassign', 'released') else details.get(state, '')),
             'on': f'{timezone.localtime(latest.responded_at):%d %b %Y}' if latest and latest.responded_at and state != 'cancelled' else '',
         },
         'handyman_pk': handyman.pk if handyman else '',
@@ -307,7 +311,7 @@ def admin_request_detail(request, pk):
         'forward_url': reverse('bookings:admin_forward_request', args=[sr.pk]),
         'notify_url': reverse('bookings:admin_notify_rejection', args=[sr.pk]),
         # Decline: any time before a handyman accepts
-        'decline_url': reverse('bookings:admin_decline_request', args=[sr.pk]) if state in ('review', 'forwarded', 'rejected') and not can_reassign else '',
+        'decline_url': reverse('bookings:admin_decline_request', args=[sr.pk]) if state in ('review', 'forwarded', 'rejected', 'released') and not can_reassign else '',
         # Somebody accepted it before: give it to another handyman, or cancel it and refund
         'reassign_url': reverse('bookings:admin_reassign', args=[sr.pk]) if can_reassign else '',
         'cancel_url': reverse('bookings:admin_cancel_request', args=[sr.pk]) if can_reassign and cancel_plan(sr).allowed else '',

@@ -4,6 +4,7 @@ from decimal import Decimal
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from bookings.models import ServiceRequest, ServiceRequestAssignment
 from jobs.models import Job, TimeLog
@@ -21,7 +22,7 @@ class HandymanPageTests(TestCase):
     def setUp(self):
         self.handyman = User.objects.create_user('hm', password='x', role='handyman')
         self.customer = User.objects.create_user('cu', password='x', role='customer')
-        self.sr = ServiceRequest.objects.create(customer=self.customer)
+        self.sr = ServiceRequest.objects.create(customer=self.customer, materials_confirmed_at=timezone.now())
         ServiceRequestAssignment.objects.create(
             service_request=self.sr, handyman=self.handyman, status=ServiceRequestAssignment.STATUS_ACCEPTED)
         self.client.force_login(self.handyman)

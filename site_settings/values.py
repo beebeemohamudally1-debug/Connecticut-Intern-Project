@@ -47,6 +47,10 @@ class Site:
         self.processing_fee_percent = _decimal(row.processing_fee_percent, 'PROCESSING_FEE_PERCENT', '15.00')
         self.inspection_fee = _decimal(row.inspection_fee, 'INSPECTION_FEE', '500.00')
         self.quotation_hold_amount = _decimal(row.quotation_hold_amount, 'QUOTATION_HOLD_AMOUNT', None)
+        self.hourly_rate_min = _decimal(row.hourly_rate_min, 'HOURLY_RATE_MIN', None)      # None: no limit
+        self.hourly_rate_max = _decimal(row.hourly_rate_max, 'HOURLY_RATE_MAX', None)
+        self.quotation_valid_days = row.quotation_valid_days or int(_setting('QUOTATION_VALID_DAYS', 14))
+        self.confirm_materials_provider = row.confirm_materials_provider
 
     @property
     def has_logo(self):

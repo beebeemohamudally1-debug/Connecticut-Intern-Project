@@ -95,6 +95,7 @@ from datetime import date
 
 from django.core.exceptions import ValidationError
 from django.urls import reverse
+from django.utils import timezone
 
 from bookings.models import ServiceRequestAssignment
 from bookings.services import service_payment_readiness
@@ -114,7 +115,8 @@ class ServiceFlowBase(TestCase):
         self.admin = User.objects.create_user('adm', password='x', role='admin', is_staff=True)
         self.customer = User.objects.create_user('cus', password='x', role='customer')
         self.handyman = User.objects.create_user('han', password='x', role='handyman')
-        self.req = ServiceRequest.objects.create(customer=self.customer)
+        # Who provides the materials is already confirmed (Settings has that step on by default)
+        self.req = ServiceRequest.objects.create(customer=self.customer, materials_confirmed_at=timezone.now())
         ServiceRequestAssignment.objects.create(service_request=self.req, handyman=self.handyman, status='accepted')
 
     def any_service(self):

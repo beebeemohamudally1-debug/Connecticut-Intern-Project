@@ -19,7 +19,7 @@ queries, and a single request loads each kind of record once.
 """
 import re
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
 from django.conf import settings
@@ -90,7 +90,7 @@ class Stage:
             return {'withdrew': 'Handyman withdrew', 'replaced': 'Handyman replaced', 'price': 'New price declined'}[self.left]
         if self.key == CANCELLED and self.money in ('refund', 'decide'):
             return {'refund': 'Cancelled · refund due', 'decide': 'Cancelled · to decide'}[self.money]
-        if self.key == DECLINED:
+        if self.key == DECLINED and not self.label.startswith('Quotation '):   # a quotation ending keeps its own
             return 'Handyman not answered' if self.unanswered else 'Handyman declined'
         return self.label
 
@@ -121,7 +121,7 @@ def with_records(queryset):
     from payments.models import Invoice, Quotation
     return queryset.prefetch_related(
         'handyman_responses__handyman', 'labour_estimates', 'inspection_requests', 'appointments__events',
-        Prefetch('quotations', queryset=Quotation.objects.select_related('payment')),
+        Prefetch('quotations', queryset=Quotation.objects.select_related('payment', 'labour_estimate')),
         Prefetch('invoices', queryset=Invoice.objects.prefetch_related('payments', 'refunds', 'kept_amounts')),
         Prefetch('jobs', queryset=Job.objects.select_related('completion', 'payout').prefetch_related(
             Prefetch('complaints', queryset=Complaint.objects.all()),
@@ -391,7 +391,35 @@ def _quotation_stage(rec, quote):
         return make(QUOTING, 'The administrator returned the quotation to the handyman.')
     if quote.status == Quotation.DECLINED:
         return make(QUOTING, 'The customer declined the quotation.', 'Admin')
+    if quote.status == Quotation.EXPIRED:
+        return make(QUOTING, 'The quotation expired before the customer answered.', 'Admin')
     return make(QUOTING)                                                       # draft
+
+
+def _choosing_another(rec, handyman_id):
+    """The declined / choosing another stage for a handyman released by their quotation, saying how it ended."""
+    from payments.models import Quotation
+    closed = [q for q in rec.quotations if q.status in (Quotation.DECLINED, Quotation.EXPIRED)
+              and q.labour_estimate_id and q.labour_estimate.handyman_id == handyman_id]
+    how = 'expired' if closed and closed[-1].status == Quotation.EXPIRED else 'declined'
+    note = ('The customer did not answer the quotation in time.' if how == 'expired'
+            else 'The customer declined the quotation.')
+    return Stage(DECLINED, f'Quotation {how} · Choosing another', STAGES[DECLINED][0], 'Customer', note)
+
+
+def _without_released(rec):
+    """Leave out what belongs to handymen whose quotation was declined or expired: the request moved on."""
+    from payments.models import Quotation
+    from .models import ServiceRequestAssignment
+    gone = {a.handyman_id for a in rec.answers if a.status == ServiceRequestAssignment.STATUS_RELEASED}
+    if not gone:
+        return
+    rec.quotations = [q for q in rec.quotations if not (
+        q.status in (Quotation.DECLINED, Quotation.EXPIRED) and q.labour_estimate_id
+        and q.labour_estimate.handyman_id in gone)]
+    rec.estimates = [e for e in rec.estimates if e.handyman_id not in gone]
+    rec.appointments = [a for a in rec.appointments if a.handyman_id not in gone]
+    rec.inspection_asks = [a for a in rec.inspection_asks if a.handyman_id not in gone]
 
 
 def _handyman_left(rec):
@@ -494,9 +522,13 @@ def stage_of(sr):
         return make(COMPLETED)
     if rec.service_appointments(Appointment.STATUS_CONFIRMED):
         return make(BOOKED)
+    latest = rec.answers[-1] if rec.answers else None
+    if latest and latest.status == ServiceRequestAssignment.STATUS_RELEASED:
+        return _choosing_another(rec, latest.handyman_id)
     left = _handyman_left(rec)
     if left is not None:
         return left
+    _without_released(rec)
 
     main = [q for q in rec.quotations if q.quotation_type in (Quotation.SERVICE, Quotation.LABOUR)
             and q.status not in (Quotation.CANCELLED, Quotation.REPLACED)]
@@ -523,7 +555,6 @@ def stage_of(sr):
             return make(QUOTING, 'The labour estimate is approved; the quotation is being prepared.')
         return make(QUOTING, 'Waiting for a new labour estimate.')
 
-    latest = rec.answers[-1] if rec.answers else None
     if sr.status == ServiceRequest.STATUS_REVIEWING or (latest and latest.status == ServiceRequestAssignment.STATUS_REJECTED):
         return make(DECLINED)
     if latest and latest.status == ServiceRequestAssignment.STATUS_ACCEPTED:
@@ -606,7 +637,8 @@ def timeline_of(sr):
     events = [(sr.created_at, f'Request {sr.reference} submitted')]
     for answer in rec.answers:
         events.append((answer.sent_at, f'Sent to {_name(answer.handyman)}'))
-        if answer.responded_at and answer.status in (ServiceRequestAssignment.STATUS_ACCEPTED, ServiceRequestAssignment.STATUS_ENDED):
+        if answer.responded_at and answer.status in (ServiceRequestAssignment.STATUS_ACCEPTED, ServiceRequestAssignment.STATUS_ENDED,
+                                                  ServiceRequestAssignment.STATUS_RELEASED):
             events.append((answer.responded_at, f'Accepted by {_name(answer.handyman)}'))
             if answer.ended_at and answer.end_reason != ServiceRequestAssignment.END_CUSTOMER_CANCELLED:
                 name = _name(answer.handyman)
@@ -626,6 +658,9 @@ def timeline_of(sr):
                 'Additional materials' if quote.on_site else 'Higher material cost')
         if quote.sent_at:
             events.append((quote.sent_at, f'{name} {quote.number} sent'))
+        if quote.status == Quotation.EXPIRED and quote.valid_until:
+            ended = timezone.make_aware(datetime.combine(quote.valid_until + timedelta(days=1), time.min))
+            events.append((max(ended, quote.sent_at or ended), f'{name} {quote.number} expired'))
         if not quote.responded_at:
             continue
         if quote.status == Quotation.ACCEPTED or getattr(quote, 'payment', None) is not None:

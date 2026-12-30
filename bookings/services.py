@@ -13,7 +13,7 @@ from notifications.models import Notification
 from notifications.services import notify_admins
 from payments.cancellation import cancel_unpaid_invoices
 from payments.inspection_fee import cancel_for_visit, fee_covered, issue_for_visit, move_deadline, refund_if_held
-from payments.models import Invoice, Quotation, inspection_fee
+from payments.models import Invoice, InvoicePayment, Quotation, Refund, inspection_fee
 
 from .handymen import forward_block
 from .models import Appointment, AppointmentEvent, InspectionRequest, ServiceRequest, ServiceRequestAssignment
@@ -50,7 +50,7 @@ def _require_proposer(actor, service_request, handyman, appointment_type):
 def service_payment_readiness(service_request):
     """Require paid labour, accepted and paid material quotations, and no unpaid extra-materials invoice."""
     quotes = list(service_request.quotations.exclude(
-        status__in=[Quotation.CANCELLED, Quotation.DECLINED, Quotation.REPLACED]
+        status__in=[Quotation.CANCELLED, Quotation.DECLINED, Quotation.REPLACED, Quotation.EXPIRED]
     ).select_related('payment').order_by('-created_at'))
     # A Service Quotation holds labour and materials together, so it counts as the labour quotation
     labour = next((q for q in quotes if q.quotation_type in (Quotation.SERVICE, Quotation.LABOUR)), None)
@@ -119,8 +119,9 @@ def send_request(service_request, customer_url=''):
 
 
 def can_choose_another(service_request):
-    """True when the customer may pick someone else: the last handyman declined, left the job, or has not
-    answered within HANDYMAN_RESPONSE_HOURS. Never once the job is paid (bookings/cancellation.py)."""
+    """True when the customer may pick someone else: the last handyman declined, left the job, has not answered
+    within HANDYMAN_RESPONSE_HOURS, or was released because their quotation was declined or expired. Never once
+    the job is paid (bookings/cancellation.py)."""
     if service_request.status in (ServiceRequest.STATUS_CANCELLED, ServiceRequest.STATUS_COMPLETED,
                                   ServiceRequest.STATUS_BOOKED):
         return False
@@ -129,10 +130,88 @@ def can_choose_another(service_request):
         return False
     if latest.status == ServiceRequestAssignment.STATUS_SENT:
         free = latest.sent_at <= timezone.now() - timedelta(hours=settings.HANDYMAN_RESPONSE_HOURS)
-    else:           # declined, or accepted and then left the job
-        free = latest.status in (ServiceRequestAssignment.STATUS_REJECTED, ServiceRequestAssignment.STATUS_ENDED)
+    else:           # declined, accepted and then left the job, or released by their quotation
+        free = latest.status in (ServiceRequestAssignment.STATUS_REJECTED, ServiceRequestAssignment.STATUS_ENDED,
+                                 ServiceRequestAssignment.STATUS_RELEASED)
     from .cancellation import already_paid
     return free and not already_paid(service_request)      # already paid: the administrator finds the next one
+
+
+def _released(service_request):
+    """The handymen whose part ended because their quotation was declined or expired."""
+    return service_request.handyman_responses.filter(
+        status=ServiceRequestAssignment.STATUS_RELEASED).values('handyman')
+
+
+def without_released(service_request, records, handyman='handyman'):
+    """`records` of the request without those of released handymen: they are history, not the current work.
+    `handyman` is the lookup from a record to its handyman."""
+    return records.exclude(**{f'{handyman}__in': _released(service_request)})
+
+
+def current_quotations(service_request):
+    """The quotations that still count for the handyman who has the request now. Earlier versions, declined and
+    expired ones, and anything from a released handyman stay saved as history."""
+    closed = [Quotation.CANCELLED, Quotation.DECLINED, Quotation.EXPIRED, Quotation.REPLACED]
+    return without_released(service_request, service_request.quotations.exclude(status__in=closed),
+                            'labour_estimate__handyman')
+
+
+def release_blocker(service_request, handyman):
+    """Why this handyman cannot be released by a declined or expired quotation, or '' when nothing depends on them.
+    Work, bookings and money are never undone here: an administrator sorts them out first."""
+    job = Job.objects.filter(service_request=service_request).exclude(status=Job.CANCELLED).first()
+    if job is not None:
+        return 'the job is on hold' if job.status == Job.ON_HOLD else 'a job already exists for this request'
+    appointments = Appointment.objects.filter(service_request=service_request, handyman=handyman)
+    if appointments.filter(appointment_type=Appointment.TYPE_SERVICE, status=Appointment.STATUS_CONFIRMED).exists():
+        return 'a service appointment is confirmed'
+    if appointments.filter(appointment_type=Appointment.TYPE_INSPECTION,
+                           status__in=[Appointment.STATUS_PENDING, Appointment.STATUS_CONFIRMED]).exists():
+        return 'an inspection visit is still open'
+    if InvoicePayment.objects.filter(invoice__request=service_request, status=InvoicePayment.PENDING).exists():
+        return 'a payment is waiting to be checked'
+    if Refund.objects.filter(invoice__request=service_request, status=Refund.PENDING).exists():
+        return 'a refund or credit is being processed'
+    # A paid inspection fee for a finished visit stays where it is; job and material money does not
+    work_invoices = Invoice.objects.filter(request=service_request,
+                                           invoice_type__in=[Invoice.JOB, Invoice.ADDITIONAL])
+    if work_invoices.filter(status__in=[Invoice.ISSUED, Invoice.PAID]).exists():
+        return 'an invoice is open or paid'
+    for invoice in work_invoices:
+        received = sum(p.amount for p in invoice.payments.filter(status=InvoicePayment.CLEARED))
+        returned = sum(r.amount for r in invoice.refunds.filter(status=Refund.COMPLETED))
+        if received > returned:
+            return 'money was received and has not been refunded'
+    return ''
+
+
+@transaction.atomic
+def release_handyman(service_request, handyman):
+    """The customer declined this handyman's Service Quotation, or it expired: end their part and reopen the
+    request, so the customer can choose another handyman under the same reference (spec 11.5, "Close or reopen
+    request"). Returns True when the request was reopened."""
+    sr = ServiceRequest.objects.select_for_update().get(pk=service_request.pk)
+    if sr.status in (ServiceRequest.STATUS_CANCELLED, ServiceRequest.STATUS_COMPLETED, ServiceRequest.STATUS_BOOKED):
+        return False
+    released = ServiceRequestAssignment.objects.filter(
+        service_request=sr, handyman=handyman, status=ServiceRequestAssignment.STATUS_ACCEPTED,
+    ).update(status=ServiceRequestAssignment.STATUS_RELEASED)
+    if not released:
+        return False
+    # Dates proposed but never confirmed are closed, and kept in the history
+    reason = 'The quotation was not accepted.'
+    for appointment in Appointment.objects.filter(service_request=sr, handyman=handyman,
+                                                  status=Appointment.STATUS_PENDING):
+        appointment.status, appointment.cancellation_reason = Appointment.STATUS_CANCELLED, reason
+        appointment.save(update_fields=['status', 'cancellation_reason', 'updated_at'])
+        AppointmentEvent.objects.create(appointment=appointment, event_type=AppointmentEvent.CANCELLED, detail=reason)
+    sr.status = service_request.status = ServiceRequest.STATUS_REVIEWING
+    # The next handyman's quotation is confirmed afresh; the customer's answer itself is kept
+    sr.materials_confirmed_by = service_request.materials_confirmed_by = None
+    sr.materials_confirmed_at = service_request.materials_confirmed_at = None
+    sr.save(update_fields=['status', 'materials_confirmed_by', 'materials_confirmed_at', 'updated_at'])
+    return True
 
 
 @transaction.atomic
@@ -593,7 +672,7 @@ def request_inspection(service_request, handyman, reason):
     if sr.status != ServiceRequest.STATUS_ASSIGNED or not sr.handyman_responses.filter(
             handyman=handyman, status=ServiceRequestAssignment.STATUS_ACCEPTED).exists():
         raise ValidationError('You can request an inspection only for a request you accepted and have not booked.')
-    if Quotation.objects.filter(request=sr).exclude(status=Quotation.CANCELLED).exists():
+    if current_quotations(sr).exists():
         raise ValidationError('A quotation already exists for this request.')
     if sr.inspection_requests.filter(handyman=handyman).exists():
         raise ValidationError('You already requested an inspection for this request.')
@@ -630,14 +709,21 @@ def can_answer_inspection(inspection):
         and sr.status == ServiceRequest.STATUS_ASSIGNED
         and sr.handyman_responses.filter(handyman=inspection.handyman_id,
                                          status=ServiceRequestAssignment.STATUS_ACCEPTED).exists()
-        and not sr.quotations.exclude(status=Quotation.CANCELLED).exists()     # an earlier handyman's price
+        and not current_quotations(sr).exists()     # includes an earlier handyman's price
         and not has_active_inspection_visit(sr)
     )
 
 
-def has_active_inspection_visit(service_request):
-    return service_request.appointments.filter(
-        appointment_type=Appointment.TYPE_INSPECTION).exclude(status=Appointment.STATUS_CANCELLED).exists()
+def has_active_inspection_visit(service_request, handyman=None):
+    """A visit that is proposed, confirmed or done. `handyman` (or their id): only that handyman's visits.
+    Without it, the visits of handymen released by a declined or expired quotation do not count."""
+    visits = service_request.appointments.filter(
+        appointment_type=Appointment.TYPE_INSPECTION).exclude(status=Appointment.STATUS_CANCELLED)
+    if handyman is not None:
+        visits = visits.filter(handyman=handyman)
+    else:
+        visits = without_released(service_request, visits)
+    return visits.exists()
 
 
 @transaction.atomic
@@ -716,7 +802,7 @@ def complete_inspection(visit, actor):
 
 def close_inspection(service_request, handyman):
     """The handyman quoted without waiting for the visit: an inspection that is not scheduled is not needed any more."""
-    if has_active_inspection_visit(service_request):
+    if has_active_inspection_visit(service_request, handyman):
         return
     accepted = service_request.inspection_requests.filter(handyman=handyman, status=InspectionRequest.ACCEPTED).exists()
     closed = service_request.inspection_requests.filter(

@@ -4,7 +4,7 @@
   Service Quotation details (handyman). View: payments.views.handyman_quotation_detail
   Context: quotation (with request, request.customer, payment), lines (QuotationLine: labour, material, fee),
   versions (every version, newest first), latest (the newest version; differs from quotation when an older
-  version is opened).
+  version is opened), customer_materials (items the customer supplies, with their photos).
   Edit and Resend (payments:handyman_quotation_revise) shows only when the customer asked for changes or the
   administrator returned a held quotation (quotation.admin_note says why). Held: a quotation check failed
   (quotation.hold_reason_list) and the administrator checks it before it reaches the customer.
@@ -17,7 +17,7 @@
 <div class="hq-title">
   <div>
     <h1 class="page-title">Quotation {{ q.request.reference }}</h1>
-    <p class="page-sub">Version {{ q.revision_number }} &middot; {% firstof q.request.customer.get_full_name q.request.customer.username %}{% if q.sent_at %} &middot; sent {{ q.sent_at|date:"d M Y" }}{% endif %}</p>
+    <p class="page-sub">Version {{ q.revision_number }} &middot; {% firstof q.request.customer.get_full_name q.request.customer.username %}{% if q.sent_at %} &middot; sent {{ q.sent_at|date:"d M Y" }}{% endif %}{% if q.valid_until and q.status == 'sent' %} &middot; valid until {{ q.valid_until|date:"d M Y" }}{% endif %}</p>
   </div>
   <div>{% include "payments/_handyman_quote_pill.html" %} {% load archive_tags %}{% archive_button 'quotations' q %}</div>
 </div>
@@ -38,6 +38,8 @@
 <div class="hq-ok" role="note"><strong>The customer approved this quotation</strong><p>{% if q.is_paid %}It is paid.{% else %}Payment comes next. You will be told when the job can be scheduled.{% endif %}</p></div>
 {% elif q.status == 'declined' %}
 <div class="hq-ask" role="note"><strong>The customer declined this quotation</strong><p>No further action is needed.</p></div>
+{% elif q.status == 'expired' %}
+<div class="hq-ask" role="note"><strong>This quotation expired</strong><p>The customer did not answer by {{ q.valid_until|date:"d M Y" }}. No further action is needed.</p></div>
 {% endif %}
 
 <div class="hq-grid">
@@ -66,12 +68,26 @@
     <h2>Totals</h2>
     <dl>
       <div><dt>Labour (yours)</dt><dd>MUR {{ q.labour_amount|floatformat:"2g" }}</dd></div>
+      <div><dt>Estimated time</dt><dd>{{ q.hours_text|default:"Not given" }}</dd></div>
       <div><dt>Processing fee{% if q.fee_percent %} ({{ q.fee_percent|floatformat:"-2" }}%){% endif %}</dt><dd>MUR {{ q.fee_amount|floatformat:"2g" }}</dd></div>
       <div><dt>Materials (at cost)</dt><dd>MUR {{ q.materials_amount|floatformat:"2g" }}</dd></div>
       <div class="hq-total"><dt>Customer total</dt><dd>MUR {{ q.total_amount|floatformat:"2g" }}</dd></div>
     </dl>
   </aside>
 </div>
+
+{% if customer_materials %}
+<section class="card" id="customer-materials" aria-labelledby="hq-sup-h">
+  <h2 id="hq-sup-h">The customer supplies</h2>
+  <ul class="hq-items">
+    {% for item in customer_materials %}
+    <li><span><strong>{{ item.quantity }} x {{ item.description }}</strong></span>
+      {% if item.photo %}<a href="{% url 'payments:customer_material_photo' item.pk %}" target="_blank" rel="noopener"><img src="{% url 'payments:customer_material_photo' item.pk %}?v={{ item.photo_at|date:'U' }}" alt="Photo of {{ item.description }}" loading="lazy"></a>
+      {% else %}<span class="muted small">{% if q.status == 'accepted' %}No photo yet{% else %}Photo after approval{% endif %}</span>{% endif %}</li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
 
 {% if versions|length > 1 %}
 <section class="card" aria-labelledby="hq-ver-h">

@@ -146,7 +146,8 @@ def performance_for(handyman, period='week', today=None):
 
     # Responses given in the period
     # ENDED: he accepted, then left or the request ended. Still an acceptance (review of 23 Dec)
-    took = (ServiceRequestAssignment.STATUS_ACCEPTED, ServiceRequestAssignment.STATUS_ENDED)
+    took = (ServiceRequestAssignment.STATUS_ACCEPTED, ServiceRequestAssignment.STATUS_ENDED,
+            ServiceRequestAssignment.STATUS_RELEASED)
     answers = ServiceRequestAssignment.objects.filter(
         handyman=handyman, status__in=took + (ServiceRequestAssignment.STATUS_REJECTED,))
     answered = list(answers.filter(responded_at__gte=start, responded_at__lt=end))

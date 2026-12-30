@@ -59,6 +59,9 @@ class Base(TestCase):
 
     # ---- the steps of a job
     def quote(self, handyman=None, labour='1000', price='500'):
+        # An administrator already confirmed who provides the materials (on by default, reset for a new handyman)
+        ServiceRequest.objects.filter(pk=self.sr.pk).update(materials_confirmed_at=timezone.now())
+        self.sr.refresh_from_db()
         return submit_service_quotation(
             handyman or self.anna, self.sr, work_to_do='Replace the leaking kitchen tap and test it', parts_or_areas='Kitchen sink',
             labour_amount=labour, materials=[{'description': 'Mixer tap', 'quantity': 1, 'unit_price': price}] if price else [])

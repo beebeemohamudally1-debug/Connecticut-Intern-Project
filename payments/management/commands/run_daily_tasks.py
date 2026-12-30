@@ -7,8 +7,7 @@ expire_quotations, archive_tickets. A task that fails does not stop the others; 
 if any task failed, so the scheduler (Windows Task Scheduler, cron, the host) shows the failure. Running it twice in
 one day is harmless, because each task already ignores work it has done.
 
-expire_quotations belongs to the quotation validity work; where that is not installed yet its task is skipped and
-said so, not counted as a failure. Add a new daily task to TASKS (name, optional).
+A task marked optional is skipped, and said so, where its command is not installed; that is not a failure. Add a new daily task to TASKS (name, optional).
 """
 from django.core.management import call_command, get_commands
 from django.core.management.base import BaseCommand, CommandError

@@ -548,7 +548,8 @@ def _release(sr, offer, *, role, by, reason, note, why):
     # His inspection request nobody answered goes with him: only the handyman on the job can ask for a visit
     sr.inspection_requests.filter(handyman=offer.handyman, status='requested').update(status='closed')
     sr.status = ServiceRequest.STATUS_REVIEWING
-    sr.save(update_fields=['status', 'updated_at'])
+    sr.materials_confirmed_by = sr.materials_confirmed_at = None
+    sr.save(update_fields=['status', 'materials_confirmed_by', 'materials_confirmed_at', 'updated_at'])
     return paid
 
 

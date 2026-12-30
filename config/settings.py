@@ -222,6 +222,10 @@ GOOGLE_MAPS_EMBED_KEY = os.environ.get('GOOGLE_MAPS_EMBED_KEY', '').strip()
 # After this many hours without an answer, the customer may choose another handyman.
 HANDYMAN_RESPONSE_HOURS = 24
 
+# A Service Quotation the customer has not answered expires after this many days. The admin Settings page
+# overrides it.
+QUOTATION_VALID_DAYS = 14
+
 # The order of handymen in lists: 'stars' = star rating first. 'score' = a combined score of rating, response rate and
 # on-time arrival (dashboard/ranking.py). Keep 'stars' until there is enough data for the score to be fair.
 HANDYMAN_RANKING_MODE = 'stars'
