@@ -8,7 +8,15 @@
     <link rel="stylesheet" href="{% static 'dashboard/css/performance.css' %}?v=2">
     <h2 id="perf-h">{{ title|default:"Your performance" }}</h2>
     <nav class="pf-periods" aria-label="Reporting period">
-        {% for key, name in performance.periods %}<a href="?period={{ key }}#perf-h"{% if key == performance.period %} class="is-on" aria-current="true"{% endif %}>{{ name }}</a>{% endfor %}
+        {% if performance_period_links %}
+            {% for link in performance_period_links %}
+                <a href="{{ link.url }}"{% if link.key == performance.period %} class="is-on" aria-current="true"{% endif %}>{{ link.label }}</a>
+            {% endfor %}
+        {% else %}
+            {% for key, name in performance.periods %}
+                <a href="?period={{ key }}#perf-h"{% if key == performance.period %} class="is-on" aria-current="true"{% endif %}>{{ name }}</a>
+            {% endfor %}
+        {% endif %}
     </nav>
     <p class="pf-range">{{ performance.label }}: {{ performance.first|date:"j M Y" }} to {{ performance.last|date:"j M Y" }}</p>
     <div class="pf-grid">

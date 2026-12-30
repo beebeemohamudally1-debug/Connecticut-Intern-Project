@@ -14,7 +14,7 @@ from notifications.models import Notification
 from archive.services import in_archive, in_lists
 from accounts.paging import paginate as admin_paginate   # the handyman pages use .pagination.paginate
 from .permissions import role_required
-from .pagination import paginate, paginate_work, paginate_complaints
+from .pagination import HANDYMAN_PAGE_SIZE, paginate, paginate_work, paginate_complaints
 from .services import (
     get_admin_dashboard_stats,
     get_recent_activities,
@@ -110,10 +110,51 @@ def report_customer(request):
 # jobs.clock_in / clock_out / report / evidence / complete / payout, payments estimate / material /
 # receipt pages) with ?next= or a hidden `next`, so the handyman comes back to the same page.
 
+def _missing_report_todos(handyman, works):
+    """Offer one task per job with actionable missing dates, using the report rules."""
+    from django.db.models import Exists, OuterRef, Prefetch
+    from jobs.models import Job, ProgressReport, TimeLog
+    from jobs.report_warnings import missing_report_dates
+
+    # Limit the bulk read to jobs in this handyman's work list, with recorded
+    # visits and reporting still open. Exclude archived jobs before loading logs.
+    # The shared missing_report_dates() also checks completed-job finalisation.
+    jobs = in_lists(
+        Job.objects.filter(handyman=handyman, pk__in=[w.job.pk for w in works if w.job])
+        .filter(Q(status__in=Job.OPEN_STATUSES) |
+                Q(status=Job.COMPLETED, completion__isnull=False,
+                  completion__reviewed_at__isnull=True, payout__isnull=True))
+        .filter(Exists(TimeLog.objects.filter(job_id=OuterRef('pk')))),
+        'jobs', handyman,
+    ).select_related('completion', 'payout').prefetch_related(
+        Prefetch('time_logs', queryset=TimeLog.objects.only('job_id', 'arrived_at', 'clocked_out_at')),
+        Prefetch('reports', queryset=ProgressReport.objects.only('job_id', 'report_date')),
+    )
+    now = timezone.now()
+    tasks = []
+    for job in jobs:
+        dates = missing_report_dates(job, now=now)
+        if not dates:
+            continue
+        if job.status == Job.COMPLETED:
+            url = reverse('dashboard:job_completed') + f'?job=j{job.pk}'
+        elif job.status in (Job.IN_PROGRESS, Job.ON_HOLD):
+            url = reverse('dashboard:job_in_progress') + f'?job=j{job.pk}'
+        else:
+            # A recorded work date on an assigned job can be reported on the
+            # job detail page, which also uses the shared missing-report form.
+            url = reverse('jobs:detail', args=[job.pk])
+        count = len(dates)
+        title = 'Submit missing daily report' if count == 1 else 'Submit missing daily reports'
+        detail = f'{job.reference} · {count} outstanding work date{"s" if count != 1 else ""}'
+        tasks.append((dates[0], job.pk, (title, detail, f'{url}#missing-report-heading-{job.pk}')))
+    return [task for _, _, task in sorted(tasks)]
+
+
 @role_required('handyman')
 def handyman_dashboard(request):
     from bookings.models import ServiceRequestAssignment
-    from jobs.models import Job
+    from jobs.models import Job, VisitAttempt
     from payments.payouts import handyman_earnings
     from .handyman_work import work_for
     from .performance import performance_for
@@ -121,7 +162,7 @@ def handyman_dashboard(request):
     works = work_for(request.user)
     new_requests = (ServiceRequestAssignment.objects
                     .filter(handyman=request.user, status=ServiceRequestAssignment.STATUS_SENT)
-                    .select_related('service_request').order_by('-sent_at'))
+                    .select_related('service_request').order_by('-sent_at', '-pk'))
     today = timezone.localdate()
     active = [w for w in works if not w.job or w.job.is_open]
     in_progress = [
@@ -133,11 +174,35 @@ def handyman_dashboard(request):
     ]
     done_month = [w for w in works if w.job and w.job.status == Job.COMPLETED and w.job.completed_at
                   and timezone.localtime(w.job.completed_at).date().replace(day=1) == today.replace(day=1)]
-    # What needs the handyman now, most urgent first
-    todo = []
+    booked = sorted(
+        [w for w in works if w.job and w.job.status == Job.ASSIGNED and w.job.scheduled_start],
+        key=lambda w: (w.job.scheduled_start, w.job.pk),
+    )
+    # A pending unsuccessful visit blocks clock-in until an administrator reviews it.
+    # Keep the booking visible, but do not prompt the handyman to start.
+    pending_review_jobs = set(VisitAttempt.objects.filter(
+        job_id__in=[w.job.pk for w in booked],
+        status=VisitAttempt.ABSENT, reviewed_at__isnull=True,
+    ).values_list('job_id', flat=True))
+    today_tasks, overdue_tasks, upcoming = [], [], []
+    for w in booked:
+        booked_date = timezone.localtime(w.job.scheduled_start).date()
+        url = reverse('dashboard:assigned_jobs') + f'?job={w.key}'
+        if booked_date < today:
+            if w.job.pk not in pending_review_jobs:
+                overdue_tasks.append(('Overdue booked job', f'{w.ref} · {booked_date:%d %b %Y} · {w.address}', url))
+            continue
+        upcoming.append(w)
+        if booked_date == today and w.job.pk not in pending_review_jobs:
+            today_tasks.append(('Start the job today', f'{w.ref} · {w.address}', url))
+
+    # Actual work due today first, followed by overdue unstarted jobs and
+    # actionable daily reports, before quotes, receipts and new offers.
+    todo = today_tasks + overdue_tasks + _missing_report_todos(request.user, works)
     for a in new_requests:
+        # Resolve the request's current inbox position when the link is opened.
         todo.append(('New request to answer', f'{a.service_request.reference} · {a.service_request.service_category or "Service request"}',
-                     reverse('dashboard:job_requests')))
+                     reverse('dashboard:job_requests') + f'?request={a.service_request_id}#new-requests'))
     for w in works:
         if w.can_revise_estimate:
             todo.append(('Revise your labour estimate', f'{w.ref} · {w.estimate.admin_note}',
@@ -154,19 +219,35 @@ def handyman_dashboard(request):
         for p in w.receipts_missing:
             todo.append(('Upload the receipt for approved materials', f'{w.ref} · MUR {p.obj.estimated_cost}',
                          reverse('payments:receipt_upload', args=[p.obj.pk])))
-        if w.job and w.job.status == Job.ASSIGNED and w.job.scheduled_start and timezone.localtime(w.job.scheduled_start).date() <= today:
-            todo.append(('Start the job today', f'{w.ref} · {w.address}', reverse('dashboard:assigned_jobs') + f'?job={w.key}'))
-    upcoming = sorted([w for w in works if w.job and w.job.status == Job.ASSIGNED and w.job.scheduled_start],
-                      key=lambda w: w.job.scheduled_start)
+    performance = performance_for(request.user, request.GET.get('period', 'week'))
+    # The performance filter affects only its cards; keep the four list positions.
+    period_links = []
+    for key, label in performance['periods']:
+        params = request.GET.copy()
+        params['period'] = key
+        period_links.append({'key': key, 'label': label, 'url': f'?{params.urlencode()}#perf-h'})
+
+    sections = {
+        'todo': (todo, 'todo-h'),
+        'materials': ([(w, p) for w in works if not w.job or w.job.is_open for p in w.purchases], 'mat-h'),
+        'upcoming': (upcoming, 'next-h'),
+        'recent': (Notification.objects.filter(recipient=request.user).order_by('-created_at', '-pk'), 'note-h'),
+    }
+    lists = {}
+    for name, (records, anchor) in sections.items():
+        pagination = paginate(
+            request, records, parameter=f'{name}_page', anchor=anchor,
+            set_parameters={'period': performance['period']},
+        )
+        lists[name] = list(pagination['page'].object_list)
+        lists[f'{name}_pagination'] = pagination
     return render(request, 'dashboard/handyman_dashboard.html', {
         'stats': {'new': new_requests.count(), 'active': len(active), 'in_progress': len(in_progress),
                   'done_month': len(done_month)},
-        'performance': performance_for(request.user, request.GET.get('period', 'week')),
-        'todo': todo[:8],
-        'upcoming': upcoming[:4],
-        'materials': [(w, p) for w in works if not w.job or w.job.is_open for p in w.purchases][-6:],
+        'performance': performance,
+        'performance_period_links': period_links,
         'earnings': handyman_earnings(request.user),
-        'recent': Notification.objects.filter(recipient=request.user).order_by('-created_at')[:5],
+        **lists,
     })
 
 
@@ -213,11 +294,29 @@ def job_requests(request):
         service_request__in=in_archive('requests', request.user, 'handyman').values('pk'),
     )
 
+    # A dashboard link identifies a request, not a potentially stale page.
+    # Only pending offers belonging to this handyman can influence the page.
+    selected_page = None
+    try:
+        selected_pk = int(request.GET.get('request', ''))
+    except (TypeError, ValueError):
+        selected_pk = None
+    if selected_pk is not None and 0 < selected_pk <= 2**63 - 1:
+        target = new_requests.filter(service_request_id=selected_pk).values('pk', 'sent_at').first()
+        if target is not None:
+            ahead = new_requests.filter(
+                Q(sent_at__gt=target['sent_at']) |
+                Q(sent_at=target['sent_at'], pk__gt=target['pk'])
+            ).count()
+            selected_page = ahead // HANDYMAN_PAGE_SIZE + 1
+
     new_pagination = paginate(
         request,
         new_requests,
         parameter='new_page',
         anchor='new-requests',
+        page_number=selected_page,
+        drop_parameters=('request',),
     )
 
     answered_pagination = paginate(
@@ -225,6 +324,10 @@ def job_requests(request):
         answered_requests,
         parameter='answered_page',
         anchor='answered-requests',
+        drop_parameters=('request',),
+        # Once there, normal navigation keeps the resolved page instead of
+        # repeatedly jumping to the request as the inbox changes.
+        set_parameters={'new_page': new_pagination['page'].number} if selected_page is not None else None,
     )
 
     from bookings.cancellation import earlier_price
