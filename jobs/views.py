@@ -4,13 +4,13 @@ from django.contrib import messages
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, OperationalError, transaction
 from django.db.models import Q
-from django.http import FileResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
 from accounts.paging import paginate
+from accounts.private_files import private_file
 from .directions import map_preview_url
 from archive.services import in_lists, is_archived
 from .forms import (
@@ -606,4 +606,4 @@ def flag_job(request, pk):
 def evidence_file(request, pk):
     """Serve a work photo only to people allowed to see the job."""
     ev = get_object_or_404(WorkEvidence.objects.filter(job__in=jobs_for(request.user)), pk=pk)
-    return FileResponse(ev.image.open('rb'))
+    return private_file(ev.image)

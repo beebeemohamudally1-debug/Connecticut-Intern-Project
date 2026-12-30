@@ -127,7 +127,7 @@
   <p class="mut">Bought by a handyman who is no longer on this request. The materials stay with the customer, who paid for them. Repay the handyman what is approved here: it is not part of a job payout.</p>
   <ul class="sr-money">
     {% for row in page.materials %}{% with name=row.handyman.get_full_name|default:row.handyman.username %}
-    {% for r in row.waiting %}<li><span>{{ name }}: receipt to review<span class="mut">Uploaded {{ r.created_at|date:"d M Y" }}{% if r.image %} &middot; <a href="{{ r.image.url }}" target="_blank" rel="noopener">View image</a>{% endif %}</span></span>
+    {% for r in row.waiting %}<li><span>{{ name }}: receipt to review<span class="mut">Uploaded {{ r.created_at|date:"d M Y" }}{% if r.image %} &middot; <a href="{% url 'payments:material_receipt_image' r.pk %}" target="_blank" rel="noopener">View image</a>{% endif %}</span></span>
       <span class="sr-review"><strong>MUR {{ r.amount_spent|floatformat:"2g" }}</strong>
         <form method="post" action="{% url 'payments:receipt_action' r.pk %}">{% csrf_token %}<input type="hidden" name="next" value="{{ request.path }}#materials-bought"><button class="btn soft-green s" type="submit" name="action" value="approve">Approve</button></form>
         <button class="btn soft-red s" type="button" data-open="modal-receipt-{{ r.pk }}">Reject</button></span></li>{% endfor %}

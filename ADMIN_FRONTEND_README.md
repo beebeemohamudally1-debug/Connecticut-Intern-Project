@@ -175,7 +175,7 @@ There are only two quotations per request: the service (labour) quotation and th
 **Changes outside the templates**
 - `payments/views.py` and `payments/urls.py`: new read-only view `material_quotation_list` (`payments:material_quotation_list`) for the Quotations tab, like the Service Quotations tabs.
 - `payments/views.py`: `admin_materials` also loads the receipts and works out `receipt_list`, `receipts_waiting`, `approved_total`, `difference` and `ready_to_schedule` (both quotations accepted and paid) for each purchase request. Nothing else changed.
-- `config/urls.py`: uploaded files (`/media/`, for example the receipt images) are served while `DEBUG` is on.
+- `config/urls.py`: public uploads (`/media/`: the logo and the service pictures) are served while `DEBUG` is on. Private uploads (`PRIVATE_MEDIA_FOLDERS`: receipts, proofs of payment, evidence, documents) never are: link to their view, never to `file.url`. On a live server the web server must keep these folders closed too.
 - `templates/base_admin.html`: the sidebar **Material Quotations** link opens the overview.
 
 **Still needed from the backend (payments)**

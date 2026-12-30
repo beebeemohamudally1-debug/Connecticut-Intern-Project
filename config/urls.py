@@ -19,6 +19,7 @@ from django.conf.urls.static import static
 from django.contrib import admin
 from django.urls import path, include
 from . import views
+import os
 import re
 from django.conf import settings
 from django.http import Http404
@@ -46,14 +47,26 @@ urlpatterns = [
 ]
 
 
-PRIVATE_MEDIA_FOLDERS = {'handyman_documents', 'handyman_photos', 'service_request_photos', 'visit_attempt_evidence'}
+# Uploads that only some people may open. Each one has a view that checks the person; /media/ never sends them.
+# A new upload folder must be added here, unless everybody may see its files (payments/test_private_files.py checks it).
+PRIVATE_MEDIA_FOLDERS = {
+    'handyman_documents', 'handyman_photos', 'service_request_photos', 'visit_attempt_evidence', 'transfers', 'receipts',
+    'job_evidence', 'complaint_evidence', 'additional_material_evidence',
+}
+
+
+def _folders(path):
+    return {p.strip().rstrip('. ').lower() for p in re.split(r'[\\/]+', path)}
 
 
 def public_media(request, path):
-    """Development only: serve uploaded media, but never the private handyman documents.
-    Those are opened only through the administrator-only document view."""
-    parts = [p.strip().rstrip('. ').lower() for p in re.split(r'[\\/]+', path)]
-    if PRIVATE_MEDIA_FOLDERS.intersection(parts):
+    """Development only: serve uploaded media, but never the private uploads. Those are opened only through their own
+    views. The real path is checked too: Windows also opens a folder by its short name (COMPLA~1)."""
+    if ':' in path or PRIVATE_MEDIA_FOLDERS & _folders(path):
+        raise Http404
+    root = os.path.realpath(settings.MEDIA_ROOT)
+    real_path = os.path.realpath(os.path.join(root, path))
+    if PRIVATE_MEDIA_FOLDERS & _folders(real_path.removeprefix(root)):
         raise Http404
     return serve(request, path, document_root=settings.MEDIA_ROOT)
 

@@ -36,7 +36,7 @@
     <div class="row"><span class="mut">Reference</span><span>{{ payout.reference|default:"-" }}</span></div>
     {% if payout.is_confirmed %}
     <div class="row"><span class="mut">Confirmed</span><span>{{ payout.confirmed_at|date:"d/m/Y H:i" }}</span></div>
-    {% if payout.proof_image %}<div class="row"><span class="mut">Proof</span><a href="{{ payout.proof_image.url }}" target="_blank">View</a></div>{% endif %}
+    {% if payout.proof_image %}<div class="row"><span class="mut">Proof</span><a href="{% url 'payments:payout_proof' payout.pk %}" target="_blank">View</a></div>{% endif %}
     {% elif role == 'handyman' %}
     <form method="post" action="{% url 'payments:payout_confirm' payout.pk %}" enctype="multipart/form-data" style="margin-top:20px">
       {% csrf_token %}

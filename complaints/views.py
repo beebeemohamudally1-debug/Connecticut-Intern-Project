@@ -2,7 +2,7 @@ from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Q
-from django.http import FileResponse, Http404
+from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
@@ -11,6 +11,7 @@ from django.views.decorators.http import require_POST
 from jobs.permissions import base_template_for, get_role, role_required
 from jobs.views import jobs_for
 from accounts.paging import paginate
+from accounts.private_files import private_file
 from archive.services import in_lists, is_archived
 from dashboard.pagination import paginate_complaints
 from .forms import ComplaintForm, EnquiryForm, ReplyForm, ResolutionForm
@@ -329,7 +330,7 @@ def evidence_file(request, pk):
         complaint__in=complaints_for(request.user)), pk=pk)
     if get_role(request.user) != 'admin' and ev.uploaded_by_id != request.user.pk:
         raise Http404
-    return FileResponse(ev.file.open('rb'))
+    return private_file(ev.file)
 
 @require_POST
 @role_required('admin')

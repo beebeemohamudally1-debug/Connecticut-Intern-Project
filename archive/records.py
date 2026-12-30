@@ -165,7 +165,7 @@ def _materials(purchase, role):
     lines = [{'name': 'Materials', 'info': ', '.join(i.strip() for i in purchase.items.splitlines() if i.strip())}]
     for r in purchase.receipts.order_by('pk'):
         lines.append({'name': 'Shop receipt', 'info': f'{money(r.amount_spent)}, {r.get_status_display().lower()}',
-                      'file': r.image.url if r.image and role == 'admin' else ''})
+                      'file': reverse('payments:material_receipt_image', args=[r.pk]) if r.image and role == 'admin' else ''})
     return lines
 
 

@@ -11,6 +11,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_POST
 from dashboard.pagination import paginate as handyman_paginate
 from accounts.paging import paginate
+from accounts.private_files import private_file
 from jobs.models import Job
 
 from .bank_details import bank_details_of
@@ -118,6 +119,15 @@ def payout_detail(request, pk):
         'notes': payout.cross_check if is_admin else [],
         'bank': bank_details_of(payout.handyman),
     })
+
+
+@login_required
+def payout_proof(request, pk):
+    """The proof the handyman added to a payout. Only that handyman and administrators may open it."""
+    payout = get_object_or_404(HandymanPayout, pk=pk)
+    if getattr(request.user, 'role', None) != 'admin' and payout.handyman_id != request.user.pk:
+        raise Http404
+    return private_file(payout.proof_image)
 
 
 # ================================================================== handyman

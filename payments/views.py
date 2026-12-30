@@ -7,7 +7,7 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.db.models import Q
-from django.http import FileResponse, Http404
+from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -15,6 +15,7 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 from .material_navigation import material_request_url as _material_request_url
 from accounts.paging import paginate
+from accounts.private_files import private_file
 from archive.services import in_lists, materials_in_lists
 from bookings.models import ServiceRequest, ServiceRequestAssignment
 from notifications.services import notify_admins, notify_user
@@ -1755,9 +1756,17 @@ def transfer_proof(request, pk):
     owner = role == 'customer' and request_ is not None and request_.customer_id == request.user.pk
     if role != 'admin' and not owner:
         raise PermissionDenied
-    if not payment.proof:
+    return private_file(payment.proof)
+
+
+@login_required
+def material_receipt_image(request, pk):
+    """The picture of a shop receipt. Only the handyman who sent it and administrators may open it."""
+    receipt = get_object_or_404(MaterialReceipt, pk=pk)
+    if getattr(request.user, 'role', None) != 'admin' and receipt.uploaded_by_id != request.user.pk:
         raise Http404
-    return FileResponse(payment.proof.open('rb'))
+    return private_file(receipt.image)
+
 
 @role_required('admin')
 def penalty_list(request):
@@ -1827,18 +1836,7 @@ def additional_material_evidence(request, pk):
     if not allowed:
         raise Http404
 
-    try:
-        response = FileResponse(
-            evidence.image.open('rb'),
-            as_attachment=False,
-        )
-    except (FileNotFoundError, OSError):
-        raise Http404
-
-    response['Cache-Control'] = 'private, no-store'
-    response['X-Content-Type-Options'] = 'nosniff'
-
-    return response
+    return private_file(evidence.image)
 
 @role_required('handyman')
 @require_POST

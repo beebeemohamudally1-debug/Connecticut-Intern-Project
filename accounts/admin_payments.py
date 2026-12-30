@@ -277,7 +277,8 @@ def payment_status(request, request_id):
         'purchase': purchase,
         'receipts': [{
             'id': r.pk, 'number': n, 'amount': _money(r.amount_spent), 'status': r.status, 'label': r.get_status_display(),
-            'date': f'{r.created_at:%d %b %Y}', 'image': r.image.url if r.image else '', 'note': r.admin_note,
+            'date': f'{r.created_at:%d %b %Y}', 'note': r.admin_note,
+            'image': reverse('payments:material_receipt_image', args=[r.pk]) if r.image else '',
             'can_close': bool(service and not final and r.pk in unreplaced),
             'replacement_required': r.replacement_required,
         } for n, r in enumerate(receipts, 1)],

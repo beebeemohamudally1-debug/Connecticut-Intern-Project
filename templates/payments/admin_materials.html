@@ -230,7 +230,7 @@
     <ul class="mq-receipts">
       {% for r in p.receipt_list %}
       <li class="mq-receipt">
-        <a class="mq-thumb" href="{{ r.image.url }}" target="_blank" rel="noopener"><img src="{{ r.image.url }}" alt="Receipt {{ forloop.counter }}" width="56" height="72"></a>
+        <a class="mq-thumb" href="{% url 'payments:material_receipt_image' r.pk %}" target="_blank" rel="noopener"><img src="{% url 'payments:material_receipt_image' r.pk %}" alt="Receipt {{ forloop.counter }}" width="56" height="72"></a>
         <div class="mq-rinfo">
           <p class="mq-rname">Receipt {{ forloop.counter }} <span class="b mq-{{ r.status }}">{{ r.get_status_display }}</span></p>
           <p class="mq-ramt">MUR {{ r.amount_spent|floatformat:"2g" }}</p>
