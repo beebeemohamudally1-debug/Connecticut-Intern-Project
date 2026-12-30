@@ -7,6 +7,7 @@ from django.utils import timezone
 
 from accounts import auth_messages as M
 from accounts.models import HandymanProfile
+from bookings.waiting import somebody_may_be_free
 from accounts.photos import prepare_photo
 from accounts.validators import _name_ok, normalise_phone, phone_valid
 from services.models import ServiceArea
@@ -107,6 +108,7 @@ class HandymanProfileForm(forms.ModelForm):
                 # Only these columns: the administrator may be changing the account status at the same moment
                 profile.save(update_fields=['availability', 'paused', 'paused_until', 'years_experience', 'bio', 'photo', 'updated_at'])
                 self._save_m2m()
+                somebody_may_be_free()                      # a pause ended, or other days or regions
                 if old_photo and old_photo != profile.photo.name:
                     transaction.on_commit(lambda: storage.delete(old_photo), robust=True)
         except Exception:

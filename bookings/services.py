@@ -15,7 +15,7 @@ from payments.cancellation import cancel_unpaid_invoices
 from payments.inspection_fee import cancel_for_visit, fee_covered, issue_for_visit, move_deadline, refund_if_held
 from payments.models import Invoice, Quotation, inspection_fee
 
-from .handymen import is_paused, job_limit, job_limit_reached, refusal
+from .handymen import is_paused, job_limit, job_limit_reached, refusal, was_asked
 from .models import Appointment, AppointmentEvent, InspectionRequest, ServiceRequest, ServiceRequestAssignment
 from .slots import slot_start
 
@@ -103,7 +103,7 @@ def send_request(service_request, customer_url=''):
     issue = refusal(handyman)
     if issue:
         raise ValidationError(issue)
-    if sr.handyman_responses.filter(handyman=handyman).exists():
+    if was_asked(sr, handyman):
         raise ValidationError('That handyman has already received this request. Choose another one.')
     assignment = ServiceRequestAssignment(service_request=sr, handyman=handyman,
                                           status=ServiceRequestAssignment.STATUS_SENT)
@@ -143,12 +143,14 @@ def change_handyman(service_request, handyman):
     if not can_choose_another(sr):
         raise ValidationError('You can choose another handyman after the current one declines or leaves, or has not '
                               f'answered within {settings.HANDYMAN_RESPONSE_HOURS} hours.')
-    if sr.handyman_responses.filter(handyman=handyman).exists():
+    if was_asked(sr, handyman):
         raise ValidationError('That handyman has already received this request. Choose another one.')
     _withdraw_open_offers(sr, f'The customer chose another handyman for {sr.reference}.')
     sr.chosen_handyman = handyman
     sr.save(update_fields=['chosen_handyman', 'updated_at'])
     assignment = send_request(sr)
+    from .waiting import stop_watching
+    stop_watching(sr)
     notify_admins('service_request', 'Customer chose another handyman',
                   f'{sr.reference} was sent to {_name(handyman)}.',
                   reverse('bookings:admin_request_detail', args=[sr.pk]))
@@ -176,10 +178,7 @@ def forward_request(service_request, admin_user):
     handyman = service_request.chosen_handyman
     if not handyman or handyman.role != 'handyman' or not handyman.is_active:
         raise ValidationError('The customer must choose an active handyman before forwarding.')
-    existing = ServiceRequestAssignment.objects.filter(
-        service_request=service_request, handyman=handyman,
-    ).first()
-    if existing:
+    if was_asked(service_request, handyman):
         raise ValidationError('This request has already been sent to the chosen handyman.')
 
     if job_limit_reached(handyman):
@@ -241,16 +240,9 @@ def respond_to_assignment(assignment, handyman, accept, note=''):
             reverse('customer_portal:request_submitted', args=[sr.pk]),
         )
     else:
-        notify_admins(
-            'service_request', 'Handyman declined a request',
-            f'{handyman.get_full_name() or handyman.username} declined {sr.reference}.',
-            reverse('bookings:admin_request_detail', args=[sr.pk]) + '?response=1',
-        )
-        _notify(
-            sr.customer, 'service_request', 'Choose another handyman',
-            f'The handyman declined {sr.reference}. Please choose another handyman.',
-            reverse('customer_portal:request_submitted', args=[sr.pk]),
-        )
+        from .waiting import tell_who_is_next
+        tell_who_is_next(sr, f'{_name(handyman)} declined {sr.reference}.', 'Handyman declined a request',
+                         admin_query='?response=1')
     return assignment
 
 
@@ -262,6 +254,9 @@ def notify_customer_rejection(service_request):
     from .cancellation import already_paid
     if already_paid(service_request):
         raise ValidationError('The customer already paid, so you choose the new handyman. Use Reassign handyman.')
+    from .unanswered import no_other_handyman
+    if no_other_handyman(service_request):
+        raise ValidationError('Nobody else can take this request now, so there is nobody to choose. The customer knows this.')
     _notify(
         service_request.customer, 'service_request', 'Choose another handyman',
         f'The handyman declined {service_request.reference}. Please choose another handyman.',
@@ -285,6 +280,8 @@ def decline_request(service_request, admin_user, reason=''):
     reason = (reason or '').strip()[:300]
     sr.status, sr.cancelled_by, sr.cancel_reason = ServiceRequest.STATUS_CANCELLED, admin_user, reason
     sr.save(update_fields=['status', 'cancelled_by', 'cancel_reason', 'updated_at'])
+    from .waiting import stop_watching
+    stop_watching(sr)
     cancel_unpaid_invoices(sr)         # e.g. an inspection fee already issued; money already paid is never touched
     _notify(
         sr.customer, 'service_request', 'Request declined',

@@ -2,7 +2,12 @@
 
 A customer sees a handyman who is approved, subscribed, taking new jobs (not paused), below the job limit, right for the
 service, and who usually works on the preferred day. An administrator who reassigns a job also sees the handymen at the
-limit and those who usually work on other days, marked as such: other_handymen(sr, for_admin=True)."""
+limit and those who usually work on other days, marked as such: other_handymen(sr, for_admin=True).
+
+A list of requests wraps its view in @one_pool(), so the handymen are read once for the whole page."""
+from contextlib import contextmanager
+from contextvars import ContextVar
+
 from django.db.models import Avg, Count, Q
 from django.utils import timezone
 
@@ -11,6 +16,8 @@ from jobs.models import Job
 from services.models import ServiceCategory
 from payments.subscriptions import has_active_subscription, subscribed_handymen
 from reviews.models import Review
+
+from .models import ServiceRequest, ServiceRequestAssignment
 
 
 def available_on(availability, day):
@@ -29,7 +36,6 @@ def available_on(availability, day):
 def open_job_counts():
     """{handyman id: open jobs}. A request the handyman accepted and that is not booked yet counts,
     and so does every job that is not finished (assigned, in progress or on hold). Call it once for a list."""
-    from .models import ServiceRequest, ServiceRequestAssignment
     counts = {}
     jobs = Job.objects.filter(status__in=Job.OPEN_STATUSES).values('handyman').annotate(n=Count('pk'))
     waiting = (ServiceRequestAssignment.objects
@@ -51,6 +57,34 @@ def job_limit():
 def job_limit_reached(handyman):
     limit = job_limit()
     return bool(limit) and open_job_counts().get(handyman.pk, 0) >= limit
+
+
+_pool = ContextVar('handyman_pool', default=None)
+
+
+@contextmanager
+def one_pool():
+    """Read the handymen once while a list of requests is worked out. Only for pages that change nothing."""
+    token = _pool.set({} if _pool.get() is None else _pool.get())
+    try:
+        yield
+    finally:
+        _pool.reset(token)
+
+
+def _from_pool(key, read):
+    pool = _pool.get()
+    if pool is None:
+        return read()
+    if key not in pool:
+        pool[key] = read()
+    return pool[key]
+
+
+def was_asked(sr, handyman):
+    """True when this handyman cannot be asked again: he has the offer now, accepted it, declined it or left the job.
+    An offer that was only taken back before he answered does not count (constraint one_handyman_offer_per_request)."""
+    return sr.handyman_responses.filter(handyman=handyman, status__in=ServiceRequestAssignment.ASKED).exists()
 
 
 def not_paused():
@@ -121,15 +155,16 @@ def handyman_choices(include_full=False):
 
 
 def other_handymen(sr, for_admin=False):
-    """Eligible handymen who have not been offered this request yet, for its category and preferred day.
+    """Eligible handymen who can still be asked for this request (was_asked), for its category and preferred day.
     A request with an old free-text category matches no list entry, so every eligible handyman is
     offered for it. for_admin: see the top of this file."""
-    offered = {str(pk) for pk in sr.handyman_responses.values_list('handyman_id', flat=True)}
+    asked = {str(a.handyman_id) for a in sr.handyman_responses.all() if a.status in ServiceRequestAssignment.ASKED}
     choices = [{**c, 'off_day': not available_on(c['availability_code'], sr.preferred_date)}
-               for c in handyman_choices(include_full=for_admin) if c['id'] not in offered]
+               for c in _from_pool(('choices', for_admin), lambda: handyman_choices(include_full=for_admin))
+               if c['id'] not in asked]
     if not for_admin:
         choices = [c for c in choices if not c['off_day']]
     category = sr.service_category or 'Any'
-    if ServiceCategory.objects.filter(name=category).exists():
+    if category in _from_pool('categories', lambda: set(ServiceCategory.objects.values_list('name', flat=True))):
         return [c for c in choices if category in c['categories']]
     return [{**c, 'categories': c['categories'] + [category]} for c in choices]

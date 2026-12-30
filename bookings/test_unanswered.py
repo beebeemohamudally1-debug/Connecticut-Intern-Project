@@ -230,7 +230,8 @@ class UnansweredRequestTests(TestCase):
         page = self.client.get(url)
         self.assertContains(page, 'No other handyman is available for this request yet')
         self.assertNotContains(page, 'choose another handyman below')
-        self.assertNotContains(page, 'id="choose"')
+        self.assertNotContains(page, 'data-cp-picker')
+        self.assertContains(page, 'Tell me when one is available')
         self.assertFalse(page.context['can_choose'])
         listing = self.client.get(reverse('customer_portal:requests'))
         self.assertNotContains(listing, 'Choose another handyman')
@@ -247,7 +248,8 @@ class UnansweredRequestTests(TestCase):
 
     def test_a_declined_request_still_reads_declined(self):
         ServiceRequestAssignment.objects.filter(pk=self.offer.pk).update(status='rejected')
-        stage = stage_of(ServiceRequest.objects.get(pk=self.sr.pk))
+        with mock.patch('bookings.handymen.other_handymen', return_value=[{'id': '9'}]):
+            stage = stage_of(ServiceRequest.objects.get(pk=self.sr.pk))
         self.assertEqual((stage.key, stage.short), (DECLINED, 'Handyman declined'))
 
     def test_the_customer_and_admin_pages_show_the_new_stage(self):

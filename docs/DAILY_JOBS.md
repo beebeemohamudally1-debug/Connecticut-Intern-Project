@@ -1,6 +1,6 @@
 # Daily jobs
 
-One command has to run once a day: `run_daily_tasks`. It runs every daily task in turn, and one task that fails does not
+One command has to run once a day: `run_daily_tasks`. A second one, `run_hourly_tasks`, should run every hour (see below). It runs every daily task in turn, and one task that fails does not
 stop the others:
 
 | Task | What it does |
@@ -8,6 +8,7 @@ stop the others:
 | `send_work_reminders` | Reminds the customer and the handyman before the work date |
 | `send_overdue_reminders` | Reminds customers of invoices past their due date |
 | `send_unanswered_reminders` | Reminds a handyman of a request he has not answered, then gives it back to the customer |
+| `notify_waiting_customers` | Tells customers who asked for it that a handyman can take their request now |
 | `run_subscriptions` | Sends handymen their subscription invoices and the reminders before and after the paid period ends |
 | `confirm_completed_jobs` | Confirms completed jobs the customer did not answer in time |
 | `expire_quotations` | Closes quotations past their validity, where that work is installed |
@@ -18,6 +19,24 @@ A new daily task is added to the list in `payments/management/commands/run_daily
 
 **When:** 06:00 in Mauritius, which is **02:00 UTC**. Mauritius has no summer time, so this never changes.
 Most servers use UTC. Check yours before you type the hour.
+
+
+## Every hour: `run_hourly_tasks`
+
+It runs `send_unanswered_reminders` and `notify_waiting_customers`, so people hear within the hour instead of the next
+morning. Both are also in the daily command: without the hourly job nothing is lost, it only goes out once a day.
+
+Linux (`crontab -e`, with your own path):
+
+```
+0 * * * * cd /home/handyconnect/Connecticut-Intern-Project && .venv/bin/python manage.py run_hourly_tasks >> logs/hourly_jobs.log 2>&1
+```
+
+Windows (PowerShell, with your own path):
+
+```powershell
+schtasks /Create /TN "HandyConnect hourly jobs" /SC HOURLY /TR "cmd /c cd /d C:\Users\Khoss\Connecticut-Intern-Project && .venv\Scripts\python.exe manage.py run_hourly_tasks"
+```
 
 
 ## The scripts

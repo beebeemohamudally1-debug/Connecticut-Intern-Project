@@ -114,6 +114,9 @@ class ServiceRequestAssignment(models.Model):
         (STATUS_ENDED, 'Ended after acceptance'),
     ]
 
+    # A handyman with one of these is not asked again for the same request. A withdrawn offer was never answered.
+    ASKED = (STATUS_SENT, STATUS_ACCEPTED, STATUS_REJECTED, STATUS_ENDED)
+
     # Why an accepted offer ended, and who ended it. The performance pages count these.
     END_NO_SHOW, END_UNAVAILABLE, END_CUSTOMER_CANCELLED, END_PRICE, END_OTHER = (
         'no_show', 'unavailable', 'customer_cancelled', 'price_declined', 'other')
@@ -161,6 +164,7 @@ class ServiceRequestAssignment(models.Model):
         constraints = [
             models.UniqueConstraint(
                 fields=['service_request', 'handyman'],
+                condition=models.Q(status__in=('sent', 'accepted', 'rejected', 'ended')),
                 name='one_handyman_offer_per_request',
             ),
         ]
@@ -171,6 +175,20 @@ class ServiceRequestAssignment(models.Model):
     def clean(self):
         if self.handyman_id and self.handyman.role != 'handyman':
             raise ValidationError({'handyman': 'The selected user is not a handyman.'})
+
+
+class HandymanWatch(models.Model):
+    """The customer asked to be told when a handyman can take the request, because nobody is left to choose
+    (bookings/waiting.py). It is deleted when the request is cancelled or sent to somebody."""
+    service_request = models.OneToOneField(ServiceRequest, on_delete=models.CASCADE, related_name='handyman_watch')
+    created_at = models.DateTimeField(auto_now_add=True)
+    notified_at = models.DateTimeField(null=True, blank=True)       # set once, when the customer was told
+
+    class Meta:
+        ordering = ['created_at', 'pk']
+
+    def __str__(self):
+        return f'{self.service_request.reference} waits for a handyman'
 
 
 class Appointment(models.Model):

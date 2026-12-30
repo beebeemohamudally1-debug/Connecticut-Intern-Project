@@ -4,6 +4,7 @@ from django.utils import timezone
 
 from dashboard.permissions import role_required
 
+from bookings.waiting import somebody_may_be_free
 from .forms import TABS, SiteSettingsForm
 from .models import SiteSettings
 from .values import Site
@@ -29,6 +30,7 @@ def settings_page(request):
             saved.updated_by = request.user
             saved.updated_at = timezone.now()
             saved.save()
+            somebody_may_be_free()                  # the job limit may be higher now
             new_logo = saved.logo.name if saved.logo else ''
             if old_logo and old_logo != new_logo:
                 SiteSettings._meta.get_field('logo').storage.delete(old_logo)   # the replaced or removed picture

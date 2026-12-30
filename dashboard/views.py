@@ -605,8 +605,10 @@ def take_jobs_again(request):
     """The handyman ends his pause: customers see him in the list again."""
     from django.utils.http import url_has_allowed_host_and_scheme
     from accounts.models import HandymanProfile
+    from bookings.waiting import somebody_may_be_free
 
     HandymanProfile.objects.filter(user=request.user).update(paused=False, paused_until=None, updated_at=timezone.now())
+    somebody_may_be_free()
     messages.success(request, 'You take new jobs again. Customers can choose you.')
     nxt = request.POST.get('next', '')
     if nxt and url_has_allowed_host_and_scheme(nxt, allowed_hosts={request.get_host()}, require_https=request.is_secure()):

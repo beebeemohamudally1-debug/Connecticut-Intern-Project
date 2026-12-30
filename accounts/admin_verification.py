@@ -13,6 +13,8 @@ from dashboard.permissions import role_required
 
 from .admin_views import _local_date, _person_name
 from .paging import paginate
+from bookings.waiting import somebody_may_be_free
+
 from .models import HandymanProfile, ProviderDocument
 
 logger = logging.getLogger(__name__)
@@ -120,6 +122,8 @@ def handyman_decide(request, pk):
     profile.decided_at = timezone.now()
     profile.decided_by = request.user
     profile.save()
+    if approved:
+        somebody_may_be_free()
     if not _notify(profile, approved, notes):
         messages.warning(request, f'The decision was saved, but the email to {profile.user.email} could not be sent. '
                                   'Please tell the handyman yourself.')

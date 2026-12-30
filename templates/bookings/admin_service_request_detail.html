@@ -180,6 +180,17 @@
 
 {% request_thread record %}
 
+{% if page.nobody %}
+<section class="card sr-box sr-cut" id="nobody-left">
+  <h2>Nobody can take this request</h2>
+  <p>No other handyman is available for <strong>{{ page.nobody.need }}</strong>. {% if page.nobody.other_days %}Some handymen offer this service, but usually work on other days than {{ record.preferred_date|date:"l" }}. {% endif %}{% if page.nobody.watching %}The customer asked to be told when somebody is available.{% else %}The customer knows it, and can ask to be told or cancel the request.{% endif %}</p>
+  <div class="ra-btns">
+    <a class="btn" href="{% url 'accounts_admin:users' %}?status=pending">Registration requests</a>
+    {% if page.decline_url %}<button class="btn soft-red" type="button" data-open="modal-decline">Decline Request</button>{% endif %}
+  </div>
+</section>
+{% endif %}
+
 <section class="card sr-next">
   <div>
     <h2>Next Action</h2>
@@ -190,6 +201,8 @@
       {% elif page.state == 'forwarded' and page.unanswered %}{{ page.handyman }} has not answered in time.{% if page.no_other_handyman %} No other eligible handyman exists for this request, so the customer has been told the office has been informed. You can wait for {{ page.handyman }} to answer, or decline the request.{% else %} The customer has been told they can choose another handyman; {{ page.handyman }} can still answer until then.{% endif %}
       {% elif page.state == 'forwarded' %}Waiting for {{ page.handyman }} to accept or reject the request.
       {% elif page.state == 'accepted' %}{{ page.quotation_step.0 }}
+      {% elif page.nobody and page.state == 'left' %}{{ page.handyman }} left the job, nothing is paid, and the customer has nobody to choose.
+      {% elif page.nobody %}{{ page.handyman }} declined, and the customer has nobody to choose.
       {% elif page.state == 'rejected' %}The customer has been told to choose another handyman.
       {% elif page.state == 'left' %}{{ page.handyman }} left the job and nothing is paid. The customer has been told to choose another handyman. You can also choose one.
       {% elif page.state == 'reassign' %}The customer already paid and nobody is on this job. Reassign it: the new handyman sets his own price and what the customer paid counts towards it. Or cancel it and refund the customer.
@@ -201,7 +214,7 @@
   <div class="sr-actions">
     {% if page.cancel_url %}<a class="btn soft-red" href="{{ page.cancel_url }}">Cancel and refund</a>{% endif %}
     {% if page.reassign_url %}<a class="btn {% if page.state == 'reassign' or page.state == 'left' %}o sr-main{% else %}soft-blue{% endif %}" href="{{ page.reassign_url }}">Reassign handyman</a>{% endif %}
-    {% if page.decline_url %}<button class="btn soft-red" type="button" data-open="modal-decline">Decline Request</button>{% endif %}
+    {% if page.decline_url and not page.nobody %}<button class="btn soft-red" type="button" data-open="modal-decline">Decline Request</button>{% endif %}
     {% if page.state == 'review' and page.handyman_block == 'subscription' or page.state == 'review' and page.handyman_block == 'approval' %}<button class="btn o sr-main" type="button" disabled title="{% if page.handyman_block == 'subscription' %}{{ page.handyman }}'s subscription is not active{% else %}{{ page.handyman }} is not approved{% endif %}">Forward Request</button>
     {% elif page.state == 'review' and page.handyman_pk %}<button class="btn o sr-main" type="button" data-open="modal-forward">Forward Request</button>
     {% elif page.state == 'review' %}<button class="btn o sr-main" type="button" disabled title="The customer must choose a handyman first">Forward Request</button>

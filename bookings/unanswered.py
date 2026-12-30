@@ -64,12 +64,10 @@ def _already(offer, title, reference, recipient=None):
 
 
 def no_other_handyman(sr):
-    """True when the request is past the handyman's response time and nobody else can be offered it (the customer
-    has nobody to choose, so the pages must not offer a choice)."""
+    """True when the customer may choose somebody else (the handyman declined, left, or did not answer in time) and
+    nobody else can be offered the request. The pages then must not offer a choice (bookings/waiting.py)."""
     from .services import can_choose_another
-    latest = sr.handyman_responses.order_by('-sent_at', '-pk').first()
-    return bool(latest is not None and latest.status == ServiceRequestAssignment.STATUS_SENT
-                and can_choose_another(sr) and not other_handymen(sr))
+    return can_choose_another(sr) and not other_handymen(sr)
 
 
 def _unanswered_offers():

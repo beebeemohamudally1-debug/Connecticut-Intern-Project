@@ -39,10 +39,11 @@ from payments.cancellation import cancel_unpaid_invoices
 from payments.kept import Bought, KeptAmount, kept_on, open_fee, share
 from payments.models import Invoice, MaterialPurchaseRequest, MaterialReceipt, Quotation, Refund
 
-from .handymen import forward_block, is_paused, job_limit, job_limit_reached, other_handymen
+from .handymen import forward_block, is_paused, job_limit, job_limit_reached, other_handymen, was_asked
 from .models import Appointment, AppointmentEvent, ServiceRequest, ServiceRequestAssignment as Offer
 from .services import _name, _require_admin, _slot_start, _withdraw_open_offers
 from .slots import slot_end
+from .waiting import somebody_may_be_free, stop_watching, tell_who_is_next
 
 CUSTOMER, HANDYMAN, ADMIN = 'customer', 'handyman', 'admin'
 REASON_MAX = 300                 # ServiceRequest.cancel_reason
@@ -376,6 +377,8 @@ def cancel_request(service_request, by, reason, *, role, seen=None, by_customer=
     sr.status, sr.cancelled_by, sr.cancel_reason = ServiceRequest.STATUS_CANCELLED, by, reason
     sr.save(update_fields=['status', 'cancelled_by', 'cancel_reason', 'updated_at'])
     service_request.status = sr.status
+    stop_watching(sr)
+    somebody_may_be_free()
 
     _tell_about_cancel(sr, plan, offer, who, reason)
     return plan
@@ -549,6 +552,7 @@ def _release(sr, offer, *, role, by, reason, note, why):
     sr.inspection_requests.filter(handyman=offer.handyman, status='requested').update(status='closed')
     sr.status = ServiceRequest.STATUS_REVIEWING
     sr.save(update_fields=['status', 'updated_at'])
+    somebody_may_be_free()                            # he has one open job less
     return paid
 
 
@@ -593,13 +597,11 @@ def withdraw(offer, handyman, note, reason=Offer.END_UNAVAILABLE):
                     f'{name} can no longer do {sr.reference}. Your payment is safe. We are finding a replacement, who '
                     'sends you his own price: what you paid counts towards it. You can also cancel for a refund.', url=_customer_url(sr))
         title, text = f'{sr.reference} needs a new handyman', ' The customer already paid or reported a transfer. Reassign the job.'
+        notify_admins('service_request', title, f'{name} withdrew from {sr.reference}: {note}{text}{_materials_note(sr)}',
+                      url=_admin_url(sr))
     else:
-        notify_user(sr.customer, 'service_request', 'Choose another handyman',
-                    f'{name} can no longer do {sr.reference}. You have paid nothing for the job. Choose another '
-                    'handyman and we send your request at once.', url=_customer_url(sr) + '#choose')
-        title, text = f'Handyman withdrew from {sr.reference}', ' The customer was asked to choose another handyman.'
-    notify_admins('service_request', title, f'{name} withdrew from {sr.reference}: {note}{text}{_materials_note(sr)}',
-                  url=_admin_url(sr))
+        tell_who_is_next(sr, f'{name} can no longer do {sr.reference}.', f'Handyman withdrew from {sr.reference}',
+                         f'Reason: {note}{_materials_note(sr)}')
     return paid
 
 
@@ -673,7 +675,7 @@ def reassign(service_request, admin, handyman, *, reason='', note='', over_limit
         raise ValidationError('That handyman cannot take new requests now. Choose another one.')
     if is_paused(handyman):
         raise ValidationError('That handyman is not taking new jobs right now. Choose another one.')
-    if sr.handyman_responses.filter(handyman=handyman).exists():
+    if was_asked(sr, handyman):
         raise ValidationError('That handyman was already asked for this request. Choose another one.')
     if job_limit_reached(handyman) and not over_limit:
         raise ValidationError(f'{_name(handyman)} is at the limit of {job_limit()} open jobs. Tick "Send it even if the '
@@ -695,6 +697,7 @@ def reassign(service_request, admin, handyman, *, reason='', note='', over_limit
     sr.chosen_handyman, sr.status = handyman, ServiceRequest.STATUS_ASSIGNED
     sr.save(update_fields=['chosen_handyman', 'status', 'updated_at'])
     service_request.status = sr.status
+    stop_watching(sr)
 
     if current:
         notify_user(current.handyman, 'service_request', f'You are no longer on {sr.reference}',

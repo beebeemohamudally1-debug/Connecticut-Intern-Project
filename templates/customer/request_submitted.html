@@ -50,9 +50,20 @@
 </section>
 {% endif %}
 {% load thread_tags %}{% request_thread record %}
-{% if can_choose %}
+{% if no_other %}
+<section class="cp-panel" id="choose" aria-labelledby="cp-no-h"><h2 id="cp-no-h">No other handyman covers this service now</h2>
+  {% if watching %}<div class="cp-notice is-ok" role="status"><svg class="cp-ic" aria-hidden="true"><use href="#i-check-circle"/></svg><div><strong>We will tell you as soon as somebody is available.</strong><p>You do not have to do anything. You can still cancel the request.</p></div></div>
+  {% else %}<p class="cp-text-muted">We have told our team. You do not have to do anything.</p>{% endif %}
+  {% if other_days %}<p class="cp-small">Some handymen offer this service, but usually work on other days than {{ record.preferred_date|date:"l" }}. To ask one of them, cancel this request and send a new one with another date.</p>{% endif %}
+  <div class="cp-actions">
+    {% if not watching %}<form method="post" action="{% url 'bookings:customer_watch' req.pk %}" data-hook="tell-me">{% csrf_token %}<button class="cp-btn is-primary" type="submit">Tell me when one is available</button></form>{% endif %}
+    {% if can_cancel %}<a class="cp-btn is-light" href="{% url 'bookings:cancel_request' req.pk %}">Cancel request</a>{% endif %}
+  </div>
+</section>
+{% elif can_choose %}
 <section class="cp-panel" id="choose" aria-labelledby="cp-ch-h"><h2 id="cp-ch-h">Choose another handyman</h2>
   <p class="cp-panel-sub">{% if waited %}No answer after {{ response_hours }} hours. {% endif %}Pick your region to see other {{ category }} handymen. We send your request to the one you choose{% if waited %} and withdraw the first offer{% endif %}.</p>
+  {% if elsewhere %}<div class="cp-notice is-warn"><svg class="cp-ic" aria-hidden="true"><use href="#i-alert"/></svg><div><strong>Nobody else covers {{ own_region }} now</strong><p>Handymen for this service work in: {{ elsewhere|join:", " }}. Choose one of these regions only if the handyman can come to you.</p></div></div>{% endif %}
   <form method="post" action="{% url 'bookings:choose_handyman' req.pk %}" class="cp-stack" data-hook="choose-handyman">
     {% csrf_token %}<input type="hidden" name="service_category" value="{{ category }}">
     <div data-cp-picker class="cp-stack" data-empty-start="Choose your region to see handymen." data-empty-none="No other {{ category }} handyman covers this region yet. Try another region.">

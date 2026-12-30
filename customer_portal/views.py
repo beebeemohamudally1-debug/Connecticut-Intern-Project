@@ -26,8 +26,9 @@ from payments.models import Quotation, Refund, inspection_fee
 from services.models import ServiceArea, ServiceCategory
 from django.db import transaction
 from bookings.attachments import check_photos, save_photos
-from bookings.handymen import available_on, handyman_choices, is_paused, job_limit_reached, other_handymen
+from bookings.handymen import available_on, handyman_choices, is_paused, job_limit_reached, one_pool, other_handymen
 from bookings.unanswered import no_other_handyman
+from bookings.waiting import is_watching, only_other_days, region_of
 from bookings.models import ServiceRequestAssignment as Offer
 from django.conf import settings
 from bookings.services import (
@@ -156,6 +157,7 @@ def _kind(n):
 
 # ---------------------------------------------------------------- requests
 @role_required('customer')
+@one_pool()
 def requests_list(request):
     qs = in_lists(ServiceRequest.objects.filter(customer=request.user), 'requests', request.user)     # the others: the Archive page
     q = request.GET.get('q', '').strip()
@@ -252,6 +254,7 @@ def new_request(request):
     return render(request, 'customer/new_request.html', ctx)
 
 @role_required('customer')
+@one_pool()
 def request_submitted(request, pk):
     """The customer's request page: details, where it stands, and choosing another handyman when allowed."""
     sr = get_object_or_404(ServiceRequest, pk=pk, customer=request.user)
@@ -266,7 +269,7 @@ def request_submitted(request, pk):
     chosen = sr.chosen_handyman
     name = (chosen.get_full_name() or chosen.username) if chosen else 'your handyman'
     choose = can_choose_another(sr)
-    stuck = bool(choose and no_other_handyman(sr))        # unanswered, and nobody else can be offered it
+    stuck = bool(choose and no_other_handyman(sr))        # nobody else can be offered it (bookings/waiting.py)
     submitted = timezone.localtime(sr.created_at).strftime('%B %d, %Y at %I:%M %p')
     req = { 'pk': sr.pk, 'photos': sr.attachments.all(), 'handyman': name if chosen else '',
             'access_notes': notes.group(1) if notes else '',
@@ -277,17 +280,20 @@ def request_submitted(request, pk):
             'preferred_visit': f"{_fmt(sr.preferred_date)} · {_SLOT.get(sr.preferred_slot, '')}" if sr.preferred_date else ''}
     others = ServiceRequest.objects.filter(customer=request.user).exclude(pk=sr.pk)[:5]
     inspection = _inspection(sr)
-    region = request.user.region.name if request.user.region else ''
+    handymen = other_handymen(sr) if choose and not stuck else []
+    region, covered = region_of(sr), sorted({r for h in handymen for r in h['regions']})
+    elsewhere = covered if handymen and region and region not in covered else []       # only other regions have somebody
     return render(request, 'customer/request_submitted.html', {
         'req': req, 'record': sr, 'requests': [_row(r) for r in others],
         'heading': _heading(sr, offer, replacing),
         'banner': _banner(sr, offer, name, choose, request.GET.get('sent') == '1', replacing, inspection, stuck),
         'inspection': inspection,
-        'steps': _steps(sr, offer, name, submitted, replacing),
+        'steps': _steps(sr, offer, name, submitted, replacing, stuck),
         'can_cancel': plan.allowed, 'cancel_help_url': cancel_help_url(plan),
         'can_choose': choose and not stuck, 'no_other': stuck, 'waited': bool(choose and offer and offer.status == Offer.STATUS_SENT),
-        'handymen': other_handymen(sr) if choose and not stuck else [], 'category': sr.service_category or 'Any',
-        'regions': ServiceArea.objects.filter(is_active=True).values_list('name', flat=True), 'region': region,
+        'watching': stuck and is_watching(sr), 'other_days': stuck and only_other_days(sr),
+        'handymen': handymen, 'own_region': region, 'elsewhere': elsewhere, 'category': sr.service_category or 'Any',
+        'regions': ServiceArea.objects.filter(is_active=True).values_list('name', flat=True), 'region': '' if elsewhere else region,
         'response_hours': settings.HANDYMAN_RESPONSE_HOURS})
 
 
@@ -379,12 +385,14 @@ def _banner(sr, offer, name, choose, just_sent, replacing=False, inspection=None
                     'text': 'Accept or decline it below.', 'action': ('Answer now', '#inspection')}
         return {'tone': 'ok', 'icon': 'i-check', 'title': f'{name} accepted your request',
                 'text': 'Your fixed MUR quotation comes next. We will alert you when it is ready.'}
+    nobody = 'No other handyman covers this service now. Our team has been told. See below what you can do.'
     if offer and offer.status == Offer.STATUS_REJECTED:
         return {'tone': 'bad', 'icon': 'i-alert', 'title': f'{name} declined your request',
-                'text': 'Choose another handyman below and we will send it to them straight away.'}
+                'text': nobody if stuck else 'Choose another handyman below and we will send it to them straight away.'}
     if offer and offer.status == Offer.STATUS_ENDED:
         return {'tone': 'warn', 'icon': 'i-alert', 'title': f'{name} can no longer do this job',
-                'text': 'You have paid nothing for the job. Choose another handyman below and we will send it to them straight away.'}
+                'text': f'You have paid nothing for the job. {nobody}' if stuck else
+                        'You have paid nothing for the job. Choose another handyman below and we will send it to them straight away.'}
     if stuck:
         return {'tone': 'warn', 'icon': 'i-clock', 'title': f'No answer from {name} yet',
                 'text': f'No other handyman is available for this request yet, so it stays with {name}, who can still '
@@ -399,19 +407,21 @@ def _banner(sr, offer, name, choose, just_sent, replacing=False, inspection=None
             'text': 'We will alert you as soon as they accept or decline.'}
 
 
-def _steps(sr, offer, name, submitted, replacing=False):
+def _steps(sr, offer, name, submitted, replacing=False, stuck=False):
     """The timeline. Each step: state 'done' | 'now' | 'todo' | 'bad', title, text."""
     accepted = (bool(offer and offer.status == Offer.STATUS_ACCEPTED) or sr.status in ('booked', 'completed')
                 or bool(offer and offer.status == Offer.STATUS_ENDED and sr.status == 'cancelled'))
     q = _shown_quote(sr)
+    choose = ('We are asking another handyman.' if replacing else
+              'No other handyman is available now.' if stuck else 'Choose another handyman.')
     quoted = bool(q and q.status == 'accepted' and not replacing)          # the next handyman sends his own price
     if accepted:
         answer = ('done', f'{name} accepted', timezone.localtime(offer.responded_at).strftime('%B %d, %Y') if offer and offer.responded_at else 'Accepted')
     elif offer and offer.status == Offer.STATUS_REJECTED:
-        answer = ('bad', f'{name} declined', 'We are asking another handyman.' if replacing else 'Choose another handyman.')
+        answer = ('bad', f'{name} declined', choose)
     elif offer and offer.status == Offer.STATUS_ENDED:
         answer = ('bad', f'You declined the price of {name}' if offer.end_reason == Offer.END_PRICE else f'{name} left the job',
-                  'We are asking another handyman.' if replacing else 'Choose another handyman.')
+                  choose)
     else:
         answer = ('now', 'Handyman response', f'Waiting for {name} to accept or decline.')
     received = {'state': 'done', 'title': 'Request received', 'text': f'{submitted} · Your details are saved'}

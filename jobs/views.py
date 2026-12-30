@@ -26,6 +26,7 @@ from .visits import (active_travel, attach_arrival, before_booked_date, pending_
                      record_location_issue, visit_context)
 from bookings.cancellation import cancel_plan, withdraw_issue
 from bookings.models import Appointment, AppointmentEvent, ServiceRequest
+from bookings.waiting import somebody_may_be_free
 from .permissions import base_template_for, get_role, role_required
 from .signals import job_completed
 
@@ -469,6 +470,7 @@ def complete_job(request, pk):
         job.status = Job.COMPLETED
         job.completed_at = completed_at
         job.save()
+        somebody_may_be_free()                  # he has one open job less
 
         if location_form is not None:
             open_logs.update(

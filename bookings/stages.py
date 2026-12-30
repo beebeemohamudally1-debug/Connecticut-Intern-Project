@@ -64,6 +64,7 @@ STAGES = {
     ARCHIVED: (16, 'Archived', 'Nobody'),
     CANCELLED: (17, 'Cancelled', 'Nobody'),
 }
+NOBODY_LEFT = 'No handyman available now'       # Declined, and nobody else can be offered the request
 STAGE_CHOICES = [(key, label) for key, (_, label, _) in STAGES.items()]
 CUSTOMER_STAGE_CHOICES = [(key, label) for key, label in STAGE_CHOICES
                           if key not in (QUOTATION_HELD, ARCHIVED)]     # archived requests are not in the lists
@@ -76,7 +77,7 @@ class Stage:
     waiting_on: str
     note: str = ''          # a short reason, e.g. "A complaint is open on the job."
     unanswered: bool = False    # the Declined stage, reached because the handyman did not answer in time
-    no_other: bool = False      # ...and nobody else can be offered the request, so it stays with that handyman
+    no_other: bool = False      # the Declined stage, and nobody else can be offered the request (bookings/waiting.py)
     left: str = ''          # the handyman who had accepted is gone: 'withdrew' (he left), 'replaced' (an administrator
                             # gave the job to someone else) or 'price' (the customer declined his price on a paid job).
                             # Never 'declined': he had accepted (review of 23 Dec).
@@ -90,6 +91,8 @@ class Stage:
             return {'withdrew': 'Handyman withdrew', 'replaced': 'Handyman replaced', 'price': 'New price declined'}[self.left]
         if self.key == CANCELLED and self.money in ('refund', 'decide'):
             return {'refund': 'Cancelled · refund due', 'decide': 'Cancelled · to decide'}[self.money]
+        if self.key == DECLINED and self.no_other and not self.unanswered:
+            return NOBODY_LEFT
         if self.key == DECLINED:
             return 'Handyman not answered' if self.unanswered else 'Handyman declined'
         return self.label
@@ -416,7 +419,16 @@ def _handyman_left(rec):
         left, gone = '', 'The new handyman declined the job.'
     if paid:
         return make(DECLINED, f'{gone} An administrator finds a new handyman.', 'Admin', left=left)
-    return make(DECLINED, f'{gone} The customer chooses another handyman.', left=left)
+    return _nobody_left(rec.sr, gone) or make(DECLINED, f'{gone} The customer chooses another handyman.', left=left)
+
+
+def _nobody_left(sr, happened):
+    """The customer may choose another handyman, but there is none. None when there is one."""
+    from .handymen import other_handymen
+    if other_handymen(sr):
+        return None
+    return make(DECLINED, f'{happened} No other handyman can take the request now: approve one for this service, or '
+                          'decline the request.', 'Admin', label=NOBODY_LEFT, no_other=True)
 
 
 def _fee_refunded(rec):
@@ -525,7 +537,8 @@ def stage_of(sr):
 
     latest = rec.answers[-1] if rec.answers else None
     if sr.status == ServiceRequest.STATUS_REVIEWING or (latest and latest.status == ServiceRequestAssignment.STATUS_REJECTED):
-        return make(DECLINED)
+        declined = latest and latest.status == ServiceRequestAssignment.STATUS_REJECTED
+        return (declined and _nobody_left(sr, 'The handyman declined.')) or make(DECLINED)
     if latest and latest.status == ServiceRequestAssignment.STATUS_ACCEPTED:
         if any(a.status == Appointment.STATUS_COMPLETED for a in inspections):
             return make(ASSIGNED, "The inspection is done; waiting for the handyman's quotation.")

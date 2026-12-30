@@ -102,6 +102,12 @@ def why_not_invoiced(user):
 
 
 # ------------------------------------------------------------------ models
+def _tell_waiting_customers():
+    """This handyman can take requests again (bookings/waiting.py)."""
+    from bookings.waiting import somebody_may_be_free           # local import avoids a circular import
+    somebody_may_be_free()
+
+
 class HandymanSubscription(models.Model):
     """One per handyman. History is kept by the invoices and receipts."""
 
@@ -421,6 +427,7 @@ class HandymanSubscription(models.Model):
         if self.auto_renew:
             self.cancelled_at = None
         self.save()
+        _tell_waiting_customers()
         _notify(self, f"paid:{end}", "Your subscription is active",
                 f"Your payment was cleared. You are listed in search and can take new requests until {end:%d/%m/%Y}.")
         return start, end
@@ -437,6 +444,7 @@ class HandymanSubscription(models.Model):
         stamp = f"{today:%d/%m/%Y}: extended by {days} days by {by.get_username()} (now valid until {self.expires_on:%d/%m/%Y})."
         self.admin_note = f"{self.admin_note}\n{stamp}".strip()
         self.save()
+        _tell_waiting_customers()
 
 
 class SubscriptionReminder(models.Model):

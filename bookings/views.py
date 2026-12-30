@@ -25,9 +25,10 @@ from . import stages
 from .forms import ServiceRequestForm
 from .cancellation import (already_paid, cancel_plan, cancelled_summary, materials_left_open, open_money,
                            reassign_issue)
-from .handymen import forward_block as _forward_block, other_handymen as _other_handymen
+from .handymen import forward_block as _forward_block, one_pool, other_handymen as _other_handymen
 from .models import (Appointment, HandymanProfileRequest, InspectionRequest, ServiceRequest, ServiceRequestAssignment, ServiceRequestAttachment)
 from .stages import stage_of, timeline_of
+from .waiting import is_watching, only_other_days, watch_for_handyman, what_is_needed
 from .services import (
     can_choose_another, cancel_appointment, change_handyman, confirm_appointment, create_appointment_proposal,
     decline_request, forward_request, notify_customer_rejection, propose_reschedule,
@@ -195,6 +196,7 @@ def _requests():
 
 
 @role_required('admin')
+@one_pool()
 def admin_requests(request):
     """Request History - list page: every request, newest first, with its stage (bookings/stages.py)."""
     rows = []
@@ -282,6 +284,9 @@ def admin_request_detail(request, pk):
         'stage': stage, 'unanswered': stage.unanswered, 'no_other_handyman': stage.no_other, 'timeline': timeline_of(sr),
         'photos': sr.attachments.all(),
         'inspections': sr.inspection_requests.select_related('handyman'),
+        # Nobody can take it (bookings/waiting.py): what is missing, and whether only the preferred day is the reason
+        'nobody': {'need': what_is_needed(sr), 'other_days': only_other_days(sr), 'watching': is_watching(sr)}
+                  if stage.no_other and not stage.unanswered else None,
         'pk': sr.pk, 'ref': sr.reference, 'service': sr.service_category or 'Service request',
         'state': state, 'label': STATES[state],
         'customer': _name(sr.customer),
@@ -425,6 +430,18 @@ def choose_another_handyman(request, pk):
             messages.success(request, f"{sr.reference} was sent to {chosen['name']}.")
         except ValidationError as error:
             messages.error(request, ' '.join(error.messages))
+    return redirect(reverse('customer_portal:request_submitted', args=[pk]) + '#choose')
+
+
+@require_POST
+@role_required('customer')
+def customer_watch(request, pk):
+    """Nobody is left to choose: the customer asks to be told when somebody is available."""
+    sr = get_object_or_404(ServiceRequest, pk=pk, customer=request.user)
+    try:
+        watch_for_handyman(sr, request.user)                      # the page itself then says that we will tell him
+    except ValidationError as error:
+        messages.error(request, ' '.join(error.messages))
     return redirect(reverse('customer_portal:request_submitted', args=[pk]) + '#choose')
 
 
