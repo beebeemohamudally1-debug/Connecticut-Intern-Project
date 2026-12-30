@@ -541,6 +541,88 @@ class AssignedJobsLineTests(InspectionBase):
         self.assertEqual(self.line(), 'Accepted, waiting for a date')
 
 
+class AssignedJobsButtonTests(InspectionBase):
+    """Asking for a visit and "Visit done" where the quotation is written (specification v6, 11.3 item 3)."""
+
+    def setUp(self):
+        super().setUp()
+        self.page_url = reverse('dashboard:assigned_jobs') + f'?job=r{self.req.pk}'
+        self.client.force_login(self.handyman)
+
+    def page(self):
+        return self.client.get(self.page_url)
+
+    def visit(self, day=0, confirmed=True):
+        inspection = request_inspection(self.req, self.handyman, 'Pipe is behind the wall')
+        answer_inspection(inspection, self.customer, True)
+        visit = create_appointment_proposal(
+            service_request=self.req, handyman=self.handyman, appointment_type='inspection',
+            day=timezone.localdate(), slot='morning', notes='', actor=self.admin)
+        if confirmed:
+            respond_to_appointment(visit, self.customer, True)
+            pay_fee(self.req, self.admin)
+            confirm_appointment(visit, self.admin)
+        Appointment.objects.filter(pk=visit.pk).update(appointment_date=timezone.localdate() + timedelta(days=day))
+        return visit
+
+    def test_both_choices_stand_together_and_the_form_comes_back(self):
+        page = self.page()
+        self.assertContains(page, 'Create quotation')
+        self.assertContains(page, 'Request an inspection first')
+        self.assertContains(page, self.url)
+        done = self.client.post(self.url, {'reason': 'Pipe is behind the wall', 'next': self.page_url})
+        self.assertRedirects(done, self.page_url)
+        page = self.page()
+        self.assertNotContains(page, 'Request an inspection first')
+        self.assertContains(page, 'Waiting for the customer to accept or decline it.')
+
+    def test_the_answer_of_the_customer(self):
+        for accept, text in ((True, 'The administrator will schedule the visit.'), (False, 'You can still quote from the description')):
+            with self.subTest(accept=accept):
+                InspectionRequest.objects.all().delete()
+                answer_inspection(request_inspection(self.req, self.handyman, 'Pipe is behind the wall'), self.customer, accept)
+                page = self.page()
+                self.assertContains(page, text)
+                self.assertContains(page, 'Create quotation')
+                self.assertTrue(Notification.objects.filter(recipient=self.handyman, url=self.page_url).exists())
+
+    def test_visit_with_its_fee(self):
+        self.visit(confirmed=False)
+        page = self.page()
+        self.assertContains(page, 'Inspection fee: not paid yet.')
+        self.assertNotContains(page, 'Visit done')
+        self.assertNotContains(page, 'Create quotation')
+
+    def test_visit_done_only_once_its_time_has_come(self):
+        visit = self.visit(day=2)
+        page = self.page()
+        self.assertContains(page, 'Inspection fee: paid.')
+        self.assertNotContains(page, '>Visit done<')
+        Appointment.objects.filter(pk=visit.pk).update(appointment_date=timezone.localdate() - timedelta(days=1))
+        self.assertContains(self.page(), '>Visit done<')
+        done = self.client.post(reverse('bookings:handyman_inspection_done', args=[visit.pk]), {'next': self.page_url})
+        self.assertRedirects(done, self.page_url)
+        page = self.page()
+        self.assertContains(page, 'Create quotation')
+        self.assertNotContains(page, '>Visit done<')
+
+    def test_no_button_when_the_server_would_refuse(self):
+        self.visit()                                             # an earlier handyman visited
+        InspectionRequest.objects.all().delete()
+        other = User.objects.create_user('uh9', 'uh9@e.com', 'x12345678', role='handyman')
+        Appointment.objects.update(handyman=other, status=Appointment.STATUS_COMPLETED)
+        self.assertNotContains(self.page(), 'Request an inspection first')
+        with self.assertRaisesMessage(ValidationError, 'already took place'):
+            request_inspection(self.req, self.handyman, 'Again')
+
+    def test_both_pages_agree(self):
+        jobs = reverse('dashboard:job_requests')
+        self.assertContains(self.client.get(jobs), 'Request inspection')
+        request_inspection(self.req, self.handyman, 'Pipe is behind the wall')
+        self.assertNotContains(self.client.get(jobs), 'Request inspection')
+        self.assertNotContains(self.page(), 'Request an inspection first')
+
+
 class ReviewFixTests(InspectionBase):
     """Points from the first review: fee check on confirm, slot start, partial refunds, refund when not needed,
     who acts next, manual invoice deadline, customer told, fee after the migration."""

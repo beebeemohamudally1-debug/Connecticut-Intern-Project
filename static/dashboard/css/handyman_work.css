@@ -81,3 +81,4 @@ a.btn,a.btn-o{text-decoration:none}
 .wk-item,.wk>.card{min-width:0}
 .jd-head>div{min-width:0}.jd-head>.jd-stage{flex:0 1 auto;max-width:55%}   /* the limit is on the block, so the pill wraps between words */
 .notice.paused form{margin-top:10px}
+.insp{margin:14px 0 0;font-size:14px}.insp p{margin:0 0 6px}.insp-ask{margin-top:12px}.insp-ask>summary{list-style:none;cursor:pointer}.insp-ask>summary::-webkit-details-marker{display:none}.insp-ask .wk-form{margin-top:12px}

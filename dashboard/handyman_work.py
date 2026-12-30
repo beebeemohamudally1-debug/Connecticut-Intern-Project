@@ -11,6 +11,7 @@ from datetime import timedelta
 from django.urls import reverse
 from django.utils import timezone
 
+from bookings.inspections import HandymanInspection
 from bookings.models import Appointment, ServiceRequest, ServiceRequestAssignment
 from jobs.directions import directions_url
 from jobs.models import Job
@@ -413,6 +414,13 @@ class Work:
             from payments.inspection_fee import fee_refunded
             return 'Not needed (fee refunded)' if fee_refunded(self.sr) else 'Accepted, waiting for a date'
         return ask.get_status_display()
+
+    @property
+    def inspection(self):
+        """The Inspection box: the visit, the request for one, or the button (bookings/inspections.py)."""
+        if not hasattr(self, '_inspection'):
+            self._inspection = HandymanInspection(self.sr, self.assignment.handyman)
+        return self._inspection
 
     @property
     def inspection_first(self):

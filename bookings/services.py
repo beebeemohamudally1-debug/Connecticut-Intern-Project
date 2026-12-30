@@ -16,6 +16,7 @@ from payments.inspection_fee import cancel_for_visit, fee_covered, issue_for_vis
 from payments.models import Invoice, Quotation, inspection_fee
 
 from .handymen import is_paused, job_limit, job_limit_reached, refusal, was_asked
+from .inspections import request_issue
 from .models import Appointment, AppointmentEvent, InspectionRequest, ServiceRequest, ServiceRequestAssignment
 from .slots import slot_start
 
@@ -600,15 +601,9 @@ def request_inspection(service_request, handyman, reason):
         raise ValidationError('Say why you need to inspect the job.')
     if len(reason) > INSPECTION_REASON_MAX:
         raise ValidationError(f'Keep the reason under {INSPECTION_REASON_MAX} characters.')
-    if sr.status != ServiceRequest.STATUS_ASSIGNED or not sr.handyman_responses.filter(
-            handyman=handyman, status=ServiceRequestAssignment.STATUS_ACCEPTED).exists():
-        raise ValidationError('You can request an inspection only for a request you accepted and have not booked.')
-    if Quotation.objects.filter(request=sr).exclude(status=Quotation.CANCELLED).exists():
-        raise ValidationError('A quotation already exists for this request.')
-    if sr.inspection_requests.filter(handyman=handyman).exists():
-        raise ValidationError('You already requested an inspection for this request.')
-    if has_active_inspection_visit(sr):              # an earlier handyman's visit: the customer pays for one only
-        raise ValidationError('An inspection visit already took place for this request. Quote from the details and photos.')
+    issue = request_issue(sr, handyman)
+    if issue:
+        raise ValidationError(issue)
     try:
         with transaction.atomic():
             inspection = InspectionRequest.objects.create(
@@ -676,7 +671,8 @@ def answer_inspection(inspection, customer, accept):
         admin_text = f'The customer declined the inspection for {sr.reference}. The handyman can still quote without a visit.'
         handyman_text = f'The customer declined your inspection for {sr.reference}. You can still quote from the description and photos.'
     notify_admins('service_request', title, admin_text, reverse('bookings:admin_request_detail', args=[sr.pk]))
-    _notify(inspection.handyman, 'service_request', title, handyman_text, reverse('dashboard:job_requests'))
+    _notify(inspection.handyman, 'service_request', title, handyman_text,
+            reverse('dashboard:assigned_jobs') + f'?job=r{sr.pk}')
     return inspection
 
 

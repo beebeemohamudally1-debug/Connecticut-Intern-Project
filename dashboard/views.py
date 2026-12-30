@@ -277,9 +277,8 @@ def job_requests(request):
     # Links from earlier message notifications (?request=<id>&thread=<id>) now open the conversation page
     if request.GET.get('request', '').isdigit() and 'thread' in request.GET:
         return redirect('bookings:thread_page', pk=int(request.GET['request']))
-    from bookings.models import Appointment, ServiceRequestAssignment, ServiceRequest
-    from bookings.services import can_complete_inspection
-    from payments.inspection_fee import fee_refunded
+    from bookings.inspections import HandymanInspection
+    from bookings.models import ServiceRequestAssignment
 
     assignments = (
         ServiceRequestAssignment.objects
@@ -289,7 +288,7 @@ def job_requests(request):
             'service_request__customer'
         )
         .prefetch_related('service_request__attachments', 'service_request__inspection_requests','service_request__quotations',
-                          'service_request__appointments')
+                          'service_request__appointments', 'service_request__handyman_responses')
         .order_by('-sent_at', '-pk')
     )
 
@@ -348,24 +347,10 @@ def job_requests(request):
     answered = list(answered_pagination['page'].object_list)
     for a in answered:
         sr = a.service_request
-        # this handyman's own inspection request (not another handyman's), and whether they may ask for one
-        a.inspection = next((i for i in sr.inspection_requests.all() if i.handyman_id == request.user.id), None)
-        a.can_request_inspection = (
-            a.status == ServiceRequestAssignment.STATUS_ACCEPTED
-            and sr.status == ServiceRequest.STATUS_ASSIGNED
-            and a.inspection is None
-            and not any(q.status != 'cancelled' for q in sr.quotations.all())
-            and not any(v.appointment_type == Appointment.TYPE_INSPECTION and v.status != Appointment.STATUS_CANCELLED
-                        for v in sr.appointments.all())       # an earlier handyman already visited
-        )
-        # the inspection visit (not a cancelled one), and whether it can be marked as done
-        a.visit = max((v for v in sr.appointments.all() if v.handyman_id == request.user.id
-                       and v.appointment_type == Appointment.TYPE_INSPECTION
-                       and v.status != Appointment.STATUS_CANCELLED), key=lambda v: v.pk, default=None)
-        a.visit_can_be_done = bool(a.visit and can_complete_inspection(a.visit))
-        a.fee_refunded = bool(a.inspection and a.inspection.status == 'accepted' and fee_refunded(sr))
-        a.can_quote_now = (sr.status == ServiceRequest.STATUS_ASSIGNED
-                           and not any(q.status != 'cancelled' for q in sr.quotations.all()))
+        # his own inspection, and what he can do about it: the same rules as Assigned Jobs (bookings/inspections.py)
+        ins = HandymanInspection(sr, request.user)
+        a.inspection, a.visit, a.can_quote_now = ins.ask, ins.visit, ins.can_quote_now
+        a.can_request_inspection, a.visit_can_be_done, a.fee_refunded = ins.can_request, ins.can_mark_done, ins.fee_refunded
 
     return render(
         request,

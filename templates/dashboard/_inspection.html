@@ -1,0 +1,36 @@
+{% comment %}
+  The inspection of a request the handyman accepted, on Assigned Jobs: ask for a visit, where it stands, and "Visit done".
+  Context: ins (bookings/inspections.py HandymanInspection), assignment (his ServiceRequestAssignment). Posts to
+  bookings:handyman_request_inspection and bookings:handyman_inspection_done, and comes back to this page.
+{% endcomment %}
+{% if ins.visit %}
+<div class="insp">
+    <p><strong>Inspection visit:</strong> {{ ins.visit.appointment_date|date:"j M Y" }}, {{ ins.visit.get_time_slot_display|lower }}.
+        {% if ins.visit.status == 'completed' %}Done.{% elif ins.visit.status == 'confirmed' %}Confirmed.{% elif ins.visit.customer_response == 'rejected' %}The customer declined this date. The administrator proposes another one.{% else %}Not confirmed yet.{% endif %}</p>
+    {% if ins.fee and ins.visit.status != 'completed' %}<p class="muted small">Inspection fee: {% if ins.fee == 'paid' %}paid{% elif ins.fee == 'due' %}not paid yet{% else %}refunded{% endif %}.</p>{% endif %}
+    {% if ins.can_mark_done %}
+    <form method="post" action="{% url 'bookings:handyman_inspection_done' ins.visit.pk %}" class="btns">
+        {% csrf_token %}<input type="hidden" name="next" value="{{ request.get_full_path }}">
+        <button class="btn" type="submit">Visit done</button>
+    </form>
+    {% elif ins.visit.status == 'confirmed' %}<p class="muted small">After your visit, mark it as done here. Then send your quotation.</p>
+    {% elif ins.visit.status == 'pending' %}<p class="muted small">The inspection visit comes first. Send your quotation after it.</p>{% endif %}
+</div>
+{% elif ins.ask and ins.ask.status == 'requested' %}
+<p class="insp">You asked for an inspection. Waiting for the customer to accept or decline it.</p>
+{% elif ins.ask and ins.ask.status == 'accepted' %}
+<p class="insp">{% if ins.fee_refunded %}The inspection fee was refunded, so there will be no visit. Quote from the description and photos.{% else %}The customer accepted the inspection. The administrator will schedule the visit.{% endif %}</p>
+{% elif ins.ask and ins.ask.status == 'declined' %}
+<p class="insp">The customer declined the inspection. You can still quote from the description and photos.</p>
+{% elif ins.can_request %}
+<details class="insp-ask">
+    <summary class="btn-o">Request an inspection first</summary>
+    <form class="wk-form" method="post" action="{% url 'bookings:handyman_request_inspection' assignment.pk %}">
+        {% csrf_token %}<input type="hidden" name="next" value="{{ request.get_full_path }}">
+        <label for="insp-reason">Why do you need to visit?</label>
+        <textarea class="in" id="insp-reason" name="reason" rows="2" maxlength="500" required aria-describedby="insp-help"></textarea>
+        <p class="muted small" id="insp-help">The customer reads your reason and the visit fee, then accepts or declines.</p>
+        <div class="btns"><button class="btn" type="submit">Send</button></div>
+    </form>
+</details>
+{% endif %}

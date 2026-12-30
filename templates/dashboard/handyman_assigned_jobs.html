@@ -10,7 +10,7 @@
 {% block title %}Assigned Jobs | HandyConnect{% endblock %}
 {% block page %}assigned-jobs{% endblock %}
 {% block crumbs %} &rsaquo; Assigned Jobs{% endblock %}
-{% block extra_head %}<link rel="stylesheet" href="{% static 'dashboard/css/handyman_work.css' %}?v=3">{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'dashboard/css/handyman_work.css' %}?v=5">{% endblock %}
 {% block content %}
 <h1 class="page-title">Assigned Jobs</h1>
 <p class="page-sub">Jobs you accepted: send your quotation, sort out the materials, then start the work on the booked day.</p>
@@ -63,9 +63,7 @@
                 {% if q.status == 'revision_requested' and q.customer_note %}<p><strong>Customer:</strong> {{ q.customer_note }}</p>{% endif %}
                 {% if q.status == 'returned' and q.admin_note %}<p><strong>Admin:</strong> {{ q.admin_note }}</p>{% endif %}
             </div>
-            {% elif w.inspection_first %}
-            <p class="muted small">The inspection visit comes first. Mark it as done on <a href="{% url 'dashboard:job_requests' %}">Job Requests</a> after your visit, then send your quotation.</p>
-            {% else %}
+            {% elif not w.inspection_first %}
             <p class="muted small">Price the work and any materials you will buy in one quotation. It goes to the customer, unless the admin has to check it first.</p>
             {% endif %}
             <div class="btns">
@@ -73,6 +71,7 @@
                 {% if w.can_revise_quotation %}<a class="btn" href="{% url 'payments:handyman_quotation_revise' q.pk %}">Edit and resend</a>{% endif %}
                 {% if q %}<a class="btn-o" href="{% url 'payments:handyman_quotation_detail' q.pk %}">View quotation</a>{% endif %}
             </div>
+            {% if not q and not w.job %}{% include "dashboard/_inspection.html" with ins=w.inspection assignment=w.assignment %}{% endif %}
             {% endwith %}
         </section>
         {% elif w.uses_old_estimate and w.can_use_payments %}
