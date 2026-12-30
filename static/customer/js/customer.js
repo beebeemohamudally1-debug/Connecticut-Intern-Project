@@ -164,8 +164,22 @@
         /* a handyman preselected from the search page stays selected until category and region are both set */
         if (!ok && ready) $('input', p).checked = false;
       });
+      /* options nobody covers say so (they stay selectable; the message below explains) */
+      var mark = function (select, covered) {
+        if (!select.options) return;          /* a hidden field (the choose-another page) has no options to mark */
+        Array.prototype.forEach.call(select.options, function (o) {
+          if (!o.value) return;
+          if (o.getAttribute('data-label') === null) {
+            o.setAttribute('data-label', o.textContent);
+            if (!o.hasAttribute('value')) o.setAttribute('value', o.textContent);     /* the value must not change with the label */
+          }
+          o.textContent = o.getAttribute('data-label') + (covered(o.value) ? '' : ' (no handymen yet)');
+        });
+      };
+      mark(cat, function (v) { return picks.some(function (p) { return has(p, 'data-categories', v) && (!reg.value || has(p, 'data-regions', reg.value)); }); });
+      mark(reg, function (v) { return picks.some(function (p) { return has(p, 'data-regions', v) && (!cat.value || has(p, 'data-categories', cat.value)); }); });
       none.hidden = shown > 0;
-      none.textContent = ready ? (picker.getAttribute('data-empty-none') || 'No handyman covers this category in this region yet. Try another region.')
+      none.textContent = ready ? (picker.getAttribute('data-empty-none') || 'No handymen cover this service in your region yet. Try another region or category.')
                                : (picker.getAttribute('data-empty-start') || 'Choose a category and a region to see handymen.');
     };
     cat.addEventListener('change', narrow); reg.addEventListener('change', narrow); narrow();
