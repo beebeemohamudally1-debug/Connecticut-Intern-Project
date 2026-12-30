@@ -8,6 +8,7 @@ from django.utils import timezone
 from accounts.models import HandymanProfile
 from payments.models import Invoice, InvoicePayment, Refund
 from payments.payouts import HandymanPayout
+from payments.plans import SubscriptionPlan
 from payments.subscriptions import HandymanSubscription
 from payments.test_payouts import PayoutBase
 
@@ -175,7 +176,7 @@ class SubscriptionsReportTests(FinanceBase):
                                                           expires_on=TODAY + timedelta(days=200))
         self.expiring = HandymanSubscription.objects.create(handyman=self.other_handyman,
                                                             expires_on=TODAY + timedelta(days=3))
-        self.lapsed = make('hand3', expires_on=TODAY - timedelta(days=2))
+        self.lapsed = make('hand3', expires_on=TODAY - timedelta(days=8))    # after the 7 days of grace
         self.cancelled = make('hand4', expires_on=TODAY - timedelta(days=2), auto_renew=False)
         self.new = make('hand5')
 
@@ -231,6 +232,20 @@ class SubscriptionsReportTests(FinanceBase):
         self.assertEqual(self.cards(status='lapsed'), (0, 0, 0, 0, 0))   # the only lapsed one is now awaiting
         self.assertEqual(self.cards(status='new'), (0, 0, 0, 0, 1))
         self.assertEqual(self.cards(status='cancelling'), (0, 0, 0, 0, 0))
+
+    def test_grace_period_has_its_own_status_and_card(self):
+        HandymanSubscription.objects.filter(pk=self.lapsed.pk).update(expires_on=TODAY - timedelta(days=2))
+        page = self.open('subscriptions', status='grace')
+        self.assertEqual([s.pk for s in page.context['rows']], [self.lapsed.pk])
+        self.assertEqual(page.context['grace_count'], 1)
+        self.assertContains(page, f'Can work until {TODAY + timedelta(days=5):%d %b %Y}')
+        self.assertEqual(self.cards(), (2, 1, 0, 1, 5))                  # counted once: not active, not awaiting
+
+    def test_a_new_plan_is_in_the_filter(self):
+        SubscriptionPlan(name='Quarterly', price=Decimal('4200'), months=3).save_by(self.admin)
+        HandymanSubscription.objects.filter(pk=self.new.pk).update(plan='quarterly')
+        page = self.open('subscriptions', plan='quarterly')
+        self.assertEqual([s.pk for s in page.context['rows']], [self.new.pk])
 
     def test_cancelling_counts_as_active(self):
         HandymanSubscription.objects.filter(pk=self.active.pk).update(auto_renew=False)

@@ -11,6 +11,7 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
 from accounts.paging import paginate
+from .directions import map_preview_url
 from archive.services import in_lists, is_archived
 from .forms import (
     CompletionForm,
@@ -23,6 +24,7 @@ from .models import Job, ProgressReport, TimeLog, WorkEvidence, VisitLocationIss
 from .report_warnings import missing_report_blocker, missing_report_context, missing_report_dates
 from .visits import (active_travel, attach_arrival, before_booked_date, pending_absence,
                      record_location_issue, visit_context)
+from bookings.cancellation import cancel_plan, withdraw_issue
 from bookings.models import Appointment, AppointmentEvent, ServiceRequest
 from .permissions import base_template_for, get_role, role_required
 from .signals import job_completed
@@ -87,10 +89,16 @@ def job_detail(request, pk):
     if role == 'handyman':
         context.update(missing_report_context(job, request.user, logs=context['time_logs'], reports=context['reports']))
     if role == 'handyman' and job.is_open:
+        context['show_directions'] = True             # the link itself is in jobs/_visit_actions.html
+        offer = job.service_request and job.service_request.handyman_responses.filter(handyman=request.user).first()
+        context['withdraw_offer'] = offer if offer and not withdraw_issue(offer) else None
+        context['map_preview_url'] = map_preview_url(job.address)
         today = job.reports.filter(report_date=timezone.localdate()).first()
         context['report_form'] = ProgressReportForm(instance=today)
         context['evidence_form'] = EvidenceForm(job=job)
         context['complete_form'] = CompletionForm()
+    if role == 'customer' and job.is_open:              # until the first clock-in the customer cancels here
+        context['can_cancel'] = job.service_request is not None and cancel_plan(job.service_request).allowed
     if role == 'admin':
         context['flag_form'] = FlagForm()
         context['location_issues'] = job.location_issues.all()

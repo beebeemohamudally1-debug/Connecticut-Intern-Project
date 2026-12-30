@@ -17,7 +17,10 @@ def payment_confirmed(payment):
         return
     service_request = invoice.request
     receipt = payment.receipt
-    if receipt.balance_after > 0:
+    if service_request.status == ServiceRequest.STATUS_CANCELLED:
+        text = (f'MUR {payment.amount:,.2f} received for {invoice.number}. The job was cancelled, so you owe nothing more. '
+                'We contact you about the refund.')
+    elif receipt.balance_after > 0:
         text = (f'MUR {payment.amount:,.2f} received for {invoice.number}. '
                 f'MUR {receipt.balance_after:,.2f} is still to pay. Your receipt is ready.')
     else:
@@ -45,7 +48,7 @@ def _materials_to_buy(invoice, service_request):
 def _tell_handyman(invoice, service_request):
     handyman = invoice.handyman
 
-    if handyman is None:
+    if handyman is None or service_request.status == ServiceRequest.STATUS_CANCELLED:
         return
 
     ref = f'{service_request.reference} · {invoice.number}'

@@ -732,3 +732,8 @@
 .avatar.big img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .hp-facts .hp-about { grid-column: 1 / -1; }
 .hp-facts .hp-about dd { font-size: 14px; font-weight: 400; }
+
+/* ---------- Handyman profile: performance (templates/dashboard/_performance.html) ---------- */
+.hp-perf { grid-column: 1 / -1; }
+.hp-perf > .card { margin: 0; }
+.hp-rank { margin: 8px 0 0; font-size: 13px; }

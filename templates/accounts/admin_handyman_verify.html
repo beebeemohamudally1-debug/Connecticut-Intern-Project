@@ -20,6 +20,7 @@
 {% url 'accounts_admin:users' as users_url %}
 
 <a class="back" href="{{ users_url|default:'#' }}">&larr; Back to Manage Users</a>
+{% include "payments/_messages.html" %}
 
 <div class="bar">
   <div>
@@ -109,7 +110,7 @@
     </dl>
     {% if applicant.status == 'Approved' %}
     {# Subscriptions (payments team): an approved handyman is listed and gets new requests only once it is paid #}
-    <p class="vf-next"><strong>Next step:</strong> the handyman chooses a monthly or yearly subscription. They are listed and receive new requests once it is paid. <a href="{% url 'payments:subscription_list' %}">View Subscriptions</a></p>
+    <p class="vf-next"><strong>Next step:</strong> the handyman chooses a subscription plan. They are listed and receive new requests once it is paid. <a href="{% url 'payments:subscription_list' %}">View Subscriptions</a></p>
     {% endif %}
   </section>
   {% endif %}

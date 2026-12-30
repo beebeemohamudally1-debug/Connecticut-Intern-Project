@@ -68,6 +68,10 @@
 {% elif quotation.status == 'cancelled' %}
 <div class="cp-notice"><svg class="cp-ic" aria-hidden="true"><use href="#i-file"/></svg><div><strong>Withdrawn by your handyman</strong><p>The materials stay at MUR {{ higher.before }}, as in your quotation.</p></div></div>
 {% endif %}
+{% elif handyman_changed %}
+<div class="cp-notice"><svg class="cp-ic" aria-hidden="true"><use href="#i-file"/></svg><div><strong>This price is no longer used</strong><p>Your handyman changed. What you paid counts towards the price of the new one.{% if handyman_changed.replaced_by %} <a class="cp-link" href="{% url 'payments:invoice_detail' handyman_changed.replaced_by.pk %}">Open invoice {{ handyman_changed.replaced_by.number }}</a>{% else %} <a class="cp-link" href="{% url 'customer_portal:request_submitted' quotation.request_id %}">See your request</a>{% endif %}</p></div></div>
+{% elif quotation.status == 'sent' and new_price %}
+<div class="cp-notice{% if new_price.unchecked %} is-warn{% endif %}" data-hook="state-new-price"><svg class="cp-ic" aria-hidden="true"><use href="#{% if new_price.unchecked %}i-clock{% else %}i-file{% endif %}"/></svg><div><strong>Your new handyman&rsquo;s price is ready</strong><p>{% if new_price.unchecked %}We are still checking a transfer you reported. You can approve this price as soon as it is checked.{% elif new_price.to_pay %}What you already paid counts towards it. If you approve, you pay the difference of MUR {{ new_price.to_pay|floatformat:"2g" }}.{% elif new_price.refund %}What you already paid covers it. If you approve, MUR {{ new_price.refund|floatformat:"2g" }} is refunded to you.{% else %}What you already paid covers it. If you approve, you pay nothing more.{% endif %}</p></div></div>
 {% elif quotation.status == 'sent' %}
 <div class="cp-notice" data-hook="state-pending"><svg class="cp-ic" aria-hidden="true"><use href="#i-file"/></svg><div><strong>Your quote is ready to review</strong><p>{% if prepared_at %}Prepared {{ prepared_at }}{% endif %}{% if valid_until %} · Valid until {{ valid_until }}{% endif %}{% if prepared_at or valid_until %}. {% endif %}No work starts without your approval.</p></div></div>
 {% elif quotation.status == 'accepted' and higher_cost.status == 'sent' %}
@@ -79,7 +83,7 @@
 {% elif quotation.status == 'accepted' and not quotation.is_paid %}
 <div class="cp-notice is-warn" data-hook="state-payment-due"><svg class="cp-ic" aria-hidden="true"><use href="#i-clock"/></svg><div><strong>Quote accepted · payment due</strong><p>{% if job_invoice %}Your invoice {{ job_invoice.number }} is ready: MUR {{ job_invoice.total_amount|floatformat:"2g" }}, to pay by bank transfer by {{ job_invoice.due_date|date:"d/m/Y" }}. <a class="cp-link" href="{% url 'payments:invoice_detail' job_invoice.pk %}">Open the invoice</a>{% else %}Your invoice is being prepared. You will be told when it is ready to pay.{% endif %}</p></div></div>
 {% elif quotation.is_paid %}
-<div class="cp-notice is-ok" data-hook="state-paid"><svg class="cp-ic" aria-hidden="true"><use href="#i-check-circle"/></svg><div><strong>Payment verified</strong><p>Thank you. Your appointment is confirmed.</p></div></div>
+<div class="cp-notice is-ok" data-hook="state-paid"><svg class="cp-ic" aria-hidden="true"><use href="#i-check-circle"/></svg><div><strong>Payment verified</strong><p>Thank you. {% if quotation.request.status == 'booked' or quotation.request.status == 'completed' %}Your appointment is confirmed.{% else %}Next, your handyman proposes a date. You will be told when it is ready to accept.{% endif %}</p></div></div>
 {% elif quotation.status == 'revision_requested' %}
 <div class="cp-notice is-warn" data-hook="state-revision"><svg class="cp-ic" aria-hidden="true"><use href="#i-clock"/></svg><div><strong>Revision requested</strong><p>You asked: “{{ quotation.customer_note }}”. {% if quotation.is_service %}Your handyman will send a new version.{% else %}The administrator will send a new quotation.{% endif %}</p></div></div>
 {% elif quotation.status == 'replaced' %}
@@ -172,8 +176,20 @@
       <div class="cp-total"><span>{% if final.capped %}Material cost you pay{% else %}Actual material cost{% endif %}</span><strong data-hook="total">MUR {{ quotation.total_amount|floatformat:"2g" }}</strong></div>
       <p class="cp-tiny">{% if final.prepaid %}You paid for the materials with your invoice (MUR {{ final.quoted }} approved){% if final.has_unused %}; the unused MUR {{ final.unused }} is due to be refunded to you{% endif %}.{% else %}Your invoice is labour, the processing fee and this actual cost: MUR {{ final.to_pay }} in total.{% endif %} <a class="cp-link" href="{% url 'payments:quotation_detail' final.service.pk %}">See your service quotation</a></p>
       {% else %}
+      {% if new_price %}
+      <dl class="cp-details" data-hook="new-price">
+        <div class="cp-detail"><dt>New price</dt><dd>MUR {{ new_price.total|floatformat:"2g" }}</dd></div>
+        <div class="cp-detail"><dt>You already paid</dt><dd>MUR {{ new_price.paid|floatformat:"2g" }}</dd></div>
+        {% if new_price.materials %}<div class="cp-detail"><dt>Of that, materials already bought</dt><dd>MUR {{ new_price.materials|floatformat:"2g" }} (left with you)</dd></div>{% endif %}
+        <div class="cp-detail"><dt>Counts towards the new price</dt><dd>MUR {{ new_price.credit|floatformat:"2g" }}</dd></div>
+      </dl>
+      <hr class="cp-divider">
+      <div class="cp-total"><span>{% if new_price.refund %}You get back{% else %}You still pay{% endif %}</span><strong data-hook="total">MUR {% if new_price.refund %}{{ new_price.refund|floatformat:"2g" }}{% else %}{{ new_price.to_pay|floatformat:"2g" }}{% endif %}</strong></div>
+      {% if new_price.waiting %}<p class="cp-tiny">We are still checking the receipts for the materials. If a receipt is refused, that money is refunded to you as well.</p>{% endif %}
+      {% else %}
       <div class="cp-total"><span>Total to approve</span><strong data-hook="total">MUR {{ quotation.total_amount|floatformat:"2g" }}</strong></div>
-      <p class="cp-tiny">Fixed total. Scope changes need a new approved quote. Once you approve, an invoice is issued to pay by bank transfer; your appointment is confirmed after the administrator verifies the payment.</p>
+      {% endif %}
+      <p class="cp-tiny">Fixed total. Scope changes need a new approved quote. Once you approve, an invoice is issued to pay by bank transfer; your appointment is confirmed after the administrator verifies the payment.{% if quotation.is_service and quotation.status == 'sent' and quotation.fee_amount %} You can cancel until the work starts. Once your visit is booked, the processing fee (MUR {{ quotation.fee_amount|floatformat:"2g" }}) is not refunded.{% endif %}</p>
       {% if higher_cost and higher_cost.status != 'replaced' %}<p class="cp-small"><strong>{% if higher_cost.on_site %}Additional material quotation:{% else %}Higher material cost:{% endif %}</strong> MUR {{ higher_cost.total_amount|floatformat:"2g" }} · {% if higher_cost.supply_decision == 'self_supply' %}Customer-supplied materials{% else %}{{ higher_cost.get_status_display }}{% endif %}. <a class="cp-link" href="{% url 'payments:quotation_detail' higher_cost.pk %}">View</a></p>{% endif %}
       {% if final_quotation %}<p class="cp-small"><strong>Final material cost:</strong> MUR {{ final_quotation.total_amount|floatformat:"2g" }} from the approved receipts. <a class="cp-link" href="{% url 'payments:quotation_detail' final_quotation.pk %}">View</a></p>{% endif %}
       {% endif %}
@@ -208,8 +224,14 @@
       {% elif quotation.status == 'sent' and not quotation.is_final %}
       <form method="post" class="cp-actions" data-hook="decision">
         {% csrf_token %}
+        {% if price_key %}<input type="hidden" name="seen" value="{{ price_key }}">{% endif %}
+        {% if new_price %}
+        <button class="cp-btn is-primary" name="accept" value="1" type="submit"{% if new_price.unchecked %} disabled{% endif %} data-cp-confirm="Approve the new price of MUR {{ new_price.total|floatformat:'2g' }}? {% if new_price.to_pay %}You pay the difference of MUR {{ new_price.to_pay|floatformat:'2g' }} by bank transfer.{% elif new_price.refund %}MUR {{ new_price.refund|floatformat:'2g' }} is refunded to you.{% else %}You pay nothing more.{% endif %}">Approve new price</button>
+        <button class="cp-btn is-light" name="decline" value="1" type="submit" data-cp-confirm="Decline this price? Your payment is safe. We look for another handyman, and you can also cancel for a refund.">Decline this price</button>
+        {% else %}
         <button class="cp-btn is-primary" name="accept" value="1" type="submit" data-cp-confirm="Accept this quotation for MUR {{ quotation.total_amount }}? You will then get an invoice to pay by bank transfer.">Accept quotation</button>
         <button class="cp-btn is-light" name="decline" value="1" type="submit" data-cp-confirm="Decline this quotation? You can request help again later.">Decline quotation</button>
+        {% endif %}
       </form>
       <hr class="cp-divider">
       <form method="post" data-hook="revision">

@@ -488,14 +488,13 @@ def _eligible_user(email):
 
 def _issue_reset_code(email):
     """Always create a code, but email it only if an account exists, so the page
-    behaves the same for every address. Returns '' or the limit reason."""
+    behaves the same for every address. Returns '', the limit reason, or 'email' when emails cannot be sent."""
     try:
         code = verification.issue(email, 'reset')
     except verification.VerificationLimit as limit:
         return limit.reason
-    if _eligible_user(email):
-        verification.send_code(email, code)
-    return ''
+    send = verification.send_code if _eligible_user(email) else verification.pretend_to_send
+    return '' if send(email, code) else 'email'
 
 
 def _notify_password_changed(user):
@@ -503,8 +502,8 @@ def _notify_password_changed(user):
         send_mail('Your HandyConnect password was changed',
                   'Your password was changed. If this was not you, contact an administrator.',
                   None, [user.email])
-    except Exception:
-        pass
+    except Exception:                       # the password is already changed: a mail problem must not undo that
+        logger.exception('Could not email user %s that the password was changed', user.pk)
 
 
 # Step 1: ask for the email. The answer is the same whether or not the account exists.
@@ -519,10 +518,12 @@ def forgot_password(request):
             ctx['errors'] = {'email': M.REG_EMAIL_INVALID}
         else:
             _reset_clear(request)
-            _issue_reset_code(email)
-            request.session['reset_email'] = email
-            _reset_touch(request)
-            ctx.update(submitted=True, notice=M.FORGOT_GENERIC)
+            if _issue_reset_code(email) == 'email':
+                ctx['alert'] = EMAIL_FAILED
+            else:
+                request.session['reset_email'] = email
+                _reset_touch(request)
+                ctx.update(submitted=True, notice=M.FORGOT_GENERIC)
     return render(request, 'accounts/forgot.html', ctx)
 
 
@@ -537,6 +538,8 @@ def reset_verify(request):
             reason = _issue_reset_code(email)
             if reason == 'hourly':
                 state, alert = 'hourly', RESET_COPY['hourly']
+            elif reason == 'email':
+                alert = EMAIL_FAILED
             elif not reason:
                 notice = M.REG_CODE_SENT
             # cooldown: the page already shows the countdown
@@ -661,7 +664,8 @@ def admin_login(request):
                     # Not signed in yet: prove it is the owner with a one-time code first.
                     _admin_clear(request)
                     try:
-                        verification.send_code(email, verification.issue(email, ADMIN_PURPOSE))
+                        if not verification.send_code(email, verification.issue(email, ADMIN_PURPOSE)):
+                            ctx['alert'] = EMAIL_FAILED
                     except verification.VerificationLimit as limit:
                         if limit.reason == 'hourly':          # a recent code is still valid on "cooldown"
                             ctx['alert'] = M.CODE_HOURLY
@@ -684,8 +688,10 @@ def admin_first_verify(request):
     if request.method == 'POST':
         if request.POST.get('action') == 'resend':
             try:
-                verification.send_code(email, verification.issue(email, ADMIN_PURPOSE))
-                notice = M.REG_CODE_SENT
+                if verification.send_code(email, verification.issue(email, ADMIN_PURPOSE)):
+                    notice = M.REG_CODE_SENT
+                else:
+                    alert = EMAIL_FAILED
             except verification.VerificationLimit as limit:
                 if limit.reason == 'hourly':
                     state, alert = 'hourly', RESET_COPY['hourly']

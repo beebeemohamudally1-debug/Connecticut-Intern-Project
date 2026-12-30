@@ -1,0 +1,45 @@
+/* Subscriptions list (admin): the status cards that filter the list, the filters and the table. */
+.sl-bar { flex-wrap: wrap; }
+.sl-bar .btn { min-height: 44px; }
+.sl-cards { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+.sl-card { display: block; padding: 12px 16px; color: var(--text); text-decoration: none; border-left: 4px solid var(--border);
+  transition: box-shadow 0.15s ease, transform 0.15s ease; }
+.sl-card:hover { box-shadow: 0 8px 22px rgba(37, 99, 235, 0.2); transform: translateY(-2px); }
+.sl-card[aria-current] { background: #F3F7FC; box-shadow: inset 0 0 0 1px var(--blue); }
+.sl-card span { display: block; font-size: 13px; color: var(--muted); }
+.sl-card strong { font-size: 24px; line-height: 1.25; color: var(--navy); }
+.sl-card.is-active { border-left-color: var(--green); }
+.sl-card.is-grace { border-left-color: #D9822B; }
+.sl-card.is-awaiting { border-left-color: #2866B1; }
+.sl-card.is-lapsed { border-left-color: var(--red); }
+.sl-tools { display: grid; grid-template-columns: minmax(200px, 1.6fr) minmax(150px, 1fr) minmax(150px, 1fr) auto; gap: 12px; margin-bottom: 8px; }
+.sl-tools .in { height: 46px; }
+.sl-table td { height: 60px; }
+.sl-table small { display: block; font-size: 12px; font-weight: 400; color: var(--muted); }
+.sl-acts, .sl-extend { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; }
+.sl-acts .btn { white-space: nowrap; }
+.sl-extend .in { width: 68px; height: 36px; padding: 0 8px; }
+.sl-extend .mut { font-size: 13px; }
+
+@media (max-width: 1199px) { .sl-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 1023px) {
+  .sl-tools { grid-template-columns: 1fr 1fr; }
+  .sl-tools label:first-child { grid-column: 1 / -1; }
+  /* each row becomes a small card with its labels */
+  .sl-table, .sl-table tbody, .sl-table tr { display: block; }
+  .sl-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .sl-table tr { padding: 12px 0; border-bottom: 1px solid var(--line); }
+  .sl-table td { display: flex; align-items: center; justify-content: space-between; gap: 16px; height: auto; min-height: 36px; padding: 4px 0; text-align: right; border: 0; }
+  .sl-table td[data-label]::before { font-size: 12px; font-weight: 600; color: var(--muted); content: attr(data-label); }
+  .sl-acts { flex-wrap: wrap; justify-content: flex-end; }
+}
+@media (max-width: 639px) {
+  .sl-cards { grid-template-columns: 1fr 1fr; }
+  .sl-bar { margin-bottom: 16px; }
+  .sl-bar .btn { width: 100%; text-align: center; }
+  .sl-acts .btn, .sl-extend .in { min-height: 44px; }
+  .sl-table td[data-label="Actions"] { display: block; }
+  .sl-table td[data-label="Actions"]::before { display: block; margin-bottom: 8px; text-align: left; }
+  .sl-acts .btn { display: inline-flex; align-items: center; }
+}
+@media (prefers-reduced-motion: reduce) { .sl-card { transition: none; } .sl-card:hover { transform: none; } }

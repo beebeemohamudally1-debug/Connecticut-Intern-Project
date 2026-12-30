@@ -42,6 +42,7 @@
     [/^\/payments\/refunds\/$/, 'Refunds and credits'],
     [/^\/payments\/payouts\/$/, 'Payouts'],
     [/^\/payments\/subscriptions\/$/, 'Subscriptions'],
+    [/^\/payments\/subscriptions\/plans\/$/, 'Manage plans'],
     [/^\/payments\/penalties\/$/, 'Penalties'],
     [/^\/helpdesk\/$/, 'Help Centre'],
     [/^\/helpdesk\/\d+\/$/, 'the ticket'],

@@ -2,6 +2,7 @@
 from django.db.models import Avg, Count, Q
 
 from accounts.models import HandymanProfile
+from jobs.models import Job
 from services.models import ServiceCategory
 from payments.subscriptions import has_active_subscription, subscribed_handymen
 from reviews.models import Review
@@ -24,12 +25,13 @@ def eligible_profiles():
 
 
 def handyman_choices():
-    """Eligible handymen as the pickers show them, best rated first (approved reviews only).
+    """Eligible handymen as the pickers show them, best rated first (dashboard.ranking.rank).
     The page narrows this list to the chosen category and region."""
     approved = Q(user__handyman_jobs__review__status=Review.APPROVED)
     profiles = (eligible_profiles()
                 .annotate(rating=Avg('user__handyman_jobs__review__rating', filter=approved),
-                          reviews=Count('user__handyman_jobs__review', filter=approved))
+                          reviews=Count('user__handyman_jobs__review', filter=approved),
+                          jobs=Count('user__handyman_jobs', filter=Q(user__handyman_jobs__status=Job.COMPLETED), distinct=True))
                 .select_related('user').prefetch_related('categories', 'service_areas'))
     choices = []
     for p in profiles:
@@ -39,11 +41,11 @@ def handyman_choices():
                         'initials': ''.join(w[0] for w in (words[:1] + words[1:][-1:])).upper(),
                         'photo': p.photo_url, 'availability': p.get_availability_display(),
                         'experience': p.years_experience,
-                        'bio': p.bio, 'rating': p.rating, 'reviews': p.reviews,
+                        'bio': p.bio, 'rating': p.rating, 'reviews': p.reviews, 'jobs': p.jobs,
                         'categories': [c.name for c in p.categories.all()],
                         'regions': [a.name for a in p.service_areas.all()]})
-    choices.sort(key=lambda c: (-(c['rating'] or 0), -c['reviews'], c['name'].lower()))
-    return choices
+    from dashboard.ranking import rank          # local import avoids a circular import
+    return rank(choices)
 
 
 def other_handymen(sr):

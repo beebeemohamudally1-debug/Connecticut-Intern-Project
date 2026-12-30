@@ -449,7 +449,7 @@ class VisitDoneTests(InspectionBase):
         self.assertEqual(self.status(), Appointment.STATUS_PENDING)
         self.confirm(days=1)
         self.assertNotContains(self.client.get(self.jobs), 'Visit done')
-        self.assertContains(self.client.post(self.url, follow=True), 'can be marked as done from 08:00')
+        self.assertContains(self.client.post(self.url, follow=True), 'can be marked as done from 09:00')
         self.assertEqual(self.status(), Appointment.STATUS_CONFIRMED)
 
     def test_past_visit_can_still_be_marked(self):
@@ -593,12 +593,13 @@ class ReviewFixTests(InspectionBase):
             complete_inspection(self.visit, self.handyman)
         self.assertEqual(self.fresh().status, Appointment.STATUS_COMPLETED)
 
-    def test_morning_slot_starts_at_eight(self):
+    def test_morning_slot_starts_at_nine(self):
+        # bookings/slots.py: the morning slot starts at 09:00, as customers are told (decision D16)
         Appointment.objects.filter(pk=self.visit.pk).update(time_slot='morning', status='confirmed')
         day = self.visit.appointment_date
-        with self.at(day, 7, 59):
+        with self.at(day, 8, 59):
             self.assertFalse(can_complete_inspection(self.fresh()))
-        with self.at(day, 8, 0):
+        with self.at(day, 9, 0):
             self.assertTrue(can_complete_inspection(self.fresh()))
 
     def test_partly_refunded_fee_does_not_count_as_paid(self):

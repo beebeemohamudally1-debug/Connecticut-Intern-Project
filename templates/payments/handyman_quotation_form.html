@@ -26,6 +26,10 @@
 <div class="hq-ask" role="note"><strong>The customer asked for changes</strong><p>{{ quotation.customer_note|linebreaksbr }}</p></div>
 {% endif %}
 
+{% if price %}
+<div class="hq-ask" role="note"><strong>The customer already paid the first handyman's price</strong><p>Set your own price for the work you will do. For information, the first price was MUR {{ price.labour|floatformat:"2g" }} for labour and MUR {{ price.materials|floatformat:"2g" }} for materials.{% if price.bought %} Materials for MUR {{ price.bought|floatformat:"2g" }} are already bought: add only what is still missing.{% endif %} The customer approves your price, then pays the difference or gets it back.</p></div>
+{% endif %}
+
 <form method="post" class="hq-grid" data-quote-form data-fee="{{ fee_percent|stringformat:'s' }}" novalidate>
   {% csrf_token %}
   <div class="hq-stack">
