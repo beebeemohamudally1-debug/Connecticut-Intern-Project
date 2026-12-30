@@ -3,6 +3,7 @@
 {% block page %}invoices{% endblock %}
 {% block content %}
 {% include "payments/_messages.html" %}
+<a class="back" href="{% url 'payments:invoice_list' %}">&larr; Back to Invoices</a>
 <div class="bar"><div><div class="lab">Admin · Invoices</div><h1>Issue job invoice</h1><p class="sub">Create the invoice for an accepted quotation.</p></div></div>
 <form method="post">{% csrf_token %}
 <div class="g2">

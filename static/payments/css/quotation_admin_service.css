@@ -28,3 +28,13 @@
 .qd-pill.is-held,.qd-pill.is-returned{background:#FFEFE6;color:#B4471A}
 .qs-higher td:first-child,.qs-higher .n{white-space:nowrap}
 .qs-higher td:last-child{text-align:left}
+
+/* Keep on-site decisions inside the card, independently of the wide quotation table. */
+#higher-cost{min-width:0;max-width:100%;box-sizing:border-box}
+.qs-higher-table{max-width:100%;overflow-x:auto}
+.qs-onsite{min-width:0;max-width:100%;overflow-wrap:anywhere;border-top:1px solid var(--line);padding-top:14px}
+.qs-onsite form{max-width:100%;min-width:0}
+.qs-onsite .qs-check-btns{flex-wrap:wrap}
+.qs-onsite .qs-text{display:block;margin-bottom:8px;max-width:100%}
+.qs-onsite .btn{white-space:normal;max-width:100%}
+.qs-onsite img{max-width:100%;height:auto}

@@ -291,22 +291,12 @@ return button;
                 if (dot) {
                     dot.remove();
                 }
-
-                const filters = (row.dataset.cpTab || '')
-                    .split(/\s+/)
-                    .filter(value => value && value !== 'unread');
-
-                row.dataset.cpTab = filters.join(' ');
             }
         });
 
-        // Reapply the currently selected Customer filter.
-        const activeTab = document.querySelector(
-            '[data-cp-tabs="cp-notif-list"] [aria-selected="true"]'
-        );
-
-        if (activeTab) {
-            activeTab.click();
+        // The Unread tab holds only unread rows: after "Mark all as read", load it again.
+        if (all && scope.dataset.show === 'unread') {
+            window.location.reload();
         }
     }
 

@@ -18,18 +18,21 @@
 
 {% block content %}
 <link rel="stylesheet" href="{% static 'reports/css/job_summary.css' %}?v=3">
+<link rel="stylesheet" href="{% static 'reports/css/finance.css' %}?v=2">
 
+<a class="back" href="{% url 'dashboard:admin_dashboard' %}">&larr; Back to Dashboard</a>
 <div class="bar rp-bar">
   <div>
     <h1>{{ report_title }}</h1>
     <p class="sub">Service jobs with their customer, quotation amount, payment status and job status.</p>
   </div>
+  {% include "reports/_tabs.html" %}
 </div>
 
 {# ---------- Shown only in the preview and on paper ---------- #}
 <header class="rp-print-head">
   <div>
-    <p class="rp-brand">HandyConnect</p>
+    <p class="rp-brand"><img src="{% if site.logo_url %}{{ site.logo_url }}{% else %}{% static 'site_settings/img/default_logo.png' %}{% endif %}" alt="" width="22" height="22" style="vertical-align:middle;margin-right:8px;border-radius:5px;object-fit:contain">{{ site.company_name }}</p>
     <h1>{{ report_title }}</h1>
   </div>
   <dl>
@@ -71,6 +74,7 @@
   <div class="card rp-stat"><p>Total jobs</p><strong>{{ total_jobs }}</strong></div>
   <div class="card rp-stat is-assigned"><p>Assigned</p><strong>{{ assigned_jobs }}</strong></div>
   <div class="card rp-stat is-in_progress"><p>In progress</p><strong>{{ in_progress_jobs }}</strong></div>
+  <div class="card rp-stat is-on_hold"><p>On hold</p><strong>{{ on_hold_jobs }}</strong></div>
   <div class="card rp-stat is-completed"><p>Completed</p><strong>{{ completed_jobs }}</strong></div>
   <div class="card rp-stat is-cancelled"><p>Cancelled</p><strong>{{ cancelled_jobs }}</strong></div>
 </section>

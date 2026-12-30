@@ -7,6 +7,9 @@ from django.db.models import Q
 from django.utils import timezone
 from django.urls import reverse
 
+from .thread_models import RequestMessage, WorkReminder  # noqa: F401  (they live in thread_models.py)
+from .reschedule_models import RescheduleRequest  # noqa: F401  (it lives in reschedule_models.py)
+
 class ServiceRequest(models.Model):
     SLOT_MORNING = 'morning'
     SLOT_AFTERNOON = 'afternoon'
@@ -215,6 +218,11 @@ class Appointment(models.Model):
 
     def __str__(self):
         return f'{self.service_request.reference} · {self.appointment_date} · {self.handyman}'
+    
+    @property
+    def reference(self):
+        """One reference for every portal."""
+        return f'APT-{1000 + self.pk}'
 
     def clean(self):
         errors = {}
@@ -259,6 +267,8 @@ class AppointmentEvent(models.Model):
 
     CREATED = 'created'
     RESCHEDULED = 'rescheduled'
+    RESCHEDULE_ACCEPTED = 'reschedule_accepted'
+    RESCHEDULE_DECLINED = 'reschedule_declined'
     CUSTOMER_ACCEPTED = 'customer_accepted'
     CUSTOMER_REJECTED = 'customer_rejected'
     CONFIRMED = 'confirmed'
@@ -267,6 +277,8 @@ class AppointmentEvent(models.Model):
     EVENT_CHOICES = [
         (CREATED, 'Proposal sent'),
         (RESCHEDULED, 'Alternative proposed'),
+        (RESCHEDULE_ACCEPTED, 'Visit moved by agreement'),
+        (RESCHEDULE_DECLINED, 'Move request declined'),
         (CUSTOMER_ACCEPTED, 'Customer accepted'),
         (CUSTOMER_REJECTED, 'Customer declined'),
         (CONFIRMED, 'Appointment confirmed'),
@@ -368,3 +380,34 @@ class ServiceRequestAttachment(models.Model):
 
     def get_absolute_url(self):
         return reverse('bookings:attachment_file', args=[self.pk])
+
+
+class InspectionRequest(models.Model):
+    """A handyman asks for a site visit because the job cannot be priced from the photos.
+    The customer accepts or declines the visit and its fee; the admin schedules it only once accepted."""
+    REQUESTED, ACCEPTED, DECLINED, CLOSED = 'requested', 'accepted', 'declined', 'closed'
+    STATUS_CHOICES = [
+        (REQUESTED, 'Waiting for customer'), (ACCEPTED, 'Accepted by customer'),
+        (DECLINED, 'Declined by customer'), (CLOSED, 'Not needed'),      # closed: the handyman quoted without a visit
+    ]
+
+    service_request = models.ForeignKey(
+        ServiceRequest, on_delete=models.CASCADE, related_name='inspection_requests')
+    handyman = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='inspection_requests')
+    reason = models.TextField(max_length=500)
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=REQUESTED)
+    # The fee shown to the customer. Kept here so a later change in Settings does not change what they agreed to
+    fee = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    responded_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['service_request', 'handyman'], name='one_inspection_per_handyman_request'),
+        ]
+
+    def __str__(self):
+        return f'{self.service_request.reference} inspection ({self.status})'

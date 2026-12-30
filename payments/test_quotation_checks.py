@@ -110,7 +110,7 @@ class QuotationCheckTests(ServiceFlowBase):
         q = self.submit(service=self.tap, work_to_do='Replace tap')
         self.client.login(username='cus', password='x')
         self.assertEqual(self.client.get(reverse('payments:quotation_detail', args=[q.pk])).status_code, 404)
-        self.assertNotContains(self.client.get(reverse('payments:my_quotations')), f'Q-{q.pk}')
+        self.assertNotContains(self.client.get(reverse('payments:my_quotations')), q.number)
         self.assertEqual(self.client.get(reverse('payments:quotation_pdf', args=[q.pk])).status_code, 403)
         with self.assertRaises(ValidationError):
             q.accept(self.customer)

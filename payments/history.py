@@ -33,7 +33,7 @@ def customer_payment_rows(user, include_refunds=False):
              .select_related('quotation__request').distinct())
     for p in older:
         rows.append(SimpleNamespace(
-            kind='quotation', pk=p.pk, code=f'PAY-{p.pk}', date=p.date_received, amount=p.amount,
+            kind='quotation', pk=p.pk, code=f'PMT-{p.pk}', date=p.date_received, amount=p.amount,
             method=p.get_method_display(), reference=p.reference or '-', confirmed=True,
             status_label='Confirmed', request_reference=p.quotation.request.reference, invoice=None,
             receipt=None, balance_after=None, detail=''))

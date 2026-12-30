@@ -6,12 +6,15 @@ How it fits together
   * `expires_on` is the LAST day that is paid for. A handyman is listed and may take new requests only
     while expires_on >= today. There is no grace period.
   * Cancelling is allowed at any time. There is no refund; access continues until expires_on.
+  * Only an approved handyman whose account is active and not suspended gets an invoice: see why_not_invoiced().
   * `run_daily()` (management command `run_subscriptions`) issues the next invoice before expiry and
-    sends the reminders. Run it once a day.
+    sends the reminders. Run it once a day. Running it again, or twice at the same time, repeats nothing.
   * Other code asks: has_active_subscription(user), subscribed_handymen(), @subscription_required.
 Prices are in settings.py: SUBSCRIPTION_MONTHLY_FEE and SUBSCRIPTION_YEARLY_FEE (MUR).
 """
 import calendar
+import logging
+import time
 from datetime import date, timedelta
 from decimal import Decimal
 from functools import wraps
@@ -21,10 +24,12 @@ from django.contrib import messages
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.core.mail import send_mail
-from django.db import models, transaction
+from django.db import IntegrityError, OperationalError, models, transaction
 from django.shortcuts import redirect
 from django.urls import reverse
 from django.utils import timezone
+
+logger = logging.getLogger(__name__)
 
 MONTHLY, YEARLY = 'monthly', 'yearly'
 PLAN_CHOICES = [(MONTHLY, 'Monthly'), (YEARLY, 'Yearly')]
@@ -86,6 +91,21 @@ def money(amount):
     return f"MUR {amount:,.2f}"
 
 
+def why_not_invoiced(user):
+    """Why this handyman may not get a subscription invoice, or '' when they may. The only place for this rule."""
+    from accounts.models import HandymanProfile
+    if not user.is_active:
+        return 'the account is deactivated'
+    if user.is_suspended:
+        return 'the account is suspended'
+    profile = getattr(user, 'handyman_profile', None)
+    if profile is None:
+        return 'there is no handyman profile'
+    return {HandymanProfile.STATUS_ACTIVE: '',
+            HandymanProfile.STATUS_REJECTED: 'the registration was rejected'}.get(
+                profile.status, 'the registration is still waiting for approval')
+
+
 # ------------------------------------------------------------------ models
 class HandymanSubscription(models.Model):
     """One per handyman. History is kept by the invoices and receipts."""
@@ -99,6 +119,8 @@ class HandymanSubscription(models.Model):
     admin_note = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    emails_failed = 0           # not saved: lets the daily job report emails that could not be sent
 
     def __str__(self):
         return f"{self.handyman} - {self.get_plan_display()} - {self.state_label}"
@@ -166,6 +188,9 @@ class HandymanSubscription(models.Model):
         """Issue the invoice for the next paid period (the current plan)."""
         from .models import DocumentCounter, Invoice, default_payment_instructions
         self._check_actor(by)
+        blocked = why_not_invoiced(self.handyman)
+        if blocked:
+            raise ValidationError(f"No subscription invoice can be issued: {blocked}.")
         if not self.auto_renew:
             raise ValidationError("This subscription is cancelled. Subscribe again to continue.")
         if self.open_invoice is not None:
@@ -281,46 +306,150 @@ def _notify(subscription, kind, subject, message):
         subscription=subscription, kind=kind, defaults={'subject': subject, 'message': message})
     if created:
         _bell(subscription.handyman, subject, message)
-        email = subscription.handyman.email
-        if email:           # only after the surrounding database transaction has really been saved
-            transaction.on_commit(lambda: send_mail(subject, message, None, [email], fail_silently=True))
+        if subscription.handyman.email:     # only after the surrounding database transaction has really been saved
+            transaction.on_commit(lambda: _email(subscription, subject, message))
     return created
 
 
+def _email(subscription, subject, message):
+    """Email a message that is already saved. A mail problem is logged and never undoes the invoice."""
+    try:
+        send_mail(subject, message, None, [subscription.handyman.email])
+    except Exception:
+        subscription.emails_failed += 1
+        logger.exception('Could not email "%s" to handyman %s', subject, subscription.handyman_id)
+
+
 # ------------------------------------------------------------------ the daily job
-def run_daily(today=None):
-    """Issue renewal invoices and send reminders. Safe to run more than once a day."""
+def run_daily(today=None, dry_run=False):
+    """Issue the invoices and send the reminders that are due. Returns a summary: counts, and 'lines' to print.
+
+    Each handyman has their own transaction, so a problem with one is logged and the others go on.
+    dry_run: only report what would happen. Nothing is written or sent."""
     today = today or timezone.localdate()
-    summary = {'subscriptions_created': 0, 'invoices_issued': 0, 'messages_sent': 0}
-    messages_before = SubscriptionReminder.objects.count()
-    for user in get_user_model().objects.filter(role='handyman', is_active=True):
-        subscription, created = HandymanSubscription.objects.get_or_create(handyman=user)
-        summary['subscriptions_created'] += int(created)
-        if not subscription.auto_renew:
-            continue                                        # cancelled: no more invoices or reminders
-        active = subscription.is_active_on(today)
-        days_left = (subscription.expires_on - today).days if active else None
-        invoice = subscription.open_invoice
-        if invoice is None and (not active or days_left <= invoice_days_before()):
-            due = subscription.expires_on if active else today + timedelta(days=first_due_days())
-            invoice = subscription.issue_invoice(by=None, due_date=due)
-            summary['invoices_issued'] += 1
-        if invoice is None:
+    summary = {'subscriptions_created': 0, 'invoices_issued': 0, 'messages_sent': 0, 'emails_failed': 0,
+               'not_eligible': 0, 'failed': 0, 'lines': []}
+    handymen = get_user_model().objects.filter(role='handyman').order_by('pk').values_list('pk', 'username')
+    for pk, username in list(handymen):
+        try:
+            result = _preview(pk, today) if dry_run else _run_one_safely(pk, today)
+        except Exception as error:
+            logger.exception('The daily subscription job failed for handyman %s (%s)', pk, username)
+            summary['failed'] += 1
+            summary['lines'].append(f'{username}: FAILED ({type(error).__name__}). Nothing was saved for this handyman.')
             continue
-        pay = f"Invoice {invoice.number}: {money(invoice.total_amount)}, due {invoice.due_date:%d/%m/%Y}. {invoice.payment_instructions}"
-        if active and days_left in REMINDER_DAYS:
-            when = 'today' if days_left == 0 else f"in {days_left} day{'s' if days_left != 1 else ''}"
-            _notify(subscription, f"expiring:{days_left}:{subscription.expires_on}",
-                    f"Your HandyConnect subscription ends {when}",
-                    f"Your subscription ends {when}. After that you are hidden from search and cannot take new "
-                    f"requests, so please renew.\n\n{pay}")
-        elif not active and subscription.expires_on:
-            _notify(subscription, f"lapsed:{subscription.expires_on}",
-                    "Your HandyConnect subscription has lapsed",
-                    f"Your subscription ended on {subscription.expires_on:%d/%m/%Y}. You are hidden from search and "
-                    f"cannot take new requests until you pay.\n\n{pay}")
-    summary['messages_sent'] = SubscriptionReminder.objects.count() - messages_before
+        for key in ('subscriptions_created', 'invoices_issued', 'messages_sent', 'emails_failed', 'not_eligible'):
+            summary[key] += result[key]
+        summary['lines'] += [f'{username}: {line}' for line in result['lines']]
     return summary
+
+
+def _run_one_safely(pk, today):
+    """A second run at the same moment can win the race: the database then refuses our copy (one open invoice per
+    subscription) or is busy. Our changes are undone, and the next try finds the work already done."""
+    for wait in (0.1, 0.3, 1):
+        try:
+            return _run_one(pk, today)
+        except (IntegrityError, OperationalError):
+            time.sleep(wait)
+    return _run_one(pk, today)                              # a real problem: let run_daily report it
+
+
+def _result(**values):
+    return {'subscriptions_created': 0, 'invoices_issued': 0, 'messages_sent': 0, 'emails_failed': 0,
+            'not_eligible': 0, 'lines': [], **values}
+
+
+def _run_one(pk, today):
+    """Everything that is due today for one handyman: all of it is saved, or none of it."""
+    with transaction.atomic():
+        # Read again inside the transaction: the account may have changed since the list was made
+        user = get_user_model().objects.select_related('handyman_profile').get(pk=pk)
+        if why_not_invoiced(user):
+            return _result(not_eligible=1)
+        created = HandymanSubscription.objects.get_or_create(handyman=user)[1]
+        subscription = HandymanSubscription.objects.select_for_update().get(handyman=user)
+        subscription.handyman = user
+        done = _result(subscriptions_created=int(created))
+        messages_before = subscription.reminders.count()
+        due_date = _invoice_due(subscription, today, subscription.open_invoice)
+        if due_date:
+            invoice = subscription.issue_invoice(by=None, due_date=due_date)
+            done['invoices_issued'] = 1
+            done['lines'].append(f'invoice {invoice.number} issued, {money(invoice.total_amount)}, due {due_date:%d/%m/%Y}')
+        reminder = _reminder_due(subscription, today)
+        invoice = subscription.open_invoice
+        if reminder and invoice is not None:
+            kind, subject, text = reminder
+            if _notify(subscription, kind, subject,
+                       f'{text}\n\nInvoice {invoice.number}: {money(invoice.total_amount)}, due '
+                       f'{invoice.due_date:%d/%m/%Y}. {invoice.payment_instructions}'):
+                done['lines'].append(f'reminder sent, "{subject}"')
+        done['messages_sent'] = subscription.reminders.count() - messages_before
+    # The emails go out when the block above is saved
+    done['emails_failed'] = subscription.emails_failed
+    if subscription.emails_failed:
+        done['lines'].append(f'{subscription.emails_failed} email(s) could not be sent. The message is still in the '
+                             "handyman's notifications")
+    return done
+
+
+def _preview(pk, today):
+    """What _run_one would do. It only reads."""
+    user = get_user_model().objects.select_related('handyman_profile').get(pk=pk)
+    subscription = HandymanSubscription.objects.filter(handyman=user).first()
+    invoice = subscription.open_invoice if subscription else None
+    blocked = why_not_invoiced(user)
+    if blocked:
+        lines = [f'skipped, {blocked}']
+        if invoice is not None:         # sent before this rule existed, or before the account was blocked
+            lines.append(f'has unpaid invoice {invoice.number} ({money(invoice.total_amount)}) from before. It is left '
+                         'as it is: an administrator can decide what to do with it')
+        return _result(not_eligible=1, lines=lines)
+    would = _result(subscriptions_created=int(subscription is None))
+    subscription = subscription or HandymanSubscription(handyman=user)
+    due_date = _invoice_due(subscription, today, invoice)
+    if due_date:
+        would.update(invoices_issued=1, messages_sent=1)
+        would['lines'].append(f'would get an invoice of {money(subscription.price)}, due {due_date:%d/%m/%Y}')
+    reminder = _reminder_due(subscription, today)
+    if reminder and (invoice is not None or due_date) and not subscription.reminders.filter(kind=reminder[0]).exists():
+        would['messages_sent'] += 1
+        would['lines'].append(f'would get the reminder "{reminder[1]}"')
+    return would
+
+
+def _invoice_due(subscription, today, open_invoice):
+    """The date to pay by when a new invoice is needed today, else None."""
+    if not subscription.auto_renew:
+        return None                                         # cancelled: no more invoices
+    if open_invoice is not None:
+        return None                                         # one is already waiting to be paid
+    if not subscription.is_active_on(today):
+        return today + timedelta(days=first_due_days())
+    return subscription.expires_on if (subscription.expires_on - today).days <= invoice_days_before() else None
+
+
+def _reminder_due(subscription, today):
+    """(kind, subject, text) of the reminder that fits today, else None. `kind` makes it go out only once.
+
+    The stages are REMINDER_DAYS. When the job missed a day, the stage that was passed last is still due: with
+    2 days left that is the 3-day reminder, and its text says 2 days."""
+    if not subscription.auto_renew or subscription.expires_on is None:
+        return None
+    ends = subscription.expires_on
+    if not subscription.is_active_on(today):
+        return (f'lapsed:{ends}', 'Your HandyConnect subscription has lapsed',
+                f'Your subscription ended on {ends:%d/%m/%Y}. You are hidden from search and cannot take new requests '
+                'until you pay.')
+    days_left = (ends - today).days
+    stages = [days for days in REMINDER_DAYS if days >= days_left]
+    if not stages:
+        return None
+    when = 'today' if days_left == 0 else f"in {days_left} day{'s' if days_left != 1 else ''}"
+    return (f'expiring:{min(stages)}:{ends}', f'Your HandyConnect subscription ends {when}',
+            f'Your subscription ends {when}. After that you are hidden from search and cannot take new requests, '
+            'so please renew.')
 
 
 # ------------------------------------------------------------------ helpers for the rest of the site

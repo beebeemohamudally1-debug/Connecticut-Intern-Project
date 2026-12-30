@@ -1,0 +1,18 @@
+{% comment %}
+  One labelled input on the Settings page.
+  Params: f (form field), type (text, email, number, tel), ph (placeholder: the value used while empty),
+          help (one line under the field), step, min, max, preview (data-preview key for the live preview)
+{% endcomment %}
+<div class="st-field">
+  <label for="{{ f.id_for_label }}">{{ f.label }}</label>
+  <input class="in{% if f.errors %} invalid{% endif %}" id="{{ f.id_for_label }}" name="{{ f.html_name }}"
+         type="{{ type|default:'text' }}" value="{{ f.value|default_if_none:'' }}"{% if ph %} placeholder="{{ ph }}"{% endif %}
+         {% if step %}step="{{ step }}" inputmode="decimal"{% endif %}{% if min %} min="{{ min }}"{% endif %}{% if max %} max="{{ max }}"{% endif %}
+         {% if f.field.max_length %}maxlength="{{ f.field.max_length }}"{% endif %}{% if preview %} data-preview="{{ preview }}"{% endif %}
+         {% if f.errors or help %}aria-describedby="{{ f.id_for_label }}-note"{% endif %}>
+  {% if f.errors %}
+  <p class="field-error" id="{{ f.id_for_label }}-note">{{ f.errors|first }}</p>
+  {% elif help %}
+  <p class="st-help" id="{{ f.id_for_label }}-note">{{ help }}</p>
+  {% endif %}
+</div>

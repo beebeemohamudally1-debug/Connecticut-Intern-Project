@@ -1,1 +1,1 @@
-<a class="au-logo" href="{% url 'accounts:home' %}" aria-label="HandyConnect home"><span class="au-logo-mark"><svg class="au-ic" aria-hidden="true"><use href="#au-i-house"/></svg></span>HandyConnect</a>
+<a class="au-logo" href="{% url 'accounts:home' %}" aria-label="{{ site.company_name }} home"><span class="au-logo-mark">{% if site.logo_url %}{% include "site_settings/_logo_img.html" %}{% else %}<svg class="au-ic" aria-hidden="true"><use href="#au-i-house"/></svg>{% endif %}</span>{{ site.company_name }}</a>

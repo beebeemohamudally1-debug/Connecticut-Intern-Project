@@ -56,6 +56,16 @@ class Complaint(models.Model):
     internal_notes = models.TextField(blank=True)
     status = models.CharField(max_length=12, choices=STATUS_CHOICES, default=PENDING)
     outcome = models.TextField(blank=True)
+    # The disputed part of the job payment (spec 6.4). Only this amount is held from the handyman's payout.
+    REWORK, REFUND, REJECTED = 'rework', 'refund', 'rejected'
+    OUTCOME_TYPE_CHOICES = [
+        (REWORK, 'Rework: the handyman fixes it, the amount stays held'),
+        (REFUND, 'Refund: the disputed amount (or part of it) goes back to the customer'),
+        (REJECTED, 'Rejected: nothing to refund, the amount is released'),
+    ]
+    disputed_amount = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    outcome_type = models.CharField(max_length=10, choices=OUTCOME_TYPE_CHOICES, blank=True)
+    refunded_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0)
     resolved_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True,
         on_delete=models.SET_NULL, related_name='+')
@@ -83,6 +93,13 @@ class Complaint(models.Model):
     @property
     def is_resolved(self):
         return self.status == self.RESOLVED
+
+    @property
+    def released_amount(self):
+        """The disputed money that goes to the handyman after the case is resolved."""
+        if not self.is_resolved or self.disputed_amount is None:
+            return 0
+        return max(self.disputed_amount - self.refunded_amount, 0)
 
     @property
     def badge(self):

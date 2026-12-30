@@ -61,7 +61,7 @@ PAGES = {
             ("collect", "Information we collect", [{"placeholder": "Account details, service requests, verification documents, messages and payment records."}]),
             ("use", "How we use information", [{"placeholder": "Providing the service, verification, support and legal obligations."}]),
             ("sharing", "Who sees your information", [{"placeholder": "What is shared with an assigned service provider and what stays with the service team."}]),
-            ("documents", "Verification documents", [{"placeholder": "How ID photos and certificates are stored, who can view them and how long they are kept."}]),
+            ("documents", "Verification documents", [{"placeholder": "How ID photos, BRN documents and certificates are stored, who can view them and how long they are kept."}]),
             ("retention", "Keeping and deleting information", [{"placeholder": "Retention periods and how to ask for information to be removed."}]),
             ("rights", "Your choices and rights", [{"placeholder": "Access, correction, deletion and complaints."}]),
             ("security", "Security", [{"placeholder": "The measures that protect accounts and stored information."}]),
@@ -89,7 +89,7 @@ PAGES = {
             ]}]),
             ("providers", "For service providers", [{"faq": [
                 ("How do I join as a professional?",
-                 "Choose “Become a pro”, create your account and upload an ID card photo and at least one certificate. An administrator reviews your documents."),
+                 "Choose “Become a pro”, create your account and upload an ID card photo, a BRN document and at least one certificate. An administrator reviews your documents."),
                 ("Is there a cost to join?",
                  "Customer accounts are free. Provider listings are paid; the details are confirmed during registration."),
                 ("How will I know when I am approved?",
@@ -152,7 +152,7 @@ PAGES = {
         "icon": "shield-check",
         "sections": [
             ("verification", "Verified professionals", [
-                {"p": "Every service provider registers with an ID card photo and at least one certificate. An administrator reviews these documents before the provider can receive assignments."},
+                {"p": "Every service provider registers with an ID card photo, a BRN document and at least one certificate. An administrator reviews these documents before the provider can receive assignments."},
                 {"p": "Verification documents are private and can only be opened by administrators."},
             ]),
             ("pricing", "Clear scope and pricing", [
@@ -194,7 +194,7 @@ PAGES = {
         "sections": [
             ("steps", "How joining works", [{"steps": [
                 ("Create your account", "Verify your email, choose a password and add your details, categories and service areas."),
-                ("Upload your documents", "Add a clear ID card photo and at least one certificate (JPEG or PNG, up to 5 MB each)."),
+                ("Upload your documents", "Add a clear ID card photo, your BRN document and at least one certificate (JPEG or PNG, up to 5 MB each)."),
                 ("Wait for review", "An administrator checks your documents. You can sign in at any time to see your status."),
                 ("Receive suitable assignments", "Once approved, you receive local assignments that match your skills and areas."),
             ]}]),
@@ -262,7 +262,7 @@ HOME_FAQ = [
     ("How do I pay?",
      "Payment is made offline. After the service team verifies your full payment, your session is confirmed."),
     ("Are the professionals checked?",
-     "Yes. Every professional registers with an ID card photo and at least one certificate, which an administrator reviews before they receive assignments."),
+     "Yes. Every professional registers with an ID card photo, a BRN document and at least one certificate, which an administrator reviews before they receive assignments."),
     ("Who can see my contact details?",
      "Only authorised information is shared with the handyman assigned to your confirmed visit. Your contact details otherwise stay with the service team."),
     ("What if I am not happy with the work?",

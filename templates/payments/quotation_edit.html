@@ -31,7 +31,7 @@
 </div>
 
 <div class="card re-refbar">
-  <strong>Q-{{ q.pk }} / {{ q.request.reference }}{% if q.revision_number > 1 %} &middot; version {{ q.revision_number }}{% endif %}</strong>
+  <strong>{{ q.number }} / {{ q.request.reference }}{% if q.revision_number > 1 %} &middot; version {{ q.revision_number }}{% endif %}</strong>
   <span class="b re-pill is-handyman">{% if q.status == 'revision_requested' %}Changes requested{% elif q.status == 'revised' %}Revised, not sent{% else %}Draft{% endif %}</span>
 </div>
 

@@ -15,14 +15,15 @@
   {% if role == 'admin' %}<div><label for="by">Submitted by</label><select class="in" id="by" name="by"><option value="">Anyone</option><option value="customer" {% if f.by == 'customer' %}selected{% endif %}>Customers</option><option value="handyman" {% if f.by == 'handyman' %}selected{% endif %}>Handymen</option></select></div>{% endif %}
   <button class="btn s">Filter</button>
 </form>
-<div class="card"><table class="tb"><thead><tr><th>Reference</th><th>Subject</th><th>Job</th><th>From</th><th>Date</th><th>Status</th><th></th></tr></thead><tbody>
+<div class="card"><table class="tb has-archive"><thead><tr><th>Reference</th><th>Subject</th><th>Job</th><th>From</th><th>Date</th><th>Status</th><th></th></tr></thead><tbody>
 {% for c in complaints %}<tr>
   <td>{{ c.reference }}</td><td>{{ c.subject }}</td><td>{{ c.job.reference }}</td>
   <td>{% if c.submitted_by_id == user_id %}You{% else %}{{ c.submitted_by.get_full_name|default:c.submitted_by.username }}{% endif %}</td>
   <td>{{ c.created_at|date:"d/m/Y" }}</td>
   <td><span class="b {{ c.badge }}">{{ c.get_status_display }}</span></td>
-  <td><a class="btn s o" href="{% url 'complaints:detail' c.pk %}">Open</a></td>
+  <td><a class="btn s o" href="{% url 'complaints:detail' c.pk %}">Open</a>{% load archive_tags %}{% archive_button 'complaints' c stay=True %}</td>
 </tr>{% empty %}<tr><td colspan="7" class="mut">No complaints.</td></tr>{% endfor %}
-</tbody></table></div>
+</tbody></table>
+{% include "accounts/_pager.html" %}</div>
 {% endif %}
 {% endblock %}

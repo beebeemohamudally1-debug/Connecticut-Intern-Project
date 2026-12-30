@@ -125,3 +125,7 @@
   .sk-grid, .sk-dl, .sk-fields { grid-template-columns: 1fr; }
   .sk-next, .sk-decide form { flex-direction: column; align-items: stretch; }
 }
+
+/* Decision on a skill that is not in the catalogue yet: its category comes first */
+.sk-decide .sk-new-cat { flex: 0 0 220px; }
+@media (max-width: 1023px) { .sk-decide .sk-new-cat { flex: none; } }

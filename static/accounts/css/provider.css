@@ -15,11 +15,11 @@
 /* ---------- Multiselect with chips (regions, service categories) ---------- */
 .pv-ms { position: relative; margin-bottom: 16px; }
 .pv-ms-wrap { position: relative; }
-.pv-ms-input { display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 5px 8px 5px 10px; border: 1px solid var(--au-border); border-radius: 8px; background: #fff; cursor: pointer; }
+.pv-ms-input { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 44px; padding: 5px 8px 5px 10px; border: 1px solid var(--au-border); border-radius: 8px; background: #fff; cursor: pointer; }
 .pv-ms-input:focus-within { border-color: var(--au-blue); box-shadow: 0 0 0 3px rgba(37, 99, 235, .2); }
 .pv-ms-input.is-bad { border-color: var(--au-red); }
 .pv-ms-chips { display: contents; }
-.pv-chip { display: inline-flex; align-items: center; gap: 2px; padding: 3px 4px 3px 10px; border-radius: 6px; background: var(--au-light-blue); color: var(--au-navy); font-size: 13px; line-height: 20px; font-weight: 600; }
+.pv-chip { max-width: 100%; display: inline-flex; align-items: center; gap: 2px; padding: 3px 4px 3px 10px; border-radius: 6px; background: var(--au-light-blue); color: var(--au-navy); font-size: 13px; line-height: 20px; font-weight: 600; }
 .pv-chip-x { width: 22px; height: 22px; border: 0; border-radius: 4px; background: none; color: var(--rg-muted); display: grid; place-items: center; cursor: pointer; padding: 0; }
 .pv-chip-x:hover { background: rgba(20, 45, 72, .12); color: var(--au-navy); }
 .pv-chip-x .au-ic { width: 14px; height: 14px; stroke-width: 2.4; }

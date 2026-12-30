@@ -8,6 +8,7 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
+from accounts.models import HandymanProfile
 from notifications.models import Notification
 
 from .models import Invoice
@@ -16,8 +17,10 @@ from .subscriptions import (HandymanSubscription, SubscriptionReminder, add_mont
 from .test_invoicing import PASSWORD, make_user
 
 
-def make_handyman(username, email=''):
+def make_handyman(username, email='', status=HandymanProfile.STATUS_ACTIVE):
+    """A handyman who may be invoiced: approved, unless another status is given."""
     user = make_user(username, 'handyman')
+    HandymanProfile.objects.create(user=user, status=status)
     if email:
         user.email = email
         user.save()
@@ -184,8 +187,8 @@ class DailyJobTests(TestCase):
         self.admin = make_user('adm', 'admin')
         self.today = timezone.localdate()
 
-    def test_issues_a_first_invoice_to_every_handyman_and_is_safe_to_rerun(self):
-        make_handyman('a'), make_handyman('b')
+    def test_issues_a_first_invoice_to_every_approved_handyman_and_is_safe_to_rerun(self):
+        make_handyman('a'), make_handyman('b'), make_handyman('c', status=HandymanProfile.STATUS_PENDING)
         first = run_daily()
         self.assertEqual(first['invoices_issued'], 2)
         self.assertEqual(Invoice.objects.filter(invoice_type='subscription').count(), 2)

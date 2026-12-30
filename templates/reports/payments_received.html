@@ -1,0 +1,61 @@
+{% extends "reports/_finance_base.html" %}
+{% comment %}
+  Payments Received Report. View: reports.finance.payments_received_report
+  Context: rows (confirmed InvoicePayment, each with payer), type_choices, selected_type, selected_type_label,
+  received, payment_count, refunded, net, waiting_count, waiting_total.
+  Only payments an administrator confirmed count. Transfers still waiting for a check are only shown in their own card.
+  Dates filter on the date the money was received; refunds on the date they were completed.
+{% endcomment %}
+
+{% block subtitle %}Confirmed payments, refunds and the net amount received.{% endblock %}
+
+{% block print_meta %}
+<div><dt>Payment type</dt><dd>{{ selected_type_label }}</dd></div>
+<div><dt>Received</dt><dd>{{ date_label }}</dd></div>
+{% endblock %}
+
+{% block filters %}
+<label class="rp-field"><span>Received from</span><input class="in" type="date" name="start_date" value="{{ start_date }}"></label>
+<label class="rp-field"><span>Received to</span><input class="in" type="date" name="end_date" value="{{ end_date }}"></label>
+<label class="rp-field"><span>Payment type</span>
+  <select class="in" name="type">
+    <option value="">All types</option>
+    {% for value, label in type_choices %}<option value="{{ value }}"{% if selected_type == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+  </select>
+</label>
+{% endblock %}
+
+{% block stats %}
+<div class="card rp-stat is-completed"><p>Received (MUR)</p><strong>{{ received|floatformat:"2g" }}</strong></div>
+<div class="card rp-stat is-assigned"><p>Payments</p><strong>{{ payment_count }}</strong></div>
+<div class="card rp-stat is-cancelled"><p>Refunded (MUR)</p><strong>{{ refunded|floatformat:"2g" }}</strong></div>
+<div class="card rp-stat is-net"><p>Net received (MUR)</p><strong>{{ net|floatformat:"2g" }}</strong></div>
+<div class="card rp-stat is-in_progress"><p>Awaiting verification</p><strong>{{ waiting_count }}<small class="rp-stat-sub" title="Not counted until confirmed">MUR {{ waiting_total|floatformat:"2g" }}</small></strong></div>
+{% endblock %}
+
+{% block table_title %}Payments{% endblock %}
+{% block table_meta %}{{ selected_type_label }} &middot; {{ date_label }}{% endblock %}
+
+{% block thead %}
+<th scope="col">Invoice</th>
+<th scope="col">Received</th>
+<th scope="col">Paid by</th>
+<th scope="col">Type</th>
+<th scope="col">Bank reference</th>
+<th scope="col" class="n">Amount (MUR)</th>
+{% endblock %}
+
+{% block rows %}
+{% for payment in rows %}
+<tr{% if payment.off_page %} class="is-off"{% endif %}>
+  <td data-label="Invoice"><span class="rp-id">{{ payment.invoice.number }}</span><span class="rp-sub">{% if payment.invoice.request_id %}Service request {{ payment.invoice.request.reference }}{% elif payment.invoice.subscription_id %}{{ payment.invoice.get_subscription_plan_display|default:"Subscription" }} plan{% endif %}</span></td>
+  <td data-label="Received">{{ payment.date_received|date:"d M Y" }}</td>
+  <td data-label="Paid by">{{ payment.payer }}</td>
+  <td data-label="Type"><span class="rp-pill type-{{ payment.invoice.invoice_type }}">{{ payment.invoice.get_invoice_type_display }}</span></td>
+  <td data-label="Bank reference">{{ payment.reference|default:"-" }}</td>
+  <td data-label="Amount (MUR)" class="n is-strong">{{ payment.amount|floatformat:"2g" }}</td>
+</tr>
+{% empty %}
+<tr><td colspan="6" class="rp-empty">No confirmed payments for these filters.</td></tr>
+{% endfor %}
+{% endblock %}

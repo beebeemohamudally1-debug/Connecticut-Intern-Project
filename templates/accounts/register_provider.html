@@ -12,7 +12,7 @@
 {% endcomment %}
 {% block title %}Provider details | HandyConnect{% endblock %}
 {% block card_class %}is-wide{% endblock %}
-{% block extra_css %}<link rel="stylesheet" href="{% static 'accounts/css/provider.css' %}">{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'accounts/css/provider.css' %}?v=2">{% endblock %}
 {% block extra_js %}<script src="{% static 'accounts/js/provider.js' %}" defer></script>{% endblock %}
 {% block step_content %}
 {% include "accounts/_pv_icons.html" %}
@@ -35,6 +35,6 @@
 {% include "accounts/_pv_multiselect.html" with id="regions" name="regions" label="Regions where you offer services" options=regions selected=selected_regions error=errors.regions help="At least 1 required" placeholder="Select regions" noun="region" noun_plural="regions" open=open_menus %}
 {% include "accounts/_pv_multiselect.html" with id="categories" name="categories" label="Service categories" options=categories selected=selected_categories error=errors.categories help="At least 1 required" placeholder="Select service categories" noun="category" noun_plural="categories" %}
 </section>
-<aside class="pv-next-doc"><span class="pv-next-icon" aria-hidden="true"><svg class="au-ic"><use href="#pv-i-file"/></svg></span><div><strong>Documents</strong><p>Next, you will upload your ID card photo and your certificates.</p></div></aside>
+<aside class="pv-next-doc"><span class="pv-next-icon" aria-hidden="true"><svg class="au-ic"><use href="#pv-i-file"/></svg></span><div><strong>Documents</strong><p>Next, you will upload your ID card photo, your BRN document and your certificates.</p></div></aside>
 <button class="au-btn rg-submit" type="submit"><span class="au-label">Continue to documents</span><svg class="au-ic" aria-hidden="true"><use href="#rg-i-arrow-right"/></svg></button></form>
 {% endblock %}

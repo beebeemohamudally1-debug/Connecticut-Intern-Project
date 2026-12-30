@@ -628,7 +628,7 @@ class DashboardTests(TestCase):
         self.assertEqual(len(result['payment_actions']), 1)
         self.assertEqual(
             result['payment_actions'][0]['ref'],
-            f'Q-{quotation.pk}'
+            quotation.number
         )
 
         Payment.objects.create(

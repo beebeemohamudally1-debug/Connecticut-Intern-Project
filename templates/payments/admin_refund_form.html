@@ -3,6 +3,7 @@
 {% block page %}payments{% endblock %}
 {% block content %}
 {% include "payments/_messages.html" %}
+<a class="back" href="{% url 'payments:invoice_list' %}">&larr; Back to Invoices</a>
 <div class="bar"><div><div class="lab">Admin · Payments</div><h1>Refund or credit</h1><p class="sub">Record money given back to the customer for invoice {{ invoice.number }}. The invoice balance and its receipts do not change. The customer sees this in Payment History.</p></div></div>
 <div class="g2">
   <div class="card">

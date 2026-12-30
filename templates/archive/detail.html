@@ -1,0 +1,48 @@
+{% extends base %}
+{% comment %}
+  One archived record, read only. The only button is Unarchive (this person's own portal). View: archive/views.py archive_detail.
+  Context: r = heading, title, kind, kind_label, archived, unarchive_url, with_request, facts [(label, value)], and when the record has them:
+  text_title + text, outcome, lines_title + lines [{name, info, url, pdf, file}], messages [{who, when, body}]; role.
+{% endcomment %}
+{% block title %}{{ r.heading }} | HandyConnect{% endblock %}
+{% block page %}archive{% endblock %}
+{% block crumb %}Archive{% endblock %}
+{% block crumbs %} / Archive{% endblock %}
+
+{% block content %}
+<div class="arc">
+  {% if role == 'admin' %}<a class="arc-back" href="{% url 'archive:list' %}">&larr; Back to Archive</a>{% endif %}
+  <header class="arc-head is-record">
+    <div><h1>{{ r.heading }}</h1><p>{{ r.title }}</p></div>
+    <div class="arc-marks"><span class="arc-kind is-{{ r.kind }}">{{ r.kind_label }}</span><span class="arc-lock">Read only, archived {{ r.archived }}</span>
+      <form class="arc-one" method="post" action="{{ r.unarchive_url }}">{% csrf_token %}<button class="arc-btn is-main is-small" type="submit">{% if r.with_request %}Unarchive its request{% else %}Unarchive{% endif %}</button></form></div>
+  </header>
+
+  {% if role != 'customer' %}{% for m in messages %}<p class="arc-msg{% if m.tags == 'error' %} is-bad{% endif %}" role="status">{{ m }}</p>{% endfor %}{% endif %}
+  <div class="arc-grid">
+    <section class="arc-card">
+      <h2>Details</h2>
+      <dl class="arc-facts">{% for label, value in r.facts %}<div><dt>{{ label }}</dt><dd>{{ value }}</dd></div>{% endfor %}</dl>
+      {% if r.text %}<h3>{{ r.text_title }}</h3><div class="arc-text" tabindex="0">{{ r.text|linebreaksbr }}</div>{% endif %}
+      {% if r.outcome %}<h3>Outcome</h3><div class="arc-text is-outcome" tabindex="0">{{ r.outcome|linebreaksbr }}</div>{% endif %}
+    </section>
+
+    <section class="arc-card">
+      {% if r.lines is not None %}
+      <h2>{{ r.lines_title }}</h2>
+      <ul class="arc-lines" tabindex="0">
+        {% for line in r.lines %}<li><div><strong>{{ line.name }}</strong><span class="arc-sub">{{ line.info }}</span></div>
+          <div class="arc-links">{% if line.url %}<a class="arc-btn is-small" href="{{ line.url }}">View<span class="arc-sr"> {{ line.name }}</span></a>{% endif %}{% if line.file %}<a class="arc-btn is-small is-pdf" href="{{ line.file }}" target="_blank" rel="noopener">Photo<span class="arc-sr"> {{ line.name }}</span></a>{% endif %}{% if line.pdf %}<a class="arc-btn is-small is-pdf" href="{{ line.pdf }}" target="_blank" rel="noopener">PDF<span class="arc-sr"> {{ line.name }}</span></a>{% endif %}</div></li>
+        {% empty %}<li><span class="arc-sub">Nothing else was recorded.</span></li>{% endfor %}
+      </ul>
+      {% else %}
+      <h2>Messages</h2>
+      <ul class="arc-talk" tabindex="0">
+        {% for m in r.messages %}<li><p><strong>{{ m.who }}</strong> <span>{{ m.when|date:"d M Y, H:i" }}</span></p><div>{{ m.body|linebreaksbr }}</div></li>
+        {% empty %}<li><span class="arc-sub">There are no messages.</span></li>{% endfor %}
+      </ul>
+      {% endif %}
+    </section>
+  </div>
+</div>
+{% endblock %}

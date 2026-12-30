@@ -15,12 +15,11 @@ def _name(user):
     return (user.get_full_name() or user.username) if user else ''
 
 
-def quotation_status(q, *, checks=True):
-    """Service Quotations / Material Quotations tabs. checks=False: the Material Quotations tab, which has no
-    held or returned filter (as before)."""
-    if checks and q.status == Quotation.HELD:
+def quotation_status(q):
+    """Service Quotations / Material Quotations tabs."""
+    if q.status == Quotation.HELD:
         return 'held'
-    if checks and q.status == Quotation.RETURNED:
+    if q.status == Quotation.RETURNED:
         return 'returned'
     if q.status == Quotation.DRAFT:
         return 'draft'
@@ -66,7 +65,7 @@ def purchase_stage(p):
 
 
 def quotation_text(q, handyman):
-    return ' '.join([f'q-{q.pk}', q.request.reference, _name(q.request.customer), _name(handyman),
+    return ' '.join([q.number, q.request.reference, _name(q.request.customer), _name(handyman),
                      q.request.service_category or '']).lower()
 
 
@@ -79,7 +78,7 @@ def purchase_text(p):
     words = [p.request.reference, f'mr-{p.pk}', _name(p.request.customer), _name(p.handyman),
              p.request.service_category or '']
     if p.quotation:
-        words.append(f'q-{p.quotation.pk}')
+        words.append(p.quotation.number)
     return ' '.join(words).lower()
 
 

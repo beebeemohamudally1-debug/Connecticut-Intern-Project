@@ -4,8 +4,7 @@
    2. Pop-ups: [data-open] opens a <dialog class="ql-modal">, [data-close] closes it.
    3. Add / Edit form: the name is needed and must not be used by another skill.
    4. Decision form: a note is needed to reject.
-   Forms with data-demo save nothing yet: they show a demo message instead.
-   BACKEND: remove data-demo from a form once its view exists. */
+   The server validates every submitted action. */
 (function () {
   /* ---------- 2. Pop-ups ---------- */
   document.querySelectorAll('[data-open]').forEach(function (btn) {
@@ -21,16 +20,6 @@
     d.addEventListener('click', function (e) { if (e.target === d) d.close(); });
   });
 
-  /* Demo message (nothing is saved yet) */
-  var msg = document.querySelector('[data-demo-msg]');
-  function demo(form) {
-    var d = form.closest('dialog');
-    if (d) d.close();
-    if (msg) {
-      msg.firstElementChild.textContent = form.getAttribute('data-demo');
-      msg.hidden = false;
-    }
-  }
   function showError(input, el, text) {
     input.setAttribute('aria-invalid', text ? 'true' : 'false');
     el.textContent = text || '';
@@ -46,7 +35,7 @@
     var taken = (listEl ? JSON.parse(listEl.textContent) : []).map(function (n) { return n.trim().toLowerCase(); });
 
     var checkName = function () {
-      var v = nameInput.value.trim();
+      var v = nameInput.value.trim().replace(/\s+/g, ' ');
       var text = !v ? 'Please enter a skill name.'
         : taken.indexOf(v.toLowerCase()) > -1 ? 'A skill with this name already exists.' : '';
       showError(nameInput, nameErr, text);
@@ -55,7 +44,6 @@
     nameInput.addEventListener('input', function () { if (nameInput.getAttribute('aria-invalid') === 'true') checkName(); });
     skillForm.addEventListener('submit', function (e) {
       if (!checkName()) { e.preventDefault(); nameInput.focus(); return; }
-      if (skillForm.hasAttribute('data-demo')) { e.preventDefault(); demo(skillForm); }
     });
   }
 
@@ -73,13 +61,7 @@
         note.focus();
         return;
       }
-      if (decision.hasAttribute('data-demo')) { e.preventDefault(); demo(decision); }
     });
   }
 
-  /* ---------- Other demo forms (Deactivate / Reactivate pop-up) ---------- */
-  document.querySelectorAll('form[data-demo]').forEach(function (form) {
-    if (form === skillForm || form === decision) return;
-    form.addEventListener('submit', function (e) { e.preventDefault(); demo(form); });
-  });
 })();

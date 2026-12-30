@@ -2,7 +2,7 @@ import os
 from datetime import datetime, time, timedelta
 
 from django.contrib.auth import get_user_model
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.http import Http404
@@ -13,12 +13,14 @@ from django.utils import timezone
 
 from accounts.models import HandymanProfile
 from accounts.paging import filter_rows, paginate
+from archive.services import in_lists, is_archived, with_filed_at
 from bookings.models import HandymanProfileRequest, ServiceRequest
 from complaints.models import Complaint, ComplaintMessage
 from dashboard.permissions import role_required
-from jobs.models import Job
+from jobs.models import Job, VisitAttempt, VisitLocationIssue
+from jobs.report_warnings import missing_report_dates
 from notifications.models import Notification
-from payments.models import Invoice
+from payments.models import Invoice, Quotation
 from payments.payouts import HandymanPayout
 from payments.subscriptions import ACTIVE, CANCELLING, LAPSED, NEW, STATE_LABELS, HandymanSubscription
 
@@ -65,7 +67,7 @@ def profile(request):
         'saved': request.GET.get('saved') == '1'})
 # ---------- Manage Users (section 3): real accounts.User and accounts.HandymanProfile data ----------
 # Suspend / reactivate / delete are in admin_actions.py and registration verification in
-# admin_verification.py. Not in the backend yet: availability (shown as "Not recorded").
+# admin_verification.py. Availability, experience and photo are what the handyman saved on My Profile.
 
 def _profile(u):
     """The handyman's HandymanProfile, or None (customers, or a handyman without one)."""
@@ -186,9 +188,11 @@ def users(request):
         'email': u.email, 'status': _account_status(u), 'url': _user_url(u),
         # an approved handyman who cannot take new requests: no paid subscription
         'sub_note': STATE_LABELS[subs.get(u.pk, NEW)] if u.role == 'handyman' and subs.get(u.pk, NEW) not in (ACTIVE, CANCELLING) else '',
-        'role_key': u.role,
+        'role_key': u.role, 'user': u,
     } for u in accounts]
     for r in rows:
+        if not r['user'].is_active:
+            r['status'] = 'Deleted'                      # its own status in this list, not "Suspended"
         r['status_key'] = r['status'].lower()
     stats = {
         'total': len(rows),
@@ -198,6 +202,9 @@ def users(request):
     }
     shown = filter_rows(request, rows, search=('name', 'email'), exact={'role': 'role_key', 'status': 'status_key'})
     pager = paginate(request, shown, noun='account')
+    from .admin_user_actions import row_actions          # Suspend / Reactivate / Delete (section 6.12)
+    for r in pager.rows:
+        r['actions'] = row_actions(r['user'], r['url'])
     return render(request, 'accounts/admin_users.html', {'page': {'stats': stats, 'users': pager.rows}, 'pager': pager,
                                                          'any_rows': bool(rows)})
 
@@ -252,7 +259,7 @@ def _approved_values(u, kind):
 def handyman_profile(request, pk):
     """Handyman Profile: account, jobs, and the skills, services and areas of the HandymanProfile."""
     u = get_object_or_404(User.objects.select_related('region'), pk=pk, role='handyman')
-    jobs = list(Job.objects.filter(handyman=u).select_related('customer'))
+    jobs = list(Job.objects.filter(handyman=u).select_related('customer').prefetch_related('time_logs'))
     latest = jobs[0] if jobs else None          # newest first
     profile = _profile(u)
     if profile:
@@ -272,7 +279,11 @@ def handyman_profile(request, pk):
         'id': f'USR-{u.pk:04d}', 'verified': verified,
         'status': _account_status(u), 'email': u.email or '-', 'phone': u.phone or '-',
         'areas': areas or (u.region.name if u.region else 'Not recorded'),
-        'availability': 'Not recorded',   # no availability field in the backend yet
+        'availability': profile.get_availability_display() if profile else 'Not recorded',
+        'experience': (f'{profile.years_experience} year{"" if profile.years_experience == 1 else "s"}'
+                       if profile and profile.years_experience is not None else 'Not given'),
+        'about': profile.bio if profile else '',
+        'photo': profile.photo_url if profile else '',
         'registered': _local_date(u.date_joined),
         'subscription': _subscription(u),
         'completed': sum(1 for j in jobs if j.status == Job.COMPLETED),
@@ -285,6 +296,7 @@ def handyman_profile(request, pk):
             'ref': j.reference, 'service': j.service_name, 'customer': _person_name(j.customer),
             'status': j.status, 'status_label': j.get_status_display(),
             'date': timezone.localtime(j.completed_at or j.scheduled_start or j.created_at).strftime('%d %b %Y'),
+            'time': j.time_taken_label if j.status == Job.COMPLETED or j.finished_visits else '-',
             'url': reverse('accounts_admin:work_progress_job', args=[j.pk]),
         } for j in jobs],
     }
@@ -313,7 +325,14 @@ def notifications(request):
     ).count()
 
     # The filter buttons (?show=): all, unread, read or one kind; counts for every button
-    kinds = ['service_request', 'quotation', 'job', 'complaint', 'feedback']
+    kinds = [
+        'service_request',
+        'quotation',
+        'job',
+        'complaint',
+        'ticket',
+        'feedback',
+    ]
     total = notifications_list.count()
     counts = {'all': total, 'unread': unread_count, 'read': total - unread_count}
     for kind in kinds:
@@ -342,9 +361,12 @@ def notifications(request):
 # so the admin comes back to the same Work Evidence page.
 
 def _job_state(job):
-    """Status for the pill: 'delayed' when an open job is past its due date (job.is_delayed)."""
+    if job.status == Job.ON_HOLD:
+        return 'on_hold', 'On Hold'
+
     if job.is_delayed:
         return 'delayed', 'Delayed'
+
     return job.status, job.get_status_display()
 
 
@@ -377,26 +399,69 @@ def _get_job(pk):
 
 @role_required('admin')
 def work_progress(request):
-    """Monitor Work Progress - Overview (every job except cancelled ones)."""
-    jobs = (Job.objects.exclude(status=Job.CANCELLED)
-            .select_related('customer', 'handyman').prefetch_related('reports'))
+    """Keep pending visit reviews visible even if a booking was cancelled or archived."""
+    from django.db.models import Prefetch
+    from jobs.distance_checks import distance_policy, distance_warning_count
+
+    policy = distance_policy()
+    jobs = (with_filed_at(Job.objects.all(), 'jobs', request.user, 'admin')
+            .select_related('customer', 'handyman', 'service_request').prefetch_related('reports', 'time_logs')
+            .select_related('completion', 'payout')
+            .annotate(has_visit_review=Exists(VisitAttempt.objects.filter(
+                job_id=OuterRef('pk'), status=VisitAttempt.ABSENT, reviewed_at__isnull=True)),
+                has_location_warning=Exists(VisitLocationIssue.objects.filter(job_id=OuterRef('pk'))))
+            .filter(Q(has_visit_review=True)
+                    | (Q(filed_at__isnull=True) & ~Q(status=Job.CANCELLED)))
+            .select_related('address_location')
+            .prefetch_related('time_logs', Prefetch('visit_attempts',
+                queryset=VisitAttempt.objects.filter(status=VisitAttempt.ABSENT, reported_at__isnull=False),
+                to_attr='distance_attempts')))
     rows = []
+    now = timezone.now()
     for j in jobs:
         status, label = _job_state(j)
         latest = next(iter(j.reports.all()), None)
+        missing_dates = missing_report_dates(j, now=now)
         rows.append({
-            'reference': j.reference, 'service': j.service_name,
+            'record': j, 'reference': j.reference, 'service': j.service_name,
             'customer': _person_name(j.customer), 'handyman': _person_name(j.handyman),
             'percent': _job_percent(j, latest), 'due': j.due_date,
             'status': status, 'status_label': label, 'is_flagged': j.is_flagged,
+            'has_visit_review': j.has_visit_review, 'has_location_warning': j.has_location_warning,
+            'missing_report_count': len(missing_dates),
+            'report_status': 'missing' if missing_dates else 'current',
+            'visit_review_archived': j.has_visit_review and j.filed_at is not None,
+            'distance_warning_count': distance_warning_count(j, j.time_logs.all(), j.distance_attempts, policy),
             'url': reverse('accounts_admin:work_progress_job', args=[j.pk]),
         })
     services = sorted({r['service'] for r in rows})
     shown = filter_rows(request, rows, search=('reference', 'customer', 'handyman'),
-                        exact={'service': 'service', 'status': 'status'})
+                        exact={'service': 'service', 'status': 'status', 'report_status': 'report_status'})
     pager = paginate(request, shown, noun='assigned job')
+    for r in pager.rows:
+        r['actions'] = _flag_action(r)                      # Flag / Remove flag
     return render(request, 'jobs/admin_work_progress.html', {'page': {'services': services, 'jobs': pager.rows},
                                                              'pager': pager, 'any_rows': bool(rows)})
+
+def flag_mark(job):
+    """Which flag this is (when it was set), so an old page cannot remove a newer one."""
+    return f'{job.flagged_at.timestamp():.6f}' if job.flagged_at else ''
+
+
+def _flag_action(row):
+    """Flag a job, or remove its flag, from its row (jobs:flag). Not for a job in the archive: it is read only."""
+    job = row['record']
+    if job.filed_at is not None:
+        return []
+    url = reverse('jobs:flag', args=[job.pk])
+    if job.is_flagged:
+        return [{'label': 'Unflag', 'tone': 'ok', 'url': url, 'fields': f'want=clear&seen={flag_mark(job)}',
+                 'title': f'Remove the flag on {job.reference}?', 'confirm': 'Remove flag',
+                 'notes': [f'Flagged because: {job.flag_reason}'], 'text': 'The flag and its reason are deleted.'}]
+    return [{'label': 'Flag', 'tone': 'warn', 'url': url, 'fields': 'want=flag', 'title': f'Flag {job.reference}?',
+             'confirm': 'Flag job', 'reason': 'required', 'reason_label': 'What looks wrong?', 'reason_max': 1000,
+             'text': 'Only administrators see the flag. The job itself does not change.'}]
+
 
 def _format_work_duration(duration):
     """Format a working duration as hours and minutes."""
@@ -412,11 +477,59 @@ def _format_work_duration(duration):
 def job_progress(request, pk):
     """Monitor Work Progress - Job Progress Details."""
     j = _get_job(pk)
+
+    if request.method == 'POST':
+        from django.contrib import messages
+        from django.core.exceptions import ValidationError
+        from django.shortcuts import redirect
+        from payments.quotations import resolve_declined_materials
+
+        if request.POST.get('action') == 'resolve_material_hold':
+            try:
+                resolve_declined_materials(
+                    request.user,
+                    j,
+                    request.POST.get('resolution_note', ''),
+                )
+                messages.success(
+                    request,
+                    'Material hold resolved. Work may resume.',
+                )
+            except ValidationError as exc:
+                messages.error(request, ' '.join(exc.messages))
+
+        return redirect(
+            'accounts_admin:work_progress_job',
+            pk=j.pk,
+        )
+
     status, label = _job_state(j)
     reports = list(j.reports.all())            # newest first
     latest = reports[0] if reports else None
+    from jobs.visits import visit_context
+    visit_data = visit_context(j)
+    journeys = {a.time_log_id: a for a in visit_data['visit_attempts'] if a.time_log_id}
     logs = sorted(j.time_logs.all(), key=lambda t: t.arrived_at)
     started = logs[0].arrived_at if logs else None
+    from jobs.distance_checks import (
+        absence_assessment, confirmation_token, confirmed_location, distance_policy,
+        reference_coordinates, time_log_assessments,
+    )
+    from jobs.forms import JobAddressLocationForm
+
+    policy = distance_policy()
+    location = confirmed_location(j)
+    reference = reference_coordinates(j)
+    archived = is_archived('jobs', j, request.user)
+    address_form = None
+    if not archived and j.address.strip():
+        initial = {'address_snapshot': j.address, 'confirmation_token': confirmation_token(j)}
+        if location:
+            initial.update(latitude=location.latitude, longitude=location.longitude)
+        address_form = JobAddressLocationForm(initial=initial)
+    for attempt in visit_data['visit_exceptions']:
+        attempt.distance_assessment = absence_assessment(attempt, reference, policy)
+
     visits = []
     total_duration = timedelta()
 
@@ -426,8 +539,11 @@ def job_progress(request, pk):
         if duration is not None:
             total_duration += duration
 
+        clock_in_distance, clock_out_distance = time_log_assessments(log, reference, policy)
         visits.append({
+            'clock_in_distance': clock_in_distance, 'clock_out_distance': clock_out_distance,
             'number': number,
+            'departed_at': journeys[log.pk].departed_at if log.pk in journeys else None,
             'arrived_at': log.arrived_at,
             'clocked_out_at': log.clocked_out_at,
 
@@ -460,7 +576,7 @@ def job_progress(request, pk):
         timeline.append({'kind': 'started', 'title': 'Work started', 'when': started,
                          'text': f'{handyman} arrived on site.'})
     for r in reversed(reports):                # oldest first
-        timeline.append({'kind': 'report', 'title': f'Daily report added · {r.percent_complete}%',
+        timeline.append({'kind': 'report', 'title': f'Daily report for {r.report_date:%d %b %Y} · {r.percent_complete}%',
                          'when': r.updated_at, 'text': r.details})
     overdue = ''
     if j.is_delayed:
@@ -479,6 +595,19 @@ def job_progress(request, pk):
     # Only 4 events fit on one screen: the assignment and the latest 3 (all reports are on Daily Work Reports).
     if len(timeline) > 4:
         timeline = timeline[:1] + timeline[-3:]
+    additional_materials = []
+
+    if j.service_request_id:
+        additional_materials = list(
+            Quotation.objects.filter(
+                request_id=j.service_request_id,
+                labour_estimate__handyman=j.handyman,
+                quotation_type=Quotation.EXTRA,
+                on_site=True,
+            )
+            .prefetch_related('on_site_evidence', 'lines')
+            .order_by('-pk')
+        )
 
     job = {
         'reference': j.reference, 'title': j.description.splitlines()[0][:80] if j.description else j.service_name,
@@ -488,7 +617,8 @@ def job_progress(request, pk):
         'scheduled': j.scheduled_start,
         'status': status, 'status_label': label, 'percent': _job_percent(j, latest),
         'overdue': overdue, 'latest_note': latest.details if latest else '',
-        'last_report': latest.updated_at if latest else None,
+        'missing_report_dates': missing_report_dates(j, logs=logs, reports=reports),
+        'last_report': max((r.updated_at for r in reports), default=None),
         'is_flagged': j.is_flagged, 'flag_reason': j.flag_reason, 'timeline': timeline,
         'reports_url': reverse('accounts_admin:work_progress_reports', args=[j.pk]),
         # ?from=job so the Evidence page's back link returns here
@@ -496,6 +626,7 @@ def job_progress(request, pk):
         'payout': _payout_step(j),
         'visits': visits,
         'visit_count': len(visits),
+        'additional_materials': additional_materials,
         'completed_visit_count': sum(
             1 for visit in visits if not visit['is_active']
         ),
@@ -503,8 +634,22 @@ def job_progress(request, pk):
         'has_active_visit': any(
             visit['is_active'] for visit in visits
         ),
+        'pk': j.pk,
+        'on_hold': j.status == Job.ON_HOLD,
+        'hold_reason': j.hold_reason,
+        'waiting_on': j.waiting_on,
+        'can_resolve_material_hold': (
+            j.status == Job.ON_HOLD
+            and j.waiting_on == 'admin_decision'
+        ),
     }
-    return render(request, 'jobs/admin_job_progress.html', {'job': job})
+    return render(request, 'jobs/admin_job_progress.html', {
+        'job': job, 'record': j, **visit_data, 'location_issues': j.location_issues.all(),
+        'visit_review_archived': archived,
+        'address_location': location, 'address_location_form': address_form,
+        'address_location_stale': not location and getattr(j, 'address_location', None) is not None,
+        'distance_policy': policy,
+    })
 
 
 def _payout_step(j):
@@ -694,12 +839,12 @@ def _get_complaint(pk):
 def complaint_queue(request):
     """Complaints - Complaint Queue (all complaints, newest first)."""
     rows = [{
-        'reference': c.reference, 'subject': c.subject, 'filed_by': _person_name(c.submitted_by),
+        'record': c, 'reference': c.reference, 'subject': c.subject, 'filed_by': _person_name(c.submitted_by),
         'role': c.submitted_by.role, 'role_label': c.submitted_by.get_role_display(),
         'job': c.job.reference, 'created_at': c.created_at,
         'status': c.status, 'status_label': c.get_status_display(),
         'url': reverse('accounts_admin:complaint_case', args=[c.pk]),
-    } for c in Complaint.objects.select_related('submitted_by', 'job')]
+    } for c in in_lists(Complaint.objects.select_related('submitted_by', 'job'), 'complaints', request.user)]
     stats = {'total': len(rows)}
     for key in (Complaint.PENDING, Complaint.IN_PROGRESS, Complaint.RESOLVED):
         stats[key] = sum(1 for r in rows if r['status'] == key)
@@ -716,7 +861,8 @@ def complaint_queue(request):
 @role_required('admin')
 def complaint_case(request, pk):
     """Complaints - Case Overview (also shows a resolved case)."""
-    return render(request, 'complaints/admin_complaint_case.html', {'page': _case_page(_get_complaint(pk))})
+    c = _get_complaint(pk)
+    return render(request, 'complaints/admin_complaint_case.html', {'page': _case_page(c), 'record': c})
 
 
 @role_required('admin')

@@ -14,13 +14,12 @@
 {% block extra_head %}<link rel="stylesheet" href="{% static 'payments/css/handyman_quotations.css' %}">{% endblock %}
 {% block content %}
 {% with q=quotation %}
-<a class="hq-back" href="{% url 'payments:my_estimates' %}">&larr; My quotations</a>
 <div class="hq-title">
   <div>
     <h1 class="page-title">Quotation {{ q.request.reference }}</h1>
     <p class="page-sub">Version {{ q.revision_number }} &middot; {% firstof q.request.customer.get_full_name q.request.customer.username %}{% if q.sent_at %} &middot; sent {{ q.sent_at|date:"d M Y" }}{% endif %}</p>
   </div>
-  <div>{% include "payments/_handyman_quote_pill.html" %}</div>
+  <div>{% include "payments/_handyman_quote_pill.html" %} {% load archive_tags %}{% archive_button 'quotations' q %}</div>
 </div>
 {% include "payments/_messages.html" %}
 

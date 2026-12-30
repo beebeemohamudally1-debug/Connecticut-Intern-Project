@@ -23,6 +23,7 @@ from django.urls import reverse
 
 from bookings.models import ServiceRequest
 from dashboard.permissions import role_required
+from payments.invoice_display import customer_badge
 from payments.models import Invoice, MaterialPurchaseRequest, MaterialReceipt, Quotation
 from payments.quotations import approved_materials, final_waiting_for, latest_higher_cost
 
@@ -34,6 +35,12 @@ QUOTE_LABEL = {
     Quotation.REVISED: 'Revised, not sent', Quotation.ACCEPTED: 'Accepted', Quotation.DECLINED: 'Declined',
     Quotation.CANCELLED: 'Cancelled', Quotation.REPLACED: 'Replaced',
 }
+
+
+def _refunded(invoice):
+    """Refunds and credits recorded on the invoice and not cancelled (being processed or completed)."""
+    from payments.models import Refund
+    return sum((r.amount for r in invoice.refunds.all() if r.status != Refund.CANCELLED), Decimal('0'))
 
 
 def _latest(quotes, kind):
@@ -101,6 +108,8 @@ def payment_status(request, request_id):
                 .order_by('-created_at').first())
     receipts = list(purchase.receipts.order_by('created_at')) if purchase else []
     approved_total = sum((r.amount_spent for r in receipts if r.status == MaterialReceipt.APPROVED), Decimal('0'))
+    has_approved_receipt = any(r.status == MaterialReceipt.APPROVED for r in receipts)
+    unreplaced = purchase.unreplaced_receipt_ids if purchase and has_approved_receipt else set()
     waiting = sum(1 for r in receipts if r.status == MaterialReceipt.SUBMITTED)
     mats = materials_state(sr)          # requested / none / waiting (see materials_state)
     materials_used = mats['state'] == 'requested'
@@ -180,7 +189,7 @@ def payment_status(request, request_id):
                 status, tone = QUOTE_LABEL.get(q.status, q.get_status_display()), ('ok' if q.status == Quotation.ACCEPTED else 'wait')
                 paid_on = 'Answered by the customer before buying'
             rows.append({
-                'title': title, 'ref': f'Q-{q.pk}', 'amount': _money(q.total_amount) + ' more',
+                'title': title, 'ref': q.number, 'amount': _money(q.total_amount) + ' more',
                 'status': status, 'tone': tone, 'paid_on': paid_on,
                 # A higher cost the customer declined (or that was withdrawn) leaves nothing to pay
                 'closed': q.status in (Quotation.DECLINED, Quotation.CANCELLED, Quotation.REPLACED),
@@ -194,7 +203,7 @@ def payment_status(request, request_id):
                 paid += q.payment.amount
         if q.is_final:
             rows.append({
-                'title': title, 'ref': f'Q-{q.pk}', 'amount': _money(q.total_amount),
+                'title': title, 'ref': q.number, 'amount': _money(q.total_amount),
                 'status': 'Paid' if q.is_paid else 'Sent to customer', 'tone': 'paid' if q.is_paid else 'ok',
                 'paid_on': ('Materials were paid on the job invoice' if q.is_paid
                             else 'Actual material cost, nothing to accept'),
@@ -202,7 +211,7 @@ def payment_status(request, request_id):
             })
             continue
         rows.append({
-            'title': title, 'ref': f'Q-{q.pk}', 'amount': _money(q.total_amount),
+            'title': title, 'ref': q.number, 'amount': _money(q.total_amount),
             'status': 'Paid' if q.is_paid else QUOTE_LABEL.get(q.status, q.get_status_display()),
             'tone': 'paid' if q.is_paid else ('ok' if accepted else 'wait'),
             'paid_on': (f'{q.payment.date_received:%d %b %Y} · {q.payment.get_method_display()}' if q.is_paid else ''),
@@ -222,12 +231,16 @@ def payment_status(request, request_id):
         saved = invoice.pending_payments.first()
         receipt = invoice.receipts.order_by('-issued_at', '-pk').first()      # the latest receipt
         inv = {
-            'number': invoice.number, 'total': _money(invoice.total_amount), 'status': invoice.get_status_display(),
-            'tone': 'paid' if invoice.status == Invoice.PAID else ('late' if invoice.is_overdue else 'wait'),
-            'state': invoice.status_label,
+            'number': invoice.number, 'total': _money(invoice.total_amount),
+            # A refund recorded on an invoice not paid in full closes it: the refund state, not "Awaiting payment"
+            'status': customer_badge(invoice) if invoice.closed_by_refund else invoice.get_status_display(),
+            'tone': ('closed' if invoice.closed_by_refund else 'paid' if invoice.status == Invoice.PAID
+                     else 'late' if invoice.is_overdue else 'wait'),
+            'closed': invoice.closed_by_refund,
             'due': f'{invoice.due_date:%d %b %Y}', 'overdue': invoice.is_overdue,
-            'saved': (f'{_money(saved.amount)} reported by the customer, awaiting verification' if saved else ''),
-            'confirmed': _money(invoice.confirmed_total), 'balance': _money(invoice.balance),
+            'saved': (f'{_money(saved.amount)} reported by the customer, awaiting verification' if saved else
+                      'A refund was recorded, so no more payments are taken.' if invoice.closed_by_refund else ''),
+            'confirmed': _money(invoice.confirmed_total), 'balance': _money(0 if invoice.closed_by_refund else invoice.balance),
             
             'receipt': receipt.number if receipt else '',
             # View Receipt pop-up (the payments team's receipt page is for customers only)
@@ -238,19 +251,26 @@ def payment_status(request, request_id):
                 'by': receipt.payment.recorded_by.get_full_name() or receipt.payment.recorded_by.username,
             } if receipt else None),
             'pay_url': (reverse('payments:invoice_record_payment', args=[invoice.pk]) + back
-                        if invoice.status == Invoice.ISSUED else ''),
+                        if invoice.status == Invoice.ISSUED and not invoice.closed_by_refund else ''),
         }
 
+    if invoice and invoice.status == Invoice.ISSUED:
+        paid += invoice.confirmed_total     # part payments confirmed on the job invoice (the quotations count once paid in full)
+    closed = bool(invoice and invoice.closed_by_refund)
     page = {
+        'closed': closed,
         'request_id': sr.pk, 'reference': sr.reference, 'customer': _person_name(sr.customer),
         'service': sr.service_category or 'Service request',
         'checks': [{'label': l, 'detail': d, 'ok': ok} for l, d, ok in checks],
         'ready': ready, 'rows': rows, 'all_paid': all_paid,
-        'owed': _money(owed), 'paid': _money(paid), 'left': _money(owed - paid),
+        'owed': _money(owed), 'paid': _money(paid), 'left': _money(0 if closed else owed - paid),
+        'refunded': _money(_refunded(invoice)) if closed else '',
         'purchase': purchase,
         'receipts': [{
             'id': r.pk, 'number': n, 'amount': _money(r.amount_spent), 'status': r.status, 'label': r.get_status_display(),
             'date': f'{r.created_at:%d %b %Y}', 'image': r.image.url if r.image else '', 'note': r.admin_note,
+            'can_close': bool(service and not final and r.pk in unreplaced),
+            'replacement_required': r.replacement_required,
         } for n, r in enumerate(receipts, 1)],
         'approved_total': _money(approved_total),
         'material_total': _money(mat_amount) if mat_quote and materials_used else '',

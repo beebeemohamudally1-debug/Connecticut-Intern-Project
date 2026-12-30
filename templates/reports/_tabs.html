@@ -1,0 +1,7 @@
+{% comment %} The report tabs on the Reports page. `tab` is the open one: jobs | payments | payouts | subscriptions (the Job Summary has none, so it is jobs). {% endcomment %}
+<nav class="rp-tabs" aria-label="Reports">
+  <a href="{% url 'reports:job_summary' %}"{% if not tab or tab == 'jobs' %} aria-current="page"{% endif %}>Job Summary</a>
+  <a href="{% url 'reports:payments_received' %}"{% if tab == 'payments' %} aria-current="page"{% endif %}>Payments Received</a>
+  <a href="{% url 'reports:payouts' %}"{% if tab == 'payouts' %} aria-current="page"{% endif %}>Payouts</a>
+  <a href="{% url 'reports:subscriptions' %}"{% if tab == 'subscriptions' %} aria-current="page"{% endif %}>Subscriptions</a>
+</nav>

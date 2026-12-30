@@ -5,7 +5,8 @@
     notifications [{id, title, detail, when ("Oct 27 · 3:30 PM"), unread(bool), kind: appointment|complaint|payment|quotation|feedback|request|job, url}]
     unread_count (also drives sidebar + bell)
     prefs {email: bool, sms: bool, news: bool}   preferences_url
-  Tabs filter client-side by kind ("unread" is derived from .unread).  Clicking a row follows its url
+    pager (5 per page), tabs [(key, label)], show (the open tab, ?show=)
+  Clicking a row follows its url
   (the backend may mark it read on that GET, or POST per item to  customer_portal:notification_read  pk).
 {% endcomment %}
 {% block title %}Notifications | HandyConnect{% endblock %}
@@ -23,8 +24,7 @@
   </div>
 </div>
 <div class="cp-bar-controls">
-  <div class="cp-tabs" role="group" aria-label="Filter notifications" data-cp-tabs="cp-notif-list">
-    <button type="button" data-filter="all" aria-selected="true">All notifications</button><button type="button" data-filter="unread" aria-selected="false">Unread</button><button type="button" data-filter="appointment" aria-selected="false">Appointments</button><button type="button" data-filter="complaint" aria-selected="false">Complaints</button></div>
+  <nav class="cp-tabs" aria-label="Filter notifications">{% for key, label in tabs %}<a href="?show={{ key }}"{% if key == show %} class="is-current" aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</nav>
   <form method="post" action="{{ u_readall }}"
       data-customer-notification-form
       data-read-all-url="{% url 'notifications:mark_my_notifications_read' %}"
@@ -37,25 +37,24 @@
   </button>
 </form>
 </div>
-<div class="cp-cols is-wide-side" style="grid-template-columns:minmax(0,1fr) 290px">
-  <section class="cp-panel" id="cp-notif-list" aria-labelledby="cp-na-h"><div><h2 id="cp-na-h">Recent activity</h2><p class="cp-small" style="margin-top:4px">Newest first · Times shown in Mauritius Time</p></div>
+<div class="cp-cols is-wide-side">
+  <section class="cp-panel" id="cp-notif-list" data-show="{{ show }}" aria-labelledby="cp-na-h"><div><h2 id="cp-na-h">Recent activity</h2><p class="cp-small" style="margin-top:4px">Newest first · Times shown in Mauritius Time</p></div>
     <div class="cp-events" data-hook="notification-list">
     {% for n in notifications %}
       <a class="cp-event{% if n.unread %} is-unread{% endif %}"
         href="{{ n.url|default:'#' }}"
         data-notification-id="{{ n.id }}"
         data-read-url="{% url 'notifications:mark_my_notification_read' n.id %}"
-        data-destination-url="{{ n.destination_url|default:'' }}"
-        data-cp-tab="{{ n.kind }}{% if n.unread %} unread{% endif %}">
-        <span class="cp-event-ic"><svg class="cp-ic" aria-hidden="true"><use href="#i-{% if n.kind == 'appointment' %}calendar{% elif n.kind == 'complaint' %}flag{% elif n.kind == 'payment' %}card{% elif n.kind == 'quotation' %}file{% elif n.kind == 'feedback' %}star{% elif n.kind == 'job' %}wrench{% else %}clipboard{% endif %}"/></svg></span>
+        data-destination-url="{{ n.destination_url|default:'' }}">
+        <span class="cp-event-ic"><svg class="cp-ic" aria-hidden="true"><use href="#i-{% if n.kind == 'appointment' %}calendar{% elif n.kind == 'complaint' %}flag{% elif n.kind == 'ticket' %}message{% elif n.kind == 'payment' %}card{% elif n.kind == 'quotation' %}file{% elif n.kind == 'feedback' %}star{% elif n.kind == 'job' %}wrench{% else %}clipboard{% endif %}"/></svg></span>
         <span class="cp-event-body"><strong>{{ n.title }}</strong><p>{{ n.detail }}</p><small>{{ n.when }} · <span data-notification-state>{% if n.unread %}Unread{% else %}Read{% endif %}</span></small></span>
         {% if n.unread %}<span class="cp-dot" role="img" aria-label="Unread"></span>{% endif %}
       </a>
     {% empty %}
-      <div class="cp-empty"><svg class="cp-ic" aria-hidden="true"><use href="#i-bell"/></svg><strong>Nothing new yet</strong><p>Quotation, payment, appointment and complaint updates will appear here.</p></div>
+      <div class="cp-empty"><svg class="cp-ic" aria-hidden="true"><use href="#i-bell"/></svg>{% if show == "all" %}<strong>Nothing new yet</strong><p>Quotation, payment, appointment and complaint updates will appear here.</p>{% elif show == "unread" %}<strong>Nothing unread</strong><p>You have read every notification.</p>{% else %}<strong>No notifications of this kind</strong><p>They will appear here when there is an update.</p>{% endif %}</div>
     {% endfor %}
-    <p class="cp-small" data-cp-tab-empty hidden>No notifications in this view.</p>
-    </div></section>
+    </div>
+    {% include "customer/_pager.html" %}</section>
   <aside class="cp-stack">
     <section class="cp-panel"><h2>Stay in the loop</h2><p class="cp-small">Critical appointment and complaint updates always appear here.</p>
       <div class="cp-toggle-row"><span>Email notifications</span><span class="cp-pill{% if not prefs.email %} is-off{% endif %}">{% if prefs.email %}On{% else %}Off{% endif %}</span></div>

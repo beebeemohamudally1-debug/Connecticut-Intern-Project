@@ -32,6 +32,16 @@ def _name_ok(value):
     return bool(re.fullmatch(r"[^\W\d_][\w' .-]*", value, re.UNICODE)) and not re.search(r'[\d_]', value)
 
 
+def normalise_phone(value):
+    """'+230 5 731-1145' -> '57311145'. The result still has to be checked with phone_valid."""
+    digits = re.sub(r'[\s().-]', '', value or '')
+    return re.sub(r'^(\+|00)230', '', digits)
+
+
+def phone_valid(phone):
+    return bool(re.fullmatch(r'\d{8}', phone, re.ASCII))
+
+
 def username_valid(username):
     return bool(re.fullmatch(r'\w{3,30}', username, re.ASCII))
 
@@ -54,7 +64,7 @@ def validate_customer(values, terms, privacy):
         errors['username'] = e['username']
     elif username_taken(values['username']):
         errors['username'] = M.USERNAME_TAKEN
-    if not re.fullmatch(r'\d{8}', values['phone'], re.ASCII):
+    if not phone_valid(values['phone']):
         errors['phone'] = e['phone']
     if not ServiceArea.objects.filter(name=values['region'], is_active=True).exists():
         errors['region'] = e['region']
@@ -99,15 +109,28 @@ def validate_provider(values, regions, categories):
     return errors
 
 
-def validate_documents(id_file, certificates, terms, privacy):
-    """Errors for the documents form (S10b)."""
+def validate_single_documents(files):
+    """Errors for the documents with one file each (ID card photo, BRN document). files: {kind: file or None}."""
     errors = {}
-    if id_file is None:
-        errors['id_photo'] = M.DOC_ERRORS['id_photo']
-    else:
-        message, _ = check_image(id_file)
+    for kind, f in files.items():
+        message = M.DOC_ERRORS[kind] if f is None else check_image(f)[0]
         if message:
-            errors['id_photo'] = message
+            errors[kind] = message
+    return errors
+
+
+def clean_brn(text):
+    """The BRN number as it is saved: capitals, without spaces."""
+    return ''.join((text or '').split()).upper()
+
+
+def validate_brn(number):
+    return {} if re.fullmatch(r'[A-Z0-9]{5,20}', number) else {'brn_number': M.DOC_ERRORS['brn_number']}
+
+
+def validate_documents(id_file, brn_file, brn_number, certificates, terms, privacy):
+    """Errors for the documents form (S10b)."""
+    errors = {**validate_single_documents({'id_photo': id_file, 'brn': brn_file}), **validate_brn(brn_number)}
     if not certificates:
         errors['certificates'] = M.DOC_ERRORS['certificates']
     else:

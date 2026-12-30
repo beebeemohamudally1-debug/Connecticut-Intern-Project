@@ -1,0 +1,45 @@
+{% load static %}
+<link rel="stylesheet" href="{% static 'jobs/css/visit_updates.css' %}">
+<div class="visit-updates">
+    {% if visit_job.address %}
+    <p><a class="visit-link" href="https://www.google.com/maps/dir/?api=1&amp;destination={{ visit_job.address|urlencode }}" target="_blank" rel="noopener noreferrer">Get directions to the job</a></p>
+    {% endif %}
+    {% if pending_visit %}
+    <div class="visit-warning" role="status"><strong>Unsuccessful visit awaiting review</strong>
+        <p>Wait for administrator instructions before attempting another visit or completing the job.</p>
+    </div>
+    {% elif visit_before_booking %}
+    <p class="visit-muted">Travel updates, unsuccessful visit reports and clock-in are available from {{ visit_job.scheduled_start|date:"d M Y" }} (the booked date).</p>
+    {% elif can_attempt_visit %}
+    <div class="visit-actions">
+        {% if travel_visit %}
+        <div><strong>On the way</strong><p class="visit-muted">Departure recorded {{ travel_visit.departed_at|date:"d M, H:i" }}</p></div>
+        <form method="post" action="{% url 'jobs:cancel_travel' visit_job.pk %}">
+            {% csrf_token %}<input type="hidden" name="next" value="{{ here }}">
+            <button class="visit-btn visit-secondary" type="submit">Cancel travel update</button>
+        </form>
+        {% else %}
+        <form method="post" action="{% url 'jobs:on_my_way' visit_job.pk %}">
+            {% csrf_token %}<input type="hidden" name="next" value="{{ here }}">
+            <button class="visit-btn" type="submit">I'm on my way</button>
+        </form>
+        {% endif %}
+    </div>
+    <details class="visit-absence">
+        <summary>Customer not at home</summary>
+        <p class="visit-muted">If you cannot access the property, report the attempt before clocking in. Your current location, time, photo and note will be sent for review. No working time is added.</p>
+        <form method="post" enctype="multipart/form-data" action="{% url 'jobs:customer_absent' visit_job.pk %}" data-capture-location
+              data-location-issue-url="{% url 'jobs:location_issue' visit_job.pk %}" data-location-action="absence">
+            {% csrf_token %}<input type="hidden" name="next" value="{{ here }}">
+            <label for="visit-note-{{ visit_job.pk }}">What happened?</label>
+            <textarea id="visit-note-{{ visit_job.pk }}" name="note" maxlength="1000" rows="3" required></textarea>
+            <label for="visit-photo-{{ visit_job.pk }}">Photo of the attempted visit</label>
+            <input id="visit-photo-{{ visit_job.pk }}" type="file" name="photo" accept="image/jpeg,image/png" required>
+            <p class="visit-muted">JPEG or PNG, up to 5 MB. Avoid including people or unrelated personal details.</p>
+            <button class="visit-btn visit-secondary" type="submit">Record unsuccessful visit</button>
+            <p data-location-status role="status" aria-live="polite"></p>
+        </form>
+    </details>
+    {% endif %}
+    {% include "jobs/_visit_history.html" with show_private=True %}
+</div>

@@ -37,6 +37,8 @@ def handyman_choices():
         words = name.split()
         choices.append({'id': str(p.user_id), 'user': p.user, 'name': name,
                         'initials': ''.join(w[0] for w in (words[:1] + words[1:][-1:])).upper(),
+                        'photo': p.photo_url, 'availability': p.get_availability_display(),
+                        'experience': p.years_experience,
                         'bio': p.bio, 'rating': p.rating, 'reviews': p.reviews,
                         'categories': [c.name for c in p.categories.all()],
                         'regions': [a.name for a in p.service_areas.all()]})

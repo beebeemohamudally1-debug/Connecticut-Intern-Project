@@ -1,8 +1,8 @@
 ﻿# Admin pages (frontend)
 
-This file lists the admin pages built so far. **The admin frontend is still in progress:** a few parts still require backend integration: Manage Skills (adding, editing and deciding skills are still demos).
+This file lists the admin pages built so far. Manage Skills is connected to the skill catalogue and the existing handyman skill-request approval flow.
 
-No pages use sample data any more. **Service Quotations**, **Material Quotations**, **Private Feedback**, **Reports**, **Complaints**, **Work Progress**, **Manage Users** (with Registration Verification), **Appointments**, **Service Requests** and **Admin Profile** (see their sections below) are connected to their respective apps; appointment/request actions are persisted by the bookings backend.
+No pages use sample data any more. **Service Quotations**, **Material Quotations**, **Private Feedback**, **Reports**, **Complaints**, **Work Progress**, **Manage Users** (with Registration Verification), **Appointments**, **Request History** and **Admin Profile** (see their sections below) are connected to their respective apps; appointment/request actions are persisted by the bookings backend.
 
 ## Try it
 ```
@@ -37,11 +37,32 @@ Notes:
 - The ids change after `--reset`, so use the printed links or open the pages from the lists.
 - Only for local testing. Every demo user starts with `demo_`, and nothing else in the database is changed. The command is in `payments/management/commands/seed_demo.py`.
 
+## Archive
+
+Finished records leave the normal lists and move to the **Archive** page of each portal (`/archive/`). Nothing is deleted, and Reports still count them. Each portal has its own archive: archiving in one never changes the other two. The administrators share one.
+
+- **Automatic:** every 30 days the website archives the records that finished more than 30 days ago. Nothing has to be scheduled: the first signed-in visit after the 30 days starts it. The very first visit after installing it does the first run. At most 500 records are archived in one visit, the next visits do the rest.
+- **By hand:** the Archive button on every finished record, in the lists and on its own page: requests, jobs, appointments, quotations, paid invoices, complaints and tickets. Unarchive puts it back, and the automatic archive then leaves it alone.
+- A completed job or request can only be archived after the customer confirmed the job (or the website confirmed it when the time was over), and after a reported problem is settled.
+- A record that becomes open again goes back to the lists. Most changes do this at once. The others are found by a check that runs once an hour, when somebody opens a page.
+- When a request is archived, its jobs, appointments, quotations and paid invoices go with it. They can also be archived on their own. Unarchiving the request brings back what went with it, not what was archived by hand before.
+- A quotation can be archived when it is declined or cancelled, or when its request is finished. An accepted one stays while the job is going on. Its materials leave the materials lists with it, unless a receipt still has to be checked or replaced.
+- A record with something still open is refused, with the reason. If something opens again later (a complaint, a refund, an invoice), the record goes back to the lists of the people it concerns.
+- Settings in `config/settings.py`: `ARCHIVE_AFTER_DAYS` (how old), `ARCHIVE_EVERY_DAYS` (how often), `ARCHIVE_AUTOMATIC` (on or off), `ARCHIVE_BATCH` (how many in one visit).
+
+To run it now, for testing:
+
+```
+python manage.py archive_records --dry-run    # only shows what would happen
+python manage.py archive_records
+```
+
 ## Pages
 All URLs are in `accounts/admin_urls.py` (namespace `accounts_admin`, under `/admin-portal/`).
 
 | URL | Name | Template | Data |
 |---|---|---|---|
+| `users/add-admin/` | `add_admin` | `accounts/admin_add_admin.html` | form for a new administrator account |
 | `users/handyman/<id>/verify/` | `handyman_verify` | `accounts/admin_handyman_verify.html` | the handyman's real application and uploaded documents |
 | `users/handyman/<id>/documents/` | `handyman_documents` | `accounts/admin_handyman_verify.html` | the same page, opened from an approved handyman |
 | `notifications/` | `notifications` | `notifications/admin_notifications.html` | real notifications for the logged-in admin |
@@ -54,7 +75,7 @@ The full list of names is in the comment at the top of each template. The connec
 
 **Pages connected to the backend**
 
-- **Registration Verification** – `applicant`: id, name, email, submitted, status (`Pending`, `Approved` or `Rejected`), decided, notes, documents (title, file, action). Approve and Reject show only for `Pending` and post to `handyman_decide`.
+- **Registration Verification** – `applicant`: id, name, email, submitted, status (`Pending`, `Approved` or `Rejected`), decided, notes, documents (title, file, action), required (label, ok), blocked. Approve and Reject show only for `Pending` and post to `handyman_decide`.
 
 - **Notifications** – `notifications` (list of `Notification`: id, title, message, notification_type, is_read, created_at, newest first) and `unread_count`. Mark as read already posts to `notifications:mark_as_read` and `notifications:mark_all_as_read`. A notification with a `url` has its title as a link, so the admin can open the page it is about (it is marked as read on the way).
 - **Logout** (profile menu in `base_admin.html`) posts to `accounts:logout`, which logs the admin out and opens the login page.
@@ -80,7 +101,7 @@ The full list of names is in the comment at the top of each template. The connec
 - **Daily Work Reports** – `page`: reference, service, customer, job_url, handymen, reports (report_date, updated_at, handyman, details, percent, photos, url).
 - **Work Evidence** – `page`: reference, title, back_url, back_label, report_date, updated_at, handyman, status, photos (caption, filename, url), notes, notes_title, is_flagged, flag_reason, flag_url, next_url.
 
-- **Service Requests list** – `page.rows` (ref, customer, service, handyman, state, label, created, url), `page.stats` (all, review, forwarded, accepted) and `page.services`.
+- **Request History list** – `page.rows` (ref, customer, service, handyman, stage, stage_label, stage_short, tone, waiting, created, url), `page.stats` (all, admin, hold, closed), `page.services`, `page.handymen` and `page.stages`.
 - **Service Request Details** – `page`: the request fields, the chosen `handyman`, `response` (label, tone, details, answered on), `quotation_step` (accepted only) and the appointment / job links.
 - **Appointments list** – `page.appointments` (ref, type, customer, handyman, date, slot, status, url) and the type counts.
 - **Appointment Calendar** – `page.view` (`month`, `week` or `day`), the days with their `events`, and the previous / next links.
@@ -234,10 +255,12 @@ The admin pages stay in the admin portal (the jobs app's own `job_list.html` and
 
 - The overview lists every job except cancelled ones. `status` is `assigned`, `in_progress`, `completed` or `delayed` (`delayed` comes from `job.is_delayed`, not a stored status).
 - Progress is the latest report's `percent_complete` (0 with no report, 100 once the job is completed).
+- A separate automatic Missing report badge counts recorded work dates without a daily report; choose Missing daily reports in the report filter to see those jobs. Job Progress Details lists the dates, and Daily Work Reports shows both the work date and the actual last-saved timestamp. The warning is due after the local work day ends (or at job completion), recalculated from time logs and reports, and clears when a missing report is submitted or the completed job becomes read-only for reporting (reviewed, payout recorded, or legacy completed job without a completion record). Existing reports remain unchanged. Last report shows the most recent save timestamp, even for a late entry for an older work date; progress still follows the latest work date (100% for completed jobs). It does not change job status, the manual flag, or payout eligibility. The existing cancelled/archived visit-review visibility policy is unchanged.
 - The timeline is built from `created_at`, the first `TimeLog`, each `ProgressReport`, a missed due date, `completed_at` and the flag. Only the assignment and the latest 3 events are shown, so it fits one screen; every report is on Daily Work Reports.
 - `WorkEvidence` belongs to a job and can be explicitly linked to a `ProgressReport` through the optional `report` foreign key. Report-specific photo counts and galleries use this direct relationship rather than the upload date. General job evidence displays all photographs, including those without a linked report. Photos open through `jobs:evidence_file`.
 - The notes card shows `completion_notes` once the job is completed, and the report's details before that.
 - **Flag Submission** / **Remove Flag** posts `reason` to `jobs:flag`.
+- **Visit distance warnings (v4 section 6.4):** confirm the booked job address pin in Job Progress Details, then compare recorded clock-in, clock-out and unsuccessful-visit coordinates against it. Work Progress shows a count of reliable out-of-tolerance readings, not a fault finding. The administrator-confirmed pin, confirmer and timestamp are saved per job. Corrections recalculate the display without editing visit records. An address change or a new job requires confirmation, and archived jobs cannot be edited. Policy defaults: 200 m tolerance and 100 m maximum GPS uncertainty (config/settings.py). The warning uses straight-line distance minus reported accuracy; inaccurate, missing or borderline data is not counted. The external comparison map is opened on demand. No external geocoder, automatic penalty or payment change is introduced.
 
 **Change in `jobs/views.py`:** `flag_job` goes back to the page in the form's `next` field (only addresses on this site). Without `next` it goes to `jobs:detail` as before, so the shared pages and the tests are unchanged.
 
@@ -266,8 +289,8 @@ The admin pages stay in the admin portal (the jobs app's own `job_list.html` and
 - Handyman Profile: skills, services and service areas come from `accounts.HandymanProfile` (areas fall back to `user.region`); **Verified** when the profile is approved. A handyman without a profile falls back to the approved `bookings.HandymanProfileRequest` changes. Completed and assigned jobs come from `jobs.Job`; **View Daily Work Report** opens the reports of the latest job.
 
 **Subscriptions (payments team, connected)**
-- Only handymen with a paid subscription (`payments/subscriptions.py`) can be forwarded new requests; the admin Forward Request checks it (see Service Requests). The **Subscriptions** page in the sidebar is the payments team's (`payments:subscription_list`).
-- **Sidebar order** follows the areas: Dashboard; Services, Users, Skills; Work Progress, Service Requests, Service Quotations, Material Quotations, Appointments; Payments, Subscriptions, Payouts; Complaints, Reviews; Reports, Notifications.
+- Only handymen with a paid subscription (`payments/subscriptions.py`) can be forwarded new requests; the admin Forward Request checks it (see Request History). The **Subscriptions** page in the sidebar is the payments team's (`payments:subscription_list`).
+- **Sidebar order** follows the areas: Dashboard; Services, Users, Skills; Work Progress, Request History, Service Quotations, Material Quotations, Appointments; Payments, Subscriptions, Payouts; Complaints, Reviews; Reports, Notifications.
 - **View Website** in the profile menu opens the visitor homepage in a new tab.
 - **Payouts** (payments team, `payments:payout_list`): paying the handyman after a completed job whose job invoice is paid. It is in the sidebar under Subscriptions; its pages highlight it (`data-page="payouts"`), and the invoice pages highlight **Payments**.
 - **Work Progress, job details:** a completed job shows its payout step under the progress bar (`_payout_step` in `accounts/admin_views.py`): **Record Payout** once the customer's job invoice is paid, **View Payout** once recorded (waiting for the handyman's confirmation, or confirmed), otherwise why it cannot be paid yet.
@@ -278,10 +301,24 @@ The admin pages stay in the admin portal (the jobs app's own `job_list.html` and
 
 **Account actions and registration verification (connected)**
 1. **Suspend, Reactivate and Delete** (`accounts/_user_modals.html`) post to `accounts/admin_actions.py`. Suspend and Delete log the person out; Delete is a soft delete (`is_active = False`), so their jobs, complaints and payments stay.
-2. **Registration Verification** (`accounts/admin_verification.py`): **Review registration** (pending) and **View documents** open `users/handyman/<id>/verify/` with the real application and its uploaded documents (opened through `handyman_document_file`, admins only). **Approve** / **Reject** post to `handyman_decide`; a note is required to reject.
+2. **Registration Verification** (`accounts/admin_verification.py`): **Review registration** (pending) and **View documents** open `users/handyman/<id>/verify/` with the real application and its uploaded documents (opened through `handyman_document_file`, admins only). **Approve** / **Reject** post to `handyman_decide`; a note is required to reject. **Approve is blocked until the ID card photo, the BRN document and the BRN number are there** (`HandymanProfile.missing_requirements()`, checked on the server too); a handyman who registered without them adds them on `provider/status`, and the administrators get a notification, as they do for every new registration.
 3. **Availability:** no field, so the profile shows "Not recorded".
 4. **Job history:** a pop-up on the Handyman Profile lists the 6 newest jobs, each opening its Job Progress page.
-5. **Service and skill requests:** approving a service request updates `HandymanProfile.services`. Approving or rejecting a skill request is still a demo (Manage Skills).
+5. **Service and skill requests:** approving a service request updates `HandymanProfile.services`. Approving or rejecting a skill request is saved; approval updates the handyman's skills. Manage Skills supports adding, editing, deactivating and reactivating catalogue skills. Deactivation prevents new selections and approvals of inactive skills, without removing existing profile memberships. Names cannot be duplicated (ignoring case), and renaming must wait until pending requests naming the skill have been resolved. Category is optional. The Updated column shows the last recorded catalogue save or availability change (in the site's time zone). Skills already present when the timestamp migration is applied show a dash until their next save; this does not invent historical dates. Handyman profile membership changes do not change the catalogue timestamp.
+
+## Row action buttons (section 6.12)
+Twelve lists have action buttons in their rows, next to View. Section 6.12: Manage Users, Manage Skills, Skill Requests, Request History, Service Quotations (held ones), Appointments, Private Feedback and Notifications. Added after it: Manage Services (Deactivate, Reactivate), Handyman Service Requests (Approve, Reject), Work Progress (Flag, Unflag) and Archive (Unarchive, admin portal only).
+
+- **Shared parts:** `accounts/_ra_button.html` (one button), `accounts/_row_actions.html` with `static/js/admin_row_actions.js` (the one warning pop-up) and `accounts/_row_flash.html` (the saved or refused message). The view gives each row its `actions`; the options are listed at the top of `_row_actions.html`.
+- **Manage Users** shows a deleted account as **Deleted** (its own status and filter), not Suspended.
+- **Archive** is greyed out on Request History, Service Quotations, Material Quotations, Appointments, Work Progress, Complaints, Help Centre and Payments while the record cannot be archived (`archive_button ... explain=True`); the pop-up says when it can be. A row with two other actions leaves it out, so a list row never gets crowded.
+- **Notifications** use two round icon buttons (Mark as read, Delete) with a tooltip, not the outlined ones.
+- **Size:** every button inside `.ra-row` has the same height, font and corners, set once in `static/css/admin_row_actions.css`.
+- **Return to the list:** the pop-up sends `next`, and the action ends with `back()` (`accounts/row_actions.py`), which only follows addresses on this site.
+- **Blocked actions** stay visible but greyed out; the pop-up says why. The server checks every rule again.
+- **Delete a user** is refused while `open_work()` finds anything: open jobs, offers, accepted requests, appointments, finished jobs not paid out or not confirmed, payouts not confirmed, unpaid invoices, refunds being processed, subscription transfers to check, open complaints and unpaid penalties. Suspend only lists them. An unpaid subscription invoice is mentioned but does not stop a delete.
+- **Invoices in the pop-ups:** `invoice_notes()` says what really happens to each invoice when a request or a visit is cancelled.
+- **Add Admin** (`users/add-admin/`, `accounts/admin_add_admin.html`, `accounts/admin_user_actions.py`): creates an administrator with no password and emails them; they set it with **Forgot password?** on the admin sign-in page.
 
 ## Appointments (connected to the backend)
 Built from the low-fi and high-fi, with the same pieces as Service Quotations. Only admins can open the admin pages.
@@ -301,7 +338,7 @@ Built from the low-fi and high-fi, with the same pieces as Service Quotations. O
 - Appointment event records provide status history. Confirmed handyman slots and duplicate active request/type appointments are protected by database constraints.
 - Appointment ids are shown as `APT-1000 + id`. Slots are Morning (08:00 - 12:00) and Afternoon (13:00 - 17:00).
 - A confirmed service job completing also marks its appointment and service request completed.
-- **Inspection fee (payments team, connected):** Schedule Inspection and Appointment Details show the request's inspection fee invoice (none / issued / paid with receipt), with **Issue Inspection Invoice** or **Record Payment** while the visit is pending (`_inspection_fee` in `accounts/admin_appointments.py`; the links add `?next=<this page>`). An inspection can be proposed before the fee is paid, but it is confirmed only once the fee is paid (the payments team's rule: "Your appointment is set once the administrator records your payment as cleared"): Confirm shows "Inspection fee not paid", and the confirm view refuses it too.
+- **Inspection fee (payments team, connected):** an inspection can be scheduled only once the handyman has asked for it and the customer has accepted it and its fee. Scheduling issues the fee invoice by itself (`payments/inspection_fee.py`): the fee the customer agreed to, the handyman's reason, and a deadline never after the visit. Rescheduling keeps the invoice and moves its deadline; cancelling the visit cancels it if nothing was paid or reported, otherwise the admin is told. Appointment Details shows the invoice with **Record Payment**; **Issue Inspection Invoice** appears only when a visit has no invoice (older visits, or the invoice was cancelled). Once its time slot starts (08:00 or 13:00), a confirmed visit is marked as done by the handyman (**Visit done** on Job Requests) or by the admin (**Mark Visit Done** on Appointment Details); the handyman cannot send a quotation while a visit is still scheduled. `confirm_appointment()` itself refuses an inspection whose fee is not fully covered (a partly refunded fee does not count). If a paid visit is cancelled and the handyman then quotes, the admin is told to refund the fee and the customer is told it is coming. An inspection can be proposed before the fee is paid, but it is confirmed only once the fee is paid (the payments team's rule: "Your appointment is set once the administrator records your payment as cleared"): Confirm shows "Inspection fee not paid", and the confirm view refuses it too.
 - **View Job Progress** on a confirmed or completed service appointment opens its job on Work Progress.
 
 **Still open**
@@ -311,12 +348,12 @@ Built from the low-fi and high-fi, with the same pieces as Service Quotations. O
 4. Inspections are optional: a service can be scheduled once its quotations are paid, with or without an inspection.
 5. Customer side: after accepting an inspection, the customer is not told that it is confirmed only once the inspection fee is paid (customer portal).
 6. Payment wording differs between the admin pages ("not paid", "No invoice yet") and the payments pages ("cleared"); to align once the payments team settles the terms.
-## Service Requests (connected to the backend)
+## Request History (connected to the backend)
 Built from the low-fi (FR-A-4) and high-fi (screens 15 to 20), in the `bookings` app.
 
 | Page | URL | Template |
 |---|---|---|
-| Manage Service Requests | `/bookings/admin/requests/` (`bookings:admin_requests`) | `bookings/admin_service_requests.html` |
+| Request History | `/bookings/admin/requests/` (`bookings:admin_requests`) | `bookings/admin_service_requests.html` |
 | Service Request Details | `/bookings/admin/requests/<id>/` (`bookings:admin_request_detail`) | `bookings/admin_service_request_detail.html` |
 
 - Admin views read `ServiceRequest` and `ServiceRequestAssignment`; separate customer and handyman routes handle submission and responses.
@@ -327,11 +364,11 @@ Built from the low-fi (FR-A-4) and high-fi (screens 15 to 20), in the `bookings`
 - Still open (being checked by the team): requests from the customer New Request page arrive with no handyman, so Forward Request stays disabled ("The customer must choose a handyman first") and the customer cannot choose one later. Either that page offers a handyman choice, or the admin chooses the handyman when forwarding.
 - Still open: only the admin forward checks that a handyman is approved and has an active subscription (`_forward_block`). `forward_request` in `bookings/services.py`, handyman responses and the handyman choice lists do not, so the check should move into the backend.
 - **Next Action** after the handyman accepts follows where the request stands (`_quotation_step`):
-  - No estimate yet: **Schedule Inspection**, or **View Inspection** once it is scheduled.
+  - No estimate yet: **Schedule Inspection** once the customer accepts the inspection, then **View Inspection**. No button while waiting for the customer or the quotation.
   - Estimate: **Review Estimate** / **View Estimate** (opens that estimate's pop-up, `#est-<id>`). Rejected: wait for a new estimate or forward the request to another handyman.
   - Estimate approved: **Prepare Quotation**. Then **View Quotation** with what to do next (draft: send it; sent: waiting for the customer; changes asked; declined).
   - Quotation accepted: **Check Payment Status** until it is paid, then **Schedule Service**, then **View Appointment**.
-- The list shows the stage of **Accepted** requests under the status (for example "Estimate to review", "Quote sent", "Awaiting payment", "Ready to schedule").
+- **Request stages** (spec "Request stages") come from `bookings/stages.py`: `stage_of(request)` works out the stage (Submitted, Handyman declined / choosing another, Assigned, Inspection, Quoting, Quotation held, Quotation sent, Awaiting payment, Ready to schedule, Booked, In progress, On hold, Completed, Awaiting payout, Closed, Archived, Cancelled) and who it waits on, from the records the request already has. Nothing is saved, so it always matches what happened. The list shows the stage with "Waiting on …" and filters by stage, service, handyman and date; the details page shows the stage with its reason and a **View Timeline** pop-up (`timeline_of`). The customer (`customer_stage`: a held quotation shows as Quoting) and handyman pages use the same stages. On hold = the job's own On hold status (Site Duty, with its reason), an open complaint, a problem reported at completion, or extra materials waiting. An open Help Centre ticket does not put a job on hold by itself (the administrator decides); tickets show in the timeline. A transfer waiting for a check makes Awaiting payment wait on the admin, and so does a job invoice that has not been issued yet; a cancelled request with checked money not refunded waits on the admin with the amount to refund. The list loads every stage record in one go (`with_records`), and the Handyman filter uses ids. Archived shows on the details page once the request is in the admin archive (each portal has its own archive; archived requests are not in this list). During a Site Duty hold the stage waits on whoever acts next (`Job.waiting_on`).
 - A handyman acceptance advances to estimates/quotations. A rejection notifies the admin; the admin can notify the customer, who may then choose another active handyman.
 - The admin page's status is derived from the persisted request and latest handyman assignment. Booked, completed, and cancelled states come from the request.
 - Service category remains free text. Preferred time uses Morning/Afternoon. Request attachments are stored (`ServiceRequestAttachment`) and shown under attachments on service request details.

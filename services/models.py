@@ -65,6 +65,8 @@ class Skill(models.Model):
         ServiceCategory, null=True, blank=True, on_delete=models.SET_NULL, related_name='skills'
     )
     is_active = models.BooleanField(default=True)
+    # Existing skills have no recorded edit date until the next save.
+    updated_at = models.DateTimeField(auto_now=True, null=True)
 
     class Meta:
         ordering = ['name']

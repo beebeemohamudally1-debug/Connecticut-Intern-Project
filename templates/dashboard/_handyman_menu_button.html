@@ -1,0 +1,9 @@
+{% load static %}
+{% comment %}
+  Menu button of the handyman top bar: first item inside <header class="topbar"> on every handyman page.
+  Only visible below 1024px, where the sidebar is a drawer that slides in from the left.
+  Behaviour: static/dashboard/js/handyman_nav.js. Styles: "Menu drawer" in dashboard/css/handyman_theme.css.
+{% endcomment %}
+<button type="button" class="nav-open" data-nav-open aria-label="Open menu" aria-expanded="false"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+<div class="nav-scrim" data-nav-scrim></div>
+<script src="{% static 'dashboard/js/handyman_nav.js' %}" defer></script>

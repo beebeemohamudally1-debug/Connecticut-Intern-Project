@@ -82,16 +82,31 @@ class ReportsTests(TestCase):
         self.create_job(Job.IN_PROGRESS)
         self.create_job(Job.COMPLETED)
         self.create_job(Job.CANCELLED)
+        self.create_job(Job.ON_HOLD)
 
         self.client.force_login(self.admin_user)
         response = self.client.get(self.url)
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.context['total_jobs'], 4)
+        self.assertEqual(response.context['total_jobs'], 5)
+        self.assertEqual(response.context['on_hold_jobs'], 1)
         self.assertEqual(response.context['assigned_jobs'], 1)
         self.assertEqual(response.context['in_progress_jobs'], 1)
         self.assertEqual(response.context['completed_jobs'], 1)
         self.assertEqual(response.context['cancelled_jobs'], 1)
+
+    def test_admin_dashboard_and_work_progress_include_on_hold(self):
+        from dashboard.services import get_admin_dashboard_stats
+        held = self.create_job(Job.ON_HOLD)
+        other = self.create_job(Job.IN_PROGRESS)
+        self.assertEqual(get_admin_dashboard_stats()['on_hold_jobs'], 1)
+        self.client.force_login(self.admin_user)
+        page = self.client.get(reverse('accounts_admin:work_progress'), {'status': 'on_hold'})
+        self.assertContains(page, held.reference)
+        self.assertNotContains(page, other.reference)
+        page = self.client.get(self.url, {'status': Job.ON_HOLD})
+        self.assertEqual(page.context['on_hold_jobs'], 1)
+        self.assertEqual(page.context['total_jobs'], 1)
 
     def test_filter_by_job_status(self):
         self.create_job(Job.ASSIGNED)

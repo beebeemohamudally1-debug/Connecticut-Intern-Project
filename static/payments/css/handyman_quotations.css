@@ -1,7 +1,5 @@
 /* Handyman quotation pages: My Quotations, the quotation form and quotation details.
    Builds on the handyman theme (handyman_dashboard.css, handyman_theme.css). */
-.hq-back{display:inline-block;margin-bottom:12px;font-size:13px;color:var(--muted)}
-.hq-back:hover{color:var(--ink);text-decoration:underline}
 .hq-title{display:flex;justify-content:space-between;align-items:flex-start;gap:16px}
 .content .card h2{margin:0 0 14px}
 .hq-head{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap}

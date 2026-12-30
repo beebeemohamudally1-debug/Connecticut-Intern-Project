@@ -1,8 +1,16 @@
-from django.shortcuts import render
+import logging
+
+from django.contrib import messages
+from django.contrib.auth.decorators import login_required
+from django.db.models import Q
+from django.http import FileResponse, Http404
+from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
+from django.views.decorators.http import require_POST
 from zoneinfo import ZoneInfo
 from django.utils import timezone
 from notifications.models import Notification
+from archive.services import in_archive, in_lists
 from accounts.paging import paginate as admin_paginate   # the handyman pages use .pagination.paginate
 from .permissions import role_required
 from .pagination import paginate, paginate_work, paginate_complaints
@@ -12,6 +20,8 @@ from .services import (
     get_admin_pending_tasks,
     get_admin_payment_details,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def _handyman_page(name, template):
@@ -57,9 +67,13 @@ def report_customer(request):
             pk=int(complaint_id),
         )
     else:
-        selected = complaints.filter(
+        selected = in_lists(complaints.filter(
             submitted_by=request.user
-        ).first()
+        ), 'complaints', request.user).first()
+
+    # Archived complaints are on the Archive page; one opened from a link is still shown here
+    shown = in_lists(complaints, 'complaints', request.user).values('pk')
+    complaints = complaints.filter(Q(pk__in=shown) | Q(pk=selected.pk if selected else None))
 
     context = {
         'jobs': jobs,
@@ -101,6 +115,7 @@ def handyman_dashboard(request):
     from jobs.models import Job
     from payments.payouts import handyman_earnings
     from .handyman_work import work_for
+    from .performance import performance_for
 
     works = work_for(request.user)
     new_requests = (ServiceRequestAssignment.objects
@@ -108,7 +123,13 @@ def handyman_dashboard(request):
                     .select_related('service_request').order_by('-sent_at'))
     today = timezone.localdate()
     active = [w for w in works if not w.job or w.job.is_open]
-    in_progress = [w for w in works if w.job and w.job.status == Job.IN_PROGRESS]
+    in_progress = [
+        w for w in works
+        if w.job and w.job.status in (
+            Job.IN_PROGRESS,
+            Job.ON_HOLD,
+        )
+    ]
     done_month = [w for w in works if w.job and w.job.status == Job.COMPLETED and w.job.completed_at
                   and timezone.localtime(w.job.completed_at).date().replace(day=1) == today.replace(day=1)]
     # What needs the handyman now, most urgent first
@@ -120,8 +141,11 @@ def handyman_dashboard(request):
         if w.can_revise_estimate:
             todo.append(('Revise your labour estimate', f'{w.ref} · {w.estimate.admin_note}',
                          reverse('payments:estimate_resubmit', args=[w.estimate.pk])))
-        elif w.can_send_estimate and not w.job:
-            todo.append(('Send your labour estimate', f'{w.ref} · {w.title}', reverse('dashboard:assigned_jobs') + f'?job={w.key}'))
+        elif w.can_revise_quotation:
+            todo.append(('Edit and resend your quotation', f'{w.ref} · {w.title}',
+                         reverse('payments:handyman_quotation_revise', args=[w.service_quotation.pk])))
+        elif w.can_create_quotation:
+            todo.append(('Send your quotation', f'{w.ref} · {w.title}', reverse('payments:estimate_submit', args=[w.sr.pk])))
         for p in w.purchases:
             if p.can_revise:
                 todo.append(('Revise a material request', f'{w.ref} · {p.obj.admin_note}',
@@ -136,6 +160,7 @@ def handyman_dashboard(request):
     return render(request, 'dashboard/handyman_dashboard.html', {
         'stats': {'new': new_requests.count(), 'active': len(active), 'in_progress': len(in_progress),
                   'done_month': len(done_month)},
+        'performance': performance_for(request.user, request.GET.get('period', 'week')),
         'todo': todo[:8],
         'upcoming': upcoming[:4],
         'materials': [(w, p) for w in works if not w.job or w.job.is_open for p in w.purchases][-6:],
@@ -146,7 +171,12 @@ def handyman_dashboard(request):
 
 @role_required('handyman')
 def job_requests(request):
-    from bookings.models import ServiceRequestAssignment
+    # Links from earlier message notifications (?request=<id>&thread=<id>) now open the conversation page
+    if request.GET.get('request', '').isdigit() and 'thread' in request.GET:
+        return redirect('bookings:thread_page', pk=int(request.GET['request']))
+    from bookings.models import Appointment, ServiceRequestAssignment, ServiceRequest
+    from bookings.services import can_complete_inspection
+    from payments.inspection_fee import fee_refunded
 
     assignments = (
         ServiceRequestAssignment.objects
@@ -155,7 +185,8 @@ def job_requests(request):
             'service_request',
             'service_request__customer'
         )
-        .prefetch_related('service_request__attachments')
+        .prefetch_related('service_request__attachments', 'service_request__inspection_requests','service_request__quotations',
+                          'service_request__appointments')
         .order_by('-sent_at', '-pk')
     )
 
@@ -163,8 +194,12 @@ def job_requests(request):
         status=ServiceRequestAssignment.STATUS_SENT
     )
 
+    # An accepted request that was archived is on the Archive page
     answered_requests = assignments.exclude(
         status=ServiceRequestAssignment.STATUS_SENT
+    ).exclude(
+        status=ServiceRequestAssignment.STATUS_ACCEPTED,
+        service_request__in=in_archive('requests', request.user, 'handyman').values('pk'),
     )
 
     new_pagination = paginate(
@@ -181,12 +216,31 @@ def job_requests(request):
         anchor='answered-requests',
     )
 
+    answered = list(answered_pagination['page'].object_list)
+    for a in answered:
+        sr = a.service_request
+        # this handyman's own inspection request (not another handyman's), and whether they may ask for one
+        a.inspection = next((i for i in sr.inspection_requests.all() if i.handyman_id == request.user.id), None)
+        a.can_request_inspection = (
+            a.status == ServiceRequestAssignment.STATUS_ACCEPTED
+            and sr.status == ServiceRequest.STATUS_ASSIGNED
+            and a.inspection is None
+            and not sr.quotations.all()
+        )
+        # the inspection visit (not a cancelled one), and whether it can be marked as done
+        a.visit = max((v for v in sr.appointments.all() if v.handyman_id == request.user.id
+                       and v.appointment_type == Appointment.TYPE_INSPECTION
+                       and v.status != Appointment.STATUS_CANCELLED), key=lambda v: v.pk, default=None)
+        a.visit_can_be_done = bool(a.visit and can_complete_inspection(a.visit))
+        a.fee_refunded = bool(a.inspection and a.inspection.status == 'accepted' and fee_refunded(sr))
+        a.can_quote_now = sr.status == ServiceRequest.STATUS_ASSIGNED and not sr.quotations.all()
+
     return render(
         request,
         'dashboard/handyman_job_requests.html',
         {
             'new': list(new_pagination['page'].object_list),
-            'answered': list(answered_pagination['page'].object_list),
+            'answered': answered,
             'new_pagination': new_pagination,
             'answered_pagination': answered_pagination,
         }
@@ -203,6 +257,9 @@ def assigned_jobs(request):
     )
 
     context = paginate_work(request, works, anchor='assigned-jobs')
+    if context['current'] and context['current'].job:
+        from jobs.visits import visit_context
+        context.update(visit_context(context['current'].job))
 
     return render(
         request,
@@ -211,6 +268,39 @@ def assigned_jobs(request):
     )
 
 
+@role_required('handyman')
+def propose_date(request, request_id):
+    from datetime import date
+    from django.contrib import messages
+    from django.core.exceptions import ValidationError
+    from django.shortcuts import get_object_or_404, redirect
+    from django.utils.http import url_has_allowed_host_and_scheme
+    from bookings.models import Appointment, ServiceRequest
+    from bookings.services import create_appointment_proposal
+
+    if request.method != 'POST':
+        return redirect('dashboard:assigned_jobs')
+    sr = get_object_or_404(ServiceRequest, pk=request_id)
+    nxt = request.POST.get('next', '')
+    if not (nxt and url_has_allowed_host_and_scheme(nxt, allowed_hosts={request.get_host()},
+                                                    require_https=request.is_secure())):
+        nxt = reverse('dashboard:assigned_jobs')
+    try:
+        day = date.fromisoformat(request.POST.get('date', ''))
+    except ValueError:
+        messages.error(request, 'Choose a valid date.')
+        return redirect(nxt)
+    try:
+        create_appointment_proposal(
+            service_request=sr, handyman=request.user, appointment_type=Appointment.TYPE_SERVICE,
+            day=day, slot=request.POST.get('slot', ''), notes=request.POST.get('notes', '').strip()[:500],
+            actor=request.user,
+        )
+    except ValidationError as error:
+        messages.error(request, ' '.join(error.messages))
+    else:
+        messages.success(request, 'Date sent to the customer. The job is booked as soon as they accept.')
+    return redirect(nxt)
 
 @role_required('handyman')
 def job_in_progress(request):
@@ -219,7 +309,7 @@ def job_in_progress(request):
 
     works = work_for(
         request.user,
-        statuses={'in_progress'}
+        statuses={'in_progress', 'on_hold'}
     )
 
     ctx = paginate_work(request, works, anchor='in-progress-jobs')
@@ -228,6 +318,8 @@ def job_in_progress(request):
     if current:
         extras = job_extras(current.job)
         ctx.update(extras)
+        from jobs.visits import visit_context
+        ctx.update(visit_context(current.job))
         ctx['report_form'] = ProgressReportForm(
             instance=extras['today_report']
         )
@@ -251,6 +343,9 @@ def job_completed(request):
         request.user,
         statuses={'completed'}
     )
+    # Archived jobs are on the Archive page. One opened from a link (?job=) is still shown here.
+    archived = set(in_archive('jobs', request.user, 'handyman').values_list('pk', flat=True))
+    works = [w for w in works if w.job.pk not in archived or w.key == request.GET.get('job')]
 
     works.sort(
         key=lambda w: (
@@ -265,6 +360,8 @@ def job_completed(request):
 
     if current:
         ctx.update(job_extras(current.job))
+        from jobs.visits import visit_context
+        ctx.update(visit_context(current.job))
 
         from django.core.exceptions import ObjectDoesNotExist
 
@@ -281,106 +378,155 @@ def job_completed(request):
 
 
 
-def _handyman_profile_data(user):
-    """Read-only data for the My Profile page, taken from the existing models (nothing is saved here).
-
-    - profile: name, phone, region, About me (HandymanProfile.bio) and account status
-    - skills: approved skills (HandymanProfile.skills)
-    - requests: skill requests (bookings.HandymanProfileRequest, request_type = skill)
-    - history: completed jobs (jobs.Job) with the customer's rating and comment once the review is approved
-    - catalog / categories: active skills and categories for the "Request a skill" form
-    """
-    from django.core.exceptions import ObjectDoesNotExist
+def _profile_page(request, *, form=None, skill_form=None, tab='profile'):
+    """My profile, with its four tabs. form and skill_form are passed in when they hold errors to show."""
     from accounts.models import HandymanProfile
-    from bookings.models import HandymanProfileRequest
     from jobs.models import Job
-    from reviews.models import Review
     from services.models import ServiceCategory, Skill
+    from .profile_form import HandymanProfileForm
+    from .skill_form import SkillRequestForm
 
-    tz = ZoneInfo('Indian/Mauritius')
-
-    def day(value):
-        if not value:
-            return ''
-        if hasattr(value, 'hour'):
-            value = timezone.localtime(value, tz)
-        return value.strftime('%d %b %Y').lstrip('0')
-
-    profile = HandymanProfile.objects.filter(user=user).first()
-    skills = []
-    if profile is not None:
-        skills = [{'name': s.name, 'category': s.category.name if s.category else ''}
-                  for s in profile.skills.select_related('category').order_by('name')]
-
-    skill_category = dict(Skill.objects.filter(category__isnull=False).values_list('name', 'category__name'))
-    status_label = {
-        HandymanProfileRequest.STATUS_PENDING: 'Pending review',
-        HandymanProfileRequest.STATUS_APPROVED: 'Approved',
-        HandymanProfileRequest.STATUS_REJECTED: 'Rejected',
-    }
-    requests = []
-    for r in HandymanProfileRequest.objects.filter(
-            handyman=user, request_type=HandymanProfileRequest.TYPE_SKILL).order_by('-submitted_at'):
-        name = r.requested_value or r.current_value
-        requests.append({
-            'id': f'SKR-{100 + r.pk}',   # same reference format as the admin skill pages
-            'skill': name,
-            'action': r.get_action_display(),
-            'category': skill_category.get(name, ''),
-            'why': r.reason,
-            'submitted': day(r.submitted_at),
-            'status': status_label.get(r.status, r.get_status_display()),
-            'note': r.admin_note,
-            'server': True,
-        })
-
+    user = request.user
+    profile = HandymanProfile.objects.filter(user=user).prefetch_related('categories').first()
+    if form is None and profile is not None:
+        form = HandymanProfileForm(instance=HandymanProfile.objects.select_related('user').get(pk=profile.pk))
+    skills = profile.skills.select_related('category').order_by('name') if profile else []
+    asked = _skill_requests(user)
+    taken = {name.lower() for name in [s.name for s in skills] + [r['skill'] for r in asked if r['pending']]}
     jobs = Job.objects.filter(handyman=user)
-    history = []
-    for job in jobs.filter(status=Job.COMPLETED).select_related('customer').order_by('-completed_at', '-created_at')[:50]:
-        try:
-            review = job.review
-        except ObjectDoesNotExist:
-            review = None
-        approved = review is not None and review.status == Review.APPROVED
-        history.append({
-            'id': job.reference,
-            'title': job.service_name,
-            'customer': job.customer.get_full_name() or job.customer.get_username(),
-            'date': day(job.completed_at or job.updated_at),
-            'stars': review.rating if approved else 0,
-            'text': review.comment if approved else '',
-            'reviewed': review is not None,
-        })
-
-    return {
-        'profile': {
-            'first': user.first_name,
-            'last': user.last_name,
-            'phone': user.phone or '',
-            'region': user.region.name if user.region_id else '',
-            'about': profile.bio if profile is not None else '',
-            'status': profile.status if profile is not None else '',
-            'status_label': profile.get_status_display() if profile is not None else 'Not registered',
-        },
-        'skills': skills,
-        'requests': requests,
-        'history': history,
+    return render(request, 'dashboard/handyman_profile.html', {
+        'profile': profile,
+        'form': form,
+        'chosen_regions': _chosen_regions(form),
+        'tab': tab if tab in PROFILE_TABS else 'profile',
         'stats': {
             'assigned': jobs.filter(status__in=Job.OPEN_STATUSES).count(),
             'completed': jobs.filter(status=Job.COMPLETED).count(),
+            'skills': len(skills),
+            'pending': sum(r['pending'] for r in asked),
+            'rejected': sum(r['tone'] == 're' for r in asked),
         },
-        'catalog': [[s.name, s.category.name if s.category else 'Other']
-                    for s in Skill.objects.filter(is_active=True).select_related('category').order_by('name')],
-        'categories': list(ServiceCategory.objects.filter(is_active=True).order_by('name')
-                           .values_list('name', flat=True)),
-    }
+        'skills': paginate(request, skills, parameter='skills_page', anchor='my-skills', set_parameters={'tab': 'skills'}),
+        'skill_requests': paginate(request, asked, parameter='requests_page', anchor='my-requests',
+                                   set_parameters={'tab': 'skills'}),
+        'skill_form': skill_form or SkillRequestForm(handyman=user),
+        'skill_options': [(s, s.name.lower() in taken) for s in
+                          Skill.objects.filter(is_active=True).select_related('category').order_by('name')],
+        'categories': ServiceCategory.objects.filter(is_active=True).order_by('name'),
+        'history': paginate(request, _work_history(user), parameter='history_page', anchor='work-history',
+                            set_parameters={'tab': 'history'}),
+    })
+
+
+def _skill_requests(user):
+    """The handyman's skill requests, newest first, with the administrator's answer."""
+    from accounts.skill_requests import details, skill_of
+    from bookings.models import HandymanProfileRequest as Request
+
+    labels = {Request.STATUS_PENDING: ('Pending review', 'ye'), Request.STATUS_APPROVED: ('Approved', 'gr'),
+              Request.STATUS_REJECTED: ('Rejected', 're')}
+    rows = []
+    for r in Request.objects.filter(handyman=user, request_type=Request.TYPE_SKILL).order_by('-submitted_at', '-pk'):
+        label, tone = labels.get(r.status, (r.get_status_display(), ''))
+        rows.append({
+            'ref': f'SKR-{100 + r.pk}',               # same reference as the admin skill pages
+            'skill': skill_of(r), 'action': r.action, 'current': r.current_value, 'submitted': r.submitted_at,
+            'status': label, 'tone': tone, 'pending': r.status == Request.STATUS_PENDING, 'note': r.admin_note,
+            'reason': details(r)['reason'],
+        })
+    return rows
 
 
 @role_required('handyman')
 def handyman_profile(request):
-    return render(request, 'dashboard/handyman_profile.html', {
-        'profile_data': _handyman_profile_data(request.user),
-    })
+    """My profile. The Profile tab is a normal form: name and phone (User), and regions, experience, availability,
+    About me and photo (HandymanProfile). Customers and the administrator see the saved details."""
+    from accounts.models import HandymanProfile
+    from .profile_form import HandymanProfileForm
+
+    if request.method != 'POST':
+        return _profile_page(request, tab=request.GET.get('tab'))
+    profile = HandymanProfile.objects.select_related('user').filter(user=request.user).first()
+    if profile is None:
+        messages.error(request, 'Your handyman profile is not set up yet. Contact the administrator from the Help Centre.')
+        return redirect('dashboard:handyman_profile')
+    form = HandymanProfileForm(request.POST, request.FILES, instance=profile)
+    if form.is_valid():
+        try:
+            form.save()
+        except OSError:
+            logger.exception('Could not save the profile photo of handyman %s', request.user.pk)
+            form.add_error('new_photo', 'Your photo could not be stored, so nothing was saved. Try again.')
+        else:
+            messages.success(request, 'Profile saved. Customers and the administrator now see these details.')
+            return redirect('dashboard:handyman_profile')
+    else:
+        messages.error(request, 'Nothing was saved yet. Check the fields marked below.')
+    form.photo_lost = bool(request.FILES)          # a browser never sends a chosen file twice
+    return _profile_page(request, form=form)
+
+
+@role_required('handyman')
+@require_POST
+def skill_request(request):
+    """Skills tab: ask the administrator to add a skill."""
+    from .skill_form import SkillRequestForm
+
+    form = SkillRequestForm(request.POST, request.FILES, handyman=request.user)
+    sent = None
+    if form.is_valid():
+        try:
+            sent = form.save()
+        except OSError:
+            logger.exception('Could not save the certificate of handyman %s', request.user.pk)
+            form.add_error('certificate', 'Your file could not be stored, so nothing was sent. Try again.')
+    if sent is None:
+        messages.error(request, 'Your request was not sent. Check the fields marked below.')
+        form.file_lost = bool(request.FILES)
+        return _profile_page(request, skill_form=form, tab='skills')
+    messages.success(request, f'Your request for {sent.requested_value} was sent. The administrator will review it.')
+    return redirect(reverse('dashboard:handyman_profile') + '?tab=skills')
+
+
+def _work_history(user):
+    """Every job the handyman completed, newest first, with what the page shows: customer, review and time on site."""
+    from jobs.models import Job
+
+    return (Job.objects.filter(handyman=user, status=Job.COMPLETED)
+            .select_related('customer', 'review').prefetch_related('time_logs')
+            .order_by('-completed_at', '-pk'))
+
+
+PROFILE_TABS = ('profile', 'skills', 'history', 'plan')
+
+
+def _chosen_regions(form):
+    """Ids of the ticked regions as text: what was just sent, else what is saved."""
+    if form is None:
+        return []
+    value = form['service_areas'].value() or []
+    return [str(getattr(area, 'pk', area)) for area in value]
+
+
+@login_required
+def handyman_photo(request, user_id):
+    """A handyman's photo. Signed-in people see it while the handyman is approved and active;
+    the handyman and the administrators always do. Anything else is a 404."""
+    from accounts.models import HandymanProfile
+
+    profile = get_object_or_404(HandymanProfile.objects.select_related('user'), user_id=user_id)
+    viewer, owner = request.user, profile.user
+    is_admin = viewer.is_staff and (viewer.is_superuser or viewer.role == 'admin')
+    listed = profile.is_approved and owner.is_active and not owner.is_suspended
+    if not profile.photo or not (is_admin or viewer.pk == owner.pk or listed):
+        raise Http404
+    try:
+        response = FileResponse(profile.photo.open('rb'), content_type='image/jpeg')
+    except FileNotFoundError:
+        raise Http404
+    response['X-Content-Type-Options'] = 'nosniff'
+    response['Cache-Control'] = 'private, max-age=86400'      # a new photo has a new address (photo_url)
+    return response
 
 
 
@@ -402,6 +548,7 @@ def notifications(request):
         'appointment',
         'job',
         'complaint',
+        'ticket',
     }
 
     if active_filter not in allowed_filters:
@@ -410,7 +557,7 @@ def notifications(request):
     appointment_filter = (
         Q(title__icontains='appointment')
         | Q(notification_type='appointment')
-    )
+    ) & ~Q(notification_type='ticket')
 
     if active_filter == 'unread':
         items = items.filter(is_read=False)
@@ -418,7 +565,7 @@ def notifications(request):
     elif active_filter == 'appointment':
         items = items.filter(appointment_filter)
 
-    elif active_filter in {'job', 'complaint'}:
+    elif active_filter in {'job', 'complaint', 'ticket'}:
         items = items.filter(
             notification_type=active_filter
         ).exclude(appointment_filter)
@@ -430,7 +577,7 @@ def notifications(request):
     for n in pagination['page'].object_list:
         kind = n.notification_type
 
-        if 'appointment' in n.title.lower():
+        if kind != 'ticket' and 'appointment' in n.title.lower():
             kind = 'appointment'
 
         rows.append({

@@ -2,12 +2,11 @@
    [data-open] opens a <dialog>, [data-close] closes it. Reject uses the receipt's own URL
    (data-receipt) and needs a reason. */
 (function () {
-  var rejectForm = document.querySelector('[data-reject-form]');
-
   document.querySelectorAll('[data-open]').forEach(function (btn) {
     btn.addEventListener('click', function () {
       var d = document.getElementById(btn.dataset.open);
       if (!d) return;
+      var rejectForm = d.querySelector('[data-reject-form]');
       if (btn.dataset.receipt && rejectForm) {
         rejectForm.setAttribute('action', btn.dataset.receipt);
         rejectForm.reset();
@@ -34,7 +33,7 @@
       var data = new FormData(form);
       if (btn && btn.name) data.append(btn.name, btn.value);
       form.querySelectorAll('button').forEach(function (b) { if (b.type !== 'button') b.disabled = true; });
-      if (btn) btn.textContent = form.hasAttribute('data-reject-form') ? 'Rejecting…' : 'Approving…';
+      if (btn) btn.textContent = 'Saving…';
       // redirect: 'manual' keeps the saved message ("Receipt approved.") for this page instead of the other one
       // getAttribute: form.action would be the button named "action", not the address
       fetch(form.getAttribute('action'), { method: 'POST', body: data, credentials: 'same-origin', redirect: 'manual' })

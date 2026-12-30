@@ -4,14 +4,9 @@
   Manage Skills - Add Skill / Edit Skill (one template). View: accounts.admin_skills.skill_form.
 
   Data comes from the view as `page`:
-    editing (False = Add), ref, name, category, active, categories (category names: the trades,
-    services.ServiceCategory),
-    taken (skill names already used: Skill.name is unique), back_url
-  The fields match services.Skill: name, category (optional) and is_active.
-  Skills have no description or image in the backend, so those fields are left out.
-  BACKEND (services): there is no view that saves a skill yet, so the form checks the fields in
-  the browser and shows a demo message (data-demo). Post it to a create / update view, then
-  remove data-demo.
+    editing (False = Add), ref, name, taken (other skill names), back_url.
+  The bound Django form validates and saves services.Skill: name, category (optional)
+  and is_active. Skills have no description or image in the backend.
 {% endcomment %}
 
 {% block title %}{% if page.editing %}Edit {{ page.name }}{% else %}Add Skill{% endif %} | Skills | HandyConnect{% endblock %}
@@ -29,10 +24,10 @@
     <p class="sub">{% if page.editing %}Update {{ page.ref }} in the skill catalogue.{% else %}Create a new skill that handymen can add to their profile.{% endif %}</p>
   </div>
 </div>
-<div class="ql-msg" role="status" data-demo-msg hidden><div class="card"></div></div>
+{% include "payments/_messages.html" %}
 
-<form class="card sk-form" method="post" action="#" novalidate data-skill-form
-      data-demo="Not saved yet: {% if page.editing %}editing{% else %}adding{% endif %} a skill is not in the backend (frontend demo only).">
+<form class="card sk-form" method="post" data-skill-form>
+  {% if form.non_field_errors %}<p class="sk-err" role="alert">{{ form.non_field_errors|join:" " }}</p>{% endif %}
   {% csrf_token %}
   {{ page.taken|json_script:"skill-names" }}
   <h2>Skill Information</h2>
@@ -41,23 +36,19 @@
   <div class="sk-fields">
     <label class="sk-field">
       <span class="sk-label">Skill name <span class="sk-req">*</span></span>
-      <input class="in" type="text" name="name" maxlength="100" value="{{ page.name }}" placeholder="e.g. Pipe fitting" required data-name>
-      <span class="sk-err" data-err-name hidden></span>
+      {{ form.name }}
+      <span class="sk-err" id="skill-name-error" data-err-name{% if not form.name.errors %} hidden{% endif %}>{{ form.name.errors|join:" " }}</span>
     </label>
     <label class="sk-field">
       <span class="sk-label">Category</span>
-      <select class="in" name="category">
-        <option value="">No category</option>
-        {% for c in page.categories %}<option value="{{ c }}"{% if c == page.category %} selected{% endif %}>{{ c }}</option>{% endfor %}
-      </select>
+      {{ form.category }}
+      {% if form.category.errors %}<span class="sk-err">{{ form.category.errors|join:" " }}</span>{% endif %}
       <span class="mut sk-hint">The trade this skill belongs to, e.g. Plumbing, Electrical.</span>
     </label>
     <label class="sk-field">
       <span class="sk-label">Availability</span>
-      <select class="in" name="is_active">
-        <option value="true"{% if page.active %} selected{% endif %}>Active: handymen can choose it</option>
-        <option value="false"{% if not page.active %} selected{% endif %}>Inactive: hidden from handymen</option>
-      </select>
+      {{ form.is_active }}
+      {% if form.is_active.errors %}<span class="sk-err">{{ form.is_active.errors|join:" " }}</span>{% endif %}
     </label>
   </div>
 
@@ -69,5 +60,5 @@
 {% endblock %}
 
 {% block page_js %}
-<script src="{% static 'services/js/admin_skills.js' %}?v=2"></script>
+<script src="{% static 'services/js/admin_skills.js' %}?v=4"></script>
 {% endblock %}

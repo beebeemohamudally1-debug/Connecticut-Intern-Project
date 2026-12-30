@@ -28,7 +28,7 @@
 /* ---------- Search and filters ---------- */
 .wp-tools {
   display: grid;
-  grid-template-columns: minmax(200px, 1fr) 180px 180px auto;
+  grid-template-columns: minmax(160px, 1fr) repeat(3, minmax(130px, 180px)) auto;
   gap: 16px;
   margin-bottom: 16px;
 }
@@ -76,6 +76,14 @@ tr[data-status="completed"] .wp-track::-moz-progress-bar { background: #11836D; 
 /* A delayed job also shows its due date in amber */
 tr[data-status="delayed"] td[data-label="Due Date"] { color: #A66A16; font-weight: 600; }
 
+/* Keep independent warnings together in the status cell, including on mobile. */
+.wp-status-pills { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
+.wp-status-pills .b { white-space: normal; max-width: 100%; }
+@media (max-width: 1200px) {
+  .wp-tools { grid-template-columns: 1fr 1fr; }
+  .wp-search { grid-column: 1 / -1; }
+}
+
 /* ---------- Status pills (Figma): soft tint, coloured text and dot ---------- */
 .wp-table .b {
   gap: 6px;
@@ -88,12 +96,16 @@ tr[data-status="delayed"] td[data-label="Due Date"] { color: #A66A16; font-weigh
 .wp-table .b::before { display: block; width: 5px; height: 5px; }
 .wp-table .wp-delayed     { color: #A66A16; background: #FFF4DF; }
 .wp-table .wp-delayed::before     { background: #A66A16; }
+.wp-table .wp-on_hold { color: #A66A16; background: #FFF4DF; }
+.wp-table .wp-on_hold::before { background: #A66A16; }
 .wp-table .wp-in_progress { color: #2866B1; background: #ECF3FA; }
 .wp-table .wp-in_progress::before { background: #2866B1; }
 .wp-table .wp-completed   { color: #11836D; background: #E6F6EF; }
 .wp-table .wp-completed::before   { background: #11836D; }
 .wp-table .wp-assigned    { color: #718199; background: #F4F7FA; }
 .wp-table .wp-assigned::before    { background: #718199; }
+.wp-table .wp-cancelled { color: #B74555; background: #FEEDF0; }
+.wp-table .wp-cancelled::before { background: #B74555; }
 
 /* The View button is the same size as in Manage Users */
 .wp-table td .btn { min-width: 84px; text-align: center; }

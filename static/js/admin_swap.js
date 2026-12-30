@@ -59,10 +59,10 @@
     return null;
   }
 
-  function keepColumns(table) {
+  function keepColumns(table, again) {
     var cells = heads(table);
     if (!cells.length) return;
-    var key = 'hc-cols:' + location.pathname + ':' + cells.map(function (c) { return c.textContent.trim(); }).join('|');
+    var key = 'hc-cols2:' + location.pathname + ':' + cells.map(function (c) { return c.textContent.trim(); }).join('|');
     var widths = null;
     try { widths = JSON.parse(sessionStorage.getItem(key) || 'null'); } catch (e) {}
     if (!widths || widths.length !== cells.length) {
@@ -73,6 +73,15 @@
     }
     table.style.tableLayout = 'fixed';
     cells.forEach(function (c, i) { c.style.width = widths[i] + '%'; });
+    // The widths were measured on rows with fewer buttons (e.g. a list opened on Approved, then All): measure again
+    if (!again && Array.prototype.some.call(table.querySelectorAll('.ra-row'), function (row) {
+      return row.getBoundingClientRect().right > row.parentElement.getBoundingClientRect().right + 1;
+    })) {
+      table.style.tableLayout = '';
+      cells.forEach(function (c) { c.style.width = ''; });
+      try { sessionStorage.removeItem(key); } catch (e) {}
+      keepColumns(table, true);
+    }
   }
 
   function fillRows(list, size) {
@@ -138,6 +147,23 @@
     }
   }
 
+  /* The new page's content goes in, but the style sheets the page already has stay where they are. Replacing
+     them made the browser load them again: the page flashed without its styles, and the columns were measured
+     at that moment. */
+  function putContent(next) {
+    var kept = Array.prototype.filter.call(main.children, function (el) { return el.matches('link[rel="stylesheet"]'); });
+    var have = kept.map(function (el) { return el.getAttribute('href'); });
+    var box = document.createElement('div');
+    box.innerHTML = next.innerHTML;
+    box.querySelectorAll('link[rel="stylesheet"]').forEach(function (el) {
+      if (have.indexOf(el.getAttribute('href')) >= 0) el.remove();
+    });
+    Array.prototype.slice.call(main.childNodes).forEach(function (node) {
+      if (kept.indexOf(node) < 0) node.remove();
+    });
+    while (box.firstChild) main.appendChild(box.firstChild);
+  }
+
   function regionFor(origin, doc) {
     var region = origin && origin.closest && origin.closest('dialog[id], [role="tabpanel"][id]');
     if (!region || !main.contains(region)) return null;
@@ -196,7 +222,7 @@
           return;
         }
 
-        main.innerHTML = next.innerHTML;
+        putContent(next);
         steady();
         window.scrollTo(0, y);
         main.removeAttribute('aria-busy');

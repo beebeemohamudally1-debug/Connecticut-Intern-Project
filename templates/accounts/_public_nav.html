@@ -2,7 +2,7 @@
    Param: on_home (any value) = used on the landing page itself, so "Find a service" scrolls to and focuses the search box.
    Context: nav_dashboard_url (accounts.context.public_nav): the signed-in user's own area, empty for visitors. {% endcomment %}
   <header class="hm-nav" id="top"><div class="hm-wrap hm-nav-in">
-    <a class="hm-logo" href="{% url 'accounts:home' %}" aria-label="HandyConnect home"><span class="hm-logo-mark"><svg class="hm-ic" aria-hidden="true"><use href="#hm-i-house"/></svg></span><span class="hm-logo-name">HandyConnect</span></a>
+    <a class="hm-logo" href="{% url 'accounts:home' %}" aria-label="{{ site.company_name }} home"><span class="hm-logo-mark">{% if site.logo_url %}{% include "site_settings/_logo_img.html" %}{% else %}<svg class="hm-ic" aria-hidden="true"><use href="#hm-i-house"/></svg>{% endif %}</span><span class="hm-logo-name">{{ site.company_name }}</span></a>
 
     <button class="hm-menu-btn" type="button" aria-expanded="false" aria-controls="hm-menu" data-menu-toggle>
       <svg class="hm-ic hm-menu-open" aria-hidden="true"><use href="#hm-i-menu"/></svg>

@@ -83,9 +83,15 @@ class ResolutionForm(InMixin, forms.Form):
     outcome = forms.CharField(
         required=False, label='Investigation outcome',
         widget=forms.Textarea(attrs={'rows': 3}))
+    # Money side (spec 6.4, 6.5). All optional, so the older one-box form keeps working.
+    outcome_type = forms.ChoiceField(required=False, choices=[('', '')] + Complaint.OUTCOME_TYPE_CHOICES)
+    disputed_amount = forms.DecimalField(required=False, min_value=0, max_digits=10, decimal_places=2)
+    refunded_amount = forms.DecimalField(required=False, min_value=0, max_digits=10, decimal_places=2)
 
     def clean(self):
         data = super().clean()
+        if data.get('outcome_type') == Complaint.REWORK:
+            data['status'] = Complaint.IN_PROGRESS          # the work is redone: the case stays open, the amount held
         if data.get('status') == Complaint.RESOLVED and not (data.get('outcome') or '').strip():
             self.add_error('outcome', 'Record the outcome before marking the complaint resolved.')
         return data

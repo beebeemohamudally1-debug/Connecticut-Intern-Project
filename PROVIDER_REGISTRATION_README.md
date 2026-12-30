@@ -40,15 +40,15 @@ After S06 the stub sends providers to `accounts:register_provider` (customers st
 All take `step`, `role` (`"provider"`) and `role_label` (`"Service Provider"`), as in the customer flow.
 - **S10** (`step=4`, `part="Part 1 of 2"`): `email`, `values` {first_name, surname, additional_names, username, phone, address}, `regions` = `[(value, label)]` (nine), `categories` = `[(value, label)]` (eight), `selected_regions`, `selected_categories` (lists of values, to keep the ticks after an error), `errors` (same keys plus `regions`, `categories`).
   POST: the text fields, plus `regions` and `categories` as repeated fields (`request.POST.getlist("regions")`). Username is checked live on blur with the existing `accounts:username_check`.
-- **S10b** (`step=4`, `part="Part 2 of 2"`): `name`, `email`, `errors` {id_photo, certificates, terms, privacy}, `terms_accepted`, `privacy_accepted`, `file_rules` {types, max_mb, type_error, size_error} (copy comes from `auth_messages`, so the page and the server say the same thing), optional `uploaded` (see below).
-  POST is `multipart/form-data`: `id_photo` (one file), `certificates` (one or more files under the SAME field name: `request.FILES.getlist("certificates")`), `terms`, `privacy`.
+- **S10b** (`step=4`, `part="Part 2 of 2"`): `name`, `email`, `errors` {id_photo, brn, brn_number, certificates, terms, privacy}, `terms_accepted`, `privacy_accepted`, `file_rules` {types, max_mb, type_error, size_error} (copy comes from `auth_messages`, so the page and the server say the same thing), optional `uploaded` (see below).
+  POST is `multipart/form-data`: `id_photo` (one file), `brn` (one file), `brn_number` (text), `certificates` (one or more files under the SAME field name: `request.FILES.getlist("certificates")`), `terms`, `privacy`.
 - **S11** (`step=5`): `name`, `email`.
 
 ## Backend rules to enforce (the page only helps, the server decides)
 1. **Nothing is created at S10.** Keep the S10 answers on the `RegistrationSession`. If S10b is opened without them, redirect to `accounts:register_expired`.
 2. **Create the account at S10b in ONE transaction** (FR-SPR-10, 19): status `PENDING_APPROVAL`, role handyman, store consent (terms and privacy), store the ID photo and every certificate linked to that account. If any file fails, create nothing and re-render with `errors` (copy: `M.FILE_UPLOAD_FAILED`).
 3. **Check every file**: JPEG or PNG, at most 5 MB each (FR-SPR-16). Check the real content, not only the extension or `content_type` (Pillow is already installed: `Image.open(f).verify()`). Re-render with `errors.id_photo` / `errors.certificates` using `M.FILE_TYPE_ERROR` / `M.FILE_SIZE_ERROR`; for several bad files join the messages with the file name first, as the stub does.
-4. **At least one of each**: `M.DOC_ERRORS["id_photo"]` and `["certificates"]`. Both consents: `["terms"]`, `["privacy"]`.
+4. **At least one of each**: `M.DOC_ERRORS["id_photo"]`, `["brn"]`, `["brn_number"]` and `["certificates"]`. Both consents: `["terms"]`, `["privacy"]`.
 5. **Documents are private**: do not serve them from public `MEDIA_URL`. Only an authorised administrator may open them (FR-SPR-18); the admin review page (S24) is the one place they appear.
 6. After success go to `accounts:register_provider_done` (no auto-login). The provider logs in and lands on `accounts:provider_status`. Server limits: allow request bodies of at least 6 files x 5 MB.
 
@@ -63,10 +63,10 @@ A browser cannot refill a file input, so after a validation error the user would
 ## How the page works
 - Multiselects: the real controls are the checkboxes in the menu, so a normal POST works; the chips, open/close and keyboard support (arrows, Esc) are `provider.js`. Without JavaScript the checkbox list is shown open.
 - Uploads: the real control is a normal `<input type="file">`. The script checks type and size, shows a row with Preview / Replace / Remove, keeps the chosen files inside that input, and supports drag and drop. Without JavaScript the plain file input is shown.
-- **Submit application** stays disabled until an ID photo, at least one certificate and both consents are present (Figma "Disabled submission").
+- **Submit application** stays disabled until an ID photo, a BRN document and number, at least one certificate and both consents are present (Figma "Disabled submission").
 
 ## Decisions and differences from the Figma
-- S10 description said "Continue to S10b to upload...". That is a design note, so the page says "Next, you will upload your ID card photo and your certificates."
+- S10 description said "Continue to S10b to upload...". That is a design note, so the page says "Next, you will upload your ID card photo, your BRN document and your certificates."
 - S10b subtitle "Provider details continuation · Jane Doe · email" became "Jane Doe · email", with the progress list showing "Part 2 of 2", and an info line "An administrator reviews these documents before your account is approved."
 - Added (not in the design): section headings on S10, drag and drop, real image thumbnails and a real image in the preview, a "what happens next" list on S11, and a Status row on S11.
 - Copy not in the design is marked NEW in `auth_messages.py` (error texts for regions, categories, documents, file type, file size, upload failure).

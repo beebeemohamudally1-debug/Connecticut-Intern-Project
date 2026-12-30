@@ -91,6 +91,8 @@ PROVIDER_ERRORS = {  # NEW (the design shows no error states for S10)
 }
 DOC_ERRORS = {  # NEW
     "id_photo": "Upload a photo of your ID card.",
+    "brn": "Upload a photo or scan of your BRN document.",
+    "brn_number": "Enter your BRN number (letters and digits, 5 to 20 characters).",
     "certificates": "Upload at least one certificate.",
     "terms": CUSTOMER_ERRORS["terms"],
     "privacy": CUSTOMER_ERRORS["privacy"],

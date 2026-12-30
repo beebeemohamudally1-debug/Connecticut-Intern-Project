@@ -1,6 +1,8 @@
 from django import forms
+from django.core.validators import FileExtensionValidator
 import math
-from .models import Job, ProgressReport, WorkEvidence
+from decimal import Decimal, ROUND_HALF_UP
+from .models import Job, ProgressReport, WorkEvidence, validate_file_size
 from django.utils import timezone
 
 class InMixin:
@@ -107,3 +109,44 @@ class LocationForm(forms.Form):
             )
 
         return accuracy
+
+class AbsenceForm(InMixin, LocationForm):
+    """Required evidence for an unsuccessful visit."""
+    note = forms.CharField(label='What happened?', max_length=1000,
+                           widget=forms.Textarea(attrs={'rows': 3}))
+    photo = forms.ImageField(
+        label='Photo of the attempted visit (JPG or PNG, max 5 MB)',
+        validators=[FileExtensionValidator(['jpg', 'jpeg', 'png']),
+                    validate_file_size],
+        widget=forms.ClearableFileInput(attrs={'accept': 'image/jpeg,image/png'}),
+    )
+
+    def clean_photo(self):
+        photo = self.cleaned_data['photo']
+        if photo.image.format not in ('JPEG', 'PNG'):
+            raise forms.ValidationError('Upload a JPEG or PNG photograph.')
+        return photo
+
+
+class VisitReviewForm(InMixin, forms.Form):
+    note = forms.CharField(label='Review and instructions', max_length=1000,
+                           widget=forms.Textarea(attrs={'rows': 3}))
+
+
+class AddressCoordinateField(forms.DecimalField):
+    """Validate the original map coordinate, then round to the stored precision."""
+    def clean(self, value):
+        value = super().clean(value)
+        if value is None:
+            return None
+        return value.quantize(Decimal('0.000001'), rounding=ROUND_HALF_UP)
+
+
+class JobAddressLocationForm(InMixin, forms.Form):
+    latitude = AddressCoordinateField(min_value=-90, max_value=90, localize=False,
+                                      widget=forms.NumberInput(attrs={'step': 'any'}))
+    longitude = AddressCoordinateField(min_value=-180, max_value=180, localize=False,
+                                       widget=forms.NumberInput(attrs={'step': 'any'}))
+    confirmed = forms.BooleanField(label='I have confirmed that this pin matches the booked address.')
+    address_snapshot = forms.CharField(max_length=255, strip=False, widget=forms.HiddenInput)
+    confirmation_token = forms.CharField(required=False, max_length=64, widget=forms.HiddenInput)

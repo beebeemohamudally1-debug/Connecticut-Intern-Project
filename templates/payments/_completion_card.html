@@ -1,0 +1,39 @@
+{% comment %}Completion answer and admin review of a completed job. Needs: job, role. The record is job.completion
+(missing for a job completed before records existed).{% endcomment %}
+{% if job.status == 'completed' %}{% with c=job.completion %}
+{% if role == 'customer' %}
+<section class="cp-panel" id="completion"><h2>Is the job finished?</h2>
+  {% if c.status == 'waiting' %}
+    <p class="cp-small">Please confirm that the work is done, or report a problem, by <strong>{{ c.deadline|date:"d/m/Y" }}</strong>. If you do not answer, the job is confirmed for you.</p>
+    <form method="post" action="{% url 'payments:completion_confirm' job.pk %}">{% csrf_token %}<button class="cp-btn is-block">Confirm the job is complete</button></form>
+    <form method="post" action="{% url 'payments:completion_problem' job.pk %}" style="margin-top:12px">{% csrf_token %}
+      <label class="cp-small" for="cp-problem-note">What is wrong?</label>
+      <textarea id="cp-problem-note" name="note" rows="3" style="width:100%" required></textarea>
+      <button class="cp-btn is-light is-block" style="margin-top:8px">Report a problem</button></form>
+  {% elif c.status == 'problem_reported' %}
+    <p class="cp-small">You reported a problem. The handyman is paid for the part that is not disputed once it is settled. <a href="{% url 'complaints:create' %}?job={{ job.pk }}">Tell us more in a complaint</a>.</p>
+  {% else %}
+    <p class="cp-small">{% if c.auto_confirmed %}Confirmed automatically on {{ c.responded_at|date:"d/m/Y" }} because there was no answer.{% elif c %}You confirmed the job on {{ c.responded_at|date:"d/m/Y" }}.{% else %}This job is complete.{% endif %}</p>
+  {% endif %}
+</section>
+{% elif role == 'admin' %}
+<div class="card" id="completion"><h2>Completion and review</h2>
+  {% if c.status == 'waiting' %}<p class="mut">Waiting for the customer to confirm, until {{ c.deadline|date:"d/m/Y" }}. It is confirmed for them after that.</p>
+  {% elif c.status == 'problem_reported' %}<p class="mut">The customer reported a problem: {{ c.problem_note }}</p>
+    <form method="post" action="{% url 'payments:completion_close_problem' job.pk %}">{% csrf_token %}<button class="btn o">No complaint needed: close the problem</button></form>
+  {% elif c.is_reviewed %}<p class="mut">Reviewed by {{ c.reviewed_by.get_full_name|default:c.reviewed_by.username }} on {{ c.reviewed_at|date:"d/m/Y H:i" }}.{% if c.review_note %} {{ c.review_note }}{% endif %}</p>
+  {% else %}<p class="mut">{% if c.auto_confirmed %}Confirmed automatically (no answer from the customer).{% elif c %}Confirmed by the customer.{% else %}Completed before confirmations existed.{% endif %} Check the job and its expenses, then review it so the handyman can be paid.</p>
+    <form method="post" action="{% url 'payments:completion_review' job.pk %}">{% csrf_token %}
+      <input type="hidden" name="next" value="{% url 'jobs:detail' job.pk %}">
+      <label for="review-note">Note (optional)</label><input class="in" id="review-note" name="note" maxlength="200">
+      <button class="btn" style="margin-top:8px">Review job and expenses</button></form>
+  {% endif %}
+</div>
+{% elif role == 'handyman' %}
+<div class="card" id="completion"><h2>Customer confirmation</h2>
+  {% if c.status == 'waiting' %}<p class="mut">The customer has until {{ c.deadline|date:"d/m/Y" }} to confirm. Silence counts as confirmed.</p>
+  {% elif c.status == 'problem_reported' %}<p class="mut">The customer reported a problem. Only the disputed amount is held; the rest is paid as normal.</p>
+  {% else %}<p class="mut">Confirmed.{% if c.is_reviewed %} The administrator reviewed it: it is planned for payout.{% else %} The administrator reviews it next.{% endif %}</p>{% endif %}
+</div>
+{% endif %}
+{% endwith %}{% endif %}

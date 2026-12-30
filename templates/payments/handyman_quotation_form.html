@@ -16,7 +16,6 @@
 {% block extra_head %}<link rel="stylesheet" href="{% static 'payments/css/handyman_quotations.css' %}">
 <script src="{% static 'payments/js/handyman_quotation_form.js' %}" defer></script>{% endblock %}
 {% block content %}
-<a class="hq-back" href="{% url 'payments:my_estimates' %}">&larr; My quotations</a>
 <h1 class="page-title">{% if quotation %}Edit and resend quotation{% else %}New quotation{% endif %}</h1>
 <p class="page-sub">Request {{ service_request.reference }} &middot; {{ service_request.service_category|default:"Service request" }} &middot; {% firstof service_request.customer.get_full_name service_request.customer.username %}</p>
 {% include "payments/_messages.html" %}

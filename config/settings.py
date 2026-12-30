@@ -11,6 +11,7 @@ https://docs.djangoproject.com/en/6.1/ref/settings/
 """
 
 import os
+import sys
 from pathlib import Path
 from decimal import Decimal
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -25,8 +26,8 @@ except ImportError:
     pass
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
-# Optional branding for generated payment PDFs. Set the BRN/VAT values and logo path
-# for the operating company before issuing customer-facing documents.
+# Fallbacks only: the admin Settings page (site_settings app) holds the real company name, logo,
+# BRN and VAT. These are used while a field on that page is left empty.
 PAYMENT_DOCUMENT_COMPANY_NAME = 'HandyConnect'
 PAYMENT_DOCUMENT_LOGO = ''
 PAYMENT_DOCUMENT_FOOTER = 'HandyConnect'
@@ -65,9 +66,12 @@ INSTALLED_APPS = [
     'jobs',
     'complaints',
     'notifications',
+    'helpdesk',
     'reports',
     'reviews',
     'customer_portal',
+    'site_settings',
+    'archive',
 ]
 
 AUTHENTICATION_BACKENDS = [
@@ -85,7 +89,8 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
-    'payments.middleware.SubscriptionOnboardingMiddleware'
+    'payments.middleware.SubscriptionOnboardingMiddleware',
+    'archive.middleware.AutomaticArchiveMiddleware',
 ]
 
 ROOT_URLCONF = 'config.urls'
@@ -101,10 +106,11 @@ TEMPLATES = [
                 'django.contrib.auth.context_processors.auth',
                 'django.contrib.messages.context_processors.messages',
                 'customer_portal.context.unread',
-                'customer_portal.context.unread',
                 'accounts.context.public_nav',
                 'payments.context.handyman_subscription',
                 'dashboard.context_processors.handyman_user',
+                'dashboard.navigation.back_link',
+                'site_settings.context.site',
             ],
         },
     },
@@ -213,6 +219,31 @@ ADMIN_DEFAULT_PASSWORD = 'demo12345'
 # After this many hours without an answer, the customer may choose another handyman.
 HANDYMAN_RESPONSE_HOURS = 24
 
+# A handyman who has not answered after this many hours is reminded once (spec leaves the hours open).
+UNANSWERED_REMINDER_HOURS = 12
+
 # Material purchase requests up to this amount (MUR) go straight to the customer for approval;
 # larger ones are held for the administrator first (payments.models.material_review_limit).
 MATERIAL_REVIEW_LIMIT = '10000.00'
+
+# Archive: every ARCHIVE_EVERY_DAYS the website moves records finished more than ARCHIVE_AFTER_DAYS ago to the Archive pages
+ARCHIVE_AFTER_DAYS = 30
+ARCHIVE_EVERY_DAYS = 30
+ARCHIVE_BATCH = 500             # the most records one visit archives; the next visits do the rest
+ARCHIVE_AUTOMATIC = 'test' not in sys.argv      # the tests start it themselves
+
+# Work-date reminders: how many days before the work date the customer and handyman are reminded
+# (the spec does not say how early, so it is a setting). See SCHEDULING.md.
+WORK_REMINDER_DAYS_BEFORE = 1
+
+# Informational visit distance checks against an administrator-confirmed address pin.
+VISIT_DISTANCE_TOLERANCE_METRES = 200
+VISIT_MAX_GPS_ACCURACY_METRES = 100
+
+# Performance measures: how many minutes after the start of the booked slot a handyman can clock in and still count
+# as on time (the spec gives no grace time, so it is a setting).
+ARRIVAL_GRACE_MINUTES = 15
+
+# Performance measures: the complaint outcomes that count as "upheld" against a handyman (the team still has to
+# confirm this definition against the spec). Values are the outcome_type of a resolved complaint.
+UPHELD_COMPLAINT_OUTCOMES = ('rework', 'refund')
